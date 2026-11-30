@@ -99,6 +99,17 @@ fn validates_bare_query_without_scoring() {
 }
 
 #[test]
+fn overflowing_period_utc_conversion_is_an_input_error() {
+    let output = invoke_mode(
+        &json!({"period":{"kind":"preset", "preset":"last7_days",
+            "as_of":"+999999-12-31T23:59:59-23:59"}}),
+        Some("--validate-query"),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.stdout, [] as [u8; 0]);
+}
+
+#[test]
 fn rfc3339_event_forms_produce_identical_consumer_json() {
     let request = |at| {
         json!({"organization":"org", "signals":[event("commit", at)],

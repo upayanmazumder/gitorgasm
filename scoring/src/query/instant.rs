@@ -181,7 +181,7 @@ fn parse(mut input: &str) -> Option<PeriodInstant> {
     let date = Date::from_calendar_date(year, month, day).ok()?;
     let time = Time::from_hms_nano(hour, minute, second.min(59), nanos).ok()?;
     let local = date.with_time(time).assume_offset(offset);
-    let instant = local.to_offset(UtcOffset::UTC);
+    let instant = local.checked_to_offset(UtcOffset::UTC)?;
     if !PeriodInstant::supported(local) || !PeriodInstant::supported(instant) {
         return None;
     }

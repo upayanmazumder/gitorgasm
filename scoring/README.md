@@ -69,6 +69,7 @@ To validate a saved query without scoring a snapshot, run `cargo run --bin score
 Date/time parsing and calendar arithmetic use the maintained `time` crate. Signals retain nanosecond ordering and precision (including milliseconds), normalize offsets to UTC for quotas, and reject leap seconds as invalid timestamps. `T`, lowercase `t`, and a space separator, lowercase `z`, numeric offsets, and fractional seconds longer than nine digits (truncated, not rounded) remain accepted.
 
 Period boundaries retain the existing relaxed timestamp input forms: unpadded components, component whitespace, `UTC`, colonless offsets, and signed expanded years. Query serialization normalizes to UTC `Z` with 0/3/6/9 fractional digits. Explicit leap-second boundaries remain ordered after the preceding second and before the next minute; this does not enable leap-second signal ingestion.
+Out-of-range period dates or overflowing UTC conversions are invalid input, not scorer panics.
 
 ## Query API, presets and cache
 
