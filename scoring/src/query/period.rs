@@ -1,6 +1,7 @@
-use chrono::{DateTime, Datelike, Days, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
+use time::{Date, Duration, Time};
 
+use super::instant::PeriodInstant;
 use crate::ScoringError;
 
 /// A UTC period anchored to an explicit instant.
@@ -31,18 +32,18 @@ pub enum Period {
         /// Named period.
         preset: PeriodPreset,
         /// Exclusive end. Supplying it explicitly keeps results and cache keys stable.
-        as_of: DateTime<Utc>,
+        as_of: PeriodInstant,
     },
     /// An arbitrary UTC interval with an inclusive start and exclusive end.
     Custom {
         /// Inclusive start.
-        start: DateTime<Utc>,
+        start: PeriodInstant,
         /// Exclusive end.
-        end: DateTime<Utc>,
+        end: PeriodInstant,
     },
 }
 
-type TimeBounds = (DateTime<Utc>, DateTime<Utc>);
+type TimeBounds = (PeriodInstant, PeriodInstant);
 
 impl Period {
     pub(super) fn bounds(&self) -> Result<Option<TimeBounds>, ScoringError> {
@@ -50,27 +51,26 @@ impl Period {
             Self::All => return Ok(None),
             Self::Custom { start, end } => (*start, *end),
             Self::Preset { preset, as_of } => {
-                let date = as_of.date_naive();
+                let date = as_of.date();
                 let start = match preset {
-                    PeriodPreset::Last7Days => as_of.checked_sub_signed(TimeDelta::days(7)),
-                    PeriodPreset::Last30Days => as_of.checked_sub_signed(TimeDelta::days(30)),
+                    PeriodPreset::Last7Days => as_of.checked_sub_days(7),
+                    PeriodPreset::Last30Days => as_of.checked_sub_days(30),
                     PeriodPreset::Today | PeriodPreset::ThisWeek | PeriodPreset::ThisMonth => {
                         let day = match preset {
                             PeriodPreset::Today => Some(date),
                             PeriodPreset::ThisWeek => {
-                                date.checked_sub_days(Days::new(u64::from(date.weekday().num_days_from_monday())))
+                                date.checked_sub(Duration::days(i64::from(date.weekday().number_days_from_monday())))
                             }
-                            PeriodPreset::ThisMonth => date.with_day(1),
+                            PeriodPreset::ThisMonth => Date::from_calendar_date(date.year(), date.month(), 1).ok(),
                             PeriodPreset::Last7Days | PeriodPreset::Last30Days => None,
                         };
-                        day.and_then(|d| d.and_hms_opt(0, 0, 0))
-                            .map(|d| DateTime::<Utc>::from_naive_utc_and_offset(d, Utc))
+                        day.map(|day| PeriodInstant::from(day.with_time(Time::MIDNIGHT).assume_utc()))
                     }
                 };
                 (start.ok_or(ScoringError::InvalidPeriod)?, *as_of)
             }
         };
-        if start >= end {
+        if start >= end || !start.in_supported_range() || !end.in_supported_range() {
             return Err(ScoringError::InvalidPeriod);
         }
         Ok(Some((start, end)))

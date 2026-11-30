@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use time::Date;
 
 use crate::ScoringError;
 use crate::model::{MultiplierKind, Ruleset, Signal, SignalType, ZeroPointKind};
@@ -78,7 +78,7 @@ impl<'a> Compiled<'a> {
             || (self.zero[ZeroPointKind::PrClosedNoMerge as usize] && s.kind == SignalType::PrCloseNoMerge)
     }
 
-    pub(super) fn points(&self, s: &Signal, state: &mut State, day: NaiveDate, week: (i32, u32)) -> (f64, f64) {
+    pub(super) fn points(&self, s: &Signal, state: &mut State, day: Date, week: (i32, u32)) -> (f64, f64) {
         if self.excluded(s) {
             return (0.0, 0.0);
         }
@@ -142,7 +142,7 @@ impl<'a> Compiled<'a> {
 
 #[derive(Default)]
 pub(super) struct State {
-    day: Option<NaiveDate>,
+    day: Option<Date>,
     week: Option<(i32, u32)>,
     daily: [u32; N],
     weekly: [u32; N],

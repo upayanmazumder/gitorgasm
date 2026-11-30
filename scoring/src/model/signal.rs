@@ -1,7 +1,10 @@
 //! Contribution events and their scoring metadata.
 
-use chrono::{DateTime, Timelike, Utc};
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
+use time::format_description::well_known::Rfc3339;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::ScoringError;
 
@@ -87,11 +90,18 @@ pub struct Signal {
 }
 
 impl Signal {
-    pub(crate) fn timestamp(&self) -> Result<DateTime<Utc>, ScoringError> {
-        DateTime::parse_from_rfc3339(&self.event_timestamp)
-            .ok()
-            .filter(|time| time.nanosecond() < 1_000_000_000)
-            .map(|time| time.to_utc())
-            .ok_or_else(|| ScoringError::InvalidTimestamp(self.event_timestamp.clone()))
+    pub(crate) fn timestamp(&self) -> Result<OffsetDateTime, ScoringError> {
+        let bytes = self.event_timestamp.as_bytes();
+        // The parser permits other separators and clamps leap seconds; events must not.
+        if !matches!(bytes.get(10), Some(b'T' | b't' | b' ')) || bytes.get(17..19) == Some(b"60") {
+            return Err(ScoringError::InvalidTimestamp(self.event_timestamp.clone()));
+        }
+        let timestamp = match self.event_timestamp.find('−') {
+            Some(index) if index >= 19 => Cow::Owned(self.event_timestamp.replacen('−', "-", 1)),
+            _ => Cow::Borrowed(self.event_timestamp.as_str()),
+        };
+        OffsetDateTime::parse(&timestamp, &Rfc3339)
+            .map(|time| time.to_offset(UtcOffset::UTC))
+            .map_err(|_| ScoringError::InvalidTimestamp(self.event_timestamp.clone()))
     }
 }

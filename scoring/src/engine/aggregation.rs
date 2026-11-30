@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::Datelike;
-
 use super::points::{Compiled, State};
 use super::teams::build_teams;
 use crate::ScoringError;
@@ -37,10 +35,14 @@ pub(crate) fn scoreboards<'a>(
     let mut repositories = Vec::<RepositoryScore>::new();
     let mut repository_index = HashMap::<&str, usize>::new();
     for (time, s) in ordered {
-        let day = time.date_naive();
-        let week = day.iso_week();
-        let (points, penalty) =
-            compiled.points(s, states.entry(s.user_id).or_default(), day, (week.year(), week.week()));
+        let day = time.date();
+        let (week_year, week, _) = day.to_iso_week_date();
+        let (points, penalty) = compiled.points(
+            s,
+            states.entry(s.user_id).or_default(),
+            day,
+            (week_year, u32::from(week)),
+        );
         let user = *contributor_index.entry(s.user_id).or_insert_with(|| {
             let index = contributors.len();
             contributors.push(ContributorScore {

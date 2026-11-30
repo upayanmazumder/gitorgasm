@@ -8,10 +8,12 @@ use crate::model::{ContributorScore, RepositoryScore, Ruleset, TeamScore};
 
 mod catalog;
 mod filter;
+mod instant;
 mod period;
 
 pub use catalog::{CacheStats, ScoringCatalog};
 pub use filter::{FilterPreset, SignalFilter};
+pub use instant::PeriodInstant;
 pub use period::{Period, PeriodPreset};
 
 /// One set of scoring options. Omitted fields use the balanced defaults.

@@ -61,6 +61,7 @@ See the quick start in [README.md](README.md). Tests need Docker: `make test` st
 
 ### Go (`core`)
 
+- Build with Go 1.27.4 or newer for the patched standard library (GO-2026-6859). Keep the `core/go.mod` toolchain and `core/Dockerfile` build image aligned; CI reads the toolchain from `core/go.mod`. The module's minimum language version remains 1.27.1.
 - All SQL lives in `internal/store`. Handlers and workers never build SQL.
 - Every org-scoped query joins `user_installations`. Inaccessible organizations return 404.
 - A job that follows a data change is inserted with `InsertTx` in the same transaction.

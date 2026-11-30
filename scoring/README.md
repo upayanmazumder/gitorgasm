@@ -10,7 +10,7 @@ This Rust crate scores a complete snapshot of one organization's GitHub contribu
 - `bin/score_command/` owns request/error protocol types and stdin/stdout execution.
 - `bin/benchmark/` owns timing and its deterministic workload.
 - Binary entrypoints only delegate to their private command modules.
-- Each domain uses `mod.rs` for explicit exports. `lib.rs` exposes the unchanged crate API.
+- Each domain uses `mod.rs` for explicit exports. `lib.rs` exposes the crate API.
 - Tests group query behavior by catalog, filter, and period.
 - Public leaderboard functions pass borrowed signal iterators to the engine without temporary reference lists.
 
@@ -66,9 +66,16 @@ Stdout contains a single `Scoreboards` JSON object `{ "contributors": [...], "re
 
 To validate a saved query without scoring a snapshot, run `cargo run --bin score -- --validate-query < query.json`. This mode reads a **bare** `ScoreQuery` object (for example `{}` or the query example above), writes no stdout on success, and exits with code 2 on invalid JSON, period, filter enum, or rules. `ScoreQuery::validate()` exposes the same validation to Rust callers.
 
+Date/time parsing and calendar arithmetic use the maintained `time` crate. Signals retain nanosecond ordering and precision (including milliseconds), normalize offsets to UTC for quotas, and reject leap seconds as invalid timestamps. `T`, lowercase `t`, and a space separator, lowercase `z`, numeric offsets, and fractional seconds longer than nine digits (truncated, not rounded) remain accepted.
+
+Period boundaries retain the existing relaxed timestamp input forms: unpadded components, component whitespace, `UTC`, colonless offsets, and signed expanded years. Query serialization normalizes to UTC `Z` with 0/3/6/9 fractional digits. Explicit leap-second boundaries remain ordered after the preceding second and before the next minute; this does not enable leap-second signal ingestion.
+Out-of-range period dates or overflowing UTC conversions are invalid input, not scorer panics.
+
 ## Query API, presets and cache
 
 `ScoringCatalog::replace_organization(name, signals, memberships)` replaces that organization's snapshot and invalidates only its cached results. `catalog.query(name, &ScoreQuery::default())` scores the default; custom periods use `Period::Custom { start, end }` and relative periods use `Period::Preset { preset, as_of }`. Use `SignalFilter` for user/repository/type selection, bot exclusion, and search. `save_preset(name, preset_name, query)` and `query_preset(name, preset_name)` retain named options per organization in the catalog process. They are not exposed by the one-shot CLI and are not persistent storage.
+
+Rust callers use `PeriodInstant` for `start`, `end`, and `as_of`: `"2024-02-29T00:00:00Z".parse::<PeriodInstant>()?`, or `PeriodInstant::from(offset_datetime)` for an ordinary `time::OffsetDateTime`. The small boundary type retains explicit leap-second metadata; date validity, UTC normalization, ISO weeks, and calendar arithmetic belong to `time`, not a separate calendar implementation.
 
 Each organization has a bounded FIFO result cache, default capacity 32 complete queries; use `ScoringCatalog::new(nonzero_capacity)` to customize. An exact query cache hit returns the prior result. Replacing a snapshot or `clear_cache(name)` invalidates it; `cache_stats(name)` exposes hits, successful misses, and entries. Cache lifetime is the catalog process. A one-shot CLI request owns a fresh catalog and never reuses previous request results.
 

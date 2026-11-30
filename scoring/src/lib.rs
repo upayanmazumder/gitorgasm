@@ -13,5 +13,6 @@ pub use model::{
     TeamScore, Totals, ZeroPointCondition, ZeroPointKind,
 };
 pub use query::{
-    CacheStats, FilterPreset, Period, PeriodPreset, ScoreQuery, Scoreboards, ScoringCatalog, SignalFilter,
+    CacheStats, FilterPreset, Period, PeriodInstant, PeriodPreset, ScoreQuery, Scoreboards, ScoringCatalog,
+    SignalFilter,
 };

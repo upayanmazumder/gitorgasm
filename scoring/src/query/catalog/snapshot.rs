@@ -1,7 +1,7 @@
 use crate::ScoringError;
 use crate::engine::scoreboards;
 use crate::model::{Signal, TeamMembership};
-use crate::query::{ScoreQuery, Scoreboards};
+use crate::query::{PeriodInstant, ScoreQuery, Scoreboards};
 
 #[derive(Default)]
 pub(super) struct Snapshot {
@@ -18,7 +18,7 @@ impl Snapshot {
                 continue;
             }
             if let Some((start, end)) = bounds {
-                let timestamp = signal.timestamp()?;
+                let timestamp = PeriodInstant::from(signal.timestamp()?);
                 if timestamp < start || timestamp >= end {
                     continue;
                 }
