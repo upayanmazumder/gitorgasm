@@ -32,6 +32,7 @@ Run `pnpm install` at the repository root once. It installs husky hooks. The roo
 - Shared tooling changes (`Makefile`, package manifests, dependency lockfiles, `.husky/`, or `.github/`) and unknown non-documentation paths run full `make lint test`. Shared tooling rules also apply to markdown inside `.husky/` and `.github/`.
 - Malformed or missing ref input, unresolved comparisons, and an empty diff for any non-deletion update also run full `make lint test`. A failed check blocks the push; the hook never substitutes a successful fallback for a failed command.
 - Hook behavior tests use Node's built-in runner: `pnpm run test:hooks`. They also run in `make test` and in the CI tooling job. Ref tests create disposable local Git repositories; they do not push or contact GitHub. Run `make verify` before opening a PR.
+- The operator-only development reset safety regression uses `node --test tests/development-reset/reset.test.mjs` (Node.js 22+, Bash, jq, Docker, and the declared Go toolchain). It runs in `make test` and the existing CI tooling job when reset code, its tests, or migration inputs change. Its strict fake kubectl targets only a disposable PostgreSQL 18.7 Docker container, never a cluster. See [the reset procedure](docs/local-development.md#operator-only-gitorgasm-development-data-reset) for the separately authorized GitOps maintenance requirements.
 
 `make fmt` formats everything. `make lint` and each CI language job check the same rules.
 

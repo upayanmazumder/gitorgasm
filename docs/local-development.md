@@ -34,3 +34,115 @@ Sign in, install the app for an organization, then complete sign-in when GitHub 
 Use **Refresh GitHub access** after an organization owner approves installation or your access changes.
 
 Run `make test` to check the project. See [CONTRIBUTING.md](../CONTRIBUTING.md) for more commands.
+
+## Operator-only Gitorgasm development-data reset
+
+`scripts/reset-development-data.sh` removes **all Gitorgasm application data** and
+River runtime state in the `gitorgasm` database of `gitorgasm/postgres-0`. This is
+an explicitly authorized development-data operation, not incident recovery or a
+production restore procedure. Merging its PR does **not** execute a reset. There
+is no deployment hook, Kubernetes Job, service, or automatic reset workflow.
+The script does not use Compose; `compose.yaml` and local volumes are unchanged.
+
+### Maintenance and authorization
+
+1. Obtain authorization for the selected environment and data loss. Independently
+   establish any required backup/restore evidence before the maintenance window;
+   the reset neither creates nor deletes backups and cannot undo a committed reset.
+2. Open a **separate reviewed GitOps maintenance PR** setting both API and worker
+   Deployments' desired replicas to `0` in the intended overlay. Merge through the
+   normal review process and let Argo CD reconcile. Do not use `kubectl scale`,
+   patch, apply, or Pod deletion to bypass GitOps.
+3. Keep that maintenance change synced until reset completes. Wait for **all**
+   API/worker Pods to disappear, including old ReplicaSets' terminating Pods,
+   migration init containers, pending Pods, and failed Pods. Stop other database
+   clients/writers through their own authorized maintenance procedures. The script
+   refuses other sessions or prepared transactions; it never terminates sessions.
+   Do not restart clients or merge scale-up concurrently: a Kubernetes read and a
+   PostgreSQL transaction cannot atomically exclude a later controller/operator
+   change. The operator owns this maintenance exclusion.
+4. On an authorized workstation with Bash, `kubectl`, and `jq`, verify the
+   explicitly selected context. Never rely on the current/default context:
+
+   ```bash
+   context='YOUR_AUTHORIZED_DEVELOPMENT_CONTEXT'
+   kubectl --context "$context" --namespace gitorgasm get deployments api worker
+   kubectl --context "$context" --namespace gitorgasm get pods
+   bash scripts/reset-development-data.sh \
+     --context "$context" \
+     --confirm "RESET gitorgasm DEVELOPMENT DATA on $context"
+   ```
+
+   There are no namespace, database, or table override flags. Unknown arguments,
+   missing/duplicate options, and any non-exact confirmation are refused. Access
+   needed is read Deployments/Pods and exec into container `postgres` in
+   `postgres-0`; the script never reads Secrets. It uses the container's existing
+   credentials locally without printing them.
+5. After a successful commit, open a **separate reviewed GitOps scale-up PR**
+   restoring the prior desired replicas. Let Argo reconcile; the ordinary API init
+   container runs migrations. Check PostgreSQL/API/worker readiness and normal
+   migration startup before ending maintenance. Users must sign in again; mirrors
+   and scoring data must be repopulated by normal application flows. Do not replay
+   old jobs or webhook payloads from backup implicitly.
+
+### Exact deletion and retention boundary
+
+The policy is intentionally tied to app migrations `00001`–`00006`, goose
+`v3.29.0`, and River `v0.51.1` main migrations `1`–`8` (the pinned Go module
+sources are authoritative). River migration 7 removed `river_client` and
+`river_client_queue`; they are **not** current runtime tables. New schema or
+library migrations require a reviewed policy/test update, not a wildcard truncation.
+
+The following `public` tables are emptied in one explicit `TRUNCATE ... RESTART
+IDENTITY RESTRICT` inside a PostgreSQL transaction:
+
+- Identity/access: `users`, `sessions`, `accounts`, `installations`,
+  `user_installations`.
+- GitHub mirrors/inbox/audit: `repositories`, `sync_state`,
+  `webhook_deliveries`, `audit_events` (including the development audit trail).
+- Scoring: `contribution_runs`, `contribution_run_repositories`,
+  `staged_contributions`, `contribution_events`, `repository_ingest_state`,
+  `scoring_state`, `scoring_presets`, `score_snapshots`.
+- Administration: `administration_operations`, `administration_targets`.
+- River jobs/runtime: `river_job`, `river_leader`, `river_queue`,
+  `river_notification`, including completed jobs, leases, pauses and notifications.
+
+Only the owned application/River data sequences (`users_id_seq`,
+`audit_events_id_seq`, `contribution_runs_id_seq`, `river_job_id_seq`,
+`river_notification_id_seq`) restart. Schema, constraints, indexes, types,
+extensions and functions remain. The exact rows in `public.goose_db_version` and
+`public.river_migration`, and the state of `public.goose_db_version_id_seq`, remain
+unchanged. Installed GitHub Apps, GitHub organizations/repositories, Kubernetes
+resources, Secrets, PVCs/PVs, other databases and backup history are not changed.
+
+Before truncation, the transaction checks database/role/owner identity, no other
+database sessions or prepared transactions, the expected `public` schema and its
+owner, the complete table/sequence inventory and ownership, and the expected
+migration histories. It locks all expected tables, including migration metadata.
+Unknown/missing tables, views, foreign/partitioned/inherited tables, other user
+schemas, extension-owned relations, user triggers, and unexpected sequence
+dependencies cause refusal. `RESTRICT`, **never CASCADE**, also rejects a foreign
+key from retained metadata into a cleared table. No extension or migration table
+is automatically selected by a prefix. Lock/statement timeouts or SQL failure roll
+back data removal and sequence restarts together. A lost connection near COMMIT
+can leave the client uncertain whether commit happened; keep maintenance active
+and have the operator inspect the database before deciding what to do next.
+
+### Disposable safety regression
+
+Run this independently of any cluster, from the repository root:
+
+```bash
+node --test tests/development-reset/reset.test.mjs
+```
+
+Prerequisites: Node.js 22+, Bash, `jq`, Docker, and the Go toolchain declared in
+`core/go.mod`; network access may be needed for the pinned image/modules. The
+harness creates only a uniquely named, loopback-bound PostgreSQL 18.7 Docker
+container with synthetic rows, and removes that container and its anonymous
+volume afterward. A strict test-only `kubectl` adapter never contacts Kubernetes
+or reads the real kubeconfig. It exercises refusal boundaries, compares real
+database state on failures, injects a SQL error after truncation to prove rollback,
+checks every listed table and sequence, preserves exact schema/migration history,
+and reruns the application's normal migration command. CI's existing tooling job
+runs this regression; it does not execute the operator script against a cluster.

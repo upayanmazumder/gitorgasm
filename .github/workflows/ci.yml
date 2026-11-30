@@ -63,6 +63,11 @@ jobs:
               - deploy/**
             tooling:
               - .github/workflows/ci.yml
+              - scripts/**
+              - tests/development-reset/**
+              - core/internal/db/**
+              - core/go.mod
+              - core/go.sum
               - package.json
               - pnpm-lock.yaml
               - pnpm-workspace.yaml
@@ -98,7 +103,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.tooling == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -109,6 +114,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit
       - run: pnpm run test:hooks
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Disposable PostgreSQL reset safety
+        run: node --test tests/development-reset/reset.test.mjs
 
   workflows:
     name: Workflow lint
