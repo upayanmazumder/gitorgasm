@@ -2,9 +2,8 @@ module github.com/upayanmazumder/gitorgasm/core
 
 go 1.27.1
 
-// go1.27.3 fixes stdlib vulnerabilities GO-2026-6809, GO-2026-6617, GO-2026-6613 and others
-// reported by govulncheck against go1.27.1.
-toolchain go1.27.3
+// go1.27.4 fixes net/http vulnerability GO-2026-6859 and retains earlier stdlib security fixes.
+toolchain go1.27.4
 
 require (
 	github.com/felixge/httpsnoop v1.1.0

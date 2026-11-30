@@ -125,3 +125,76 @@ fn teams_apply_repository_scope_once_per_user() {
     assert_eq!(scored.teams[0].totals.score, 4.0);
     assert_eq!(scored.teams[0].member_count, 1);
 }
+
+#[test]
+fn utc_day_month_rollovers_reset_quotas_and_first_activity_multipliers() {
+    use gitorgasm_scoring::{DailyQuota, MultiplierKind, MultiplierRule};
+
+    let signals = vec![
+        signal(1, SignalType::Commit, "api", "2024-03-01T01:59:59.999999999+02:00"),
+        signal(1, SignalType::Commit, "api", "2024-02-29T23:59:59.999999998Z"),
+        signal(1, SignalType::Commit, "api", "2024-03-01T00:00:00Z"),
+        signal(1, SignalType::Commit, "api", "2024-02-29T23:00:00-01:00"),
+    ];
+    let membership = TeamMembership {
+        user_id: 1,
+        team_slug: "dev".into(),
+        team_name: "Development".into(),
+        repository_names: None,
+    };
+    let mut catalog = ScoringCatalog::default();
+    catalog.replace_organization("org", signals, vec![membership]).unwrap();
+    let mut query = ScoreQuery::default();
+    query.rules.daily_quotas = vec![DailyQuota {
+        kind: SignalType::Commit,
+        limit: 1,
+    }];
+    query.rules.multipliers = vec![MultiplierRule {
+        kind: MultiplierKind::FirstActivity,
+        factor: 3.0,
+        applies_to: vec![SignalType::Commit],
+    }];
+    let boards = catalog.query("org", &query).unwrap();
+    for totals in [
+        &boards.contributors[0].totals,
+        &boards.repositories[0].totals,
+        &boards.teams[0].totals,
+    ] {
+        assert_eq!(totals.score, 6.0);
+        assert_eq!(totals.counts.commits, 4);
+    }
+}
+
+#[test]
+fn iso_week_counts_continue_across_calendar_year_then_reset_on_monday() {
+    let signals = vec![
+        signal(1, SignalType::Commit, "api", "2020-12-31T23:59:59Z"),
+        signal(1, SignalType::Commit, "api", "2021-01-01T00:00:00Z"),
+        signal(1, SignalType::Commit, "api", "2021-01-03T23:00:00-01:00"),
+    ];
+    let mut catalog = ScoringCatalog::default();
+    catalog.replace_organization("org", signals, vec![]).unwrap();
+    let mut query = ScoreQuery::default();
+    query.rules.diminishing_returns.weekly_threshold = 1;
+    query.rules.diminishing_returns.decay_factor = 0.5;
+    let boards = catalog.query("org", &query).unwrap();
+    assert_eq!(boards.contributors[0].totals.score, 2.5);
+    assert_eq!(boards.contributors[0].totals.counts.commits, 3);
+}
+
+#[test]
+fn nanosecond_order_and_equal_instant_input_order_choose_latest_login() {
+    let mut later = signal(1, SignalType::Commit, "api", "2024-02-29T23:59:59.123000002Z");
+    later.user_login = "later".into();
+    let mut earlier = signal(1, SignalType::Commit, "api", "2024-02-29T23:59:59.123000001Z");
+    earlier.user_login = "earlier".into();
+    let mut tied = signal(1, SignalType::Commit, "api", "2024-03-01T01:59:59.123000002+02:00");
+    tied.user_login = "last-tied".into();
+    let mut catalog = ScoringCatalog::default();
+    catalog
+        .replace_organization("org", vec![later, earlier, tied], vec![])
+        .unwrap();
+    let boards = catalog.query("org", &ScoreQuery::default()).unwrap();
+    assert_eq!(boards.contributors[0].user_login, "last-tied");
+    assert_eq!(boards.contributors[0].totals.score, 3.0);
+}
