@@ -28,6 +28,10 @@ updates:
   - package-ecosystem: docker
     directories: [/core, /deploy/kustomize/base]
     schedule: { interval: weekly }
+    # Major PostgreSQL upgrades require an explicit data migration.
+    ignore:
+      - dependency-name: library/postgres
+        update-types: [version-update:semver-major]
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }

@@ -28,6 +28,21 @@ The API init container runs goose before River. Existing production databases al
 
 `base/kustomization.yaml` sets the tag `latest`. `.github/workflows/image.yml` pushes `ghcr.io/upayanmazumder/gitorgasm/core:latest` and `sha-<full commit SHA>` on every push to `main`. Argo CD Image Updater tracks the digest of `latest` with write-back method `argocd`. It sets the image override on the Application and makes no git commit. To roll back an image, revert the code commit on `main`. CI then pushes a new `latest`.
 
+Production PostgreSQL stays on major version 18. Dependabot ignores only `library/postgres`
+Docker semver-major updates; minor and digest updates remain enabled. A major upgrade needs
+an explicit data-migration change, not just an image bump. Keep local Compose volumes on
+their initialized major version; the production recovery does not change Compose.
+
+If an incompatible server never opened the retained data directory, recover by restoring
+the last compatible image through a reviewed, green PR. Preserve PGDATA, UID/GID, PVC/PV,
+and mount paths; never initialize or restore over production to fix image incompatibility.
+After Argo CD syncs, verify the StatefulSet template is the compatible image. If OrderedReady
+rollback leaves `postgres-0` on the failed image, an authorized operator may delete only
+that stuck Pod once; never delete storage. Require PostgreSQL, API, and worker Ready,
+unchanged PVC UID/PV binding, and application `401 unauthenticated` from both public
+`/v1/me` paths. Then verify a fresh complete class-A snapshot locally and offsite and run
+the existing scratch restore drill. See the [StatefulSet rollback guidance](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback).
+
 ## Network
 
 The NetworkPolicies allow only these paths. Every other path is denied.
