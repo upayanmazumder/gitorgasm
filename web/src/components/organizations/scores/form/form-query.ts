@@ -1,4 +1,5 @@
-import type { ScoreQuery } from '../data';
+import { parseScoreQuery, type ScoreQuery } from '../data';
+import { preserveQuery } from './preserve-query';
 import type { ScoreFormValues } from './types';
 
 export const defaultForm: ScoreFormValues = {
@@ -28,8 +29,8 @@ export function fromQuery(query: ScoreQuery): ScoreFormValues {
         : period?.kind === 'preset'
           ? (period.preset ?? 'all')
           : 'all',
-    start: period?.start ? toLocalInput(period.start) : '',
-    end: period?.end ? toLocalInput(period.end) : '',
+    start: period?.kind === 'custom' ? toLocalInput(period.start) : '',
+    end: period?.kind === 'custom' ? toLocalInput(period.end) : '',
     category: filter?.preset ?? 'all',
     search: filter?.search ?? '',
     repository: filter?.repositories?.[0] ?? '',
@@ -37,6 +38,7 @@ export function fromQuery(query: ScoreQuery): ScoreFormValues {
     kinds: filter?.kinds?.join(', ') ?? '',
     excludeBots: filter?.excludeBots ?? false,
     rules: query.rules ? JSON.stringify(query.rules, null, 2) : '',
+    sourceQuery: query,
   };
 }
 
@@ -46,7 +48,7 @@ export function toQuery(form: ScoreFormValues): ScoreQuery {
   if (userId && !(Number.isSafeInteger(Number(userId)) && Number(userId) > 0)) {
     throw new Error('Enter a valid GitHub user ID.');
   }
-  let period: ScoreQuery['period'];
+  let period: object;
   if (form.period === 'all') {
     period = { kind: 'all' };
   } else if (form.period === 'custom') {
@@ -67,19 +69,22 @@ export function toQuery(form: ScoreFormValues): ScoreQuery {
       throw new Error('Scoring rules must be valid JSON.');
     }
   }
-  return {
-    period,
-    filter: {
-      preset: form.category,
-      search: form.search.trim() || null,
-      repositories: form.repository.trim() ? [form.repository.trim()] : [],
-      users: userId ? [Number(userId)] : [],
-      kinds: form.kinds
-        .split(',')
-        .map(value => value.trim())
-        .filter(Boolean),
-      excludeBots: form.excludeBots,
-    },
-    ...(rules ? { rules } : {}),
-  };
+  const edited = parseScoreQuery(
+    JSON.stringify({
+      period,
+      filter: {
+        preset: form.category,
+        search: form.search.trim() || null,
+        repositories: form.repository.trim() ? [form.repository.trim()] : [],
+        users: userId ? [Number(userId)] : [],
+        kinds: form.kinds
+          .split(',')
+          .map(value => value.trim())
+          .filter(Boolean),
+        excludeBots: form.excludeBots,
+      },
+      ...(rules ? { rules } : {}),
+    })
+  );
+  return form.sourceQuery ? preserveQuery(form, fromQuery(form.sourceQuery), edited) : edited;
 }

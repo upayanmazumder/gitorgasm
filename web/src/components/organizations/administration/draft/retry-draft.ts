@@ -1,18 +1,55 @@
 import type { Operation } from '../data';
 import type { Draft } from './types';
 
-// Only not_attempted people are safe to retry. unknown needs a check on GitHub, and failed will likely fail again.
-export function retryDraft(operation: Operation): Draft {
+export function canRetryPeople(operation: Operation) {
+  return (
+    operation.mode === 'execute' &&
+    [
+      'invite',
+      'team_membership',
+      'organization_role',
+      'member_removal',
+      'team_member_removal',
+    ].includes(operation.kind) &&
+    operation.results.every(result => result.target_kind === 'login' && result.login !== null)
+  );
+}
+
+export function draftFromPlan(operation: Operation): Draft | null {
+  if (operation.mode !== 'plan') return null;
+  const invitation = operation.results.find(result => result.target_kind === 'invitation');
+  const id = invitation ? Number(invitation.target_ref) : null;
+  if (operation.kind === 'invitation_cancellation' && (!id || !Number.isSafeInteger(id)))
+    return null;
   return {
     kind: operation.kind,
-    people: operation.results
-      .filter(result => result.status === 'not_attempted')
-      .map(result => ({
-        login: result.login,
-        key: result.login.toLowerCase(),
-        id: null,
-        member: false,
-      })),
+    people: operation.results.flatMap(result =>
+      result.login === null
+        ? []
+        : [{ login: result.login, key: result.login.toLowerCase(), id: null, member: false }]
+    ),
+    team:
+      operation.team_slug || operation.kind === 'team_update' || operation.kind === 'team_delete'
+        ? {
+            slug: operation.team_slug ?? operation.results[0].target_ref,
+            name: operation.team_slug ?? operation.results[0].target_ref,
+          }
+        : null,
+    role: operation.role,
+    payload: operation.payload,
+    invitation: id ? { id, invitee_login: invitation?.login ?? null } : null,
+  };
+}
+
+export function retryDraft(operation: Operation): Draft | null {
+  if (!canRetryPeople(operation)) return null;
+  return {
+    kind: operation.kind,
+    people: operation.results.flatMap(result =>
+      result.status === 'not_attempted' && result.login !== null
+        ? [{ login: result.login, key: result.login.toLowerCase(), id: null, member: false }]
+        : []
+    ),
     team: operation.team_slug ? { slug: operation.team_slug, name: operation.team_slug } : null,
     role: operation.role,
   };

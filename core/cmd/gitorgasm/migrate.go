@@ -19,5 +19,14 @@ func runMigrate(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer pool.Close()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	err = db.ProvisionRoles(ctx, conn.Conn(), db.RolePasswords{})
+	conn.Release()
+	if err != nil {
+		return err
+	}
 	return db.Migrate(ctx, pool, log)
 }

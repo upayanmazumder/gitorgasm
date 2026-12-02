@@ -1,6 +1,7 @@
 package contributions
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -10,6 +11,31 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
+var historyStart = time.Date(2008, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// nestedState contains normalized facts only, and survives every nested page.
+type nestedState struct {
+	Parent         *parentPage                      `json:"parent,omitempty"`
+	Pull           *models.ContributionPull         `json:"pull,omitempty"`
+	Issue          *models.ContributionIssue        `json:"issue,omitempty"`
+	Commit         *models.ContributionCommit       `json:"commit,omitempty"`
+	Detail         *models.ContributionCommitDetail `json:"detail,omitempty"`
+	Events         []models.Contribution            `json:"events,omitempty"`
+	HasLinkedIssue bool                             `json:"has_linked_issue,omitempty"`
+	HasLinkedPR    bool                             `json:"has_linked_pr,omitempty"`
+	Merged         bool                             `json:"merged,omitempty"`
+	RefreshCommits bool                             `json:"refresh_commits,omitempty"`
+	CommitRefresh  bool                             `json:"commit_refresh,omitempty"`
+}
+
+// Parent snapshots prevent page movement or deletion from stranding a nested cursor.
+type parentPage struct {
+	Pulls   []models.ContributionPull   `json:"pulls,omitempty"`
+	Issues  []models.ContributionIssue  `json:"issues,omitempty"`
+	Commits []models.ContributionCommit `json:"commits,omitempty"`
+	Next    string                      `json:"next,omitempty"`
+}
+
 type contributionPass struct {
 	client         *github.Client
 	installationID int64
@@ -17,22 +43,49 @@ type contributionPass struct {
 	base           string
 	window         models.ContributionWindow
 	from           models.ContributionCursor
-	start          int
-	emit           func([]models.Contribution, models.ContributionCursor) error
+	options        Options
+	emit           func(models.ContributionPage) error
+	state          nestedState
+	cursor         models.ContributionCursor
+	scope          string
+	cache          map[string]models.ContributionCommitDetail
 }
 
-func (p *contributionPass) add(batch *[]models.Contribution, since time.Time, kind, source string, user *models.ContributionUser, at time.Time) error {
+func (p *contributionPass) add(batch *[]models.Contribution, since time.Time, kind, source, scope string, user *models.ContributionUser, at time.Time, metadata models.ContributionMetadata) error {
 	if user == nil || at.IsZero() || at.Before(since) || !at.Before(p.window.Until) {
 		return nil
 	}
 	if user.ID <= 0 || user.Login == "" || source == "" {
 		return fmt.Errorf("github contributions: invalid %s identity", kind)
 	}
+	metadata.IsBot = user.Type == "Bot"
 	*batch = append(*batch, models.Contribution{
 		EventID: strconv.FormatInt(p.repoID, 10) + ":" + kind + ":" + source, RepositoryID: p.repoID,
-		UserID: user.ID, Login: user.Login, Kind: kind, OccurredAt: at, IsBot: user.Type == "Bot",
+		UserID: user.ID, Login: user.Login, Kind: kind, OccurredAt: at, IsBot: metadata.IsBot,
+		Metadata: metadata, SourceScope: scope,
 	})
 	return nil
+}
+
+func (p *contributionPass) checkpoint(events []models.Contribution, details []models.ContributionCommitDetail, scopes, kinds []string) error {
+	state, err := json.Marshal(p.state)
+	if err != nil {
+		return err
+	}
+	p.cursor.NestedState = state
+	return p.emit(models.ContributionPage{Events: events, Next: p.cursor, CommitDetails: details, CompletedScopes: scopes, CompletedKinds: kinds})
+}
+
+func (p *contributionPass) resetItem() {
+	p.state = nestedState{Parent: p.state.Parent, RefreshCommits: p.state.RefreshCommits, CommitRefresh: p.state.CommitRefresh}
+	p.cursor.NestedStep = ""
+	p.cursor.NestedURL = ""
+}
+
+func (p *contributionPass) advance(phase string) error {
+	p.state = nestedState{}
+	p.cursor = models.ContributionCursor{Phase: phase}
+	return p.checkpoint(nil, nil, nil, nil)
 }
 
 // GitHub compares since strictly and with second precision.
@@ -40,35 +93,25 @@ func sinceParam(at time.Time) string {
 	return at.UTC().Truncate(time.Second).Add(-time.Second).Format(time.RFC3339)
 }
 
-func contributionPhase(name string) int {
-	switch name {
-	case "", models.PhaseCommits:
-		return 0
-	case models.PhasePulls:
-		return 1
-	case models.PhaseIssues:
-		return 2
-	default:
-		return 3
-	}
-}
-
-func (p *contributionPass) cursorAfter(i int, next string, stop bool) models.ContributionCursor {
-	order := [...]string{models.PhaseCommits, models.PhasePulls, models.PhaseIssues, models.PhaseDone}
-	if next == "" || stop {
-		return models.ContributionCursor{Phase: order[i+1]}
-	}
-	return models.ContributionCursor{Phase: order[i], Next: next}
-}
-
-func (p *contributionPass) first(i int, initial string) string {
-	if i == p.start && p.from.Next != "" {
-		return p.from.Next
-	}
-	return initial
-}
-
-func hasStatus(err error, status int) bool {
+func hasStatus(err error, status int, operation string) bool {
 	var apiErr *github.APIError
-	return errors.As(err, &apiErr) && apiErr.Status == status
+	return errors.As(err, &apiErr) && apiErr.Status == status && apiErr.Operation == operation
 }
+
+// resumeIndex skips completed items but never skips an unfinished nested item.
+func resumeIndex[T any](items []T, cursor models.ContributionCursor, id func(T) string) (int, error) {
+	if cursor.ItemID == "" {
+		return 0, nil
+	}
+	for i, item := range items {
+		if id(item) == cursor.ItemID {
+			if cursor.NestedStep == "" {
+				return i + 1, nil
+			}
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("github contributions: checkpointed parent item is no longer on its page")
+}
+
+func number(v int64) string { return strconv.FormatInt(v, 10) }

@@ -13,7 +13,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/obs"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
-	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 )
 
 const (
@@ -30,21 +31,33 @@ func runAPI(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	pool, err := db.Open(ctx, cfg.DatabaseURL, dbLimits(cfg))
+	pool, err := db.Open(ctx, cfg.DatabaseURL, dbLimits(cfg, cfg.DBMaxConns))
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
+	if err := db.ValidateRuntimeRole(ctx, pool, "gitorgasm_api"); err != nil {
+		return err
+	}
+	systemPool, err := db.Open(ctx, cfg.SystemDatabaseURL, dbLimits(cfg, 2))
+	if err != nil {
+		return err
+	}
+	defer systemPool.Close()
+	if err := db.ValidateRuntimeRole(ctx, systemPool, "gitorgasm_system"); err != nil {
+		return err
+	}
 	jobClient, err := queue.NewInsertClient(pool)
 	if err != nil {
 		return err
 	}
-	sealer, err := secure.NewSealer(cfg.TokenKey)
+	keyring, err := cfg.NewKeyring()
 	if err != nil {
 		return err
 	}
 	srv := &httpapi.Server{
-		Pool: pool, Jobs: jobClient, Sealer: sealer, Cfg: cfg, Log: log, Now: time.Now,
+		Pool: pool, Jobs: jobClient, Keyring: keyring, Cfg: cfg, Log: log, Now: time.Now,
+		Identity: identity.NewSystem(systemPool), Deliveries: webhooks.NewSystem(systemPool),
 		Scorer: scorer.New(cfg.ScoringBin, apiScorerSlots, apiScorerWait),
 	}
 	if cfg.GitHub != nil {

@@ -58,7 +58,7 @@ func (h *Handler) SearchUsers(w http.ResponseWriter, r *http.Request, u *identit
 	if !ok {
 		return
 	}
-	access := h.authorize(w, r, u, true)
+	access := h.readOwner(w, r, u)
 	if access == nil {
 		return
 	}
@@ -89,38 +89,6 @@ func (h *Handler) SearchUsers(w http.ResponseWriter, r *http.Request, u *identit
 	response.JSON(w, http.StatusOK, searchPage{userPage{data, nextDirectoryCursor(c, result.next)}, result.incomplete})
 }
 
-func (h *Handler) Members(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
-	if !validateQuery(w, r, "role", "cursor") {
-		return
-	}
-	role := r.URL.Query().Get("role")
-	if role == "" {
-		role = "all"
-	}
-	if role != "all" && role != "member" && role != "admin" {
-		response.Error(w, r, http.StatusBadRequest, "invalid_role", "role must be all, member or admin")
-		return
-	}
-	c, ok := directoryCursor(w, r, u.UserID, "members", role)
-	if !ok {
-		return
-	}
-	access := h.authorize(w, r, u, true)
-	if access == nil {
-		return
-	}
-	users, next, err := h.GitHub.OrganizationMembersPage(r.Context(), access.Token, access.Organization, role, c.Page)
-	if err != nil {
-		h.githubError(w, r, err)
-		return
-	}
-	data := make([]directoryUser, 0, len(users))
-	for _, user := range users {
-		data = append(data, directoryUser{ID: user.ID, Login: user.Login})
-	}
-	response.JSON(w, http.StatusOK, userPage{data, nextDirectoryCursor(c, next)})
-}
-
 func (h *Handler) Teams(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
 	if !validateQuery(w, r, "cursor") {
 		return
@@ -129,7 +97,7 @@ func (h *Handler) Teams(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	if !ok {
 		return
 	}
-	access := h.authorize(w, r, u, true)
+	access := h.readOwner(w, r, u)
 	if access == nil {
 		return
 	}

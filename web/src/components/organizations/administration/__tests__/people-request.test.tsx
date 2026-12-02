@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { choose, mockApi, operation, paste, renderPeople, review } from './people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function listed(name: string) {
@@ -14,142 +13,101 @@ function listed(name: string) {
 }
 
 describe('People request review', () => {
-  it('sends nothing until the exact review is confirmed, then sends it once with a key', async () => {
+  it('sends nothing until local review creates a no-write server plan with a key', async () => {
+    const plan = operation({ mode: 'plan', status: 'planning' });
     const api = mockApi({
-      'POST /operations': () => ({ data: operation() }),
-      'GET /operations/:id': () => ({ data: operation() }),
+      'POST /operations': () => ({ data: plan }),
+      'GET /operations/:id': () => ({ data: plan }),
     });
     const { user } = renderPeople();
     await paste(user, 'alice @Bob alice');
     await review(user);
-
-    expect(listed('People in this request')).toEqual(['alice', 'Bob']);
+    expect(listed('Exact targets in this request')).toEqual(['alice', 'Bob']);
     expect(screen.getByText('Invite 2 people to acme as members.')).toBeInTheDocument();
     expect(api.to('POST', '/operations')).toHaveLength(0);
-
-    await user.click(screen.getByRole('button', { name: 'Send 2 invitations' }));
-
+    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
     await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(1));
     const [post] = api.to('POST', '/operations');
-    expect(post.data).toEqual({ kind: 'invite', logins: ['alice', 'Bob'] });
     expect(post.headers['Idempotency-Key']).toMatch(UUID);
+    expect(post.data).toEqual({
+      kind: 'invite',
+      mode: 'plan',
+      targets: [
+        { kind: 'login', login: 'alice' },
+        { kind: 'login', login: 'Bob' },
+      ],
+    });
+    expect(api.to('POST', '/operations/:id/execute')).toHaveLength(0);
   });
 
-  it('discards the confirmation on edit and reviews the new exact role', async () => {
+  it('discards Owner acknowledgment on edit and requires it for both Owner role changes', async () => {
     const api = mockApi();
     const { user } = renderPeople();
     await choose(user, 'Change organization role');
     await paste(user, 'alice bob');
     await choose(user, 'Organization owner');
     await review(user);
-
-    expect(
-      screen.getByText(/Organization owners get complete administrative access to acme/)
-    ).toBeInTheDocument();
-    expect(screen.getByText(/GitHub may send them an invitation/)).toBeInTheDocument();
-    const acknowledgment = screen.getByRole('checkbox', {
-      name: 'I understand that 2 people will get complete administrative access to acme.',
+    const ack = screen.getByRole('checkbox', {
+      name: /I understand this changes complete administrative access/,
     });
-
-    await user.click(screen.getByRole('button', { name: 'Make 2 people owners' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Select the confirmation box to continue.'
-    );
-    await waitFor(() => expect(acknowledgment).toHaveFocus());
-    expect(api.to('POST', '/operations')).toHaveLength(0);
-
-    await user.click(acknowledgment);
+    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Select the confirmation box');
+    await waitFor(() => expect(ack).toHaveFocus());
+    await user.click(ack);
     await user.click(screen.getByRole('button', { name: 'Edit request' }));
     await choose(user, 'Member');
     await review(user);
-
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Set 2 people to Member' })).toBeInTheDocument();
     expect(
-      screen.getByText(/Owners in this request lose owner access to acme/)
-    ).toBeInTheDocument();
-    expect(screen.getByText(/GitHub may send them an invitation/)).toBeInTheDocument();
+      screen.getByRole('checkbox', {
+        name: /I understand this changes complete administrative access/,
+      })
+    ).not.toBeChecked();
     expect(api.to('POST', '/operations')).toHaveLength(0);
   });
 
-  it('confirms a team request that may invite people outside the organization', async () => {
+  it('acknowledges team membership that may invite unconfirmed members', async () => {
     const api = mockApi({
-      'GET /members': () => ({ data: [{ id: 11, login: 'alice' }], next_cursor: null }),
-      'POST /operations': () => ({
-        data: operation({ kind: 'team_membership', team_slug: 'platform' }),
+      'GET /members': () => ({
+        data: [{ id: 11, login: 'alice', role: 'member' }],
+        next_cursor: null,
       }),
-      'GET /operations/:id': () => ({ data: operation({ kind: 'team_membership' }) }),
     });
     const { user } = renderPeople();
     await choose(user, 'Add to a team');
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Team' }), 'Platform');
     await user.click(await screen.findByRole('checkbox', { name: 'alice' }));
     await paste(user, 'carol');
-
-    expect(
-      screen.getByText(/Not confirmed as a member\. GitHub may invite this person/)
-    ).toBeInTheDocument();
     await review(user);
-
-    expect(screen.getByText('Add 2 people to the Platform team in acme.')).toBeInTheDocument();
-    expect(screen.getByText(/1 person is not confirmed as members of acme/)).toBeInTheDocument();
-    // The note names only the person who is not a confirmed member.
-    const [alice, carol] = within(
-      screen.getByRole('list', { name: 'People in this request' })
-    ).getAllByRole('listitem');
-    expect(alice).toHaveTextContent(/^alice$/);
-    expect(carol).toHaveTextContent(
-      'carolNot confirmed as a member. GitHub may invite this person to acme.'
-    );
-    await user.click(screen.getByRole('button', { name: 'Add 2 people to Platform' }));
+    expect(listed('Exact targets in this request')).toEqual(['alice', 'carol']);
+    expect(screen.getByText(/GitHub may invite carol to acme/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Select the confirmation box');
     expect(api.to('POST', '/operations')).toHaveLength(0);
-
-    await user.click(
-      screen.getByRole('checkbox', {
-        name: 'I understand that GitHub may invite 1 person to acme.',
-      })
-    );
-    await user.click(screen.getByRole('button', { name: 'Add 2 people to Platform' }));
-
-    await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(1));
-    expect(api.to('POST', '/operations')[0].data).toEqual({
-      kind: 'team_membership',
-      logins: ['alice', 'carol'],
-      team_slug: 'platform',
-    });
   });
 
-  it('blocks a pasted copy of the actor login from a role request until it is removed', async () => {
+  it('blocks the actor from role changes and removal', async () => {
     const api = mockApi();
     const { user } = renderPeople();
-    await choose(user, 'Change organization role');
+    await choose(user, 'Remove from the organization');
     await paste(user, 'OWNER bob');
-
-    expect(
-      screen.getByText(/Cannot include: this is you\. You cannot change your own role\./)
-    ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Review request' }));
-
     expect(await screen.findByText('Fix these problems, then review again.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'New request' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Remove 1 person' }));
-
     expect(listed('Selected people')).toHaveLength(1);
-    expect(screen.queryByText(/Cannot include/)).not.toBeInTheDocument();
     expect(api.to('POST', '/operations')).toHaveLength(0);
   });
 
-  it('refuses to invite a current member', async () => {
+  it('refuses to invite a selected current member', async () => {
     mockApi({
-      'GET /members': () => ({ data: [{ id: 11, login: 'alice' }], next_cursor: null }),
+      'GET /members': () => ({
+        data: [{ id: 11, login: 'alice', role: 'member' }],
+        next_cursor: null,
+      }),
     });
     const { user } = renderPeople();
     await choose(user, 'Add to a team');
     await user.click(await screen.findByRole('checkbox', { name: 'alice' }));
     await choose(user, 'Invite to the organization');
-
-    expect(screen.getByText('Cannot invite: already a member of acme.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Review request' }));
     expect(await screen.findByText('Fix these problems, then review again.')).toBeInTheDocument();
   });

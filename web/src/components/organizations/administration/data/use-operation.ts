@@ -1,11 +1,14 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { isServiceUnavailable } from '@/api';
 
 import { adminGet } from './admin-get';
-import { memberKeys, operationDetailKey, operationKeys } from './keys';
+import { operationDetailKey } from './keys';
+import { invalidateSettledOperation } from './operation-cache';
 import { isActive } from './operation-status';
 import { operationSchema, type Operation } from './schemas';
+import { useOperationStream } from './use-operation-stream';
 
 // Each detail read makes the API check owner state on GitHub, so 3 seconds keeps a 50-person run near 30 to 60 calls.
 const POLL_INTERVAL_MS = 3_000;
@@ -22,30 +25,35 @@ function shouldPoll({ data, error }: { data: Operation | undefined; error: unkno
 }
 
 export function useOperation(login: string, id: string | null) {
-  return useQuery({
+  const [healthyStream, setHealthyStream] = useState<string | null>(null);
+  const query = useQuery({
     queryKey: operationDetailKey(login, id ?? ''),
     queryFn: async context => {
       const previous = context.client.getQueryData<Operation>(context.queryKey);
-      const { data } = await adminGet(context, login, `/operations/${id}`, operationSchema);
-      // A terminal first read has no previous value. A history list that loaded earlier can still hold a
-      // nonterminal summary, so that read also refreshes the list.
-      if (!isActive(data) && (!previous || isActive(previous))) {
-        // History is mounted beside the receipt, so it must refetch now. Closing the receipt removes the
-        // live status override and would expose the stale row.
-        void context.client.invalidateQueries({ queryKey: operationKeys.list({ login }) });
-        // Member lists are not mounted here. They refetch on their next mount.
-        void context.client.invalidateQueries({
-          queryKey: memberKeys.lists(),
-          refetchType: 'none',
-        });
-      }
+      const { data } = await adminGet(
+        context,
+        login,
+        `/operations/${id}`,
+        operationSchema,
+        undefined,
+        'v2'
+      );
+      invalidateSettledOperation(context.client, login, data, previous);
       return data;
     },
     enabled: isReceiptId(id),
     retry: false,
     staleTime: query => (query.state.data && !isActive(query.state.data) ? Infinity : 0),
-    refetchOnWindowFocus: true,
-    refetchInterval: query => (shouldPoll(query.state) ? POLL_INTERVAL_MS : false),
+    refetchOnWindowFocus: healthyStream !== `${login}/${id}`,
+    refetchInterval: query =>
+      healthyStream !== `${login}/${id}` && shouldPoll(query.state) ? POLL_INTERVAL_MS : false,
     refetchIntervalInBackground: false,
   });
+  useOperationStream(
+    login,
+    id,
+    isReceiptId(id) && shouldPoll({ data: query.data, error: query.error }),
+    setHealthyStream
+  );
+  return query;
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
@@ -25,40 +26,89 @@ type Worker struct {
 
 const scoreJobStatementTimeout = 5 * time.Minute
 
-func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration {
-	return 10 * time.Minute
-}
+var errAlreadyScored = errors.New("generation already scored")
+
+func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration { return 10 * time.Minute }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganization]) error {
 	id, generation := job.Args.InstallationID, job.Args.Generation
-	state, err := scores.GetScoringState(ctx, w.Pool, id, 0)
-	if err != nil {
-		return err
-	}
-	if state.Generation != generation || state.ScoredGeneration >= generation {
-		return nil
-	}
-	login, err := tenancy.InstallationLogin(ctx, w.Pool, id, 0)
-	if errors.Is(err, store.ErrNotFound) {
-		return river.JobCancel(err) // Deleted or suspended installation.
-	}
-	if err != nil {
-		return err
-	}
 	var result json.RawMessage
-	err = scorer.ReadOnly(ctx, w.Pool, scoreJobStatementTimeout, func(tx pgx.Tx) error {
-		var err error
-		result, err = w.Scorer.Calculate(ctx, tx, id, 0, login, json.RawMessage(`{}`))
+	var input *scorer.Input
+	defer func() {
+		if input != nil {
+			_ = input.Close()
+		}
+	}()
+	err := scorer.ReadOnlyWorker(ctx, w.Pool, id, scoreJobStatementTimeout, func(tx pgx.Tx) error {
+		state, err := scores.WorkerScoringState(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if state.Generation != generation {
+			return scores.ErrStaleGeneration
+		}
+		if state.ScoredGeneration >= generation {
+			return errAlreadyScored
+		}
+		login, err := tenancy.WorkerInstallationLogin(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		rules, err := scores.WorkerActiveRules(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		query, err := json.Marshal(struct {
+			Rules json.RawMessage `json:"rules,omitempty"`
+		}{rules})
+		if err != nil {
+			return err
+		}
+		input, err = w.Scorer.PrepareWorkerInput(ctx, tx, id, login, query)
 		return err
 	})
+	if errors.Is(err, errAlreadyScored) {
+		return nil
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return river.JobCancel(err)
+	}
+	if errors.Is(err, scores.ErrStaleGeneration) {
+		return w.ensureCurrent(ctx, id)
+	}
 	if err != nil {
 		return err
 	}
-	err = pgx.BeginFunc(ctx, w.Pool, func(tx pgx.Tx) error {
-		return scores.StoreSnapshot(ctx, tx, id, generation, 0, "default", result, true)
+	result, err = w.Scorer.Calculate(ctx, input)
+	if err != nil {
+		return err
+	}
+	err = store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
+		return scores.StoreWorkerSnapshot(ctx, tx, id, generation, "default", result, true)
 	})
 	if errors.Is(err, scores.ErrStaleGeneration) {
-		return nil
+		return w.ensureCurrent(ctx, id)
 	}
 	return err
+}
+
+func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
+	return store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
+		state, err := scores.WorkerScoringState(ctx, tx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if state.Generation == 0 || state.ScoredGeneration >= state.Generation {
+			return nil
+		}
+		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: state.Generation}, nil)
+		return err
+	})
 }

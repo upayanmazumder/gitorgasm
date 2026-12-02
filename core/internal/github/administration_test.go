@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
 func TestAdministrationRequestsUseUserCredentialsAndDocumentedBodies(t *testing.T) {
@@ -55,6 +56,39 @@ func TestAdministrationRequestsUseUserCredentialsAndDocumentedBodies(t *testing.
 			_, err := c.AddTeamMember(context.Background(), "exact-session", "acme", "core", "mona")
 			return err
 		}},
+		{"remove member", "DELETE", "/orgs/acme/members/mona", "", "", func(c *Client) error {
+			return c.RemoveOrganizationMember(context.Background(), "exact-session", "acme", "mona")
+		}},
+		{"cancel invitation", "DELETE", "/orgs/acme/invitations/81", "", "", func(c *Client) error {
+			return c.CancelOrganizationInvitation(context.Background(), "exact-session", "acme", 81)
+		}},
+		{"remove maintainer", "DELETE", "/orgs/acme/teams/core/memberships/mona", "", "", func(c *Client) error {
+			return c.RemoveTeamMember(context.Background(), "exact-session", "acme", "core", "mona")
+		}},
+		{"create team", "POST", "/orgs/acme/teams", `{"name":"Core People","privacy":"secret"}`, `{"id":81,"name":"Core People","slug":"github-slug","description":null,"privacy":"secret"}`, func(c *Client) error {
+			team, err := c.CreateOrganizationTeam(context.Background(), "exact-session", "acme", models.TeamChanges{Name: new("Core People"), Privacy: new("secret")})
+			if err == nil && (team.ID != 81 || team.Slug != "github-slug") {
+				t.Error("lost GitHub resource identity")
+			}
+			return err
+		}},
+		{"sparse update team", "PATCH", "/orgs/acme/teams/core", `{"description":""}`, `{"id":81,"name":"Core People","slug":"github-slug","description":"","privacy":"secret"}`, func(c *Client) error {
+			team, err := c.UpdateOrganizationTeam(context.Background(), "exact-session", "acme", "core", models.TeamChanges{Description: new("")})
+			if err == nil && (team.Description == nil || *team.Description != "" || team.Privacy != "secret") {
+				t.Error("lost sparse team result")
+			}
+			return err
+		}},
+		{"delete team", "DELETE", "/orgs/acme/teams/core", "", "", func(c *Client) error {
+			return c.DeleteOrganizationTeam(context.Background(), "exact-session", "acme", "core")
+		}},
+		{"nullable invitation list", "GET", "/orgs/acme/invitations", "", `[{"id":81,"login":null,"role":"direct_member","email":"never-decoded@example.com"}]`, func(c *Client) error {
+			invitations, _, err := c.OrganizationInvitationsPage(context.Background(), "exact-session", "acme", 1)
+			if err == nil && (len(invitations) != 1 || invitations[0].ID != 81 || invitations[0].Login != nil) {
+				t.Error("lost unresolved invitation identity")
+			}
+			return err
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,6 +109,10 @@ func TestAdministrationRequestsUseUserCredentialsAndDocumentedBodies(t *testing.
 					if string(gb) != string(wb) || r.Header.Get("Content-Type") != "application/json" {
 						t.Errorf("body=%s want=%s", gb, wb)
 					}
+				}
+				if tt.method == "DELETE" {
+					w.WriteHeader(http.StatusNoContent)
+					return
 				}
 				if tt.method == "POST" {
 					w.WriteHeader(http.StatusCreated)
@@ -107,11 +145,6 @@ func TestAdministrationDirectoriesAreBoundedAndPublicSearchIsUnauthenticated(t *
 				t.Errorf("search leaked auth or changed query: %v %s", r.Header, r.URL.RawQuery)
 			}
 			_, _ = w.Write([]byte(`{"incomplete_results":true,"items":[{"id":1,"login":"octocat","type":"User","email":"private@example.com"}]}`))
-		case "/orgs/acme/members":
-			if r.Header.Get("Authorization") != "Bearer exact-session" || r.URL.Query().Get("role") != "admin" {
-				t.Error("wrong member credential/filter")
-			}
-			_, _ = w.Write([]byte(`[{"id":1,"login":"octocat","type":"User"}]`))
 		case "/orgs/acme/teams":
 			if r.Header.Get("Authorization") != "Bearer exact-session" {
 				t.Error("wrong team credential")
@@ -128,15 +161,11 @@ func TestAdministrationDirectoriesAreBoundedAndPublicSearchIsUnauthenticated(t *
 	if err != nil || !next || !incomplete || len(users) != 1 {
 		t.Fatalf("search result=%v %v %v %v", users, next, incomplete, err)
 	}
-	members, next, err := c.OrganizationMembersPage(context.Background(), "exact-session", "acme", "admin", 2)
-	if err != nil || !next || len(members) != 1 {
-		t.Fatalf("members=%v next=%v err=%v", members, next, err)
-	}
 	teams, next, err := c.OrganizationTeamsPage(context.Background(), "exact-session", "acme", 2)
 	if err != nil || !next || len(teams) != 1 {
 		t.Fatalf("teams=%v next=%v err=%v", teams, next, err)
 	}
-	if calls != 3 {
+	if calls != 2 {
 		t.Fatalf("eagerly followed %d requests", calls)
 	}
 	encoded, _ := json.Marshal(teams)
@@ -155,6 +184,19 @@ func TestAdministrationClientRejectsUnsafeArgumentsBeforeCallingGitHub(t *testin
 		func() error { _, _, err := c.OrganizationTeamsPage(ctx, "token", "acme", 0); return err },
 		func() error { _, _, _, err := c.SearchUsersPage(ctx, "q", 10001); return err },
 		func() error { _, err := c.UserByLogin(ctx, "", "mona"); return err },
+		func() error { return c.RemoveOrganizationMember(ctx, "token", "acme", "../user") },
+		func() error { return c.CancelOrganizationInvitation(ctx, "token", "acme", -1) },
+		func() error { return c.RemoveTeamMember(ctx, "token", "acme", "core", "a?x=1") },
+		func() error {
+			_, err := c.CreateOrganizationTeam(ctx, "token", "acme", models.TeamChanges{})
+			return err
+		},
+		func() error {
+			_, err := c.UpdateOrganizationTeam(ctx, "token", "acme", "core", models.TeamChanges{})
+			return err
+		},
+		func() error { return c.DeleteOrganizationTeam(ctx, "token", "acme", "../core") },
+		func() error { _, _, err := c.OrganizationInvitationsPage(ctx, "token", "acme", 0); return err },
 	} {
 		var api *APIError
 		err := call()

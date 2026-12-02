@@ -29,7 +29,7 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealer, err := secure.NewSealer(make([]byte, 32))
+	sealer, err := secure.NewKeyring(1, make([]byte, 32), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 		if !tokenExpiry.IsZero() {
 			te = &tokenExpiry
 		}
-		if err := identity.CreateSession(ctx, pool, identity.NewSession{IDHash: secure.Hash(name), UserID: userID, KeyVersion: secure.KeyVersion, TokenSealed: sealer.Seal([]byte(token), []byte(strconv.FormatInt(userID, 10))), ExpiresAt: expiry, TokenExpiresAt: te}); err != nil {
+		if err := identity.CreateSession(ctx, pool, identity.NewSession{IDHash: secure.Hash(name), UserID: userID, KeyVersion: sealer.Version(), TokenSealed: sealer.Seal([]byte(token), []byte(strconv.FormatInt(userID, 10))), ExpiresAt: expiry, TokenExpiresAt: te}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -92,7 +92,7 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	a := Authorizer{Pool: pool, GitHub: github.New(&config.GitHub{AppID: 1, PrivateKey: key, APIBaseURL: srv.URL, RequestTimeout: time.Second}), Sealer: sealer, Now: func() time.Time { return now }}
+	a := Authorizer{Pool: testdb.API(t, pool), GitHub: github.New(&config.GitHub{AppID: 1, PrivateKey: key, APIBaseURL: srv.URL, RequestTimeout: time.Second}), Keyring: sealer, Now: func() time.Time { return now }}
 	check := func(session, org string) (*Access, error) { return a.Check(ctx, userID, secure.Hash(session), org) }
 	assertCode := func(err error, code string, status int) {
 		t.Helper()
@@ -122,6 +122,17 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 	_, err = check("actor", "acme")
 	assertCode(err, "github_not_configured", http.StatusServiceUnavailable)
 	a.GitHub = configured
+	permission = "read"
+	ownerAccess, ownerErr := a.CheckOwner(ctx, userID, secure.Hash("actor"), "acme")
+	if ownerErr != nil || ownerAccess == nil || !ownerAccess.CanManage {
+		t.Fatalf("score ownership incorrectly requires members write: %+v %v", ownerAccess, ownerErr)
+	}
+	permission = "admin"
+	adminAccess, adminErr := check("actor", "acme")
+	if adminErr != nil || adminAccess == nil || !adminAccess.CanManage {
+		t.Fatalf("admin permission did not satisfy members write: %+v %v", adminAccess, adminErr)
+	}
+	permission = "write"
 	for _, session := range []string{"missing", "expired-session", "expired-token"} {
 		calls = 0
 		_, err := check(session, "acme")

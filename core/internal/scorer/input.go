@@ -1,20 +1,31 @@
 package scorer
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
-func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, userID int64, organization string, query json.RawMessage) error {
-	rows, err := contributions.ContributionRows(ctx, q, installationID, userID)
+func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, userID int64, worker bool, organization string, query json.RawMessage) error {
+	var rows pgx.Rows
+	var err error
+	if worker {
+		rows, err = contributions.WorkerContributionRows(ctx, q, installationID)
+	} else {
+		rows, err = contributions.ContributionRows(ctx, q, installationID, userID)
+	}
 	if err != nil {
 		return err
 	}
@@ -23,7 +34,7 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(w, `{"organization":%s,"memberships":[],"query":%s,"signals":[`, name, query); err != nil {
+	if _, err := fmt.Fprintf(w, `{"organization":%s,"query":%s,"signals":[`, name, query); err != nil {
 		return err
 	}
 	enc := json.NewEncoder(w)
@@ -32,8 +43,8 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 		var id int64
 		var login, kind, repo string
 		var at time.Time
-		var bot bool
-		if err := rows.Scan(&id, &login, &kind, &repo, &at, &bot); err != nil {
+		var metadata json.RawMessage
+		if err := rows.Scan(&id, &login, &kind, &repo, &at, &metadata); err != nil {
 			return err
 		}
 		if !first {
@@ -43,16 +54,13 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 		}
 		first = false
 		signal := struct {
-			UserID         int64     `json:"userId"`
-			UserLogin      string    `json:"userLogin"`
-			Kind           string    `json:"type"`
-			Repo           string    `json:"repo"`
-			EventTimestamp time.Time `json:"eventTimestamp"`
-			Metadata       struct {
-				IsBot bool `json:"isBot"`
-			} `json:"metadata"`
-		}{UserID: id, UserLogin: login, Kind: kind, Repo: repo, EventTimestamp: at}
-		signal.Metadata.IsBot = bot
+			UserID         int64           `json:"userId"`
+			UserLogin      string          `json:"userLogin"`
+			Kind           string          `json:"type"`
+			Repo           string          `json:"repo"`
+			EventTimestamp time.Time       `json:"eventTimestamp"`
+			Metadata       json.RawMessage `json:"metadata"`
+		}{UserID: id, UserLogin: login, Kind: kind, Repo: repo, EventTimestamp: at, Metadata: metadata}
 		if err := enc.Encode(signal); err != nil {
 			return err
 		}
@@ -60,16 +68,101 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	rows.Close()
+	if _, err := io.WriteString(w, `],"teams":[`); err != nil {
+		return err
+	}
+	if err := writeTeams(ctx, w, enc, q, installationID, userID, worker); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, `],"memberships":[`); err != nil {
+		return err
+	}
+	if err := writeMemberships(ctx, w, enc, q, installationID, userID, worker); err != nil {
+		return err
+	}
 	_, err = io.WriteString(w, `]}`)
 	return err
 }
 
-// ReadOnly runs fn in a read-only transaction with its own statement timeout.
-func ReadOnly(ctx context.Context, db interface {
-	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
-}, statementTimeout time.Duration, fn func(pgx.Tx) error) error {
-	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout = %d", statementTimeout.Milliseconds())); err != nil {
+// Input holds one coherent database snapshot without retaining a database connection.
+type Input struct {
+	file    *os.File
+	query   json.RawMessage
+	release func()
+}
+
+// Close releases the private input and its scorer reservation; repeated calls are harmless.
+func (in *Input) Close() error {
+	if in.release == nil {
+		return nil
+	}
+	release := in.release
+	in.release = nil
+	defer release()
+	return errors.Join(in.file.Close(), os.Remove(in.file.Name()))
+}
+
+// PrepareUserInput captures a granted user's inputs within the caller's snapshot.
+func (r *Runner) PrepareUserInput(ctx context.Context, tx pgx.Tx, installationID, userID int64, organization string, query json.RawMessage) (*Input, error) {
+	if userID <= 0 || installationID <= 0 {
+		return nil, errors.New("scoring input requires positive user and installation IDs")
+	}
+	return r.prepareInput(ctx, tx, installationID, userID, false, organization, query)
+}
+
+// PrepareWorkerInput captures the bound worker installation's inputs.
+func (r *Runner) PrepareWorkerInput(ctx context.Context, tx pgx.Tx, installationID int64, organization string, query json.RawMessage) (*Input, error) {
+	if err := store.BindWorker(ctx, tx, installationID); err != nil {
+		return nil, err
+	}
+	return r.prepareInput(ctx, tx, installationID, 0, true, organization, query)
+}
+
+func (r *Runner) prepareInput(ctx context.Context, tx pgx.Tx, installationID, userID int64, worker bool, organization string, query json.RawMessage) (*Input, error) {
+	release, err := r.acquire(ctx, installationID, userID)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.CreateTemp("", "gitorgasm-score-*")
+	if err != nil {
+		release()
+		return nil, err
+	}
+	input := &Input{file: file, query: query, release: release}
+	buffered := bufio.NewWriterSize(file, 64<<10)
+	if err := writeInput(ctx, buffered, tx, installationID, userID, worker, organization, query); err != nil {
+		return nil, errors.Join(err, input.Close())
+	}
+	if err := buffered.Flush(); err != nil {
+		return nil, errors.Join(err, input.Close())
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, errors.Join(err, input.Close())
+	}
+	return input, nil
+}
+
+// ReadOnlyUser keeps one user's generation, rules, directory and events in one snapshot.
+func ReadOnlyUser(ctx context.Context, pool *pgxpool.Pool, userID, installationID int64, statementTimeout time.Duration, fn func(pgx.Tx) error) error {
+	return readOnly(ctx, pool, statementTimeout, func(tx pgx.Tx) error {
+		return store.BindInstallation(ctx, tx, userID, installationID)
+	}, fn)
+}
+
+// ReadOnlyWorker keeps one worker installation's scoring input in one snapshot.
+func ReadOnlyWorker(ctx context.Context, pool *pgxpool.Pool, installationID int64, statementTimeout time.Duration, fn func(pgx.Tx) error) error {
+	return readOnly(ctx, pool, statementTimeout, func(tx pgx.Tx) error {
+		return store.BindWorker(ctx, tx, installationID)
+	}, fn)
+}
+
+func readOnly(ctx context.Context, pool *pgxpool.Pool, statementTimeout time.Duration, bind func(pgx.Tx) error, fn func(pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		if err := bind(tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", strconv.FormatInt(statementTimeout.Milliseconds(), 10)); err != nil {
 			return err
 		}
 		return fn(tx)

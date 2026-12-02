@@ -64,21 +64,148 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DO $reset$
 DECLARE
-  -- App migrations 1..6; River v0.51.1 main migrations 1..8.
+  -- App migrations 1..13; River v0.51.1 main migrations 1..8.
   -- River migration 7 dropped river_client / river_client_queue.
   data_tables constant text[] := ARRAY[
     'accounts', 'administration_operations', 'administration_targets', 'audit_events',
+    'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
     'contribution_events', 'contribution_run_repositories', 'contribution_runs',
-    'installations', 'repositories', 'repository_ingest_state',
+    'installations', 'organization_invitations', 'organization_members',
+    'people_sync_pages', 'people_sync_runs', 'people_sync_state',
+    'repositories', 'repository_ingest_state',
     'river_job', 'river_leader', 'river_notification', 'river_queue',
     'score_snapshots', 'scoring_presets', 'scoring_state', 'sessions',
-    'staged_contributions', 'sync_state', 'user_installations', 'users', 'webhook_deliveries'
+    'staged_contributions', 'sync_state', 'team_memberships', 'team_repositories', 'teams',
+    'user_installations', 'users', 'webhook_deliveries'
   ];
   metadata_tables constant text[] := ARRAY['goose_db_version', 'river_migration'];
   sequence_names constant text[] := ARRAY[
     'audit_events_id_seq', 'contribution_runs_id_seq', 'goose_db_version_id_seq',
-    'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'
+    'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'
   ];
+  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16"}';
+  policy_groups constant jsonb := '[
+  {
+    "tables": [
+      "accounts"
+    ],
+    "polname": "account_scope",
+    "check_hash": "e577e862c22a4ec615b1459f65f7e5db",
+    "using_hash": "e577e862c22a4ec615b1459f65f7e5db"
+  },
+  {
+    "tables": [
+      "administration_operations"
+    ],
+    "polname": "actor_tenant_scope",
+    "check_hash": "e96d629c4d5658136703219f74b4e2ef",
+    "using_hash": "b88029161a592d490532aaaae7493156"
+  },
+  {
+    "tables": [
+      "installations"
+    ],
+    "polname": "installation_scope",
+    "check_hash": "b54d4e20fe4a080fb3f31fc3e020a8d7",
+    "using_hash": "b54d4e20fe4a080fb3f31fc3e020a8d7"
+  },
+  {
+    "tables": [
+      "repository_ingest_state"
+    ],
+    "polname": "parent_scope",
+    "check_hash": "6c62b241dbdbc10ea17c1a78ef8bc1f8",
+    "using_hash": "6c62b241dbdbc10ea17c1a78ef8bc1f8"
+  },
+  {
+    "tables": [
+      "people_sync_pages"
+    ],
+    "polname": "parent_scope",
+    "check_hash": "6fd4eccdbe6cc4c973ae636063e423c7",
+    "using_hash": "6fd4eccdbe6cc4c973ae636063e423c7"
+  },
+  {
+    "tables": [
+      "administration_targets"
+    ],
+    "polname": "parent_scope",
+    "check_hash": "9886578a59371dd4f09bd124916e91e3",
+    "using_hash": "9886578a59371dd4f09bd124916e91e3"
+  },
+  {
+    "tables": [
+      "staged_contributions"
+    ],
+    "polname": "parent_scope",
+    "check_hash": "db32276578ad7178131beb3488a1968c",
+    "using_hash": "db32276578ad7178131beb3488a1968c"
+  },
+  {
+    "tables": [
+      "contribution_run_repositories"
+    ],
+    "polname": "parent_scope",
+    "check_hash": "fdd55b04ce433c9f61e8c641deeef030",
+    "using_hash": "fdd55b04ce433c9f61e8c641deeef030"
+  },
+  {
+    "tables": [
+      "contribution_commit_details",
+      "contribution_daily_rollups",
+      "contribution_dirty_sources",
+      "contribution_runs",
+      "organization_invitations",
+      "organization_members",
+      "people_sync_runs",
+      "people_sync_state",
+      "repositories",
+      "score_snapshots",
+      "scoring_presets",
+      "scoring_state",
+      "sync_state",
+      "team_memberships",
+      "team_repositories",
+      "teams"
+    ],
+    "polname": "tenant_scope",
+    "check_hash": "4f078b3c4367d9b72b58ff00a71845ab",
+    "using_hash": "4f078b3c4367d9b72b58ff00a71845ab"
+  },
+  {
+    "tables": [
+      "audit_events"
+    ],
+    "polname": "tenant_scope",
+    "check_hash": "b88029161a592d490532aaaae7493156",
+    "using_hash": "4f078b3c4367d9b72b58ff00a71845ab"
+  },
+  {
+    "tables": [
+      "contribution_events"
+    ],
+    "polname": "tenant_scope",
+    "check_hash": "51177f9e4c1bd9a531c5041ce8784dc8",
+    "using_hash": "51177f9e4c1bd9a531c5041ce8784dc8"
+  },
+  {
+    "tables": [
+      "sessions",
+      "user_installations"
+    ],
+    "polname": "user_scope",
+    "check_hash": "1889b1aff6be2c0e2e10d3a9275da834",
+    "using_hash": "1889b1aff6be2c0e2e10d3a9275da834"
+  },
+  {
+    "tables": [
+      "users"
+    ],
+    "polname": "user_scope",
+    "check_hash": "1cc6f4fb43fff19eb500e048a7fd6ed2",
+    "using_hash": "1cc6f4fb43fff19eb500e048a7fd6ed2"
+  }
+]';
   all_tables text[] := data_tables || metadata_tables;
   table_sql text;
   actual text[];
@@ -120,7 +247,82 @@ BEGIN
                 WHERE d.classid = 'pg_class'::regclass AND d.deptype = 'e' AND c.relnamespace = 'public'::regnamespace) THEN
     RAISE EXCEPTION 'Reset refused: inheritance, user triggers, or extension-owned relations';
   END IF;
-  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6]::bigint[]
+  IF (SELECT array_agg(extname::text ORDER BY extname) FROM pg_extension)
+        IS DISTINCT FROM ARRAY['pg_trgm', 'plpgsql']::text[]
+     OR EXISTS (
+        SELECT FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+        AND NOT EXISTS (
+            SELECT FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+            WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+              AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e' AND e.extname = 'pg_trgm')
+        AND NOT (
+            (p.oid = 'public.river_job_state_in_bitmask(bit,public.river_job_state)'::regprocedure
+             AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'gitorgasm')
+             AND p.provolatile = 'i' AND NOT p.prosecdef)
+            OR (
+                p.oid = ANY(ARRAY[
+                    to_regprocedure('public.app_installation_allowed(bigint)'),
+                    to_regprocedure('public.app_tenant_allowed()'),
+                    to_regprocedure('public.app_account_allowed(bigint)'),
+                    to_regprocedure('public.app_administration_has_capacity(bigint,bigint,text)')])
+                AND md5(p.prosrc) = helper_hashes->>p.proname
+                AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'gitorgasm')
+                AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'sql')
+                AND p.provolatile = 's' AND p.prosecdef AND NOT p.proleakproof
+                AND NOT p.proretset AND NOT p.proisstrict AND p.prokind = 'f'
+                AND p.proparallel = 'u' AND p.prorettype = 'boolean'::regtype
+                AND p.proargmodes IS NULL AND p.pronargdefaults = 0 AND p.prosqlbody IS NULL
+                AND p.proargnames IS NOT DISTINCT FROM CASE
+                    WHEN p.proname = 'app_tenant_allowed' THEN NULL::text[]
+                    WHEN p.proname = 'app_administration_has_capacity' THEN ARRAY['actor','installation','self']
+                    ELSE ARRAY['wanted'] END
+                AND p.proconfig = ARRAY['search_path=pg_catalog, public, pg_temp']
+                AND (SELECT count(DISTINCT acl.grantee) FROM aclexplode(p.proacl) acl) = 3
+                AND NOT EXISTS (
+                    SELECT FROM aclexplode(p.proacl) acl
+                    WHERE acl.grantor <> p.proowner OR acl.is_grantable OR acl.privilege_type <> 'EXECUTE'
+                       OR acl.grantee NOT IN (SELECT oid FROM pg_roles
+                           WHERE rolname IN ('gitorgasm', 'gitorgasm_api', 'gitorgasm_worker'))
+                )
+            ))) THEN
+    RAISE EXCEPTION 'Reset refused: unexpected extension or modified function';
+  END IF;
+  IF (SELECT count(*) FROM pg_proc p WHERE p.oid = ANY(ARRAY[
+        to_regprocedure('public.app_installation_allowed(bigint)'),
+        to_regprocedure('public.app_tenant_allowed()'),
+        to_regprocedure('public.app_account_allowed(bigint)'),
+        to_regprocedure('public.app_administration_has_capacity(bigint,bigint,text)')])) <> 4 THEN
+    RAISE EXCEPTION 'Reset refused: missing tenant isolation helper';
+  END IF;
+  IF EXISTS (
+      WITH expected AS (
+          SELECT relation, spec->>'polname' AS policy,
+                 spec->>'using_hash' AS using_hash, spec->>'check_hash' AS check_hash
+          FROM jsonb_array_elements(policy_groups) spec
+          CROSS JOIN LATERAL jsonb_array_elements_text(spec->'tables') relation
+      ), observed AS (
+          SELECT c.relname::text AS relation, p.polname::text AS policy,
+                 md5(pg_get_expr(p.polqual,p.polrelid)) AS using_hash,
+                 md5(pg_get_expr(p.polwithcheck,p.polrelid)) AS check_hash,
+                 p.polcmd, p.polpermissive, p.polroles
+          FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+          WHERE c.relnamespace = 'public'::regnamespace
+      )
+      SELECT FROM expected e FULL JOIN observed o USING (relation,policy)
+      WHERE e.relation IS NULL OR o.relation IS NULL
+         OR e.using_hash IS DISTINCT FROM o.using_hash OR e.check_hash IS DISTINCT FROM o.check_hash
+         OR o.polcmd <> '*' OR NOT o.polpermissive
+         OR (SELECT array_agg(role ORDER BY role) FROM unnest(o.polroles) role)
+            IS DISTINCT FROM (SELECT array_agg(oid ORDER BY oid) FROM pg_roles
+                              WHERE rolname IN ('gitorgasm_api','gitorgasm_worker'))
+  ) OR EXISTS (
+      SELECT FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY(all_tables)
+      AND (c.relforcerowsecurity OR c.relrowsecurity IS DISTINCT FROM
+          (c.relname = ANY(data_tables) AND c.relname NOT LIKE 'river_%'))
+  ) THEN
+    RAISE EXCEPTION 'Reset refused: missing, modified, or unexpected tenant isolation policy';
+  END IF;
+  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13]::bigint[]
      OR EXISTS (SELECT FROM public.goose_db_version WHERE NOT is_applied)
      OR (SELECT array_agg(version ORDER BY version) FROM public.river_migration WHERE line = 'main') IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8]::bigint[]
      OR EXISTS (SELECT FROM public.river_migration WHERE line <> 'main') THEN

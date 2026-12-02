@@ -5,7 +5,7 @@ mod rules;
 mod signal;
 mod totals;
 
-pub use leaderboard::{ContributorScore, RepositoryScore, TeamMembership, TeamScore};
+pub use leaderboard::{ContributorScore, RepositoryScore, TeamDefinition, TeamMembership, TeamScore};
 pub use rules::{
     BasePointRule, DailyQuota, DiminishingReturns, MultiplierKind, MultiplierRule, ReviewStateWeight, Ruleset,
     ZeroPointCondition, ZeroPointKind,

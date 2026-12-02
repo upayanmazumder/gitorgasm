@@ -61,14 +61,14 @@ The browser flow is:
 
 **Required configuration for local development** (configuration prerequisites only; these settings are not changed by this implementation):
 
-| Setting | Value |
-| --- | --- |
-| Frontend address / backend `APP_ORIGIN` | `http://localhost:3000` |
-| Frontend `API_ORIGIN` | `http://localhost:8080` |
-| Backend `COOKIE_SECURE` | `false` for local HTTP only |
-| Backend `GITHUB_OAUTH_CALLBACK_URL` and GitHub App Callback URL | `http://localhost:3000/api/v1/auth/callback` |
-| GitHub App Setup URL | `http://localhost:3000/api/v1/auth/login` |
-| GitHub App Redirect on update | Enabled, so repository-access updates also refresh grants |
+| Setting                                                           | Value                                                                   |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Frontend address / backend `APP_ORIGIN`                           | `http://localhost:3000`                                                 |
+| Frontend `API_ORIGIN`                                             | `http://localhost:8080`                                                 |
+| Backend `COOKIE_SECURE`                                           | `false` for local HTTP only                                             |
+| Backend `GITHUB_OAUTH_CALLBACK_URL` and GitHub App Callback URL   | `http://localhost:3000/api/v1/auth/callback`                            |
+| GitHub App Setup URL                                              | `http://localhost:3000/api/v1/auth/login`                               |
+| GitHub App Redirect on update                                     | Enabled, so repository-access updates also refresh grants               |
 | GitHub App Request user authorization (OAuth) during installation | Disabled, so the Setup URL initiates our state- and PKCE-protected flow |
 
 Configure the existing App id, client id/secret, private key, webhook secret, and slug with the existing `GITHUB_*` settings. A partially configured App is a startup error; with no App configuration the login/install routes return 503 `github_not_configured`. Production uses the same frontend-origin paths with HTTPS and `COOKIE_SECURE=true`. Callback and Setup URL must use the browser's frontend origin, not the direct API origin, because the browser cookie is host-only.
@@ -77,7 +77,7 @@ Configure the existing App id, client id/secret, private key, webhook secret, an
 
 Callback failures remain non-cacheable JSON `Error` responses with a request id: missing/expired OAuth cookie → 400 `oauth_state_missing`; absent/mismatched state or malformed cookie/verifier → 400 `oauth_state_mismatch`; denial/missing code → 400 `oauth_denied`. GitHub authentication failure → 400 `github_auth_failed`; upstream outage → 502 `github_unavailable`; rate limit → 503 `github_rate_limited`. The browser can restart at `/api/v1/auth/login`; no failure echoes GitHub's description, code, token, or untrusted redirect target.
 
-Regression coverage: `core/internal/httpapi/integration/auth_test.go` covers the PKCE redirect, spoofed installation returns, callback rejection before upstream calls, full paginated grant replacement, upstream failure preservation, late-transaction rollback of grants/sessions/jobs, existing-session grant revocation, and origin-protected idempotent logout. Run `make test-go` for the repository's isolated-database Go suite, or `go test ./internal/httpapi/... ./internal/github/...` from `core/` with `TEST_DATABASE_URL` and `SCORING_BIN` set; the implementation task does not claim these checks were executed.
+Regression coverage includes protected PKCE redirects, spoofed installation returns, rejection before upstream calls, full paginated grant replacement, transient failure preservation, transactional rollback, grant revocation and origin-protected idempotent logout. The isolated Go suite passed with `-race`; genuine nonowner CLI/API/worker fixture sign-ins and complete ingestion also passed. Run `make test-go` with Docker and the built scorer for the same suite.
 
 ## 2. Session model
 
@@ -88,7 +88,7 @@ Regression coverage: `core/internal/httpapi/integration/auth_test.go` covers the
 | Cookie      | `__Host-gitorgasm_session`, HttpOnly, Secure, SameSite=Lax, Path=/ | `setCookie`                     |
 | TTL         | `SESSION_TTL`, default 168 h, absolute                             | `config.go`, `createSession`    |
 | Activity    | `last_seen_at` updated at most once per minute                     | `identity.LookupSession`        |
-| Transport   | cookie only. No bearer header. Never returned in a body.           | `auth.Handler.RequireSession`                        |
+| Transport   | cookie only. No bearer header. Never returned in a body.           | `auth.Handler.RequireSession`   |
 
 - A database leak does not reveal usable session ids. Only hashes are stored.
 - **Decision**: absolute expiry, no sliding renewal. The user logs in again after 7 days.
@@ -97,18 +97,23 @@ Regression coverage: `core/internal/httpapi/integration/auth_test.go` covers the
 
 ## 3. Token sealing
 
-**Verified** (`secure.Sealer`, `createSession`):
+**Verified** (`secure.Keyring`, `authn.Manager`, `createSession`):
 
 - AES-256-GCM. Output = `nonce || ciphertext || tag`. Random 96-bit nonce per seal.
-- Key = `TOKEN_ENCRYPTION_KEY`, base64, exactly 32 bytes. Startup fails on a wrong length (`NewSealer`). No fallback key exists. This fixes legacy SEC-10.
-- Additional data = internal user id as decimal string. A sealed token copied to another user's row fails to open.
-- `sessions.key_version` stores `secure.KeyVersion` (1).
+- `TOKEN_ENCRYPTION_KEY` is base64-encoded, exactly 32 bytes. `TOKEN_ENCRYPTION_KEY_VERSION` is a positive int16, default 1.
+- `TOKEN_ENCRYPTION_KEY_PREVIOUS` accepts distinct `version:base64key` entries separated by commas. An active-version duplicate, unknown version or invalid key never falls back to another key.
+- Additional data is the internal user ID as a decimal string; moving ciphertext to another user's row fails authentication.
+- New sessions and refreshed credentials use the active version. Existing sessions open only with their recorded version.
 
-Key rotation (**Planned**, Stage 2):
+Deploy API and worker with the same active key/version and the required previous keys. Run `gitorgasm rotate-key --batch-size 500 --dry-run`, then `gitorgasm rotate-key --batch-size 500`, using an authorized owner/system `DATABASE_URL`. Rotation requires database/keyring configuration, not GitHub App, scorer or browser configuration. It reseals both credentials in ordered, locked batches; an unknown key rolls back that batch. Dry-run writes nothing. Logs contain counts, not identifiers or credentials. Completion requires zero remaining old-version sessions, including locked rows. Only then may an operator remove previous keys.
 
-1. Add `TOKEN_ENCRYPTION_KEY_PREVIOUS`. The sealer opens with the key that matches `key_version`.
-2. Increment `KeyVersion`. New sessions use the new key.
-3. After `SESSION_TTL` (168 h) no row uses the old version. Remove the old key.
+### Automatic GitHub token refresh
+
+Every protected request and administration authorization uses `authn.Manager.Valid` for the exact live session/user. Expiring access tokens refresh within `TOKEN_REFRESH_SKEW` (default 5m, positive and below 8h); non-expiring tokens remain supported. API/worker concurrency serializes under a session row lock and reuses the winning rotation. The lock wait is bounded to 2s, the upstream call to 5s, and persistence to 10s. A disconnected request does not abandon a known single-use refresh result.
+
+Both new tokens, expiries, active key version and refresh timestamp commit atomically. Missing/expired refresh credentials or `bad_refresh_token` return `401 github_reauthentication_required`. Network, rate-limit, server and client-configuration failures preserve the session and return retryable 503. A successful but incomplete response invalidates consumed refresh credentials rather than reusing them. After a lock timeout, re-read once and use the winner or return 503. Grant verification also retries a newly rotated winner without deleting its session.
+
+Primary protocol reference: [Refreshing user access tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
 Emergency rotation: delete all sessions (`DELETE FROM sessions`). Users log in again. No GitHub token stays usable by Gitorgasm.
 
@@ -126,7 +131,7 @@ Emergency rotation: delete all sessions (`DELETE FROM sessions`). Users log in a
   - Fail closed. If GitHub cannot confirm the grants (5xx, rate limit), the request gets 503 `github_unavailable` or `github_rate_limited` and existing grants are untouched. A user cannot keep access by exhausting their own token's rate limit.
   - A token GitHub rejects (401) deletes the session and returns 401 `github_reauthentication_required`. An expired token, or a token that cannot be unsealed, returns the same 401 without deleting the session.
   - The cost is one `GET /user/installations` call per page, plus one membership call per organization, per session every 15 minutes of activity. It counts against the user's 5,000 requests per hour.
-- Installation deletion (webhook or 404 in sync) deletes all grants (`tenancy.MarkInstallationDeleted`). **Verified**.
+- Installation deletion (webhook or App-authenticated 404 in sync) atomically marks the installation deleted and removes every user's grant through the narrow `webhooks.System.RevokeInstallation` store.
 - Every org-scoped handler calls `access.ResolveOrganization` → `tenancy.AccessibleInstallation`, which joins `user_installations` for the session user. Missing grant → 404. **Verified**.
 - `GET /v1/auth/install` only redirects to GitHub. The Setup URL is `/api/v1/auth/login`, not the OAuth callback; any `installation_id` query value is ignored. No endpoint accepts an installation id as authorization. This removes the legacy installation-linking IDOR (SEC-2). **Verified**: `httpapi/auth/oauth.go`, `httpapi/routes.go`.
 
@@ -140,18 +145,56 @@ flowchart LR
   I --> R["repositories.installation_id"]
 ```
 
+### Database tenant isolation
+
+Migration 13 enables RLS on every identity/tenant table, including unpublished
+contribution/directory staging, indirect child rows, rollups, receipts and audit.
+API and worker authenticate as distinct nonowner NOBYPASSRLS logins; startup
+rejects owner/superuser/BYPASSRLS credentials and role memberships in every
+environment. API cannot assume worker/system/owner roles.
+
+`store.WithUser` binds the authenticated internal user. `WithInstallation` also
+binds one installation and requires a current grant in policy. `WithWorker`
+verifies the actual `session_user` login and binds exactly one installation;
+`app.worker` is not an authorization flag. Both GUCs are LOCAL, unused context is
+cleared, and commit/rollback removes pooled connection state. Scoring uses the
+same bindings in read-only repeatable-read transactions, captures private input,
+then releases the database connection before executing Rust.
+
+Nonrecursive boolean SECURITY DEFINER helpers have fixed
+`pg_catalog,public,pg_temp` search paths, fully qualified tables and no PUBLIC
+execution. API receipts additionally require their original actor; owner-gated
+audit reads can inspect all rows of the bound tenant. Capacity checks return
+only a boolean so hidden actors/other installations still consume queue slots.
+Worker parent access survives soft deletion for safe no-replay finalization.
+
+Only private-pool system stores bypass policies: opaque cookie lookup, atomic
+verified OAuth/grant bootstrap, raw webhook discovery/global revocation, reconcile
+enumeration and retention/metrics maintenance. Business handlers receive no
+generic privileged pool or transaction. Migration/rotation are explicit operator
+roles. RLS trusts the application's verified user binding; it does not contain
+process RCE that can invoke those narrow system capabilities.
+
+Verification: genuine API/worker/system connections exercised missing scope,
+cross-tenant reads/writes, both staging parents, actor privacy, role escalation
+and single-connection pool reuse. Actual CLI/API/worker fixture ingestion retained
+Alice 9, Bob 6 and repository/team 15, complete directory sync, analytics and CSV.
+No production role provisioning or live GitHub mutation was performed.
+See [local setup](../local-development.md#runtime-database-roles) and
+[PostgreSQL row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
+
 ### Gaps (Planned, Stage 2)
 
-| Gap                                       | Risk                                                                                                       | Plan                                                                                                                                                                                                                                 |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Grants are refreshed only through OAuth. | Fixed. Sessions re-verify every 15 minutes (see above). | `organization` `member_removed` is subscribable (needs "Members" read) and could revoke sooner. It is not used: webhooks are unordered hints and GitHub does not redeliver automatically. The `membership` event is about team membership, not organization membership. |
-| Sync remains available to installation members. | Any member with installation access can request a deduplicated sync. | Privileged administration now requires a live active-owner check for submission and every target. It uses the exact session's UAT and verifies installation identity and Members write permission. See [organization administration](organization-administration.md). |
-| Refresh tokens are stored but never used. | When expiring user tokens are on, the token expires after 8 h. Re-verification then returns 401 `github_reauthentication_required` and the user signs in again, so a session cannot outlive its token. | Refresh with `grant_type=refresh_token` under a row lock (`SELECT … FOR UPDATE` on the session) because refresh tokens are single-use. On `bad_refresh_token`, delete the session. |
-| Installation members can change shared scoring presets. | Any user with a grant, including a non-owner member, can save or delete the organization's presets. | Decision for the owner: gate preset writes on `role = admin` from the membership response. |
+| Gap                                                     | Risk                                                                                                         | Plan                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Grants are refreshed only through OAuth.                | Fixed. Sessions re-verify every 15 minutes (see above).                                                      | `organization` `member_removed` is subscribable (needs "Members" read) and could revoke sooner. It is not used: webhooks are unordered hints and GitHub does not redeliver automatically. The `membership` event is about team membership, not organization membership. |
+| Sync remains available to installation members.         | Any member with installation access can request a deduplicated sync.                                         | Privileged administration now requires a live active-owner check for submission and every target. It uses the exact session's UAT and verifies installation identity and Members write permission. See [organization administration](organization-administration.md).   |
+| Expiring GitHub tokens require frequent sign-in.        | Fixed by exact-session, row-locked refresh with atomic rotation and classified errors.                       | Sign in again only for definitive reauthentication or absolute session expiry.                                                                                                                                                                                          |
+| Installation members can change shared scoring presets. | Fixed. Save/delete/activate require a current live Owner; Members write is not required for scoring presets. | Granted nonowners retain read/query/export access.                                                                                                                                                                                                                      |
 
 ## 5. Frontend proxy and cookies
 
-**Decision** (decisions item 7): the frontend rewrites `/api/v1/:path*` to the configured `API_ORIGIN` (`web/next.config.ts`). Browser auth navigation and API fetches use the same frontend origin.
+**Decision** (decisions item 7): the frontend rewrites `/api/v1/:path*` and `/api/v2/:path*` to the corresponding configured `API_ORIGIN` paths (`web/next.config.ts`). Browser auth navigation and API fetches use the same frontend origin.
 
 - The browser sees one origin. The session cookie is first-party and host-only for the Vercel host. No CORS headers are needed. **Verified**: the server sends no `Access-Control-*` headers (`server.go`).
 - `GITHUB_OAUTH_CALLBACK_URL` must be the Vercel URL. **Verified** production value: `https://gitorgasm.upayan.dev/api/v1/auth/callback` (`deploy/kustomize/overlays/production/config.env`). Then GitHub redirects the browser to the same origin that holds the OAuth cookie. The Ingress routes `/v1` to the API, so the rewritten path `/v1/auth/callback` reaches the handler.
@@ -171,12 +214,12 @@ flowchart LR
 
 ## 7. Logout and revocation
 
-| Trigger                        | Effect                                                                                                                                                                                                               | Evidence                                             |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `POST /v1/auth/logout`         | delete the current session row, clear the session and pending OAuth cookies, 204; idempotent and guarded by the frontend Origin | `httpapi/auth/sessions.go` `Logout` |
-| Session expiry                 | `LookupSession` ignores rows with `expires_at <= now()`. The handler clears the cookie.                                                                                                                              | `auth.Handler.RequireSession`                                             |
+| Trigger                        | Effect                                                                                                                                                          | Evidence                                                   |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `POST /v1/auth/logout`         | delete the current session row, clear the session and pending OAuth cookies, 204; idempotent and guarded by the frontend Origin                                 | `httpapi/auth/sessions.go` `Logout`                        |
+| Session expiry                 | `LookupSession` ignores rows with `expires_at <= now()`. The handler clears the cookie.                                                                         | `auth.Handler.RequireSession`                              |
 | User revokes the App on GitHub | The `github_app_authorization` `revoked` webhook deletes the user's sessions and installation grants in one transaction. It audits `session.revoked_by_github`. | `internal/jobs/webhook`, `store/identity.RevokeGitHubUser` |
-| Installation deleted           | Grants are deleted, so organization routes return 404. | `store/tenancy.MarkInstallationDeleted` |
+| Installation deleted           | Grants are deleted, so organization routes return 404.                                                                                                          | `store/tenancy.MarkInstallationDeleted`                    |
 
 - **Verified**: GitHub delivers `github_app_authorization` to every App and the App cannot unsubscribe. <https://docs.github.com/en/webhooks/webhook-events-and-payloads#github_app_authorization>
 - **Planned**: logout does not revoke the GitHub user token. Add `DELETE /applications/{client_id}/token` (`apps/delete-token`, verified in the pinned description) at logout, so a stolen sealed token is useless after logout.

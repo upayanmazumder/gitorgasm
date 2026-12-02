@@ -15,7 +15,7 @@ fn scores_ten_thousand_events_without_dropping_events_or_views() {
         })
         .collect();
     let mut catalog = ScoringCatalog::default();
-    catalog.replace_organization("large", signals, vec![]).unwrap();
+    catalog.replace_organization("large", signals, vec![], vec![]).unwrap();
     let scores = catalog.query("large", &ScoreQuery::default()).unwrap();
     assert_eq!(scores.contributors.len(), 100);
     assert_eq!(scores.repositories.len(), 20);

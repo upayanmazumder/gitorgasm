@@ -15,7 +15,7 @@ flowchart TB
   gh[(GitHub<br/>api.github.com)] -->|webhooks POST /webhooks/github| cf[Cloudflare proxy<br/>DNS + Origin CA *.upayan.dev]
   cf -->|:443| traefik[Traefik<br/>kube-system, entrypoint websecure]
   subgraph node["Node vps (k3s, single node)"]
-    traefik -->|Ingress api: /v1 and /webhooks/github only| svcapi
+    traefik -->|Ingress api: /v1, /v2 and /webhooks/github only| svcapi
     subgraph ns["namespace gitorgasm (PSA restricted enforce)"]
       svcapi[Service api :80 → http 8080] --> api
       api[Deployment api<br/>gitorgasm api :8080, metrics :9090<br/>initContainer migrate]
@@ -104,17 +104,17 @@ Fit (**Verified** inputs, arithmetic here):
 
 **Decision**: memory is the binding constraint. Do not add replicas, Redis, or NATS. Reclaim memory from other apps first if requests stay above 85% (`cluster-audit.md` §8 Proposal).
 
-Connection budget (repository configuration, not a live deployment check): the API pool has 8 connections. The worker pool has 15 connections.
+Connection budget (repository configuration, not a live deployment check): the API runtime pool has 8 connections and worker has 15. Each process has a separate system pool capped at 2; never duplicate `DB_MAX_CONNS` for the privileged pool.
 The worker minimum is `2 * WORKER_CONCURRENCY + 7`. It covers both ordinary queues, scoring, administration authorization and its lock, and River.
 The worker rejects a smaller pool. Sync jobs use their advisory-lock connection for SQL. River shares the worker pool.
 
-| Mode | Calculation | Connection ceiling |
-| --- | --- | --- |
-| Steady state | `8 + 15` | 23 |
-| One surge pod per Deployment, including migration | `2 * (8 + 15) + 2` | 48 |
-| PostgreSQL limit | `max_connections` | 60 |
+| Mode                                              | Calculation                    | Connection ceiling |
+| ------------------------------------------------- | ------------------------------ | ------------------ |
+| Steady state                                      | `(8 + 2) + (15 + 2)`           | 27                 |
+| One surge pod per Deployment, including migration | `2 * ((8 + 2) + (15 + 2)) + 2` | 56                 |
+| PostgreSQL limit                                  | `max_connections`              | 60                 |
 
-The rollout budget leaves capacity for maintenance clients. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`.
+The worst-case rollout leaves only four PostgreSQL slots, including reserved/operator capacity; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`.
 
 ## 4. Argo CD and change path
 
@@ -163,14 +163,24 @@ The cluster needs pull access to GHCR. If package visibility changes to private,
 
 **Verified** (`deploy/kustomize/README.md`, `base/api.yaml`, `base/postgres.yaml`): `deploy/argocd/secrets.sops.yaml` holds two Secrets, encrypted with SOPS and age to the two cluster recipients (root `.sops.yaml`). Only the Argo CD repo-server decrypts them.
 
-| Secret               | Keys                                                                                                                                                                                     | Used by                                                   |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `gitorgasm-core`     | `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY` (base64, 32 bytes), `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` | api and worker (`envFrom`), migrate (`DATABASE_URL` only) |
-| `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                                      | postgres                                                  |
+| Secret               | Keys                                                                                                                                                                          | Used by                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `gitorgasm-core`     | owner `DATABASE_URL` for migration; required release additions `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`; token key/keyring and GitHub App credentials | API/worker map their runtime DSN to `DATABASE_URL`; narrow system stores use the separate system DSN |
+| `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                           | postgres                                                                                             |
 
 Non-secret values are generated from `base/config.env` and merged from `overlays/production/config.env` into the hashed ConfigMap `gitorgasm-core`.
 
 Never put secret values in this repository. Compose uses local development values only.
+
+The new role passwords and encrypted DSNs are an explicit operator release
+prerequisite, not a claim of live provisioning. Follow the reviewed
+[role/bootstrap procedure](../../deploy/kustomize/README.md#secrets) and commit
+only SOPS-encrypted values. Startup rejects owner/bypass/superuser runtime roles;
+never work around missing credentials by reusing the migration DSN.
+The API/worker source manifests add a UID/GID-65532 private `/tmp` emptyDir
+(1 GiB) for mode-0600 coherent scoring input, removed after execution. Root filesystems
+remain read-only. These manifest changes require a pull request and were not
+applied to a live cluster.
 
 ## 8. Migration coordination
 

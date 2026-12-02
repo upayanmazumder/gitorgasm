@@ -7,7 +7,8 @@ const Administration = "administration"
 
 // AdministerOrganization references durable state; credentials never enter River arguments.
 type AdministerOrganization struct {
-	OperationID string `json:"operation_id"`
+	OperationID    string `json:"operation_id"`
+	InstallationID int64  `json:"installation_id"`
 }
 
 func (AdministerOrganization) Kind() string { return "administer_organization" }

@@ -77,4 +77,51 @@ describe('People access gate', () => {
       '/organizations/acme'
     );
   });
+
+  it('shows verified Owners a read-only role directory and nullable invitations without Members write', async () => {
+    mockApi({
+      'GET /': () => ({
+        data: { ...capability, can_manage: false, reason: 'members_permission_required' },
+      }),
+      'GET /members': () => ({
+        data: [{ id: 7, login: 'Owner', role: 'admin' }],
+        next_cursor: null,
+      }),
+      'GET /invitations': () => ({
+        data: [
+          {
+            id: 80,
+            invitee_id: null,
+            invitee_login: null,
+            role: 'direct_member',
+            invited_at: '2026-01-01T00:00:00Z',
+            team_count: 0,
+          },
+        ],
+        next_cursor: null,
+      }),
+    });
+    renderPeople();
+    expect(
+      await screen.findByRole('heading', { name: 'Organization member directory' })
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Unresolved invitee · invitation 80')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Audit history' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  });
+
+  it('does not infer ownership from missing Members write permission', async () => {
+    const api = mockApi({
+      'GET /': () => ({
+        data: { ...capability, can_manage: false, reason: 'members_permission_required' },
+      }),
+      'GET /members': fail(403, 'not_owner'),
+    });
+    renderPeople();
+    await screen.findByRole('heading', { name: 'The GitHub App needs member access' });
+    expect(screen.queryByRole('heading', { name: 'Audit history' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review request' })).not.toBeInTheDocument();
+    expect(api.to('POST', '/operations')).toHaveLength(0);
+  });
 });

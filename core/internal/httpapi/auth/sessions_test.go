@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,12 +26,16 @@ func TestRequireSessionBindsExactCookieHashWithoutExposingIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	keyring, err := secure.NewKeyring(1, make([]byte, 32), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, cookie := range []string{"first-cookie", "second-cookie"} {
-		if err := identity.CreateSession(ctx, pool, identity.NewSession{IDHash: secure.Hash(cookie), UserID: userID, KeyVersion: secure.KeyVersion, TokenSealed: []byte("sealed"), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		if err := identity.CreateSession(ctx, pool, identity.NewSession{IDHash: secure.Hash(cookie), UserID: userID, KeyVersion: keyring.Version(), TokenSealed: keyring.Seal([]byte("token"), []byte(strconv.FormatInt(userID, 10))), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	h := Handler{Pool: pool, Cfg: &config.Config{}, Log: slog.New(slog.DiscardHandler)}
+	h := Handler{Pool: testdb.API(t, pool), Identity: identity.NewSystem(testdb.System(t, pool)), Keyring: keyring, Cfg: &config.Config{}, Log: slog.New(slog.DiscardHandler)}
 	for _, cookie := range []string{"first-cookie", "second-cookie"} {
 		called := false
 		handler := h.RequireSession(func(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
@@ -48,7 +53,7 @@ func TestRequireSessionBindsExactCookieHashWithoutExposingIt(t *testing.T) {
 			t.Fatalf("unsafe principal: %d %s", rec.Code, rec.Body)
 		}
 	}
-	if err := identity.DeleteSession(ctx, pool, secure.Hash("first-cookie")); err != nil {
+	if err := h.Identity.DeleteSession(ctx, secure.Hash("first-cookie")); err != nil {
 		t.Fatal(err)
 	}
 	called := false

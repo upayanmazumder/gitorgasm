@@ -8,12 +8,9 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/middleware/admission"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
-	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 )
 
@@ -76,21 +73,12 @@ func (s *Handler) deliver(w http.ResponseWriter, r *http.Request) {
 	if meta.Installation != nil && meta.Installation.ID > 0 {
 		d.InstallationID = &meta.Installation.ID
 	}
-	duplicate := false
-	err = pgx.BeginFunc(r.Context(), s.Pool, func(tx pgx.Tx) error {
-		inserted, err := webhooks.InsertWebhookDelivery(r.Context(), tx, d)
-		if err != nil || !inserted {
-			duplicate = !inserted
-			return err
-		}
-		_, err = s.Jobs.InsertTx(r.Context(), tx, queue.ProcessWebhook{DeliveryID: delivery}, nil)
-		return err
-	})
+	inserted, err := s.Deliveries.Accept(r.Context(), d, s.Jobs)
 	if err != nil {
 		response.InternalError(s.Log, w, r, err)
 		return
 	}
-	response.JSON(w, http.StatusAccepted, map[string]any{"accepted": true, "duplicate": duplicate})
+	response.JSON(w, http.StatusAccepted, map[string]any{"accepted": true, "duplicate": !inserted})
 }
 
 // readBody reads the capped body under a read deadline.

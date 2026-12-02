@@ -13,8 +13,10 @@ type User struct {
 
 // UserToken omits RefreshToken and ExpiresIn when expiring user tokens are disabled.
 type UserToken struct {
-	AccessToken  string    `json:"access_token"`
-	RefreshToken string    `json:"refresh_token"`
-	ExpiresIn    int64     `json:"expires_in"`
-	ExpiresAt    time.Time `json:"-"`
+	AccessToken           string    `json:"access_token"`
+	RefreshToken          string    `json:"refresh_token"`
+	ExpiresIn             int64     `json:"expires_in"`
+	RefreshTokenExpiresIn int64     `json:"refresh_token_expires_in"`
+	ExpiresAt             time.Time `json:"-"`
+	RefreshExpiresAt      time.Time `json:"-"`
 }

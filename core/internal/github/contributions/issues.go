@@ -3,48 +3,131 @@ package contributions
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
-	"strconv"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
-// listIssues uses issues/list-for-repo and issues/list-events; deleted issues may return 410.
+// listIssues uses issues/list-for-repo and excludes its pull-request objects.
 func (p *contributionPass) listIssues(ctx context.Context) error {
 	q := url.Values{"state": {"all"}, "sort": {"updated"}, "direction": {"desc"}, "per_page": {"100"}, "since": {sinceParam(p.window.ActivitySince)}}
-	return contributionPages(ctx, p.client, p.installationID, p.first(2, p.base+"/issues?"+q.Encode()), "issues/list-for-repo", func(issues []models.ContributionIssue, next string) (bool, error) {
-		batch := make([]models.Contribution, 0, len(issues))
-		for _, issue := range issues {
-			if issue.ID <= 0 || issue.Number <= 0 || issue.CreatedAt.IsZero() || issue.UpdatedAt.IsZero() {
-				return false, fmt.Errorf("github issues: missing ID, number, or timestamp")
+	path := p.cursor.Next
+	if path == "" {
+		path = p.base + "/issues?" + q.Encode()
+	}
+	pagePath := path
+	var saved []models.ContributionIssue
+	var savedNext string
+	if p.state.Parent != nil {
+		saved, savedNext = p.state.Parent.Issues, p.state.Parent.Next
+	}
+	return contributionParentPages(ctx, p.client, p.installationID, path, "issues/list-for-repo", saved, savedNext, func(issues []models.ContributionIssue, next string) (bool, error) {
+		p.cursor.Next = pagePath
+		p.state.Parent = &parentPage{Issues: issues, Next: next}
+		start, err := resumeIndex(issues, p.cursor, func(v models.ContributionIssue) string { return number(v.Number) })
+		if err != nil {
+			return false, err
+		}
+		for _, issue := range issues[start:] {
+			if issue.ID <= 0 || issue.Number <= 0 || issue.UpdatedAt.IsZero() {
+				return false, fmt.Errorf("github issues: missing identity or timestamp")
 			}
 			if issue.PullRequest != nil || issue.UpdatedAt.Before(p.window.ActivitySince) {
-				continue // The issues endpoint also returns pull requests.
+				continue
 			}
-			if err := p.add(&batch, p.window.ActivitySince, "issue_open", strconv.FormatInt(issue.ID, 10), issue.User, issue.CreatedAt); err != nil {
-				return false, err
+			if p.cursor.ItemID != number(issue.Number) || p.cursor.NestedStep == "" {
+				p.resetItem()
+				p.cursor.ItemID = number(issue.Number)
 			}
-			// Event IDs, unlike closed_at, keep every close after a reopen.
-			events := p.base + "/issues/" + strconv.FormatInt(issue.Number, 10) + "/events?per_page=100"
-			err := contributionPages(ctx, p.client, p.installationID, events, "issues/list-events", func(page []models.ContributionIssueEvent, _ string) (bool, error) {
-				for _, event := range page {
-					if event.Event != "closed" || event.Actor == nil {
-						continue
-					}
-					if event.ID <= 0 || event.CreatedAt.IsZero() {
-						return false, fmt.Errorf("github issue events: missing ID or timestamp")
-					}
-					if err := p.add(&batch, p.window.ActivitySince, "issue_close", strconv.FormatInt(event.ID, 10), event.Actor, event.CreatedAt); err != nil {
-						return false, err
-					}
-				}
-				return false, nil
-			})
-			if err != nil && !hasStatus(err, http.StatusGone) {
+			if err := p.collectIssue(ctx, issue.Number); err != nil {
 				return false, err
 			}
 		}
-		return false, p.emit(batch, p.cursorAfter(2, next, false))
+		if next != "" {
+			p.cursor.Next, p.cursor.ItemID = next, ""
+			p.state.Parent = nil
+			p.resetItem()
+			pagePath = next
+			return false, p.checkpoint(nil, nil, nil, nil)
+		}
+		return true, p.advance(models.PhaseComments)
 	})
+}
+
+// collectIssue reads issues/get, including when a delayed webhook names old history.
+func (p *contributionPass) collectIssue(ctx context.Context, id int64) error {
+	if p.cursor.NestedStep == "" || p.cursor.NestedStep == "detail" {
+		var issue models.ContributionIssue
+		if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+"/issues/"+number(id), "issues/get", &issue); err != nil {
+			return err
+		}
+		if issue.ID <= 0 || issue.Number != id || issue.CreatedAt.IsZero() || issue.UpdatedAt.IsZero() || issue.PullRequest != nil {
+			return fmt.Errorf("github issues: invalid detail")
+		}
+		p.state.Issue = &issue
+		p.cursor.NestedStep = "timeline"
+		p.cursor.NestedURL = p.base + "/issues/" + number(id) + "/timeline?per_page=100"
+		if err := p.checkpoint(nil, nil, nil, nil); err != nil {
+			return err
+		}
+	}
+	if p.cursor.NestedStep != "timeline" || p.state.Issue == nil {
+		return fmt.Errorf("github issues: incomplete timeline checkpoint")
+	}
+	return p.timeline(ctx, id, false)
+}
+
+// timeline uses issues/list-events-for-timeline. Only typed cross-references
+// establish link flags; connected events and mention text establish neither.
+func (p *contributionPass) timeline(ctx context.Context, id int64, pull bool) error {
+	if p.cursor.NestedURL == "" {
+		return fmt.Errorf("github timeline: missing page checkpoint")
+	}
+	return contributionPages(ctx, p.client, p.installationID, p.cursor.NestedURL, "issues/list-events-for-timeline", func(events []models.ContributionIssueEvent, next string) (bool, error) {
+		for _, event := range events {
+			if !event.CreatedAt.IsZero() && !event.CreatedAt.Before(p.window.Until) {
+				continue
+			}
+			if event.Event == "cross-referenced" && event.Source != nil && event.Source.Type == "issue" && event.Source.Issue != nil {
+				if event.Source.Issue.PullRequest != nil {
+					p.state.HasLinkedPR = true
+				} else {
+					p.state.HasLinkedIssue = true
+				}
+			}
+			if !pull && event.Event == "closed" && event.Actor != nil {
+				if event.ID <= 0 || event.CreatedAt.IsZero() {
+					return false, fmt.Errorf("github timeline: missing close identity")
+				}
+				if err := p.add(&p.state.Events, historyStart, "issue_close", number(event.ID), "issue:"+number(id), event.Actor, event.CreatedAt, models.ContributionMetadata{}); err != nil {
+					return false, err
+				}
+			}
+		}
+		if next != "" {
+			p.cursor.NestedURL = next
+			return false, p.checkpoint(nil, nil, nil, nil)
+		}
+		if pull {
+			return false, p.finishPull(id)
+		}
+		return false, p.finishIssue(id)
+	})
+}
+
+func (p *contributionPass) finishIssue(id int64) error {
+	issue := p.state.Issue
+	metadata := models.ContributionMetadata{HasLinkedIssue: p.state.HasLinkedIssue, HasLinkedPR: p.state.HasLinkedPR, State: issue.State}
+	scope := "issue:" + number(id)
+	events := p.state.Events
+	for i := range events {
+		bot := events[i].Metadata.IsBot
+		events[i].Metadata = metadata
+		events[i].Metadata.IsBot = bot
+	}
+	if err := p.add(&events, historyStart, "issue_open", number(issue.ID), scope, issue.User, issue.CreatedAt, metadata); err != nil {
+		return err
+	}
+	p.resetItem()
+	return p.checkpoint(events, nil, []string{scope}, nil)
 }

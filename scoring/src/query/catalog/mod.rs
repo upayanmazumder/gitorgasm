@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 
 use super::{ScoreQuery, Scoreboards};
 use crate::ScoringError;
-use crate::model::{Signal, TeamMembership};
+use crate::model::{Signal, TeamDefinition, TeamMembership};
 
 mod cache;
 mod snapshot;
@@ -30,7 +30,7 @@ struct Organization {
 }
 
 /// Holds independent signal snapshots, named presets, and bounded caches per organization.
-/// Callers must supply only signals and memberships from the named organization.
+/// Callers must supply only signals, team definitions, and memberships from the named organization.
 pub struct ScoringCatalog {
     organizations: HashMap<String, Organization>,
     capacity: NonZeroUsize,
@@ -61,6 +61,7 @@ impl ScoringCatalog {
         &mut self,
         organization: &str,
         signals: Vec<Signal>,
+        teams: Vec<TeamDefinition>,
         memberships: Vec<TeamMembership>,
     ) -> Result<(), ScoringError> {
         if organization.trim().is_empty() {
@@ -68,6 +69,7 @@ impl ScoringCatalog {
         }
         let org = self.organizations.entry(organization.to_owned()).or_default();
         org.snapshot.signals = signals;
+        org.snapshot.teams = teams;
         org.snapshot.memberships = memberships;
         org.cache.clear();
         Ok(())

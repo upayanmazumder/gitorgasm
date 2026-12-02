@@ -20,7 +20,12 @@ import (
 
 // ingestRepository stages pages and skips vanished repositories without deleting stored events.
 func (w *Worker) ingestRepository(ctx context.Context, conn *pgxpool.Conn, id int64, run *contributions.ContributionRun, repo tenancy.Repository, deadline time.Time) error {
-	progress, err := contributions.ClaimRunRepository(ctx, conn, run, repo.GitHubID)
+	var progress contributions.RunRepository
+	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		var err error
+		progress, err = contributions.ClaimRunRepository(ctx, tx, run, repo.GitHubID)
+		return err
+	})
 	if err != nil || progress.Finished() {
 		return err
 	}
@@ -30,10 +35,22 @@ func (w *Worker) ingestRepository(ctx context.Context, conn *pgxpool.Conn, id in
 	}
 	fetchCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	err = githubcontributions.Collect(fetchCtx, w.GitHub, id, repo.GitHubID, owner, name, progress.Window, progress.Cursor,
-		func(page []models.Contribution, next models.ContributionCursor) error {
-			return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-				return contributions.StageContributionPage(ctx, tx, run.ID, repo.GitHubID, page, next)
+	options := githubcontributions.Options{
+		CommitDetail: func(ctx context.Context, sha string) (models.ContributionCommitDetail, bool, error) {
+			var detail models.ContributionCommitDetail
+			var found bool
+			err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+				var err error
+				detail, found, err = contributions.CommitDetail(ctx, tx, id, repo.GitHubID, sha)
+				return err
+			})
+			return detail, found, err
+		},
+	}
+	err = githubcontributions.Collect(fetchCtx, w.GitHub, id, repo.GitHubID, owner, name, progress.Window, progress.Cursor, options,
+		func(page models.ContributionPage) error {
+			return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+				return contributions.StageContributionPage(ctx, tx, run.ID, repo.GitHubID, page)
 			})
 		})
 	switch {
@@ -42,7 +59,7 @@ func (w *Worker) ingestRepository(ctx context.Context, conn *pgxpool.Conn, id in
 	case fetchCtx.Err() != nil && ctx.Err() == nil:
 		return river.JobSnooze(time.Second) // Attempt budget spent; staged pages are kept.
 	case github.IsKind(err, github.KindNotFound):
-		return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 			return contributions.SkipRunRepository(ctx, tx, run.ID, repo.GitHubID)
 		})
 	default:

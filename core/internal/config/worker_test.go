@@ -17,6 +17,7 @@ func TestWorkerPoolIncludesAdministrationLockAndAuthorizationHeadroom(t *testing
 		t.Setenv(key, "")
 	}
 	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	t.Setenv("SYSTEM_DATABASE_URL", "postgres://gitorgasm_system@localhost/test")
 	t.Setenv("TOKEN_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	t.Setenv("SCORING_BIN", binary)
 	for _, workers := range []int{1, 4, 10} {
@@ -40,5 +41,18 @@ func TestWorkerPoolIncludesAdministrationLockAndAuthorizationHeadroom(t *testing
 				t.Fatalf("minimum worker pool rejected: %v", err)
 			}
 		})
+	}
+}
+
+func TestRuntimeRequiresSeparateSystemDatabaseURL(t *testing.T) {
+	t.Setenv("SYSTEM_DATABASE_URL", "")
+	for _, mode := range []Mode{ModeAPI, ModeWorker} {
+		if _, err := Load(mode); err == nil || !strings.Contains(err.Error(), "SYSTEM_DATABASE_URL is required") {
+			t.Fatalf("runtime accepted a missing system database URL: %v", err)
+		}
+	}
+	t.Setenv("DATABASE_URL", "postgres://localhost/migrations")
+	if _, err := Load(ModeMigrate); err != nil {
+		t.Fatalf("migrations unexpectedly require system database credentials: %v", err)
 	}
 }

@@ -10,8 +10,8 @@ interface Context {
   signal: AbortSignal;
 }
 
-export function administrationPath(login: string, suffix = '') {
-  return `/v1/organizations/${encodeURIComponent(login)}/administration${suffix}`;
+export function administrationPath(login: string, suffix = '', version: 'v1' | 'v2' = 'v1') {
+  return `/${version}/organizations/${encodeURIComponent(login)}/administration${suffix}`;
 }
 
 export async function adminGet<S extends ZodType>(
@@ -19,11 +19,12 @@ export async function adminGet<S extends ZodType>(
   login: string,
   suffix: string,
   schema: S,
-  params?: Record<string, string | null | undefined>
+  params?: Record<string, string | null | undefined>,
+  version: 'v1' | 'v2' = 'v1'
 ): Promise<ZodOutput<S>> {
   try {
     return await request({
-      url: administrationPath(login, suffix),
+      url: administrationPath(login, suffix, version),
       params: { ...params, cursor: params?.cursor ?? undefined },
       signal,
       schema,

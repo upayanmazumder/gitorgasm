@@ -17,12 +17,13 @@ import (
 // Worker applies a stored webhook delivery.
 type Worker struct {
 	river.WorkerDefaults[queue.ProcessWebhook]
-	Pool   *pgxpool.Pool
-	GitHub *github.Client
+	Pool       *pgxpool.Pool
+	Deliveries *webhooks.System
+	GitHub     *github.Client
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ProcessWebhook]) error {
-	d, err := webhooks.GetWebhookDelivery(ctx, w.Pool, job.Args.DeliveryID)
+	d, err := w.Deliveries.Get(ctx, job.Args.DeliveryID)
 	if errors.Is(err, store.ErrNotFound) {
 		return river.JobCancel(err)
 	}
@@ -34,12 +35,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ProcessWebhook])
 	}
 	var p webhookPayload
 	if err := json.Unmarshal(d.Payload, &p); err != nil {
-		_ = webhooks.FinishWebhookDelivery(ctx, w.Pool, d.DeliveryID, "invalid payload: "+err.Error())
+		_ = w.Deliveries.Finish(ctx, d.DeliveryID, "invalid payload: "+err.Error())
 		return river.JobCancel(err)
 	}
-	if err := w.apply(ctx, d.Event, &p); err != nil {
-		_ = webhooks.FinishWebhookDelivery(ctx, w.Pool, d.DeliveryID, err.Error())
+	if err := w.apply(ctx, d.Event, &p, d.ReceivedAt); err != nil {
+		_ = w.Deliveries.Finish(ctx, d.DeliveryID, err.Error())
 		return err
 	}
-	return webhooks.FinishWebhookDelivery(ctx, w.Pool, d.DeliveryID, "")
+	return w.Deliveries.Finish(ctx, d.DeliveryID, "")
 }

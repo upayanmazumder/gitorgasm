@@ -5,7 +5,7 @@ import { initialWorkspace, workspaceReducer, type WorkspaceAction } from '../wor
 
 const alice: Person = { login: 'alice', key: 'alice', id: null, member: false };
 const frozen: Frozen = {
-  body: { kind: 'invite', logins: ['alice'] },
+  body: { kind: 'invite', mode: 'plan', targets: [{ kind: 'login', login: 'alice' }] },
   teamName: null,
   unconfirmed: ['alice'],
 };

@@ -3,15 +3,14 @@ package webhook
 import (
 	"context"
 	"errors"
-	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/audit"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
@@ -22,43 +21,66 @@ type webhookPayload struct {
 	Sender       *struct {
 		ID int64 `json:"id"`
 	} `json:"sender"`
+	Repository *struct {
+		ID int64 `json:"id"`
+	} `json:"repository"`
+	Ref         string         `json:"ref"`
+	Forced      bool           `json:"forced"`
+	PullRequest *webhookObject `json:"pull_request"`
+	Issue       *webhookObject `json:"issue"`
+	Comment     *webhookObject `json:"comment"`
 }
 
 // apply commits state and follow-up jobs together; subsequent syncs resolve duplicate or reordered webhooks.
-func (w *Worker) apply(ctx context.Context, event string, p *webhookPayload) error {
-	return pgx.BeginFunc(ctx, w.Pool, func(tx pgx.Tx) error {
+func (w *Worker) apply(ctx context.Context, event string, p *webhookPayload, receivedAt time.Time) error {
+	if event == "github_app_authorization" {
+		if p.Action == "revoked" && p.Sender != nil {
+			return w.Deliveries.RevokeGitHubUser(ctx, p.Sender.ID)
+		}
+		return nil
+	}
+	if p.Installation == nil || p.Installation.ID <= 0 {
+		if event == "installation" {
+			return errors.New("installation event without installation")
+		}
+		return nil
+	}
+	if event == "installation" {
+		if p.Action == "deleted" {
+			w.GitHub.ForgetInstallation(p.Installation.ID)
+			return w.Deliveries.RevokeInstallation(ctx, p.Installation.ID)
+		}
+		if err := w.Deliveries.BootstrapInstallation(ctx, p.Installation, river.ClientFromContext[pgx.Tx](ctx)); err != nil {
+			return err
+		}
+	}
+	return store.WithWorker(ctx, w.Pool, p.Installation.ID, func(tx pgx.Tx) error {
 		client := river.ClientFromContext[pgx.Tx](ctx)
 		enqueueSync := func(id int64) error {
+			if err := tenancy.SyncRequested(ctx, tx, id); err != nil {
+				return err
+			}
 			_, err := client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, nil)
 			return err
 		}
 		switch event {
 		case "installation":
-			if p.Installation == nil {
-				return errors.New("installation event without installation")
-			}
-			if p.Action == "deleted" {
-				w.GitHub.ForgetInstallation(p.Installation.ID)
-				return tenancy.MarkInstallationDeleted(ctx, tx, p.Installation.ID)
-			}
 			if err := tenancy.UpsertInstallation(ctx, tx, p.Installation); err != nil {
 				return err
 			}
 			return enqueueSync(p.Installation.ID)
 		case "installation_repositories", "repository":
-			if p.Installation == nil {
-				return nil
-			}
 			return enqueueSync(p.Installation.ID)
-		case "github_app_authorization":
-			if p.Action == "revoked" && p.Sender != nil {
-				_, err := identity.RevokeGitHubUser(ctx, tx, p.Sender.ID)
-				if err == nil {
-					err = audit.Audit(ctx, tx, audit.AuditEvent{Action: "session.revoked_by_github", Target: fmt.Sprintf("github_user:%d", p.Sender.ID)})
-				}
+		case "organization", "membership", "member", "team", "team_add":
+			if _, err := tenancy.WorkerInstallationLogin(ctx, tx, p.Installation.ID); errors.Is(err, store.ErrNotFound) {
+				return nil
+			} else if err != nil {
 				return err
 			}
-			return nil
+			_, err := client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: p.Installation.ID}, nil)
+			return err
+		case "push", "pull_request", "pull_request_review", "pull_request_review_comment", "issues", "issue_comment":
+			return w.dirtyContribution(ctx, tx, client, event, p, receivedAt)
 		default:
 			return nil // ping and unsubscribed events are acknowledged without action.
 		}

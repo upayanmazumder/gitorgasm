@@ -1,68 +1,86 @@
-import { panelVariants, StatusMessage } from '@/components/ui';
+import { useState } from 'react';
 
-import type { ScoreResult, ScoreRow } from '../data';
+import { Button, Field, NativeSelect, panelVariants, StatusMessage } from '@/components/ui';
+
+import type { ScoreResult, ScoreView } from '../data';
+import { ScoreBoard } from './score-board';
 
 interface Props {
+  login: string;
   result: ScoreResult;
+  stale: boolean;
+  pending: boolean;
+  exporting: boolean;
+  onExport: (view: ScoreView) => void;
+  onReset: () => void;
 }
 
-function Board({
-  title,
-  rows,
-  label,
-}: {
-  title: string;
-  rows: ScoreRow[];
-  label: (row: ScoreRow) => string;
-}) {
+export function ScoreResults({
+  login,
+  result,
+  stale,
+  pending,
+  exporting,
+  onExport,
+  onReset,
+}: Props) {
+  const [view, setView] = useState<ScoreView>('contributors');
+  const tone =
+    result.fresh && !stale ? 'success' : result.state.ingestion_failed ? 'error' : 'neutral';
+  const title =
+    view === 'contributors' ? 'Contributors' : view === 'repositories' ? 'Repositories' : 'Teams';
   return (
-    <section className={panelVariants({ className: 'space-y-4' })}>
-      <h2>{title}</h2>
-      {rows.length === 0 ? (
-        <p className="text-muted-foreground">No activity in this period.</p>
-      ) : (
-        <ol>
-          {rows.map(row => (
-            <li
-              key={label(row)}
-              className="flex items-baseline justify-between gap-4 border-b border-border py-3 last:border-b-0"
-            >
-              <span>
-                {row.rank}. {label(row)}
-              </span>
-              <strong className="font-semibold tabular-nums">
-                {Number(row.score.toFixed(2))} points
-              </strong>
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
-  );
-}
-
-export function ScoreResults({ result }: Props) {
-  const tone = result.fresh ? 'success' : result.state.ingestion_failed ? 'error' : 'neutral';
-
-  return (
-    <div className="space-y-6">
+    <section
+      className={panelVariants({ className: 'min-w-0 space-y-6' })}
+      aria-labelledby="score-results-heading"
+    >
+      <h2 id="score-results-heading">Score results</h2>
       <StatusMessage role="status" tone={tone}>
-        {result.fresh
-          ? 'Scores are current.'
-          : result.state.ingestion_failed
-            ? 'The last update failed. These scores may be old.'
-            : 'Scores may be old. The latest update is not complete.'}
+        {pending
+          ? 'Calculating new scores. Previous results remain visible.'
+          : stale
+            ? 'These custom results use an earlier scoring generation. Choose Show scores to update this view.'
+            : result.fresh
+              ? 'Scores are current.'
+              : result.state.ingestion_failed
+                ? 'The last update failed. These scores may be old.'
+                : 'Scores may be old. The latest update is not complete.'}
       </StatusMessage>
-      <Board
-        title="Contributors"
-        rows={result.data.contributors}
-        label={row => row.userLogin ?? String(row.userId)}
-      />
-      <Board
-        title="Repositories"
-        rows={result.data.repositories}
-        label={row => row.repoName ?? ''}
-      />
-    </div>
+      {result.state.data_as_of && (
+        <p className="text-sm text-muted-foreground">
+          Data through {new Date(result.state.data_as_of).toUTCString()}
+        </p>
+      )}
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Score table">
+          <NativeSelect
+            value={view}
+            onChange={event => {
+              const selected = event.target.value;
+              if (
+                selected === 'contributors' ||
+                selected === 'repositories' ||
+                selected === 'teams'
+              )
+                setView(selected);
+            }}
+          >
+            <option value="contributors">Contributors</option>
+            <option value="repositories">Repositories</option>
+            <option value="teams">Teams</option>
+          </NativeSelect>
+        </Field>
+        <Button type="button" variant="outline" onClick={() => onExport(view)} disabled={exporting}>
+          {exporting ? 'Exporting CSV…' : 'Export CSV'}
+        </Button>
+        <Button type="button" variant="outline" onClick={onReset} disabled={pending}>
+          Use default scores
+        </Button>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        CSV is calculated on the server for the selected table using the current form options.
+      </p>
+      <ScoreBoard login={login} title={title} rows={result.data[view]} />
+    </section>
   );
 }

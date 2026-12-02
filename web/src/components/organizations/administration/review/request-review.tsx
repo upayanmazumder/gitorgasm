@@ -1,23 +1,19 @@
 import { Button, CheckboxField, StatusMessage } from '@/components/ui';
 
-import {
-  confirmLabel,
-  describedFrozen,
-  people,
-  requiredAcknowledgment,
-  type Frozen,
-  type Phase,
-} from '../draft';
+import { people, requiredAcknowledgment, type Frozen, type Phase } from '../draft';
 import { RejectedAlert, UncertainAlert } from './enqueue-alert';
 import { ReviewDetails } from './review-details';
 
 type Register = (target: string) => (element: HTMLElement | null) => void;
 
 function acknowledgmentLabel(request: Frozen, org: string) {
-  const count = request.body.logins.length;
-  return requiredAcknowledgment(request) === 'owner'
-    ? `I understand that ${people(count)} will get complete administrative access to ${org}.`
-    : `I understand that GitHub may invite ${people(request.unconfirmed.length)} to ${org}.`;
+  const count = request.body.targets.length;
+  const acknowledgment = requiredAcknowledgment(request);
+  if (acknowledgment === 'destructive')
+    return 'I understand this removes access or deletes the selected resource.';
+  if (acknowledgment === 'owner')
+    return `I understand this changes complete administrative access to ${org} for ${people(count)}.`;
+  return `I understand that GitHub may invite ${people(request.unconfirmed.length)} to ${org}.`;
 }
 
 interface Props {
@@ -74,7 +70,11 @@ export function RequestReview({
           onDiscard={onEdit}
         />
       )}
-      {submitting && <StatusMessage role="status">Sending the request to Gitorgasm…</StatusMessage>}
+      {submitting && (
+        <StatusMessage role="status">
+          Creating the server plan. No GitHub changes are being made…
+        </StatusMessage>
+      )}
       {phase.name !== 'uncertain' && (
         <div className="flex flex-wrap gap-3">
           <Button
@@ -82,7 +82,7 @@ export function RequestReview({
             onClick={onConfirm}
             disabled={submitting}
           >
-            {confirmLabel(describedFrozen(request))}
+            Create server plan
           </Button>
           <Button variant="outline" onClick={onEdit} disabled={submitting}>
             Edit request

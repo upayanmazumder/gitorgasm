@@ -24,21 +24,36 @@ func UpsertInstallation(ctx context.Context, q store.DBTX, inst *models.Installa
 			return err
 		}
 	}
-	if _, err := q.Exec(ctx, `
-		INSERT INTO accounts (github_id, login, type, avatar_url) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (github_id) DO UPDATE
-		   SET login = EXCLUDED.login, type = EXCLUDED.type, avatar_url = EXCLUDED.avatar_url, updated_at = now()`,
-		inst.Account.ID, inst.Account.Name(), inst.Account.Kind(), inst.Account.AvatarURL); err != nil {
-		return err
+	events := []byte("[]")
+	if inst.Events != nil {
+		var err error
+		if events, err = json.Marshal(inst.Events); err != nil {
+			return err
+		}
 	}
 	_, err := q.Exec(ctx, `
-		INSERT INTO installations (github_id, account_id, repository_selection, permissions, suspended_at)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (github_id) DO UPDATE
-		   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
-		       permissions = EXCLUDED.permissions, suspended_at = EXCLUDED.suspended_at,
-		       deleted_at = NULL, updated_at = now()`,
-		inst.ID, inst.Account.ID, inst.RepositorySelection, perms, inst.SuspendedAt)
+		WITH account AS (
+			INSERT INTO accounts (github_id, login, type, avatar_url) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (github_id) DO UPDATE
+			   SET login = EXCLUDED.login, type = EXCLUDED.type, avatar_url = EXCLUDED.avatar_url, updated_at = now()
+			RETURNING github_id
+		), installation AS (
+			INSERT INTO installations (github_id, account_id, repository_selection, permissions, suspended_at, events)
+			SELECT $5, account.github_id, $6, $7, $8, $9 FROM account
+			ON CONFLICT (github_id) DO UPDATE
+			   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
+			       permissions = EXCLUDED.permissions, suspended_at = EXCLUDED.suspended_at, events = EXCLUDED.events,
+			       deleted_at = NULL, updated_at = now()
+			RETURNING github_id
+		)
+		INSERT INTO scoring_presets (installation_id, name, query, is_active)
+		SELECT installation.github_id, 'Default', '{}'::jsonb,
+			NOT EXISTS (SELECT 1 FROM scoring_presets p WHERE p.installation_id = installation.github_id AND p.is_active)
+		FROM installation
+		ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
+			WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active`,
+		inst.Account.ID, inst.Account.Name(), inst.Account.Kind(), inst.Account.AvatarURL,
+		inst.ID, inst.RepositorySelection, perms, inst.SuspendedAt, events)
 	return err
 }
 
@@ -57,15 +72,6 @@ func ReplaceUserInstallations(ctx context.Context, q store.DBTX, userID int64, i
 	return err
 }
 
-// MarkInstallationDeleted soft-deletes an installation and revokes all user grants to it.
-func MarkInstallationDeleted(ctx context.Context, q store.DBTX, installationID int64) error {
-	if _, err := q.Exec(ctx, `UPDATE installations SET deleted_at = now(), updated_at = now() WHERE github_id = $1`, installationID); err != nil {
-		return err
-	}
-	_, err := q.Exec(ctx, `DELETE FROM user_installations WHERE installation_id = $1`, installationID)
-	return err
-}
-
 // Organization is one entry of GET /v1/organizations.
 type Organization struct {
 	Login               string     `json:"login"`
@@ -79,28 +85,47 @@ type Organization struct {
 	LastSyncedAt        *time.Time `json:"last_synced_at"`
 }
 
-// ListOrganizations enforces the tenant boundary through user_installations.
-func ListOrganizations(ctx context.Context, q store.DBTX, userID int64) ([]Organization, error) {
+// ListOrganizations first resolves current grants, then binds each installation
+// before loading its directory metadata. It never widens repository RLS to an
+// unscoped multi-installation read.
+func ListOrganizations(ctx context.Context, q pgx.Tx, userID int64) ([]Organization, error) {
 	rows, err := q.Query(ctx, `
 		SELECT a.login, a.github_id, a.type, a.avatar_url, i.github_id, i.repository_selection,
-		       i.suspended_at IS NOT NULL,
-		       (SELECT count(*) FROM repositories r WHERE r.installation_id = i.github_id AND r.deleted_at IS NULL),
-		       s.last_succeeded_at
+		       i.suspended_at IS NOT NULL
 		  FROM user_installations ui
 		  JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 		  JOIN accounts a ON a.github_id = i.account_id
-		  LEFT JOIN sync_state s ON s.installation_id = i.github_id
 		 WHERE ui.user_id = $1
 		 ORDER BY lower(a.login)`, userID)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Organization, error) {
+	orgs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Organization, error) {
 		var o Organization
 		err := r.Scan(&o.Login, &o.GitHubID, &o.Type, &o.AvatarURL, &o.InstallationID, &o.RepositorySelection,
-			&o.Suspended, &o.RepositoryCount, &o.LastSyncedAt)
+			&o.Suspended)
 		return o, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	for idx := range orgs {
+		o := &orgs[idx]
+		if err := store.BindInstallation(ctx, q, userID, o.InstallationID); err != nil {
+			return nil, err
+		}
+		if err := q.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM repositories r
+			 JOIN user_installations ui ON ui.installation_id = r.installation_id AND ui.user_id = $2
+			 WHERE r.installation_id = $1 AND r.deleted_at IS NULL),
+			(SELECT s.last_succeeded_at FROM sync_state s
+			 JOIN user_installations ui ON ui.installation_id = s.installation_id AND ui.user_id = $2
+			 WHERE s.installation_id = $1)`,
+			o.InstallationID, userID).Scan(&o.RepositoryCount, &o.LastSyncedAt); err != nil {
+			return nil, err
+		}
+	}
+	return orgs, nil
 }
 
 // AccessibleInstallation hides missing grants and chooses the newest account when a renamed login is reused.
@@ -120,22 +145,24 @@ func AccessibleInstallation(ctx context.Context, q store.DBTX, userID int64, log
 	return id, err
 }
 
-// ActiveInstallationIDs lists installations that are neither deleted nor suspended.
-func ActiveInstallationIDs(ctx context.Context, q store.DBTX) ([]int64, error) {
-	rows, err := q.Query(ctx, `SELECT github_id FROM installations WHERE deleted_at IS NULL AND suspended_at IS NULL ORDER BY github_id`)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[int64])
-}
-
 func InstallationLogin(ctx context.Context, q store.DBTX, installationID, userID int64) (string, error) {
 	var login string
 	err := q.QueryRow(ctx, `SELECT a.login FROM installations i
 		JOIN accounts a ON a.github_id = i.account_id
-		LEFT JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
-		WHERE i.github_id = $1 AND i.deleted_at IS NULL AND i.suspended_at IS NULL
-		AND ($2 = 0 OR ui.user_id IS NOT NULL)`, installationID, userID).Scan(&login)
+		JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
+		WHERE i.github_id = $1 AND i.deleted_at IS NULL AND i.suspended_at IS NULL`, installationID, userID).Scan(&login)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", store.ErrNotFound
+	}
+	return login, err
+}
+
+// WorkerInstallationLogin requires an installation-bound worker transaction.
+func WorkerInstallationLogin(ctx context.Context, q store.DBTX, installationID int64) (string, error) {
+	var login string
+	err := q.QueryRow(ctx, `SELECT a.login FROM installations i
+		JOIN accounts a ON a.github_id = i.account_id
+		WHERE i.github_id = $1 AND i.deleted_at IS NULL AND i.suspended_at IS NULL`, installationID).Scan(&login)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", store.ErrNotFound
 	}

@@ -20,6 +20,7 @@ fn filters_search_and_rules_compose_before_scoring() {
                 bot,
             ],
             vec![],
+            vec![],
         )
         .unwrap();
     let mut query = ScoreQuery {
@@ -74,6 +75,7 @@ fn team_scores_use_filtered_signals_but_retain_membership_rows() {
                 signal(1, "alice", "api", SignalType::Commit, at),
                 signal(2, "bob", "web", SignalType::Commit, at),
             ],
+            vec![],
             vec![member(1, "shared"), member(2, "shared"), member(2, "web-only")],
         )
         .unwrap();

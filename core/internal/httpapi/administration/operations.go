@@ -1,6 +1,7 @@
 package administration
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -71,7 +72,12 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	}
 	var teamError error
 	if input.Kind == domain.KindTeamMembership {
-		exists, err := adminstore.HasIdempotencyKey(r.Context(), h.Pool, u.UserID, access.InstallationID, key)
+		var exists bool
+		err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+			var err error
+			exists, err = adminstore.HasIdempotencyKey(r.Context(), tx, u.UserID, access.InstallationID, key)
+			return err
+		})
 		if err != nil {
 			response.InternalError(h.Log, w, r, errors.New("administration idempotency lookup failed"))
 			return
@@ -83,14 +89,31 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 			}
 		}
 	}
+	targets := make([]adminstore.TargetInput, len(input.Targets))
+	for i, target := range input.Targets {
+		targets[i] = adminstore.TargetInput{Kind: target.Kind, Ref: target.Ref}
+		if target.Kind == "login" {
+			login := target.Login
+			targets[i].Login = &login
+		}
+	}
+	payload := json.RawMessage(`{}`)
+	if input.Payload != nil {
+		payload, err = json.Marshal(input.Payload)
+		if err != nil {
+			response.InternalError(h.Log, w, r, errors.New("administration payload encoding failed"))
+			return
+		}
+	}
 	var operation adminstore.Operation
-	err = pgx.BeginFunc(r.Context(), h.Pool, func(tx pgx.Tx) error {
+	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
 		var created bool
 		var err error
 		operation, created, err = adminstore.InsertOperation(r.Context(), tx, adminstore.NewOperation{
 			ID: secure.RandomToken(), InstallationID: access.InstallationID, AccountID: access.AccountID,
 			ActorUserID: u.UserID, SessionHash: u.SessionHash, IdempotencyKey: key, Fingerprint: input.Fingerprint(),
-			Kind: input.Kind, TeamSlug: input.TeamSlug, Role: input.Role, Logins: input.Logins,
+			Kind: input.Kind, Mode: input.Mode, TeamSlug: input.TeamSlug, Role: input.Role,
+			Payload: payload, Targets: targets,
 		})
 		if err != nil {
 			return err
@@ -102,7 +125,7 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		if teamError != nil {
 			return teamError
 		}
-		job, err := h.Jobs.InsertTx(r.Context(), tx, queue.AdministerOrganization{OperationID: operation.ID}, nil)
+		job, err := h.Jobs.InsertTx(r.Context(), tx, queue.AdministerOrganization{OperationID: operation.ID, InstallationID: access.InstallationID}, nil)
 		if err != nil {
 			return err
 		}
@@ -110,9 +133,9 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 			return err
 		}
 		return audit.Audit(r.Context(), tx, audit.AuditEvent{
-			ActorUserID: &u.UserID, Action: "organization.administration_requested",
+			ActorUserID: &u.UserID, InstallationID: &access.InstallationID, Action: "organization.administration_requested",
 			Target: "administration_operation:" + operation.ID, RequestID: requestid.From(r.Context()),
-			Metadata: map[string]any{"kind": input.Kind, "target_count": len(input.Logins), "installation_id": access.InstallationID},
+			Metadata: map[string]any{"kind": input.Kind, "mode": input.Mode, "target_count": len(input.Targets), "installation_id": access.InstallationID},
 		})
 	})
 	if err != nil {
@@ -137,10 +160,10 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		return
 	}
 	status := http.StatusAccepted
-	if operation.Status == "completed" || operation.Status == "interrupted" {
+	if operation.Status == "ready" || operation.Status == "completed" || operation.Status == "interrupted" {
 		status = http.StatusOK
 	}
-	w.Header().Set("Location", "/v1/organizations/"+url.PathEscape(access.Organization)+"/administration/operations/"+operation.ID)
+	w.Header().Set("Location", "/v2/organizations/"+url.PathEscape(access.Organization)+"/administration/operations/"+operation.ID)
 	response.JSON(w, status, operationResponse{operation})
 }
 
@@ -157,7 +180,12 @@ func (h *Handler) GetOperation(w http.ResponseWriter, r *http.Request, u *identi
 	if access == nil {
 		return
 	}
-	operation, err := adminstore.GetOperation(r.Context(), h.Pool, u.UserID, access.InstallationID, id)
+	var operation adminstore.Operation
+	err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+		var err error
+		operation, err = adminstore.GetOperation(r.Context(), tx, u.UserID, access.InstallationID, id)
+		return err
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		response.Error(w, r, http.StatusNotFound, "operation_not_found", "operation not found")
 		return
@@ -181,7 +209,12 @@ func (h *Handler) ListOperations(w http.ResponseWriter, r *http.Request, u *iden
 	if access == nil {
 		return
 	}
-	operations, err := adminstore.ListOperations(r.Context(), h.Pool, u.UserID, access.InstallationID, position, 11)
+	var operations []adminstore.OperationSummary
+	err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+		var err error
+		operations, err = adminstore.ListOperations(r.Context(), tx, u.UserID, access.InstallationID, position, 11)
+		return err
+	})
 	if err != nil {
 		response.InternalError(h.Log, w, r, errors.New("administration history lookup failed"))
 		return

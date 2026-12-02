@@ -13,7 +13,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs"
 	"github.com/upayanmazumder/gitorgasm/core/internal/obs"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
-	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/maintenance"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 )
 
 func runWorker(ctx context.Context, log *slog.Logger) error {
@@ -28,29 +29,49 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	pool, err := db.Open(ctx, cfg.DatabaseURL, dbLimits(cfg))
+	pool, err := db.Open(ctx, cfg.DatabaseURL, dbLimits(cfg, cfg.DBMaxConns))
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	sealer, err := secure.NewSealer(cfg.TokenKey)
+	if err := db.ValidateRuntimeRole(ctx, pool, "gitorgasm_worker"); err != nil {
+		return err
+	}
+	systemPool, err := db.Open(ctx, cfg.SystemDatabaseURL, dbLimits(cfg, 2))
+	if err != nil {
+		return err
+	}
+	defer systemPool.Close()
+	if err := db.ValidateRuntimeRole(ctx, systemPool, "gitorgasm_system"); err != nil {
+		return err
+	}
+	maintenanceStore := maintenance.NewSystem(systemPool)
+	keyring, err := cfg.NewKeyring()
 	if err != nil {
 		return err
 	}
 	client, err := jobs.NewWorkerClient(pool, github.New(cfg.GitHub), jobs.WorkerOptions{
 		Concurrency: cfg.WorkerCount, ReconcileEvery: cfg.ReconcileEvery, Logger: log,
-		Scorer: scorer.New(cfg.ScoringBin, 1, time.Minute),
-		Sealer: sealer,
+		Scorer:  scorer.New(cfg.ScoringBin, 1, time.Minute),
+		Keyring: keyring, TokenRefreshSkew: cfg.TokenRefreshSkew,
+		Deliveries: webhooks.NewSystem(systemPool), Maintenance: maintenanceStore,
 	})
 	if err != nil {
 		return err
 	}
+	stopObserving, err := obs.ObserveJobs(context.WithoutCancel(ctx), client, maintenanceStore, log)
+	if err != nil {
+		return err
+	}
+	defer stopObserving()
 	if err := client.Start(ctx); err != nil {
 		return err
 	}
 	// The worker has no public port. Its metrics port also answers liveness and readiness.
 	metrics := obs.MetricsServer(cfg.MetricsAddr, func(r *http.Request) error { return pool.Ping(r.Context()) })
 	return serve(ctx, log, cfg.ShutdownTimeout, []*http.Server{metrics}, func(c context.Context) error {
-		return errors.Join(client.Stop(c), shutdownTracing(c))
+		stopErr := client.Stop(c)
+		stopObserving()
+		return errors.Join(stopErr, shutdownTracing(c))
 	})
 }

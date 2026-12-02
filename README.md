@@ -11,9 +11,9 @@
 
 Gitorgasm is a website for teams that work on GitHub. Sign in with GitHub, add Gitorgasm to your organization, and open it to see how the work is going.
 
-It scores the people, projects, and teams in your organization, so you can see who contributes and which projects are active. Pick a time period, search or filter the list, and Gitorgasm remembers your choices for next time.
+It scores the people, projects, and teams in your organization. Pick a time period and filters, inspect activity counts and line totals, save a view, or download scoring options as JSON and results as CSV. Analytics and contributor profiles show recorded activity separately from weighted scores; Repositories and Access show sync progress and the GitHub App's granted access.
 
-Owners also get a People page for changes that take a long time one by one. You can invite people, add them to a team, or change their roles, up to 50 people at a time. Build the list from a GitHub search, your current members, pasted usernames, or a CSV or JSON file. You check every change before you send it, and you see how each one went afterward.
+Owners also get a People page for invitations, membership and role changes, and team management. Build a list of up to 50 usernames from GitHub search, current members, pasted usernames, or a CSV or JSON file. Review a server plan that makes no GitHub changes, explicitly confirm execution, and follow each target's durable result. Owners without Members write permission can still inspect the member directory, invitations, and audit history.
 
 Gitorgasm follows your GitHub permissions. If you can't open an organization on GitHub, you can't see it here. Only owners can use the People page.
 

@@ -26,7 +26,12 @@ async function violations() {
 
 describe('People workspace accessibility', () => {
   it('has no violations in the editor with every source', async () => {
-    mockApi({ 'GET /members': () => ({ data: [{ id: 11, login: 'alice' }], next_cursor: null }) });
+    mockApi({
+      'GET /members': () => ({
+        data: [{ id: 11, login: 'alice', role: 'member' }],
+        next_cursor: null,
+      }),
+    });
     const { user } = renderPeople();
     await paste(user, 'alice not/valid');
 
@@ -45,7 +50,7 @@ describe('People workspace accessibility', () => {
     await paste(user, 'alice bob');
     await choose(user, 'Organization owner');
     await review(user);
-    await user.click(screen.getByRole('button', { name: 'Make 2 people owners' }));
+    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(await violations()).toEqual([]);

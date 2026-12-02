@@ -21,39 +21,33 @@ const SUMMARY_ORDER: readonly ResultStatus[] = [
   'not_attempted',
 ];
 
-const LABELS: Record<ResultStatus, Record<Kind, string>> = {
-  succeeded: {
-    invite: 'Invitation sent',
-    team_membership: 'Added to team',
-    organization_role: 'Role changed',
-  },
-  invited: {
-    invite: 'Invitation sent',
-    team_membership: 'Invited to organization and team',
-    organization_role: 'Invitation sent',
-  },
-  unchanged: {
-    invite: 'Already a member or invited',
-    team_membership: 'Already on the team or invited',
-    organization_role: 'Already has this role',
-  },
-  failed: { invite: 'Failed', team_membership: 'Failed', organization_role: 'Failed' },
-  unknown: {
-    invite: 'Outcome unknown',
-    team_membership: 'Outcome unknown',
-    organization_role: 'Outcome unknown',
-  },
-  not_attempted: {
-    invite: 'Not attempted',
-    team_membership: 'Not attempted',
-    organization_role: 'Not attempted',
-  },
-  running: {
-    invite: 'In progress',
-    team_membership: 'In progress',
-    organization_role: 'In progress',
-  },
-  queued: { invite: 'Waiting', team_membership: 'Waiting', organization_role: 'Waiting' },
+const LABELS: Record<ResultStatus, string> = {
+  succeeded: 'Changed',
+  invited: 'Invitation sent',
+  unchanged: 'Unchanged',
+  failed: 'Failed',
+  unknown: 'Outcome unknown',
+  not_attempted: 'Not attempted',
+  running: 'In progress',
+  queued: 'Waiting',
+};
+
+const SUCCEEDED_LABELS: Record<Kind, string> = {
+  invite: 'Invitation sent',
+  team_membership: 'Added to team',
+  organization_role: 'Role changed',
+  member_removal: 'Removed from organization',
+  team_member_removal: 'Removed from team',
+  invitation_cancellation: 'Invitation cancelled',
+  team_create: 'Team created',
+  team_update: 'Team updated',
+  team_delete: 'Team deleted',
+};
+
+const UNCHANGED_LABELS: Partial<Record<Kind, string>> = {
+  invite: 'Already a member or invited',
+  team_membership: 'Already on the team or invited',
+  organization_role: 'Already has this role',
 };
 
 const SUMMARY_TERMS: Partial<Record<ResultStatus, string>> = {
@@ -79,11 +73,26 @@ export interface ResultGroup {
 export function groupResults({
   kind,
   results,
-}: Pick<Operation, 'kind' | 'results'>): ResultGroup[] {
+  mode,
+}: Pick<Operation, 'kind' | 'results' | 'mode'>): ResultGroup[] {
   return GROUP_ORDER.map(status => ({
     status,
-    label: LABELS[status][kind],
-    results: results.filter(result => groupOf(kind, result.status) === status),
+    label: `${mode === 'plan' ? 'Predicted: ' : ''}${
+      status === 'succeeded'
+        ? SUCCEEDED_LABELS[kind]
+        : status === 'unchanged'
+          ? (UNCHANGED_LABELS[kind] ?? LABELS[status])
+          : status === 'invited' && kind === 'team_membership'
+            ? 'Invited to organization and team'
+            : LABELS[status]
+    }`,
+    results: results.filter(
+      result =>
+        groupOf(
+          kind,
+          mode === 'plan' ? (result.predicted_status ?? result.status) : result.status
+        ) === status
+    ),
   })).filter(group => group.results.length > 0);
 }
 

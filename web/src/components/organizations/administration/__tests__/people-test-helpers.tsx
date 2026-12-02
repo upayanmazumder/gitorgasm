@@ -6,7 +6,7 @@ import { vi } from 'vitest';
 
 import { api } from '@/api';
 
-import type { Capability, Operation } from '../data';
+import type { Capability, Operation, TargetResult } from '../data';
 import { PeopleView } from '../people-view';
 
 export const actor = { github_id: 7, login: 'Owner' };
@@ -22,21 +22,44 @@ export const capability: Capability = {
 // Receipt IDs are 43 URL-safe characters.
 export const receiptId = (n: number) => `receipt${n}`.padEnd(43, 'x');
 
-export function operation(overrides: Partial<Operation> = {}): Operation {
+interface OperationOverrides extends Omit<Partial<Operation>, 'results'> {
+  results?: (Pick<TargetResult, 'status'> & Partial<TargetResult>)[];
+}
+
+export function operation({
+  results = [
+    { login: 'alice', status: 'queued' },
+    { login: 'bob', status: 'queued' },
+  ],
+  ...overrides
+}: OperationOverrides = {}): Operation {
   return {
     id: receiptId(1),
     kind: 'invite',
+    mode: 'execute',
+    plan_of: null,
+    plan_expires_at: null,
+    cancel_requested_at: null,
+    payload: {},
     status: 'queued',
     team_slug: null,
     role: null,
     target_count: 2,
     created_at: '2026-11-03T10:00:00Z',
     completed_at: null,
-    results: [
-      { login: 'alice', status: 'queued', code: null, message: null },
-      { login: 'bob', status: 'queued', code: null, message: null },
-    ],
     ...overrides,
+    results: results.map(result => ({
+      target_kind: 'login',
+      target_ref: result.login?.toLowerCase() ?? '',
+      login: null,
+      predicted_status: null,
+      predicted_code: null,
+      result_id: null,
+      result_slug: null,
+      code: null,
+      message: null,
+      ...result,
+    })),
   };
 }
 
@@ -58,6 +81,8 @@ const defaults: Record<string, Handler> = {
     next_cursor: null,
   }),
   'GET /members': () => ({ data: [], next_cursor: null }),
+  'GET /invitations': () => ({ data: [], next_cursor: null }),
+  'GET /audit': () => ({ data: [], next_cursor: null }),
 };
 
 function describeCall(config: {
@@ -68,7 +93,7 @@ function describeCall(config: {
   data?: unknown;
 }): Call {
   const suffix = (config.url ?? '').split('/administration')[1] ?? '';
-  const route = suffix.replace(/^\/operations\/[^/]+$/, '/operations/:id') || '/';
+  const route = suffix.replace(/^\/operations\/[^/]+(?=\/|$)/, '/operations/:id') || '/';
   return {
     method: (config.method ?? 'get').toUpperCase(),
     route,
@@ -84,6 +109,10 @@ export function mockApi(routes: Record<string, Handler> = {}) {
   const table = { ...defaults, ...routes };
   vi.spyOn(api, 'request').mockImplementation(async config => {
     const call = describeCall(config);
+    const version = call.route.startsWith('/operations') ? 'v2' : 'v1';
+    if (!config.url?.startsWith(`/${version}/organizations/acme/administration`)) {
+      throw new Error(`Unexpected administration API version: ${config.url}`);
+    }
     calls.push(call);
     const handler = table[`${call.method} ${call.route}`];
     if (!handler) throw new Error(`Unhandled ${call.method} ${call.route}`);

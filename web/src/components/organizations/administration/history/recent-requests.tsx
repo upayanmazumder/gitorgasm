@@ -6,11 +6,13 @@ import { cn } from '@/lib';
 import { formatDateTime } from '@/utils';
 
 import { useRecentOperations, type Operation, type OperationSummary } from '../data';
-import { people } from '../draft';
+import { ACTION_LABELS, people } from '../draft';
 import { ReadError } from '../read-error';
 
 const STATUS_LABELS: Record<OperationSummary['status'], string> = {
   queued: 'Waiting',
+  planning: 'Planning',
+  ready: 'Plan ready',
   running: 'In progress',
   completed: 'Finished',
   interrupted: 'Stopped',
@@ -19,7 +21,11 @@ const STATUS_LABELS: Record<OperationSummary['status'], string> = {
 function title({ kind, team_slug, role }: OperationSummary) {
   if (kind === 'invite') return 'Invite to organization';
   if (kind === 'team_membership') return `Add to team ${team_slug}`;
-  return role === 'admin' ? 'Change role to Organization owner' : 'Change role to Member';
+  if (kind === 'organization_role') {
+    return role === 'admin' ? 'Change role to Organization owner' : 'Change role to Member';
+  }
+  if (kind === 'team_member_removal') return `Remove from team ${team_slug}`;
+  return ACTION_LABELS[kind];
 }
 
 interface Props {
@@ -72,8 +78,15 @@ export function RecentRequests({ login, receipt, active, onOpen, register }: Pro
                 >
                   <span className="font-semibold">{title(row)}</span>
                   <span className="block text-sm text-muted-foreground">
-                    {people(row.target_count)}, {STATUS_LABELS[status]}, sent{' '}
-                    {formatDateTime(row.created_at)}
+                    {[
+                      'invitation_cancellation',
+                      'team_create',
+                      'team_update',
+                      'team_delete',
+                    ].includes(row.kind)
+                      ? `${row.target_count} ${row.target_count === 1 ? 'target' : 'targets'}`
+                      : people(row.target_count)}
+                    , {STATUS_LABELS[status]}, sent {formatDateTime(row.created_at)}
                   </span>
                 </Link>
               </li>

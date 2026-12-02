@@ -149,3 +149,54 @@ func TestTenantEntriesAreRemovedWhenIdle(t *testing.T) {
 		}
 	}
 }
+
+func TestCalculateReleasesInputAfterEveryOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		script    string
+		cancelled bool
+		wantError bool
+	}{
+		{name: "success", script: "#!/bin/sh\nprintf '{}'\n"},
+		{name: "failure", script: "#!/bin/sh\nexit 1\n", wantError: true},
+		{name: "cancellation", script: "#!/bin/sh\nprintf '{}'\n", cancelled: true, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := filepath.Join(t.TempDir(), "score")
+			if err := os.WriteFile(bin, []byte(tc.script), 0o700); err != nil { //nolint:gosec // test executable
+				t.Fatal(err)
+			}
+			runner := New(bin, 1, time.Second)
+			release, err := runner.acquire(context.Background(), 10, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.CreateTemp(t.TempDir(), "input-*")
+			if err != nil {
+				release()
+				t.Fatal(err)
+			}
+			input := &Input{file: file, query: fast, release: release}
+			defer func() {
+				if err := input.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancelled {
+				cancel()
+			}
+			_, err = runner.Calculate(ctx, input)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("calculate error = %v, wantError = %v", err, tc.wantError)
+			}
+			if _, err := os.Stat(file.Name()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("input remains after calculation: %v", err)
+			}
+			if len(runner.slots) != 0 || len(runner.users.held) != 0 || len(runner.installations.held) != 0 {
+				t.Fatal("calculation retained scorer or tenant reservations")
+			}
+		})
+	}
+}

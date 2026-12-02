@@ -1,31 +1,22 @@
-export interface ScoreRow {
-  userId?: number;
-  userLogin?: string;
-  repoName?: string;
-  score: number;
-  rank: number;
-}
+import type * as z from 'zod';
 
-export interface ScoreResult {
-  data: { contributors: ScoreRow[]; repositories: ScoreRow[]; teams: ScoreRow[] };
-  state: { generation: number; last_ingested_at: string | null; ingestion_failed: boolean };
-  fresh: boolean;
-}
+import type { scoreQuerySchema } from './query-schema';
+import type {
+  contributorScoreSchema,
+  presetSchema,
+  repositoryScoreSchema,
+  scoreResultSchema,
+  teamScoreSchema,
+} from './schemas';
 
-export interface ScoreQuery {
-  period?: { kind: string; preset?: string; start?: string; end?: string };
-  filter?: {
-    preset?: string;
-    search?: string | null;
-    users?: number[];
-    repositories?: string[];
-    kinds?: string[];
-    excludeBots?: boolean;
-  };
-  rules?: object;
-}
-
-export interface Preset {
-  name: string;
-  query: ScoreQuery;
-}
+export type ContributorScore = z.infer<typeof contributorScoreSchema>;
+export type RepositoryScore = z.infer<typeof repositoryScoreSchema>;
+export type TeamScore = z.infer<typeof teamScoreSchema>;
+export type ScoreResult = z.infer<typeof scoreResultSchema>;
+export type ScoreQuery = z.infer<typeof scoreQuerySchema>;
+export type Preset = z.infer<typeof presetSchema>;
+export type ScoreView = 'contributors' | 'repositories' | 'teams';
+export type ScoreTotals = Pick<
+  ContributorScore,
+  'score' | 'counts' | 'breakdown' | 'additions' | 'deletions'
+>;

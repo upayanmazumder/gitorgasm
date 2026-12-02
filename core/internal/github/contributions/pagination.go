@@ -31,3 +31,14 @@ func contributionPages[T any](ctx context.Context, c *github.Client, installatio
 	}
 	return nil
 }
+
+func contributionParentPages[T any](ctx context.Context, c *github.Client, installationID int64, path, operation string, saved []T, savedNext string, visit func([]T, string) (bool, error)) error {
+	if saved != nil {
+		stop, err := visit(saved, savedNext)
+		if err != nil || stop {
+			return err
+		}
+		path = savedNext
+	}
+	return contributionPages(ctx, c, installationID, path, operation, visit)
+}

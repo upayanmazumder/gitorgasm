@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +76,11 @@ func decodeCursor(raw string, expected cursor) (cursor, bool) {
 	}
 	if got.Resource == "operations" {
 		if got.Page != 0 || got.CreatedAt.IsZero() || !operationIDPattern.MatchString(got.ID) {
+			return cursor{}, false
+		}
+	} else if got.Resource == "mirrored_members" || got.Resource == "invitations" {
+		id, err := strconv.ParseInt(got.ID, 10, 64)
+		if err != nil || id <= 0 || got.Page != 0 || !got.CreatedAt.IsZero() {
 			return cursor{}, false
 		}
 	} else if got.Page < 2 || got.Page > directoryPageLimit(got.Resource) || !got.CreatedAt.IsZero() || got.ID != "" {

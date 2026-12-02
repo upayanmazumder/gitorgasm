@@ -15,6 +15,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	adminstore "github.com/upayanmazumder/gitorgasm/core/internal/store/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -40,7 +41,7 @@ func TestAdministrationInvitesOnlyNewUsersAndNeverReplays(t *testing.T) {
 	f.members["member"] = orgMember{ID: 21, State: "active", Role: "member"}
 	f.members["pending"] = orgMember{ID: 22, State: "pending", Role: "member"}
 	a := newAdminFixture(t, f)
-	id := a.submit(t, `{"kind":"invite","logins":["new-user","member","pending","company","missing"]}`)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"new-user"},{"kind":"login","login":"member"},{"kind":"login","login":"pending"},{"kind":"login","login":"company"},{"kind":"login","login":"missing"}]}`)
 	f.onWrite = func(string) {
 		var status string
 		if err := a.pool.QueryRow(context.Background(), `SELECT status FROM administration_targets WHERE operation_id=$1 AND position=0`, id).Scan(&status); err != nil || status != "running" {
@@ -65,7 +66,7 @@ func TestAdministrationTeamPreservesMaintainersAndSeparatesPending(t *testing.T)
 	f.team["pending"] = orgMember{State: "pending", Role: "member"}
 	f.members["active"] = orgMember{ID: 22, State: "active", Role: "member"}
 	a := newAdminFixture(t, f)
-	id := a.submit(t, `{"kind":"team_membership","team_slug":"core","logins":["maintainer","pending","active","outsider"]}`)
+	id := a.submit(t, `{"kind":"team_membership","team_slug":"core","mode":"execute","targets":[{"kind":"login","login":"maintainer"},{"kind":"login","login":"pending"},{"kind":"login","login":"active"},{"kind":"login","login":"outsider"}]}`)
 	a.run(context.Background(), t, id)
 	assertAdminResults(t, a, id, "completed", "maintainer=unchanged:already_team_member pending=unchanged:already_team_member active=succeeded:team_member_added outsider=invited:team_invitation_sent")
 	writes, _ := f.recorded()
@@ -88,14 +89,14 @@ func TestAdministrationRolesRequireActiveMemberAndStableSelfIdentity(t *testing.
 	f.members["member"] = orgMember{ID: 21, State: "active", Role: "member"}
 	f.members["pending"] = orgMember{ID: 22, State: "pending", Role: "member"}
 	a := newAdminFixture(t, f)
-	id := a.submit(t, `{"kind":"organization_role","role":"member","logins":["renamed-alice","owner","member","pending","outsider"]}`)
+	id := a.submit(t, `{"kind":"organization_role","role":"member","mode":"execute","targets":[{"kind":"login","login":"renamed-alice"},{"kind":"login","login":"owner"},{"kind":"login","login":"member"},{"kind":"login","login":"pending"},{"kind":"login","login":"outsider"}]}`)
 	a.run(context.Background(), t, id)
 	assertAdminResults(t, a, id, "completed", "renamed-alice=failed:self_demotion_forbidden owner=succeeded:role_changed member=unchanged:role_unchanged pending=failed:active_member_required outsider=failed:active_member_required")
 	writes, _ := f.recorded()
 	if len(writes) != 1 || !strings.Contains(writes[0], "PUT /orgs/acme/memberships/owner") {
 		t.Fatalf("role change invited/demoted another account: %v", writes)
 	}
-	promote := a.submit(t, `{"kind":"organization_role","role":"admin","logins":["member"]}`)
+	promote := a.submit(t, `{"kind":"organization_role","role":"admin","mode":"execute","targets":[{"kind":"login","login":"member"}]}`)
 	a.run(context.Background(), t, promote)
 	assertAdminResults(t, a, promote, "completed", "member=succeeded:role_changed")
 }
@@ -121,7 +122,7 @@ func TestAdministrationStopsWithoutReplayingAmbiguousWrites(t *testing.T) {
 			f.user("second", 21, "User")
 			f.writeStatus["first"] = tc.status
 			a := newAdminFixture(t, f)
-			id := a.submit(t, `{"kind":"invite","logins":["first","second"]}`)
+			id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 			a.run(context.Background(), t, id)
 			status, rest := "completed", "second=invited:invitation_sent"
 			wantWrites := 2
@@ -158,7 +159,7 @@ func TestAdministrationStopsWithoutReplayingAmbiguousWrites(t *testing.T) {
 }
 
 func TestAdministrationReauthorizesEachTarget(t *testing.T) {
-	for _, reason := range []string{"owner", "token", "session", "grant"} {
+	for _, reason := range []string{"owner", "token", "session", "grant", "deleted", "suspended"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newOrgGitHub()
 			f.user("first", 20, "User")
@@ -181,6 +182,14 @@ func TestAdministrationReauthorizesEachTarget(t *testing.T) {
 					if err != nil {
 						t.Error(err)
 					}
+				case "deleted":
+					if _, err := a.pool.Exec(context.Background(), `UPDATE installations SET deleted_at = now() WHERE github_id = $1`, instID); err != nil {
+						t.Error(err)
+					}
+				case "suspended":
+					if _, err := a.pool.Exec(context.Background(), `UPDATE installations SET suspended_at = now() WHERE github_id = $1`, instID); err != nil {
+						t.Error(err)
+					}
 				}
 			}
 			if reason == "token" {
@@ -189,10 +198,13 @@ func TestAdministrationReauthorizesEachTarget(t *testing.T) {
 			if reason == "session" {
 				code = "session_expired"
 			}
-			if reason == "grant" {
+			if reason == "grant" || reason == "deleted" {
 				code = "organization_not_found"
 			}
-			id := a.submit(t, `{"kind":"invite","logins":["first","second"]}`)
+			if reason == "suspended" {
+				code = "installation_suspended"
+			}
+			id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 			a.run(context.Background(), t, id)
 			assertAdminResults(t, a, id, "interrupted", "first=invited:invitation_sent second=not_attempted:"+code)
 			writes, _ := f.recorded()
@@ -209,12 +221,12 @@ func TestAdministrationCancellationFinalizesAttemptAndRemainder(t *testing.T) {
 	f.user("second", 21, "User")
 	f.writeStatus["first"] = blockWrite
 	a := newAdminFixture(t, f)
-	id := a.submit(t, `{"kind":"invite","logins":["first","second"]}`)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- a.worker.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id}})
+		done <- a.worker.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id, InstallationID: instID}})
 	}()
 	select {
 	case <-f.writing:
@@ -243,7 +255,7 @@ func TestAdministrationPreviouslyClaimedOperationCannotReplay(t *testing.T) {
 	f.user("first", 20, "User")
 	f.user("second", 21, "User")
 	a := newAdminFixture(t, f)
-	id := a.submit(t, `{"kind":"invite","logins":["first","second"]}`)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 	claimed, err := adminstore.ClaimOperation(context.Background(), a.pool, id)
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v, %v", claimed, err)
@@ -263,13 +275,13 @@ func TestAdministrationGlobalLockSerializesDistinctBatches(t *testing.T) {
 	f := newOrgGitHub()
 	f.user("first", 20, "User")
 	a := newAdminFixture(t, f)
-	first := a.submit(t, `{"kind":"invite","logins":["first"]}`)
-	second := a.submit(t, `{"kind":"invite","logins":["first"]}`)
+	first := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
+	second := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
 	entered, release := make(chan struct{}), make(chan struct{})
 	f.onWrite = func(string) { close(entered); <-release }
 	done := make(chan error, 1)
 	go func() {
-		done <- a.worker.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: first}})
+		done <- a.worker.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: first, InstallationID: instID}})
 	}()
 	select {
 	case <-entered:
@@ -278,7 +290,7 @@ func TestAdministrationGlobalLockSerializesDistinctBatches(t *testing.T) {
 	}
 	// A separately constructed worker represents another process/replica sharing PostgreSQL.
 	replica := *a.worker
-	err := replica.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: second}})
+	err := replica.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: second, InstallationID: instID}})
 	var snooze *river.JobSnoozeError
 	if !errors.As(err, &snooze) {
 		close(release)
@@ -314,12 +326,12 @@ func TestAdministrationPacesWritesBeforeFreshAuthorization(t *testing.T) {
 			t.Errorf("writes only %s apart; need %s", delta, a.worker.WriteInterval)
 		}
 	}
-	id := a.submit(t, `{"kind":"invite","logins":["first","second"]}`)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 	a.run(context.Background(), t, id)
 	assertAdminResults(t, a, id, "completed", "first=invited:invitation_sent second=invited:invitation_sent")
 	f.set(func(f *orgGitHub) {
-		if len(f.ownerChecks) != 2 || f.ownerChecks[1].Sub(first) < a.worker.WriteInterval {
-			t.Errorf("second owner check preceded pacing delay: %v, first write %v", f.ownerChecks, first)
+		if len(f.ownerChecks) < 2 || f.ownerChecks[len(f.ownerChecks)-1].Sub(first) < a.worker.WriteInterval {
+			t.Errorf("final owner check preceded pacing delay: %v, first write %v", f.ownerChecks, first)
 		}
 	})
 }
@@ -330,7 +342,7 @@ func TestAdministrationRevalidatesTeamBeforeEachWrite(t *testing.T) {
 	f.user("second", 21, "User")
 	f.onWrite = func(string) { f.teamMissing = true }
 	a := newAdminFixture(t, f)
-	id := a.submit(t, `{"kind":"team_membership","team_slug":"core","logins":["first","second"]}`)
+	id := a.submit(t, `{"kind":"team_membership","team_slug":"core","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 	a.run(context.Background(), t, id)
 	assertAdminResults(t, a, id, "interrupted", "first=invited:team_invitation_sent second=failed:team_not_found")
 	writes, _ := f.recorded()
@@ -344,7 +356,7 @@ func TestAdministrationWriteValidationDoesNotExposeUpstreamError(t *testing.T) {
 	f.user("first", 20, "User")
 	f.writeStatus["first"] = http.StatusUnprocessableEntity
 	a := newAdminFixture(t, f)
-	id := a.submit(t, `{"kind":"invite","logins":["first"]}`)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
 	a.run(context.Background(), t, id)
 	assertAdminResults(t, a, id, "completed", "first=failed:github_invalid")
 }
@@ -367,7 +379,7 @@ func TestAdministrationReadFailuresNeverBecomeAttemptedWrites(t *testing.T) {
 			f.user("third", 22, "User")
 			f.readStatus = map[string]int{tc.path: tc.status}
 			a := newAdminFixture(t, f)
-			id := a.submit(t, `{"kind":"invite","logins":["first","second","third"]}`)
+			id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"},{"kind":"login","login":"third"}]}`)
 			a.run(context.Background(), t, id)
 			assertAdminResults(t, a, id, "interrupted", "first=invited:invitation_sent second=not_attempted:"+tc.code+" third=not_attempted:"+tc.code)
 			writes, _ := f.recorded()
@@ -385,7 +397,7 @@ func TestAdministrationDurableBoundaryFailureNeverReplaysWrite(t *testing.T) {
 			f.user("first", 20, "User")
 			f.user("second", 21, "User")
 			a := newAdminFixture(t, f)
-			id := a.submit(t, `{"kind":"invite","logins":["first","second"]}`)
+			id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 			condition := "NEW.status = 'running'"
 			if boundary == "finish" {
 				condition = "OLD.status = 'running' AND NEW.status = 'invited'"
@@ -398,7 +410,7 @@ func TestAdministrationDurableBoundaryFailureNeverReplaysWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = a.worker.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id}})
+			err = a.worker.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id, InstallationID: instID}})
 			if err == nil {
 				t.Fatal("durable boundary failure was not reported")
 			}
@@ -434,7 +446,7 @@ func TestAdministrationMembershipChangedDuringRoleWriteIsUnknown(t *testing.T) {
 				f.writeStatus["first"] = http.StatusOK
 			}
 			a := newAdminFixture(t, f)
-			id := a.submit(t, `{"kind":"organization_role","role":"admin","logins":["first","second"]}`)
+			id := a.submit(t, `{"kind":"organization_role","role":"admin","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 			a.run(context.Background(), t, id)
 			assertAdminResults(t, a, id, "interrupted", "first=unknown:membership_changed second=not_attempted:membership_changed")
 			a.run(context.Background(), t, id)
@@ -458,17 +470,17 @@ func TestAdministrationLockDoesNotBlockAnotherInstallation(t *testing.T) {
 	if err := tenancy.ReplaceUserInstallations(ctx, a.pool, a.userID, []int64{instID, other}); err != nil {
 		t.Fatal(err)
 	}
-	first := a.submit(t, `{"kind":"invite","logins":["first"]}`)
-	req, err := administration.ParseRequest([]byte(`{"kind":"invite","logins":["first"]}`))
+	first := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
+	req, err := administration.ParseRequest([]byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	secondID := secure.RandomToken()
-	err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+	err = store.WithInstallation(ctx, a.pool, a.userID, other, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, adminstore.NewOperation{
 			ID: secondID, InstallationID: other, AccountID: 200, ActorUserID: a.userID, SessionHash: secure.Hash(actorSession),
 			IdempotencyKey: "00000000-0000-4000-8000-0000000000aa", Fingerprint: req.Fingerprint(),
-			Kind: req.Kind, Logins: req.Logins,
+			Kind: req.Kind, Mode: req.Mode, Targets: adminTargetInputs(req.Targets),
 		})
 		return err
 	})
@@ -479,7 +491,7 @@ func TestAdministrationLockDoesNotBlockAnotherInstallation(t *testing.T) {
 	f.onWrite = func(string) { close(entered); <-release }
 	done := make(chan error, 1)
 	go func() {
-		done <- a.worker.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: first}})
+		done <- a.worker.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: first, InstallationID: instID}})
 	}()
 	select {
 	case <-entered:
@@ -487,7 +499,7 @@ func TestAdministrationLockDoesNotBlockAnotherInstallation(t *testing.T) {
 		t.Fatal("first worker never wrote")
 	}
 	replica := *a.worker
-	err = replica.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: secondID}})
+	err = replica.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: secondID, InstallationID: other}})
 	var snooze *river.JobSnoozeError
 	if errors.As(err, &snooze) {
 		close(release)
@@ -502,4 +514,329 @@ func TestAdministrationLockDoesNotBlockAnotherInstallation(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestAdministrationNewResourceActions(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, result, method string
+		setup                      func(*orgGitHub)
+	}{
+		{"member removal", `{"kind":"member_removal","mode":"execute","targets":[{"kind":"login","login":"selected"}]}`, "selected=succeeded:member_removed", "DELETE /orgs/acme/members/selected", func(f *orgGitHub) { f.members["selected"] = orgMember{ID: 20, State: "active", Role: "admin"} }},
+		{"maintainer removal", `{"kind":"team_member_removal","mode":"execute","team_slug":"core","targets":[{"kind":"login","login":"selected"}]}`, "selected=succeeded:team_member_removed", "DELETE /orgs/acme/teams/core/memberships/selected", func(f *orgGitHub) { f.team["selected"] = orgMember{State: "active", Role: "maintainer"} }},
+		{"null invitee cancellation", `{"kind":"invitation_cancellation","mode":"execute","targets":[{"kind":"invitation","id":82}]}`, "82=succeeded:invitation_cancelled", "DELETE /orgs/acme/invitations/82", func(f *orgGitHub) {
+			f.invitations[1] = []models.OrganizationInvitation{{ID: 81}}
+			f.invitations[2] = []models.OrganizationInvitation{{ID: 82, Login: nil}}
+		}},
+		{"team name with spaces", `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"Research People","privacy":"secret"}}`, "Research People=succeeded:team_created", "POST /orgs/acme/teams", nil},
+		{"sparse team update", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"description":""}}`, "core=succeeded:team_updated", "PATCH /orgs/acme/teams/core", func(f *orgGitHub) {
+			team := f.resources["core"]
+			team.Description = new("before")
+			f.resources["core"] = team
+		}},
+		{"team deletion", `{"kind":"team_delete","mode":"execute","targets":[{"kind":"team","slug":"core"}]}`, "core=succeeded:team_deleted", "DELETE /orgs/acme/teams/core", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOrgGitHub()
+			f.user("selected", 20, "User")
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			a := newAdminFixture(t, f)
+			id := a.submit(t, tc.body)
+			a.run(context.Background(), t, id)
+			a.run(context.Background(), t, id)
+			assertAdminResults(t, a, id, "completed", tc.result)
+			writes, _ := f.recorded()
+			if len(writes) != 1 || !strings.HasPrefix(writes[0], tc.method+" ") {
+				t.Fatalf("writes: %v", writes)
+			}
+			if tc.name == "sparse team update" && !strings.HasSuffix(writes[0], `{"description":""}`) {
+				t.Fatalf("update overwrote omitted fields: %s", writes[0])
+			}
+			if tc.name == "team name with spaces" {
+				var resultID *int64
+				var slug *string
+				if err := a.pool.QueryRow(context.Background(), `SELECT result_id,result_slug FROM administration_targets WHERE operation_id=$1`, id).Scan(&resultID, &slug); err != nil {
+					t.Fatal(err)
+				}
+				if resultID == nil || *resultID != 91 || slug == nil || *slug != "github-returned-slug" {
+					t.Fatalf("invented/lost identity: %v %v", resultID, slug)
+				}
+			}
+			var auditCount, followups int
+			if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE action='organization.administration_item' AND target=$1`, "administration_operation:"+id).Scan(&auditCount); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE kind='sync_people'`).Scan(&followups); err != nil {
+				t.Fatal(err)
+			}
+			if auditCount != 1 || followups != 1 {
+				t.Fatalf("terminal audit/followup counts %d/%d", auditCount, followups)
+			}
+		})
+	}
+}
+
+func TestAdministrationPlansAllKindsWithoutWriting(t *testing.T) {
+	for _, body := range []string{
+		`{"kind":"invite","mode":"plan","targets":[{"kind":"login","login":"selected"}]}`,
+		`{"kind":"team_membership","mode":"plan","team_slug":"core","targets":[{"kind":"login","login":"selected"}]}`,
+		`{"kind":"organization_role","mode":"plan","role":"admin","targets":[{"kind":"login","login":"selected"}]}`,
+		`{"kind":"member_removal","mode":"plan","targets":[{"kind":"login","login":"selected"}]}`,
+		`{"kind":"team_member_removal","mode":"plan","team_slug":"core","targets":[{"kind":"login","login":"selected"}]}`,
+		`{"kind":"invitation_cancellation","mode":"plan","targets":[{"kind":"invitation","id":82}]}`,
+		`{"kind":"team_create","mode":"plan","targets":[],"payload":{"name":"Research People","privacy":"closed"}}`,
+		`{"kind":"team_update","mode":"plan","targets":[{"kind":"team","slug":"core"}],"payload":{"name":"Renamed Core"}}`,
+		`{"kind":"team_delete","mode":"plan","targets":[{"kind":"team","slug":"core"}]}`,
+	} {
+		req, err := administration.ParseRequest([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Run(req.Kind, func(t *testing.T) {
+			f := newOrgGitHub()
+			f.user("selected", 20, "User")
+			f.members["selected"] = orgMember{ID: 20, State: "active", Role: "member"}
+			f.team["selected"] = orgMember{State: "active", Role: "maintainer"}
+			f.invitations[1] = []models.OrganizationInvitation{{ID: 82}}
+			a := newAdminFixture(t, f)
+			id := a.submit(t, body)
+			a.run(context.Background(), t, id)
+			a.run(context.Background(), t, id)
+			var status, targetStatus, prediction, code string
+			var duration time.Duration
+			var ready, expires time.Time
+			if err := a.pool.QueryRow(context.Background(), `SELECT o.status,o.completed_at,o.plan_expires_at,t.status,t.predicted_status,t.predicted_code FROM administration_operations o JOIN administration_targets t ON t.operation_id=o.id WHERE o.id=$1`, id).Scan(&status, &ready, &expires, &targetStatus, &prediction, &code); err != nil {
+				t.Fatal(err)
+			}
+			duration = expires.Sub(ready)
+			writes, _ := f.recorded()
+			if status != "ready" || targetStatus != "queued" || prediction == "" || code == "" || duration != time.Hour || len(writes) != 0 {
+				t.Fatalf("plan %s %s %s:%s expiry %s writes %v", status, targetStatus, prediction, code, duration, writes)
+			}
+			var count int
+			if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE kind='sync_people'`).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatal("plan enqueued a mutation followup")
+			}
+		})
+	}
+}
+
+func TestAdministrationPrechecksNoopsSelfRemovalAndConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, result string
+		setup              func(*orgGitHub)
+	}{
+		{"stable self", `{"kind":"member_removal","mode":"execute","targets":[{"kind":"login","login":"renamed-actor"}]}`, "renamed-actor=failed:self_removal_forbidden", func(f *orgGitHub) { f.user("renamed-actor", actorGitHubID, "User") }},
+		{"absent member", `{"kind":"member_removal","mode":"execute","targets":[{"kind":"login","login":"selected"}]}`, "selected=unchanged:not_member", nil},
+		{"absent team member", `{"kind":"team_member_removal","mode":"execute","team_slug":"core","targets":[{"kind":"login","login":"selected"}]}`, "selected=unchanged:not_team_member", nil},
+		{"absent invitation", `{"kind":"invitation_cancellation","mode":"execute","targets":[{"kind":"invitation","id":82}]}`, "82=unchanged:invitation_absent", nil},
+		{"absent team", `{"kind":"team_delete","mode":"execute","targets":[{"kind":"team","slug":"missing"}]}`, "missing=unchanged:team_not_found", nil},
+		{"create conflict", `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"core","privacy":"closed"}}`, "core=failed:team_conflict", nil},
+		{"update conflict", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"name":"Existing People"}}`, "core=failed:team_conflict", func(f *orgGitHub) {
+			f.resources["other"] = models.TeamResource{Team: models.Team{ID: 8, Name: "Existing People", Slug: "other"}}
+		}},
+		{"update noop", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"privacy":"closed"}}`, "core=unchanged:team_unchanged", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOrgGitHub()
+			f.user("selected", 20, "User")
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			a := newAdminFixture(t, f)
+			id := a.submit(t, tc.body)
+			a.run(context.Background(), t, id)
+			assertAdminResults(t, a, id, "completed", tc.result)
+			writes, _ := f.recorded()
+			if len(writes) != 0 {
+				t.Fatalf("precheck wrote: %v", writes)
+			}
+		})
+	}
+}
+
+func TestAdministrationOwnerLostDuringPrecheckPreventsWrite(t *testing.T) {
+	f := newOrgGitHub()
+	f.user("selected", 20, "User")
+	f.onRead = func(path string) {
+		if path == "/orgs/acme/memberships/selected" {
+			f.ownerRole = "member"
+		}
+	}
+	a := newAdminFixture(t, f)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"selected"}]}`)
+	a.run(context.Background(), t, id)
+	assertAdminResults(t, a, id, "interrupted", "selected=not_attempted:not_owner")
+	writes, _ := f.recorded()
+	if len(writes) != 0 {
+		t.Fatalf("stale authorization wrote: %v", writes)
+	}
+}
+
+func TestAdministrationDurableCancellationBetweenTargets(t *testing.T) {
+	f := newOrgGitHub()
+	f.user("first", 20, "User")
+	f.user("second", 21, "User")
+	a := newAdminFixture(t, f)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
+	f.onWrite = func(string) {
+		err := pgx.BeginFunc(context.Background(), a.pool, func(tx pgx.Tx) error {
+			_, err := adminstore.CancelOperation(context.Background(), tx, a.userID, instID, id, "cancel-fixture")
+			return err
+		})
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	a.run(context.Background(), t, id)
+	a.run(context.Background(), t, id)
+	assertAdminResults(t, a, id, "interrupted", "first=invited:invitation_sent second=not_attempted:cancelled")
+	writes, _ := f.recorded()
+	if len(writes) != 1 {
+		t.Fatalf("cancelled target wrote: %v", writes)
+	}
+}
+
+func TestAdministrationMissingSuccessfulTeamIdentityIsUnknownAndNeverReplayed(t *testing.T) {
+	for _, kind := range []string{"team_create", "team_update"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newOrgGitHub()
+			f.omitTeamIdentity = true
+			a := newAdminFixture(t, f)
+			body := `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"Research People","privacy":"closed"}}`
+			ref := "Research People"
+			if kind == "team_update" {
+				body = `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"name":"Renamed Core"}}`
+				ref = "core"
+			}
+			id := a.submit(t, body)
+			a.run(context.Background(), t, id)
+			a.run(context.Background(), t, id)
+			assertAdminResults(t, a, id, "interrupted", ref+"=unknown:outcome_unknown")
+			writes, _ := f.recorded()
+			if len(writes) != 1 {
+				t.Fatalf("unknown resource write replayed: %v", writes)
+			}
+		})
+	}
+}
+
+func TestAdministrationConfirmedPlanRechecksChangedMembershipAndIdempotency(t *testing.T) {
+	f := newOrgGitHub()
+	f.user("selected", 20, "User")
+	a := newAdminFixture(t, f)
+	planID := a.submit(t, `{"kind":"invite","mode":"plan","targets":[{"kind":"login","login":"selected"}]}`)
+	a.run(context.Background(), t, planID)
+	ctx := context.Background()
+	confirm := func() (adminstore.Operation, bool, error) {
+		var op adminstore.Operation
+		var created bool
+		err := store.WithInstallation(ctx, a.pool, a.userID, instID, func(tx pgx.Tx) error {
+			var err error
+			op, created, err = adminstore.ConfirmPlan(ctx, tx, adminstore.Confirmation{
+				ID: secure.RandomToken(), PlanID: planID, InstallationID: instID, AccountID: 100, ActorUserID: a.userID,
+				SessionHash: secure.Hash(actorSession), IdempotencyKey: "00000000-0000-4000-8000-0000000000ee",
+			})
+			return err
+		})
+		return op, created, err
+	}
+	first, created, err := confirm()
+	if err != nil || !created {
+		t.Fatalf("first confirmation: %v %v", created, err)
+	}
+	second, created, err := confirm()
+	if err != nil || created || second.ID != first.ID {
+		t.Fatalf("confirmation replay: %v %v %s/%s", created, err, first.ID, second.ID)
+	}
+	f.set(func(f *orgGitHub) { f.members["selected"] = orgMember{ID: 20, State: "active", Role: "member"} })
+	a.run(ctx, t, first.ID)
+	assertAdminResults(t, a, first.ID, "completed", "selected=unchanged:already_member")
+	writes, _ := f.recorded()
+	if len(writes) != 0 {
+		t.Fatalf("execution trusted stale plan: %v", writes)
+	}
+}
+
+func TestAdministrationTeamWriteConflictDoesNotChooseExistingResource(t *testing.T) {
+	f := newOrgGitHub()
+	f.writeStatus["team"] = http.StatusUnprocessableEntity
+	a := newAdminFixture(t, f)
+	id := a.submit(t, `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"New People","privacy":"secret"}}`)
+	a.run(context.Background(), t, id)
+	a.run(context.Background(), t, id)
+	assertAdminResults(t, a, id, "completed", "New People=failed:team_conflict")
+	writes, _ := f.recorded()
+	if len(writes) != 1 {
+		t.Fatalf("conflict replayed: %v", writes)
+	}
+	var count int
+	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE kind='sync_people'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatal("conflict was treated as a successful write")
+	}
+}
+
+func TestAdministrationInvitationCancellationRequiresCompleteLiveLookup(t *testing.T) {
+	f := newOrgGitHub()
+	f.invitations[1] = []models.OrganizationInvitation{{ID: 82, Login: nil}}
+	f.invitations[2] = []models.OrganizationInvitation{{ID: 83, Login: nil}}
+	f.readStatus = map[string]int{}
+	pages := 0
+	f.onRead = func(path string) {
+		if path == "/orgs/acme/invitations" {
+			pages++
+			if pages == 2 {
+				f.readStatus[path] = http.StatusServiceUnavailable
+			}
+		}
+	}
+	a := newAdminFixture(t, f)
+	id := a.submit(t, `{"kind":"invitation_cancellation","mode":"execute","targets":[{"kind":"invitation","id":82}]}`)
+	a.run(context.Background(), t, id)
+	assertAdminResults(t, a, id, "interrupted", "82=not_attempted:github_unavailable")
+	writes, _ := f.recorded()
+	if pages != 2 || len(writes) != 0 {
+		t.Fatalf("trusted partial invitation lookup: pages=%d writes=%v", pages, writes)
+	}
+}
+
+func TestAdministrationJobCannotDiscoverOrExecuteAnotherInstallation(t *testing.T) {
+	f := newOrgGitHub()
+	f.user("first", 20, "User")
+	a := newAdminFixture(t, f)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
+	for _, tc := range []struct {
+		name         string
+		installation int64
+		wantError    bool
+	}{
+		{name: "missing installation", installation: 0, wantError: true},
+		{name: "different installation", installation: instID + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := a.worker.Work(context.Background(), &river.Job[queue.AdministerOrganization]{
+				Args: queue.AdministerOrganization{OperationID: id, InstallationID: tc.installation},
+			})
+			if (err != nil) != tc.wantError {
+				t.Fatalf("work error = %v, wantError = %v", err, tc.wantError)
+			}
+			status, _ := a.results(t, id)
+			if status != "queued" {
+				t.Fatalf("unbound receipt changed to %q", status)
+			}
+			writes, _ := f.recorded()
+			if len(writes) != 0 {
+				t.Fatalf("unbound receipt issued writes: %v", writes)
+			}
+		})
+	}
+	a.run(context.Background(), t, id)
+	assertAdminResults(t, a, id, "completed", "first=invited:invitation_sent")
 }

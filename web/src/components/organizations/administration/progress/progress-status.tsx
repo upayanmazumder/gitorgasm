@@ -1,7 +1,7 @@
 import { Button, LinkButton, StatusMessage } from '@/components/ui';
 
 import type { Operation } from '../data';
-import { people } from '../draft';
+import { canRetryPeople, people } from '../draft';
 import { countDone, countStatus, hasProblems, summarize } from './result-copy';
 
 interface Line {
@@ -15,6 +15,14 @@ function lineOf(operation: Operation): Line {
   switch (operation.status) {
     case 'queued':
       return { role: 'status', tone: 'neutral', text: 'Waiting to start.' };
+    case 'planning':
+      return {
+        role: 'status',
+        tone: 'neutral',
+        text: 'Checking the plan. No changes have been made.',
+      };
+    case 'ready':
+      return { role: 'status', tone: 'success', text: 'Plan ready. No changes have been made.' };
     case 'running':
       return {
         role: 'status',
@@ -55,6 +63,12 @@ interface NotesProps {
 }
 
 export function ResultNotes({ operation, org, reviewAgainHelp, onReviewAgain }: NotesProps) {
+  if (operation.mode === 'plan') return null;
+  const loginTargets = operation.results.every(result => result.target_kind === 'login');
+  const retryable = canRetryPeople(operation);
+  const resource = operation.results.some(result => result.target_kind === 'team')
+    ? 'teams'
+    : 'people';
   const unknown = countStatus(operation, 'unknown');
   const notAttempted = countStatus(operation, 'not_attempted');
   const invited =
@@ -66,33 +80,41 @@ export function ResultNotes({ operation, org, reviewAgainHelp, onReviewAgain }: 
         <div className="space-y-2">
           <p>
             GitHub may have applied {unknown} {unknown === 1 ? 'change' : 'changes'}, but Gitorgasm
-            could not confirm {unknown === 1 ? 'it' : 'them'}. Check these people on GitHub before
+            could not confirm {unknown === 1 ? 'it' : 'them'}. Check these targets on GitHub before
             you try again.
           </p>
           <LinkButton
-            href={`https://github.com/orgs/${encodeURIComponent(org)}/people`}
+            href={`https://github.com/orgs/${encodeURIComponent(org)}/${resource}`}
             native
             variant="link"
             target="_blank"
             rel="noopener noreferrer"
             className="h-auto min-h-11 max-w-full py-2 text-left wrap-anywhere whitespace-normal"
           >
-            Open {org} people on GitHub
+            Open {org} {resource} on GitHub
           </LinkButton>
         </div>
       )}
       {notAttempted > 0 && (
         <div className="space-y-2">
-          <p>Gitorgasm did not try {people(notAttempted)} because the request stopped.</p>
-          <Button
-            variant="outline"
-            onClick={onReviewAgain}
-            disabled={reviewAgainHelp !== null}
-            aria-describedby={reviewAgainHelp === null ? undefined : 'people-review-again-help'}
-          >
-            Review again for {people(notAttempted)}
-          </Button>
-          {reviewAgainHelp !== null && (
+          <p>
+            Gitorgasm did not try{' '}
+            {loginTargets
+              ? people(notAttempted)
+              : `${notAttempted} ${notAttempted === 1 ? 'target' : 'targets'}`}{' '}
+            because the request stopped.
+          </p>
+          {retryable && (
+            <Button
+              variant="outline"
+              onClick={onReviewAgain}
+              disabled={reviewAgainHelp !== null}
+              aria-describedby={reviewAgainHelp === null ? undefined : 'people-review-again-help'}
+            >
+              Review again for {people(notAttempted)}
+            </Button>
+          )}
+          {retryable && reviewAgainHelp !== null && (
             <p id="people-review-again-help" className="text-sm text-muted-foreground">
               {reviewAgainHelp}
             </p>

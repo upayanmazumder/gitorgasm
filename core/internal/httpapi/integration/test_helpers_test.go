@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
@@ -39,6 +41,9 @@ const (
 type harness struct {
 	t      *testing.T
 	pool   *pgxpool.Pool
+	api    *pgxpool.Pool
+	worker *pgxpool.Pool
+	system *pgxpool.Pool
 	srv    http.Handler
 	router routers.Router
 }
@@ -58,18 +63,22 @@ func newHarnessWithGitHub(t *testing.T, gh *config.GitHub) *harness {
 func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner) *harness {
 	t.Helper()
 	pool := testdb.New(t)
-	jobClient, err := queue.NewInsertClient(pool)
+	apiPool := testdb.API(t, pool)
+	workerPool := testdb.Worker(t, pool)
+	systemPool := testdb.System(t, pool)
+	jobClient, err := queue.NewInsertClient(apiPool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealer, err := secure.NewSealer(bytes.Repeat([]byte{7}, 32))
+	sealer, err := secure.NewKeyring(1, bytes.Repeat([]byte{7}, 32), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	origin, _ := url.Parse(appOrigin)
 	cfg := &config.Config{AppOrigin: origin, CookieSecure: true, SessionTTL: time.Hour, GitHub: gh}
 	s := &httpapi.Server{
-		Pool: pool, Jobs: jobClient, Sealer: sealer, Cfg: cfg, GitHub: github.New(gh),
+		Pool: apiPool, Jobs: jobClient, Keyring: sealer, Cfg: cfg, GitHub: github.New(gh),
+		Identity: identity.NewSystem(systemPool), Deliveries: webhooks.NewSystem(systemPool),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now, Scorer: runner,
 	}
 
@@ -84,7 +93,7 @@ func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, pool: pool, srv: s.Handler(), router: router}
+	return &harness{t: t, pool: pool, api: apiPool, worker: workerPool, system: systemPool, srv: s.Handler(), router: router}
 }
 
 // testScorer runs the binary that `make test` builds and exports as SCORING_BIN.
@@ -154,8 +163,13 @@ func (h *harness) seedTenant(userGitHubID int64, org string, orgID, instID int64
 		h.t.Fatal(err)
 	}
 	session := secure.RandomToken()
+	keyring, err := secure.NewKeyring(1, bytes.Repeat([]byte{7}, 32), nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
 	if err := identity.CreateSession(ctx, h.pool, identity.NewSession{
-		IDHash: secure.Hash(session), UserID: userID, KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour),
+		IDHash: secure.Hash(session), UserID: userID, KeyVersion: keyring.Version(),
+		TokenSealed: keyring.Seal([]byte("fixture-user-token"), []byte(strconv.FormatInt(userID, 10))), ExpiresAt: time.Now().Add(time.Hour),
 	}); err != nil {
 		h.t.Fatal(err)
 	}

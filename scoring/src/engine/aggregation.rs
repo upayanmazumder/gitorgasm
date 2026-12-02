@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use super::points::{Compiled, State};
 use super::teams::build_teams;
 use crate::ScoringError;
-use crate::model::{ContributorScore, RepositoryScore, Ruleset, Signal, TeamMembership, TeamScore, Totals};
+use crate::model::{
+    ContributorScore, RepositoryScore, Ruleset, Signal, TeamDefinition, TeamMembership, TeamScore, Totals,
+};
 use crate::query::Scoreboards;
 
 fn rank<T>(rows: &mut [T], score: impl Fn(&T) -> f64, set_rank: impl Fn(&mut T, u32)) {
@@ -17,6 +19,7 @@ fn rank<T>(rows: &mut [T], score: impl Fn(&T) -> f64, set_rank: impl Fn(&mut T, 
 pub(crate) fn scoreboards<'a>(
     signals: impl ExactSizeIterator<Item = &'a Signal>,
     rules: &Ruleset,
+    definitions: &[TeamDefinition],
     memberships: &[TeamMembership],
 ) -> Result<Scoreboards, ScoringError> {
     let compiled = Compiled::new(rules)?;
@@ -25,9 +28,10 @@ pub(crate) fn scoreboards<'a>(
         let time = signal.timestamp()?;
         ordered.push((time, signal));
     }
+    // Stable ordering preserves the caller's event order for equal timestamps.
     ordered.sort_by_key(|(time, _)| *time);
 
-    let (mut teams, member_teams) = build_teams(memberships);
+    let (mut teams, member_teams) = build_teams(definitions, memberships);
 
     let mut contributors = Vec::<ContributorScore>::new();
     let mut contributor_index = HashMap::<i64, usize>::new();
@@ -70,7 +74,7 @@ pub(crate) fn scoreboards<'a>(
         if let Some(indices) = member_teams.get(&s.user_id) {
             for &index in indices {
                 let team = &mut teams[index];
-                if team.repositories.is_empty() || team.repositories.contains(&s.repo) {
+                if !team.repositories_restricted || team.repositories.contains(&s.repo) {
                     team.row.totals.record(s, points, penalty);
                 }
             }

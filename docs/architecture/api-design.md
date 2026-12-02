@@ -1,6 +1,6 @@
 # API design
 
-Status: Stage 1 (Foundation). Contract: `contracts/openapi/v1.yaml` (OpenAPI 3.0.3). Implementation: `core/internal/httpapi`.
+Contract: `contracts/openapi/v1.yaml` (OpenAPI 3.0.3). Implementation: `core/internal/httpapi`.
 
 Labels: **Verified** (file path or command), **Assumption**, **Decision**, **Alternative considered**, **Planned**.
 
@@ -32,9 +32,70 @@ Labels: **Verified** (file path or command), **Assumption**, **Decision**, **Alt
 | `POST /v1/auth/logout`                       | cookie (optional) | 204       | delete session and clear pending OAuth |
 | `GET /v1/me`                                 | session           | 200       | current user                       |
 | `GET /v1/organizations`                      | session           | 200       | accessible organizations           |
-| `GET /v1/organizations/{login}/repositories` | session           | 200       | repositories, keyset paginated     |
+| `GET /v1/organizations/{login}/repositories?q=&cursor=&limit=` | session | 200 | literal substring search and stable name/ID pagination |
 | `POST /v1/organizations/{login}/sync`        | session           | 202       | queue a repository sync            |
+| `GET /v1/organizations/{login}/sync` | session | 200 | metadata job state with separate directory and scoring progress |
+| `GET /v1/organizations/{login}/access` | session | 200 / 502 / 503 | live grants, subscriptions and feature requirements |
 | `POST /webhooks/github`                      | HMAC              | 202       | GitHub webhook inbox               |
+| `GET /v1/organizations/{login}/scores` | session | 200 / 503 | last successful default boards with freshness |
+| `POST /v1/organizations/{login}/scores/query` | session | 200 | coherent period/filter/rules calculation |
+| `POST /v1/organizations/{login}/scores/export?view=` | session | 200 | every selected score row as RFC4180 CSV |
+| `GET /v1/organizations/{login}/analytics/overview` | session | 200 | real event counts and published directory totals |
+| `GET /v1/organizations/{login}/contributors/{userID}` | session | 200 | stable-ID contributor totals and repository pages |
+| `GET /v1/organizations/{login}/contributors/{userID}/heatmap` | session | 200 | 365 zero-filled UTC activity dates |
+
+### Analytics, exports and repository browsing
+
+Analytics bounds are half-open UTC. Omitted end uses full-organization
+`last_ingested_at`, not wall-clock time or scoped `data_as_of`; overview/profile
+default to the preceding 30 days. Counts include bot and zero-point events and
+exclude deleted repositories. Directory counts come from published mirrors.
+Profile IDs are exact positive GitHub IDs, not login patterns. Repository pages
+bind installation, contributor and bounds and have no hidden 1,000-row cap.
+
+Heatmap `end` is an RFC3339 timestamp whose UTC date is included; the default is
+the last fully covered date before ingestion's exclusive end. Anchored heatmaps
+always contain 365 dates. Before any full coverage, omitted anchors return
+`state.pending=true`, null bounds and no invented buckets. State exposes both
+coverage timestamps, input version, pending work, generations and freshness.
+Malformed/repeated/unknown parameters, invalid IDs and zero/reversed bounds return
+`400 invalid_query`.
+
+CSV uses the same validated calculation, active rules, readiness, timeout and
+generation guard as JSON queries. `view` is contributors (default), repositories
+or teams. Identity is stable user ID, qualified repository name or team slug;
+name is login, qualified repository name or team display name. Category columns
+are breakdown points, not event counts; non-team `memberCount` is empty. Output
+uses CRLF, attachment `gitorgasm-<view>.csv`, and every selected row. Text beginning
+with `=`, `+`, `-`, `@`, tab, CR or LF gains an apostrophe; numeric points and
+penalties remain numbers.
+
+Repository `q` is trimmed/lowercased, at most 100 Unicode characters, and rejects
+controls or malformed UTF-8. Percent, underscore and backslash are literal LIKE
+characters. Qualified names contain repository names, so one full-name trigram
+predicate covers both. Search does not introduce fuzzy cutoffs or similarity
+ordering. Cursors bind normalized query and installation; mismatches return
+`400 invalid_cursor`, while grant loss remains 404.
+
+### Live access and synchronization
+
+Granted members can inspect access; a live installation identity check precedes
+persisting permissions, events and `checked_at`. Outages never return cached
+values as a live success. Permission ranks are `read < write < admin`.
+Metadata read enables metadata sync; contents/pull requests/issues read enable
+ingestion; Members read enables team scores; Members write enables People.
+Suspension disables capabilities. Subscription requirement rows diagnose
+incremental delivery independently of permission-based read capabilities.
+
+Sync states are `never`, `queued`, `running`, `succeeded` and `failed`.
+Queued/running require a live matching River job; abandoned attempts become
+`failed/interrupted` without repairing data on GET. Requested/start/finish/success
+timestamps remain distinct, failed attempts preserve the last success, and
+`error` is a fixed code, never upstream text. Metadata success does not claim
+completed directory or contribution coverage. Live refresh jobs coalesce within
+the minute; a completed sync/People pass cannot absorb a new request.
+
+
 
 ## 3. Error contract
 
@@ -132,43 +193,52 @@ Conventions for Stage 2 and later. Nothing below is implemented.
 - `POST /webhooks/github`: primary key on `X-GitHub-Delivery`.
 - `POST /v1/auth/logout`: deleting a missing session is a no-op.
 
-**Planned** (Stage 4): `Idempotency-Key` request header on every mutation that creates an operation.
+Administration submission and plan confirmation require one UUID
+`Idempotency-Key`, scoped to actor/installation/key. Canonical fingerprints bind
+mode, ordered typed targets, team/role and payload; confirmation also binds the
+immutable plan ID. Identical replay returns the same durable receipt/job,
+including an existing execution after its plan expires. Changed intent returns
+`409 idempotency_conflict`. Operation, targets, job attachment and request/confirm
+audit commit together. There is no separate response-cache/idempotency table.
+An uncertain external write is never automatically replayed.
 
-- Key scope: `(user_id, key)`. Store request hash, status code, and response body in `idempotency_keys` for 24 hours.
-- Same key + same request hash: return the stored response.
-- Same key + different request hash: 422 `idempotency_key_reused`.
-- Same key while the first request runs: 409 `idempotency_in_progress`.
+## 9. Operations, status and cancellation
 
-## 9. Operations, status, and cancellation (Planned, Stage 4)
+The complete contract is in [organization administration](organization-administration.md#http-contract).
+Operation routes use `/v2/organizations/{login}/administration/operations`;
+capabilities, owner-readable directories and audit remain v1. Old v1 operation
+routes are removed without aliases. Submit supports required `mode=plan|execute`;
+confirming a ready one-hour plan creates a new execution bound to the current
+original actor's session and repeats every precheck.
 
-Design for bulk mutations. The flow is in `github-integration.md` §8.
+States are `queued`, `running`, `planning`, `ready`, `completed`, `interrupted`.
+Ready is terminal for a plan job, not permission to write. Generic targets retain
+kind/ref, nullable login, predictions and returned resource identity. Cancellation
+stops queued/remaining work but never claims an in-flight call did not happen.
+First durable terminal target transitions and audits commit atomically.
+Receipts are actor/tenant scoped; Owner audit reads may include other actors in
+the same tenant. No generic job endpoint is exposed; metadata sync retains its
+existing `job_id` response.
 
-| Method and path                                          | Purpose                                                            |
-| -------------------------------------------------------- | ------------------------------------------------------------------ |
-| `POST /v1/organizations/{login}/operations`              | create a plan (kind, items). Returns 201 `{id, status: "planned"}` |
-| `POST /v1/organizations/{login}/operations/{id}/dry-run` | run read-only checks. 202                                          |
-| `POST /v1/organizations/{login}/operations/{id}/execute` | re-check admin role, start. 202                                    |
-| `POST /v1/organizations/{login}/operations/{id}/cancel`  | stop pending items. 202                                            |
-| `GET /v1/organizations/{login}/operations/{id}`          | status and counts                                                  |
-| `GET /v1/organizations/{login}/operations/{id}/items`    | per-item results, keyset paginated                                 |
-| `GET /v1/organizations/{login}/operations/{id}/events`   | SSE progress                                                       |
+## 10. Server-Sent Events
 
-Status values: `planned`, `dry_run`, `ready`, `running`, `cancelling`, `completed`, `partially_failed`, `failed`, `cancelled`.
+`GET /v2/.../operations/{id}/events` sends `event: receipt` with bare full receipt
+JSON immediately, then only on change; ready/terminal snapshots end with
+`event: end`. Reconnect sends current state, ignoring Last-Event-ID. The handler
+polls once per second, emits 15-second heartbeats, rechecks exact session/grant/
+live Owner every 15 seconds and caps transport at 15 minutes. Idle waits hold no
+pool connection. Per-frame deadlines preserve ordinary server timeouts. A closed
+stream does not cancel work. Keep normal receipt polling as fallback for proxy
+buffering, failed streaming or unsupported transports.
 
-**Planned**: a generic `GET /v1/jobs/{id}` is not exposed. River job ids are internal. The sync endpoint returns `job_id` today. **Decision**: keep it for now. Replace it with an operation id when operations exist (additive: add `operation_id`, deprecate `job_id` in `v2`).
+## 11. TypeScript client
 
-## 10. Server-Sent Events (Planned, Stage 4)
-
-- `Content-Type: text/event-stream`. Events: `progress` (`{done, failed, total}`), `item` (`{item_key, status, code}`), `end` (`{status}`).
-- Each event has an `id`. The client resumes with `Last-Event-ID`.
-- Source of truth stays in PostgreSQL. The SSE handler polls the operation row each second, or uses `LISTEN/NOTIFY`. No in-memory fan-out, so any api replica can serve the stream.
-- **Assumption**: Cloudflare and Vercel rewrites buffer or time out long responses. Verify streaming through the Vercel `/api` rewrite before shipping. Fallback: client polling of `GET …/operations/{id}`.
-
-## 11. TypeScript client (Planned)
-
-**Decision**: generate types from `contracts/openapi/v1.yaml` with `openapi-typescript`. Use `openapi-fetch` or a thin wrapper in `web`. CI fails when the generated file differs from the committed file.
-
-**Alternative considered**: hand-written types. Rejected: drift from the contract.
+The frontend reuses `web/src/api/request.ts` with feature-local Zod schemas and
+TanStack query hooks. Operation requests/readers use the v2 wire model and query
+namespace; capabilities/directories remain v1. Runtime validation rejects
+malformed responses rather than silently inventing missing fields. Both versions
+use the same-origin Next proxy. Backend integration responses validate against
+`contracts/openapi/v1.yaml`; frontend schemas and consumer behavior are tested.
 
 ## 12. Internal API policy
 
@@ -178,3 +248,13 @@ Status values: `planned`, `dry_run`, `ready`, `running`, `cancelling`, `complete
 - The Go worker runs the Rust scoring binary as a local process. River and PostgreSQL coordinate ingestion and stored scores.
 - If a synchronous internal call becomes necessary, use ConnectRPC with protobuf, defined under `contracts/`. Not now.
 - Metrics (`:9090/metrics`) and probes are not public API. The ingress does not route port 9090.
+
+The worker subscribes before River starts and exports
+`gitorgasm_jobs_total{kind,queue,outcome}`, run and queue-wait histograms, and
+15-second available-job/metadata-freshness samples. Labels use bounded known
+values, never tenant/user IDs. Outcomes distinguish completed, retryable,
+discarded, snoozed, interrupted and cancelled attempts. Cancelling a non-running
+job emits no River event, so this counter measures observed worked attempts.
+Oldest sync age includes never-synced active installations from their creation;
+deleted/suspended installations are excluded. These metrics do not imply
+completed ingestion. Shutdown drains events and stops sampling after River stops.

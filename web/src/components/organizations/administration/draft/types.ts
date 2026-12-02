@@ -1,4 +1,6 @@
-import type { Kind, OperationRequest, Rejection, Role } from '../data';
+import type { OperationRequest, Rejection, Role } from '../data';
+import type { TeamPayload } from '../data/request-schema';
+import type { Invitation } from '../data/schemas';
 
 export interface Person {
   // Display casing of the first occurrence, without a leading @.
@@ -17,10 +19,12 @@ export interface Team {
 }
 
 export interface Draft {
-  kind: Kind;
+  kind: OperationRequest['kind'];
   people: Person[];
   team: Team | null;
   role: Role | null;
+  invitation?: Pick<Invitation, 'id' | 'invitee_login'> | null;
+  payload?: TeamPayload;
 }
 
 // The reviewed request. The body is built once and never rebuilt from the draft.
@@ -31,7 +35,8 @@ export interface Frozen {
   unconfirmed: string[];
 }
 
-export type DraftError = 'no_people' | 'no_team' | 'no_role' | 'blocked_people';
+export type DraftError =
+  'no_people' | 'no_team' | 'no_role' | 'blocked_people' | 'no_invitation' | 'invalid_fields';
 
 export type Phase =
   | { name: 'editing'; errors: DraftError[] }

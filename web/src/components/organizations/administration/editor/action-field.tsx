@@ -1,11 +1,10 @@
 import { RadioField } from '@/components/ui';
 
-import type { Kind } from '../data';
-import { ACTION_LABELS } from '../draft';
+import { ACTION_LABELS, type Draft } from '../draft';
 
-const KINDS: readonly Kind[] = ['invite', 'team_membership', 'organization_role'];
+const KINDS = Object.keys(ACTION_LABELS) as Draft['kind'][];
 
-function helpText(kind: Kind, org: string) {
+function helpText(kind: Draft['kind'], org: string) {
   switch (kind) {
     case 'invite':
       return `GitHub sends each person an invitation to join ${org} as a member.`;
@@ -13,13 +12,25 @@ function helpText(kind: Kind, org: string) {
       return `People join the team as team members. GitHub invites people who are not members of ${org} yet.`;
     case 'organization_role':
       return 'Set the organization role of current members.';
+    case 'member_removal':
+      return `Remove current members from ${org}.`;
+    case 'team_member_removal':
+      return 'Remove memberships from the selected team.';
+    case 'invitation_cancellation':
+      return 'Cancel one pending invitation by its stable invitation ID.';
+    case 'team_create':
+      return 'Create a team with an explicit name and privacy.';
+    case 'team_update':
+      return 'Update only the fields you explicitly select. Other fields remain unchanged.';
+    case 'team_delete':
+      return 'Delete the selected team and its memberships.';
   }
 }
 
 interface Props {
-  kind: Kind;
+  kind: Draft['kind'];
   org: string;
-  onChange: (kind: Kind) => void;
+  onChange: (kind: Draft['kind']) => void;
 }
 
 export function ActionField({ kind, org, onChange }: Props) {

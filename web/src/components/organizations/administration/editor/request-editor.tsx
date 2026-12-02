@@ -6,10 +6,12 @@ import type { Capability } from '../data';
 import { blockedReason, type Draft, type DraftError, type WorkspaceAction } from '../draft';
 import { ActionField } from './action-field';
 import { DraftErrors } from './draft-errors';
+import { InvitationDirectory } from './invitation-directory';
 import { RoleField } from './role-field';
 import { SelectedPeople } from './selected-people';
 import { SourceField } from './source-field';
 import { TeamField } from './team-field';
+import { TeamPayloadFields } from './team-payload-fields';
 
 interface Props {
   login: string;
@@ -43,7 +45,9 @@ export function RequestEditor({
         org={login}
         onChange={kind => dispatch({ type: 'setKind', kind })}
       />
-      {draft.kind === 'team_membership' && (
+      {['team_membership', 'team_member_removal', 'team_update', 'team_delete'].includes(
+        draft.kind
+      ) && (
         <TeamField
           login={login}
           team={draft.team}
@@ -57,26 +61,48 @@ export function RequestEditor({
           onChange={role => dispatch({ type: 'setRole', role })}
         />
       )}
-      <div className="grid gap-8 border-t border-border pt-6 lg:grid-cols-2">
-        <SourceField
+      {(draft.kind === 'team_create' || draft.kind === 'team_update') && (
+        <TeamPayloadFields
+          create={draft.kind === 'team_create'}
+          payload={draft.payload ?? {}}
+          onChange={payload => dispatch({ type: 'setPayload', payload })}
+        />
+      )}
+      {draft.kind === 'invitation_cancellation' && (
+        <InvitationDirectory
           login={login}
-          kind={draft.kind}
-          actor={actor}
-          people={draft.people}
-          max={max}
-          onChange={setPeople}
+          selected={draft.invitation}
+          onChange={invitation => dispatch({ type: 'setInvitation', invitation })}
         />
-        <SelectedPeople
-          org={login}
-          kind={draft.kind}
-          actor={actor}
-          people={draft.people}
-          max={max}
-          onChange={setPeople}
-          focus={focus}
-          register={register}
-        />
-      </div>
+      )}
+      {[
+        'invite',
+        'team_membership',
+        'organization_role',
+        'member_removal',
+        'team_member_removal',
+      ].includes(draft.kind) && (
+        <div className="grid gap-8 border-t border-border pt-6 lg:grid-cols-2">
+          <SourceField
+            login={login}
+            kind={draft.kind}
+            actor={actor}
+            people={draft.people}
+            max={max}
+            onChange={setPeople}
+          />
+          <SelectedPeople
+            org={login}
+            kind={draft.kind}
+            actor={actor}
+            people={draft.people}
+            max={max}
+            onChange={setPeople}
+            focus={focus}
+            register={register}
+          />
+        </div>
+      )}
       <DraftErrors
         errors={errors}
         blockedCount={blocked.length}

@@ -1,0 +1,50 @@
+import * as z from 'zod';
+
+const timestamp = z.iso.datetime({ offset: true }).nullable();
+
+export const scoringStateSchema = z.object({
+  generation: z.number().int(),
+  scored_generation: z.number().int(),
+  last_ingested_at: timestamp,
+  last_scored_at: timestamp,
+  ingestion_failed: z.boolean(),
+  input_version: z.number().int().nonnegative(),
+  data_as_of: timestamp,
+  pending_work: z.boolean(),
+});
+
+export const syncStatusSchema = z.object({
+  state: z.enum(['never', 'queued', 'running', 'succeeded', 'failed']),
+  requested_at: timestamp,
+  started_at: timestamp,
+  finished_at: timestamp,
+  succeeded_at: timestamp,
+  repositories_seen: z.number().int().nonnegative(),
+  error: z
+    .enum([
+      'github_rate_limited',
+      'github_unavailable',
+      'github_forbidden',
+      'installation_not_found',
+      'installation_suspended',
+      'github_invalid',
+      'interrupted',
+      'internal_error',
+    ])
+    .nullable(),
+  people: z.object({
+    last_started_at: timestamp,
+    last_succeeded_at: timestamp,
+    last_finished_at: timestamp,
+    last_error_code: z.string().nullable(),
+  }),
+  scoring: scoringStateSchema,
+});
+
+export const syncAcceptedSchema = z.object({
+  job_id: z.number().int().positive(),
+  duplicate: z.boolean(),
+});
+
+export type SyncStatus = z.infer<typeof syncStatusSchema>;
+export type ScoringState = z.infer<typeof scoringStateSchema>;

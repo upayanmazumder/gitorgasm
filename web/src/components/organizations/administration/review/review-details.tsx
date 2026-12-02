@@ -4,7 +4,6 @@ import {
   ACTION_LABELS,
   describedFrozen,
   describeRequest,
-  personNote,
   ROLE_LABELS,
   type Frozen,
 } from '../draft';
@@ -12,54 +11,6 @@ import {
 interface Props {
   org: string;
   request: Frozen;
-}
-
-function Notes({ org, request }: Props) {
-  const { body } = request;
-  const unconfirmed = request.unconfirmed.length;
-  if (body.kind === 'invite') {
-    return (
-      <p>
-        GitHub notifies each person. People who are already members or already invited are not
-        changed, and Gitorgasm does not send them another invitation.
-      </p>
-    );
-  }
-  if (body.kind === 'team_membership') {
-    return (
-      <>
-        <p>
-          Team maintainers keep their maintainer role. People already on the team are not changed.
-        </p>
-        {unconfirmed > 0 && (
-          <p>
-            {unconfirmed === 1 ? '1 person is' : `${unconfirmed} people are`} not confirmed as
-            members of {org}. GitHub may send them an invitation to the organization. They join the
-            team after they accept it.
-          </p>
-        )}
-      </>
-    );
-  }
-  return (
-    <>
-      {body.role === 'admin' ? (
-        <StatusMessage role="status" tone="error">
-          Organization owners get complete administrative access to {org}. Make only people you
-          trust owners.
-        </StatusMessage>
-      ) : (
-        <p>
-          Owners in this request lose owner access to {org}. People who are not active members are
-          not changed.
-        </p>
-      )}
-      <p>
-        If someone leaves the organization while this request runs, GitHub may send them an
-        invitation. Check any uncertain result on GitHub.
-      </p>
-    </>
-  );
 }
 
 export function ReviewDetails({ org, request }: Props) {
@@ -72,7 +23,7 @@ export function ReviewDetails({ org, request }: Props) {
         <dd className="font-semibold wrap-anywhere">{org}</dd>
         <dt className="text-sm font-medium text-muted-foreground">Action</dt>
         <dd className="font-semibold">{ACTION_LABELS[body.kind]}</dd>
-        {body.kind === 'team_membership' && (
+        {teamName && (
           <>
             <dt className="text-sm font-medium text-muted-foreground">Team</dt>
             <dd className="font-semibold wrap-anywhere">{teamName}</dd>
@@ -84,34 +35,56 @@ export function ReviewDetails({ org, request }: Props) {
             <dd className="font-semibold">{ROLE_LABELS[body.role]}</dd>
           </>
         )}
-        <dt className="text-sm font-medium text-muted-foreground">People</dt>
-        <dd className="font-semibold tabular-nums">{body.logins.length}</dd>
+        {'payload' in body &&
+          Object.entries(body.payload).map(([field, value]) => (
+            <div key={field} className="contents">
+              <dt className="text-sm font-medium text-muted-foreground">Team {field}</dt>
+              <dd className="wrap-anywhere whitespace-pre-wrap">
+                {value === '' ? '(empty — clears description)' : value}
+              </dd>
+            </div>
+          ))}
       </dl>
-      <div className="max-w-[60ch] space-y-2">
-        <Notes org={org} request={request} />
-      </div>
+      <StatusMessage role="status">
+        Creating a server plan makes no GitHub changes. Review its predictions, then explicitly
+        confirm execution.
+      </StatusMessage>
+      {body.kind === 'organization_role' && (
+        <p>
+          Owner changes grant or remove complete administrative access. Only active members can have
+          their role changed.
+        </p>
+      )}
+      {body.kind === 'team_membership' && request.unconfirmed.length > 0 && (
+        <p>
+          GitHub may invite {request.unconfirmed.join(', ')} to {org} before they can join the team.
+          Existing maintainers keep their role.
+        </p>
+      )}
       <div className="space-y-2">
-        <h3 id="people-review-list-heading">People in this request</h3>
-        <ol
-          aria-labelledby="people-review-list-heading"
-          className="list-decimal gap-8 pl-6 md:columns-2 lg:columns-3"
-        >
-          {body.logins.map(login => {
-            const unconfirmed =
-              body.kind === 'team_membership' && request.unconfirmed.includes(login);
-            const person = { login, key: login.toLowerCase(), id: null, member: false };
-            return (
-              <li key={login} className="break-inside-avoid wrap-anywhere">
-                {login}
-                {unconfirmed && (
-                  <span className="block text-sm text-muted-foreground">
-                    {personNote(person, body.kind, org)}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ol>
+        <h3 id="people-review-list-heading">Exact targets in this request</h3>
+        {body.kind === 'team_create' ? (
+          <p>New team: {body.payload.name}. GitHub assigns the slug.</p>
+        ) : (
+          <ol
+            aria-labelledby="people-review-list-heading"
+            className="list-decimal gap-8 pl-6 md:columns-2 lg:columns-3"
+          >
+            {body.targets.map(target => {
+              const label =
+                target.kind === 'login'
+                  ? target.login
+                  : target.kind === 'invitation'
+                    ? `Invitation ${target.id}`
+                    : target.slug;
+              return (
+                <li key={label} className="break-inside-avoid wrap-anywhere">
+                  {label}
+                </li>
+              );
+            })}
+          </ol>
+        )}
       </div>
     </div>
   );

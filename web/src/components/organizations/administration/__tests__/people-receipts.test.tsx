@@ -17,7 +17,7 @@ afterEach(() => {
 async function confirmInvite(user: UserEvent) {
   await paste(user, 'alice bob');
   await review(user);
-  await user.click(screen.getByRole('button', { name: 'Send 2 invitations' }));
+  await user.click(screen.getByRole('button', { name: 'Create server plan' }));
 }
 
 describe('enqueue outcomes', () => {
@@ -27,9 +27,9 @@ describe('enqueue outcomes', () => {
       'POST /operations': () => {
         attempts += 1;
         if (attempts === 1) throw new ApiError({ message: 'Network Error', code: 'ERR_NETWORK' });
-        return { data: operation() };
+        return { data: operation({ mode: 'plan' }) };
       },
-      'GET /operations/:id': () => ({ data: operation() }),
+      'GET /operations/:id': () => ({ data: operation({ mode: 'plan' }) }),
     });
     const { user } = renderPeople();
     await confirmInvite(user);
@@ -64,7 +64,7 @@ describe('enqueue outcomes', () => {
     expect(screen.queryByText(/raw upstream text/)).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Review request' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Send 2 invitations' }));
+    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
     await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(2));
 
     const [first, second] = api.to('POST', '/operations');
@@ -96,8 +96,8 @@ describe('enqueue outcomes', () => {
   it('puts the accepted receipt in the URL and moves focus to its progress', async () => {
     const onUrlUpdate = vi.fn();
     mockApi({
-      'POST /operations': () => ({ data: operation() }),
-      'GET /operations/:id': () => ({ data: operation() }),
+      'POST /operations': () => ({ data: operation({ mode: 'plan' }) }),
+      'GET /operations/:id': () => ({ data: operation({ mode: 'plan' }) }),
     });
     const { user } = renderPeople({ onUrlUpdate });
     await confirmInvite(user);
@@ -242,15 +242,16 @@ describe('receipt progress', () => {
   it('refreshes a request that was still running when its progress was closed', async () => {
     let listed: Operation['status'] = 'running';
     const api = mockApi({
-      'POST /operations': () => ({ data: operation({ status: 'running' }) }),
       'GET /operations': () => ({
         data: [{ ...operation({ status: listed }), results: undefined }],
         next_cursor: null,
       }),
       'GET /operations/:id': () => ({ data: running }),
     });
-    const { user } = renderPeople({ advanceTimers: vi.advanceTimersByTime });
-    await confirmInvite(user);
+    const { user } = renderPeople({
+      search: `?receipt=${receiptId(1)}`,
+      advanceTimers: vi.advanceTimersByTime,
+    });
     await screen.findByText('In progress. Gitorgasm makes one change at a time.');
     await user.click(screen.getByRole('button', { name: 'Close progress' }));
     const row = () => screen.getByRole('link', { name: /Invite to organization/ });
@@ -293,7 +294,10 @@ describe('receipt progress', () => {
       ],
     });
     const api = mockApi({
-      'GET /members': () => ({ data: [{ id: 11, login: 'zoe' }], next_cursor: null }),
+      'GET /members': () => ({
+        data: [{ id: 11, login: 'zoe', role: 'member' }],
+        next_cursor: null,
+      }),
       'GET /operations/:id': () => ({ data: interrupted }),
     });
     const { user } = renderPeople({

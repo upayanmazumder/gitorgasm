@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/authn"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/permissions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
@@ -80,19 +82,41 @@ func githubAccessError(err error) error {
 }
 
 type Authorizer struct {
-	Pool   *pgxpool.Pool
-	GitHub *github.Client
-	Sealer *secure.Sealer
-	Now    func() time.Time
+	Pool             *pgxpool.Pool
+	InstallationID   int64
+	GitHub           *github.Client
+	Keyring          *secure.Keyring
+	TokenRefreshSkew time.Duration
+	Now              func() time.Time
 }
 
-// Check resolves tenant access first, then revalidates the exact actor session,
-// live installation identity/permissions and live UAT owner membership on every call.
+// Check requires current ownership and the Members write capability for People actions.
 func (a *Authorizer) Check(ctx context.Context, userID int64, sessionHash []byte, organization string) (*Access, error) {
+	return a.check(ctx, userID, sessionHash, organization, true)
+}
+
+// CheckOwner checks the same live actor without requiring unrelated GitHub write permissions.
+func (a *Authorizer) CheckOwner(ctx context.Context, userID int64, sessionHash []byte, organization string) (*Access, error) {
+	return a.check(ctx, userID, sessionHash, organization, false)
+}
+
+func (a *Authorizer) check(ctx context.Context, userID int64, sessionHash []byte, organization string, requireMembersWrite bool) (*Access, error) {
 	if a.Pool == nil {
 		return nil, internalAccessError()
 	}
-	tenant, err := tenancy.AccessibleAdministrationInstallation(ctx, a.Pool, userID, organization)
+	var tenant *tenancy.AdministrationInstallation
+	var credential *identity.SessionCredential
+	withUser := func(fn func(pgx.Tx) error) error {
+		if a.InstallationID > 0 {
+			return store.WithInstallation(ctx, a.Pool, userID, a.InstallationID, fn)
+		}
+		return store.WithUser(ctx, a.Pool, userID, fn)
+	}
+	err := withUser(func(tx pgx.Tx) error {
+		var err error
+		tenant, err = tenancy.AccessibleAdministrationInstallation(ctx, tx, userID, organization)
+		return err
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, organizationNotFound()
 	}
@@ -103,31 +127,29 @@ func (a *Authorizer) Check(ctx context.Context, userID int64, sessionHash []byte
 	if a.Now != nil {
 		now = a.Now()
 	}
-	credential, err := identity.LookupSessionCredential(ctx, a.Pool, userID, sessionHash, now)
+	err = withUser(func(tx pgx.Tx) error {
+		var err error
+		credential, err = identity.LookupSessionCredential(ctx, tx, userID, sessionHash, now)
+		return err
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, accessError(http.StatusUnauthorized, "session_expired", "Your session has expired. Sign in again.")
 	}
 	if err != nil {
 		return nil, internalAccessError()
 	}
-	if credential.TokenExpiresAt != nil && !credential.TokenExpiresAt.After(now) {
-		return nil, reauthenticationRequired()
-	}
 	if a.GitHub == nil {
 		return nil, accessError(http.StatusServiceUnavailable, "github_not_configured", "The GitHub App is not configured on this deployment.")
 	}
-	if a.Sealer == nil {
+	manager := authn.Manager{Pool: a.Pool, GitHub: a.GitHub, Keyring: a.Keyring, Skew: a.TokenRefreshSkew, Now: a.Now}
+	token, err := manager.Valid(ctx, userID, sessionHash)
+	if err != nil {
+		var failure *authn.TokenError
+		if errors.As(err, &failure) {
+			return nil, &AccessError{Status: failure.Status, Code: failure.Code, Message: failure.Message}
+		}
 		return nil, internalAccessError()
 	}
-	if credential.KeyVersion != secure.KeyVersion || len(credential.TokenSealed) == 0 {
-		return nil, reauthenticationRequired()
-	}
-	plaintext, err := a.Sealer.Open(credential.TokenSealed, []byte(strconv.FormatInt(userID, 10)))
-	if err != nil || len(plaintext) == 0 {
-		return nil, reauthenticationRequired()
-	}
-	token := string(plaintext)
-	clear(plaintext)
 	inst, err := a.GitHub.GetInstallation(ctx, tenant.InstallationID)
 	if err != nil {
 		return nil, githubAccessError(err)
@@ -146,7 +168,7 @@ func (a *Authorizer) Check(ctx context.Context, userID int64, sessionHash []byte
 	if tenant.Suspended || inst.SuspendedAt != nil {
 		return deny("installation_suspended")
 	}
-	if inst.Permissions["members"] != "write" {
+	if requireMembersWrite && !permissions.Satisfies(inst.Permissions["members"], "write") {
 		return deny("members_permission_required")
 	}
 	membership, err := a.GitHub.OrganizationMembership(ctx, token, tenant.Organization)

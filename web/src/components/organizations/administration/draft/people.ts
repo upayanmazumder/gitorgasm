@@ -67,7 +67,7 @@ export type BlockedReason = 'member' | 'self';
 export function blockedReason(person: Person, kind: Kind, actor: Actor): BlockedReason | null {
   if (kind === 'invite' && person.member) return 'member';
   if (
-    kind === 'organization_role' &&
+    (kind === 'organization_role' || kind === 'member_removal') &&
     (person.id === actor.github_id || person.key === actor.login.toLowerCase())
   ) {
     return 'self';
@@ -78,7 +78,7 @@ export function blockedReason(person: Person, kind: Kind, actor: Actor): Blocked
 export function blockedNote(reason: BlockedReason, org: string) {
   return reason === 'member'
     ? `Cannot invite: already a member of ${org}.`
-    : 'Cannot include: this is you. You cannot change your own role.';
+    : 'Cannot include: this is you. You cannot change your own role or remove yourself.';
 }
 
 export function personNote(person: Person, kind: Kind, org: string): string | null {

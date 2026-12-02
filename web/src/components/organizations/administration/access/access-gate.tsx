@@ -5,6 +5,7 @@ import { Button, StatusMessage } from '@/components/ui';
 import type { Capability } from '../data';
 import { accessErrorMessage, definitiveBlock } from './access-copy';
 import { BlockedNotice } from './blocked-notice';
+import { ReadOnlyOwner } from './read-only-owner';
 import { useAdministrationAccess } from './use-administration-access';
 
 interface Props {
@@ -21,13 +22,16 @@ export function AccessGate({ login, children }: Props) {
 
   if (blocked) {
     return (
-      <BlockedNotice
-        kind={blocked}
-        login={login}
-        actorLogin={data?.actor.login ?? ''}
-        checking={access.isFetching}
-        onCheck={check}
-      />
+      <>
+        <BlockedNotice
+          kind={blocked}
+          login={login}
+          actorLogin={data?.actor.login ?? ''}
+          checking={access.isFetching}
+          onCheck={check}
+        />
+        {data && !data.can_manage && !definitiveBlock(error) && <ReadOnlyOwner login={login} />}
+      </>
     );
   }
   if (!data) {

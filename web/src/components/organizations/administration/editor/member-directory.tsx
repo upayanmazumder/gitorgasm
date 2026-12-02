@@ -65,9 +65,12 @@ export function MemberDirectory({ login, kind, actor, people, max, onChange }: P
                     onChange(togglePerson(people, incoming, event.target.checked, max))
                   }
                 />
+                <p className="pl-8 text-sm text-muted-foreground">
+                  {row.role === 'admin' ? 'Owner' : 'Member'}
+                </p>
                 {isSelf && (
                   <p id={helpId} className="pl-8 text-sm text-muted-foreground">
-                    You cannot change your own role.
+                    You cannot change your own role or remove yourself.
                   </p>
                 )}
               </li>

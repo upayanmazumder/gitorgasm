@@ -16,6 +16,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
+	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
 func TestWebhookWorkerAppliesEvents(t *testing.T) {
@@ -34,13 +35,14 @@ func TestWebhookWorkerAppliesEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tw := rivertest.NewWorker(t, riverpgxv5.New(pool), &river.Config{}, &webhook.Worker{Pool: pool, GitHub: gh})
+	worker := testdb.Worker(t, pool)
+	tw := rivertest.NewWorker(t, riverpgxv5.New(worker), &river.Config{}, &webhook.Worker{Pool: worker, Deliveries: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh})
 	deliver := func(id, event, payload string) {
 		t.Helper()
 		if _, err := webhooks.InsertWebhookDelivery(ctx, pool, webhooks.WebhookDelivery{DeliveryID: id, Event: event, Payload: []byte(payload)}); err != nil {
 			t.Fatal(err)
 		}
-		tx, err := pool.Begin(ctx)
+		tx, err := worker.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,6 +54,17 @@ func TestWebhookWorkerAppliesEvents(t *testing.T) {
 		if err := tx.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	deliver("d-sync", "installation_repositories", `{"action":"added","installation":{"id":10}}`)
+	var requested, enqueued bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM sync_state WHERE installation_id=$1 AND requested_at IS NOT NULL),
+		EXISTS(SELECT FROM river_job WHERE kind='sync_installation' AND args->>'installation_id'=$1::bigint::text)`, instID).
+		Scan(&requested, &enqueued); err != nil {
+		t.Fatal(err)
+	}
+	if !requested || !enqueued {
+		t.Fatalf("webhook sync request=%v job=%v", requested, enqueued)
 	}
 
 	deliver("d-revoke", "github_app_authorization", `{"action":"revoked","sender":{"id":7}}`)
@@ -73,7 +86,7 @@ func TestWebhookWorkerAppliesEvents(t *testing.T) {
 	}
 	var processed int
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE processed_at IS NOT NULL`).Scan(&processed)
-	if processed != 2 {
-		t.Fatalf("processed deliveries = %d, want 2", processed)
+	if processed != 3 {
+		t.Fatalf("processed deliveries = %d, want 3", processed)
 	}
 }

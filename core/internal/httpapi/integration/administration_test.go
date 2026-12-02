@@ -70,12 +70,16 @@ func TestAdministrationCapabilitiesUseLiveOwnerAndSessionToken(t *testing.T) {
 	gh.set(func(f *adminGitHub) { f.suspended = false })
 
 	for _, path := range []string{"teams", "members", "users?q=octo", "operations", "operations/" + strings.Repeat("a", 43)} {
-		rec := h.do("GET", "/v1/organizations/acme/administration/"+path, bob, nil, nil)
+		version := "v1"
+		if strings.HasPrefix(path, "operations") {
+			version = "v2"
+		}
+		rec := h.do("GET", "/"+version+"/organizations/acme/administration/"+path, bob, nil, nil)
 		if rec.Code != http.StatusForbidden || decode[adminError](t, rec).Error.Code != "not_owner" {
 			t.Fatalf("non-owner %s = %d %s", path, rec.Code, rec.Body)
 		}
 	}
-	rec = h.do("POST", "/v1/organizations/acme/administration/operations", bob, []byte(`{"kind":"invite","logins":["octo"]}`), adminHeaders("6f9619ff-8b86-d011-b42d-00c04fc964ff"))
+	rec = h.do("POST", "/v2/organizations/acme/administration/operations", bob, []byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}]}`), adminHeaders("6f9619ff-8b86-d011-b42d-00c04fc964ff"))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("non-owner submit = %d %s", rec.Code, rec.Body)
 	}
@@ -84,7 +88,11 @@ func TestAdministrationCapabilitiesUseLiveOwnerAndSessionToken(t *testing.T) {
 	before, _, _, _ := gh.snapshot()
 	for _, tc := range []struct{ session, org string }{{alice, "globex"}, {outsider, "acme"}, {alice, "unknown"}} {
 		for _, path := range []string{"", "/teams", "/members", "/users?q=octo", "/operations"} {
-			rec := h.do("GET", "/v1/organizations/"+tc.org+"/administration"+path, tc.session, nil, nil)
+			version := "v1"
+			if path == "/operations" {
+				version = "v2"
+			}
+			rec := h.do("GET", "/"+version+"/organizations/"+tc.org+"/administration"+path, tc.session, nil, nil)
 			if rec.Code != http.StatusNotFound || decode[adminError](t, rec).Error.Code != "organization_not_found" {
 				t.Fatalf("%s%s = %d %s, want 404", tc.org, path, rec.Code, rec.Body)
 			}
@@ -121,9 +129,9 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 	alice := h.seedActor(1, "alice", "token-alice")
 	carol := h.seedActor(3, "carol", "token-carol")
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"], f.roles["token-carol"] = "admin", "admin" })
-	const path = "/v1/organizations/acme/administration/operations"
+	const path = "/v2/organizations/acme/administration/operations"
 	const key = "6f9619ff-8b86-d011-b42d-00c04fc964ff"
-	body := []byte(`{"kind":"organization_role","role":"admin","logins":["@Octo-Cat"," octo-cat","hubot"]}`)
+	body := []byte(`{"kind":"organization_role","mode":"execute","role":"admin","targets":[{"kind":"login","login":"@Octo-Cat"},{"kind":"login","login":" octo-cat"},{"kind":"login","login":"hubot"}]}`)
 	ctx := context.Background()
 	count := func(sql string) int {
 		t.Helper()
@@ -142,9 +150,9 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 			t.Fatalf("key %q = %d %s", k, rec.Code, rec.Body)
 		}
 	}
-	many := make([]string, 51)
+	many := make([]map[string]string, 51)
 	for i := range many {
-		many[i] = fmt.Sprintf("user%d", i)
+		many[i] = map[string]string{"kind": "login", "login": fmt.Sprintf("user%d", i)}
 	}
 	manyJSON, _ := json.Marshal(many)
 	invalid := []struct {
@@ -152,13 +160,13 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 		status int
 		code   string
 	}{
-		{`{"kind":"invite","logins":["octo"],"extra":true}`, http.StatusBadRequest, "invalid_request"},
-		{`{"kind":"invite","logins":["octo"],"role":"admin"}`, http.StatusBadRequest, "invalid_request"},
-		{`{"kind":"organization_role","logins":["octo"]}`, http.StatusBadRequest, "invalid_request"},
-		{`{"kind":"invite","logins":["../orgs/acme"]}`, http.StatusBadRequest, "invalid_login"},
-		{`{"kind":"invite","logins":` + string(manyJSON) + `}`, http.StatusBadRequest, "too_many_logins"},
-		{`{"kind":"invite","logins":["` + strings.Repeat("a", 20<<10) + `"]}`, http.StatusRequestEntityTooLarge, "request_too_large"},
-		{`{"kind":"team_membership","team_slug":"missing","logins":["octo"]}`, http.StatusUnprocessableEntity, "team_not_found"},
+		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}],"extra":true}`, http.StatusBadRequest, "invalid_request"},
+		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}],"role":"admin"}`, http.StatusBadRequest, "invalid_request"},
+		{`{"kind":"organization_role","mode":"execute","targets":[{"kind":"login","login":"octo"}]}`, http.StatusBadRequest, "invalid_request"},
+		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"../orgs/acme"}]}`, http.StatusBadRequest, "invalid_login"},
+		{`{"kind":"invite","mode":"execute","targets":` + string(manyJSON) + `}`, http.StatusBadRequest, "too_many_targets"},
+		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"` + strings.Repeat("a", 20<<10) + `"}]}`, http.StatusRequestEntityTooLarge, "request_too_large"},
+		{`{"kind":"team_membership","mode":"execute","team_slug":"missing","targets":[{"kind":"login","login":"octo"}]}`, http.StatusUnprocessableEntity, "team_not_found"},
 	}
 	for _, tc := range invalid {
 		rec := h.do("POST", path, alice, []byte(tc.body), adminHeaders(key))
@@ -176,7 +184,7 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 		t.Fatalf("submit = %d %s location %q", rec.Code, rec.Body, rec.Header().Get("Location"))
 	}
 	if op.Kind != "organization_role" || op.Status != "queued" || op.Role == nil || *op.Role != "admin" || op.TeamSlug != nil ||
-		op.TargetCount != 2 || len(op.Results) != 2 || op.Results[0].Login != "Octo-Cat" || op.Results[1].Login != "hubot" ||
+		op.TargetCount != 2 || len(op.Results) != 2 || op.Results[0].Login == nil || *op.Results[0].Login != "Octo-Cat" || op.Results[1].Login == nil || *op.Results[1].Login != "hubot" ||
 		op.Results[0].Status != "queued" || op.Results[0].Code != nil || op.CompletedAt != nil {
 		t.Fatalf("receipt = %+v", op)
 	}
@@ -189,11 +197,11 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 	}
 
 	// The same key and request return the same receipt without another job.
-	rec = h.do("POST", path, alice, []byte(`{"logins":["octo-cat","HUBOT"],"role":"admin","kind":"organization_role"}`), adminHeaders(key))
+	rec = h.do("POST", path, alice, []byte(`{"targets":[{"kind":"login","login":"octo-cat"},{"kind":"login","login":"HUBOT"}],"mode":"execute","role":"admin","kind":"organization_role"}`), adminHeaders(key))
 	if rec.Code != http.StatusAccepted || decode[struct{ Data adminOperation }](t, rec).Data.ID != op.ID {
 		t.Fatalf("replay = %d %s", rec.Code, rec.Body)
 	}
-	rec = h.do("POST", path, alice, []byte(`{"kind":"organization_role","role":"member","logins":["octo-cat","hubot"]}`), adminHeaders(key))
+	rec = h.do("POST", path, alice, []byte(`{"kind":"organization_role","mode":"execute","role":"member","targets":[{"kind":"login","login":"octo-cat"},{"kind":"login","login":"hubot"}]}`), adminHeaders(key))
 	if rec.Code != http.StatusConflict || decode[adminError](t, rec).Error.Code != "idempotency_conflict" {
 		t.Fatalf("changed payload = %d %s", rec.Code, rec.Body)
 	}
@@ -213,7 +221,7 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 	h.seedTenant(4, "globex", 200, 20)
 	globex := h.addSession(h.userID(4), "token-globex")
 	gh.set(func(f *adminGitHub) { f.roles["token-globex"] = "admin" })
-	if rec := h.do("GET", "/v1/organizations/globex/administration/operations/"+op.ID, globex, nil, nil); rec.Code != http.StatusNotFound {
+	if rec := h.do("GET", "/v2/organizations/globex/administration/operations/"+op.ID, globex, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-organization read = %d %s", rec.Code, rec.Body)
 	}
 	if rec := h.do("GET", path+"/"+op.ID, alice, nil, nil); rec.Code != http.StatusOK || decode[struct{ Data adminOperation }](t, rec).Data.ID != op.ID {
@@ -241,16 +249,16 @@ func TestAdministrationReceiptsListOnlyTheActorsRecentOperations(t *testing.T) {
 	alice := h.seedActor(1, "alice", "token-alice")
 	carol := h.seedActor(3, "carol", "token-carol")
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"], f.roles["token-carol"] = "admin", "admin" })
-	const path = "/v1/organizations/acme/administration/operations"
+	const path = "/v2/organizations/acme/administration/operations"
 	for i := range 12 {
 		key := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
-		if rec := h.do("POST", path, alice, []byte(`{"kind":"invite","logins":["octo"]}`), adminHeaders(key)); rec.Code != http.StatusAccepted {
+		if rec := h.do("POST", path, alice, []byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}]}`), adminHeaders(key)); rec.Code != http.StatusAccepted {
 			t.Fatalf("submit %d = %d %s", i, rec.Code, rec.Body)
 		}
 		// Finish each receipt so the outstanding-operation cap does not apply to this history test.
 		h.exec(`UPDATE administration_operations SET status = 'completed', started_at = now(), completed_at = now() WHERE status = 'queued'`)
 	}
-	if rec := h.do("POST", path, carol, []byte(`{"kind":"invite","logins":["octo"]}`), adminHeaders("00000000-0000-4000-8000-000000000099")); rec.Code != http.StatusAccepted {
+	if rec := h.do("POST", path, carol, []byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}]}`), adminHeaders("00000000-0000-4000-8000-000000000099")); rec.Code != http.StatusAccepted {
 		t.Fatalf("carol submit = %d", rec.Code)
 	}
 	type list struct {
@@ -287,10 +295,10 @@ func TestAdministrationReceiptsShowInterruptedJobs(t *testing.T) {
 	h, gh := newAdminHarness(t)
 	alice := h.seedActor(1, "alice", "token-alice")
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"] = "admin" })
-	const path = "/v1/organizations/acme/administration/operations"
+	const path = "/v2/organizations/acme/administration/operations"
 	submit := func(i int) string {
 		t.Helper()
-		rec := h.do("POST", path, alice, []byte(`{"kind":"invite","logins":["octo","hubot"]}`), adminHeaders(fmt.Sprintf("00000000-0000-4000-8000-%012d", i)))
+		rec := h.do("POST", path, alice, []byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"},{"kind":"login","login":"hubot"}]}`), adminHeaders(fmt.Sprintf("00000000-0000-4000-8000-%012d", i)))
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("submit = %d %s", rec.Code, rec.Body)
 		}
@@ -398,8 +406,16 @@ func TestAdministrationDirectoriesArePagedAndScoped(t *testing.T) {
 		Data       []map[string]any `json:"data"`
 		NextCursor *string          `json:"next_cursor"`
 	}
-	members := decode[dirPage](t, h.do("GET", base+"members?role=admin", alice, nil, nil))
-	if len(members.Data) != 1 || members.Data[0]["login"] != "member1" || len(members.Data[0]) != 2 || members.NextCursor == nil {
+	if _, err := h.pool.Exec(context.Background(), `
+		INSERT INTO organization_members (installation_id, github_user_id, login, role)
+		VALUES (10, 101, 'member1', 'admin'), (10, 102, 'member2', 'admin'),
+		       (10, 103, 'member3', 'admin'), (10, 104, 'ordinary-member', 'member');
+		INSERT INTO people_sync_state (installation_id, last_succeeded_at) VALUES (10, now());
+	`); err != nil {
+		t.Fatal(err)
+	}
+	members := decode[dirPage](t, h.do("GET", base+"members?role=admin&limit=1", alice, nil, nil))
+	if len(members.Data) != 1 || members.Data[0]["login"] != "member1" || members.Data[0]["role"] != "admin" || members.NextCursor == nil {
 		t.Fatalf("members = %+v", members)
 	}
 	if rec := h.do("GET", base+"members?role=member&cursor="+*members.NextCursor, alice, nil, nil); rec.Code != http.StatusBadRequest {
@@ -413,7 +429,7 @@ func TestAdministrationDirectoriesArePagedAndScoped(t *testing.T) {
 	}
 	cursor := *members.NextCursor
 	for range 2 {
-		members = decode[dirPage](t, h.do("GET", base+"members?role=admin&cursor="+cursor, alice, nil, nil))
+		members = decode[dirPage](t, h.do("GET", base+"members?role=admin&limit=1&cursor="+cursor, alice, nil, nil))
 		if members.NextCursor != nil {
 			cursor = *members.NextCursor
 		}
@@ -427,20 +443,11 @@ func TestAdministrationDirectoriesArePagedAndScoped(t *testing.T) {
 		t.Fatalf("teams = %+v", teams)
 	}
 
-	_, tokens, _, queries := gh.snapshot()
+	_, tokens, _, _ := gh.snapshot()
 	for _, tok := range tokens {
 		if tok != "Bearer token-alice" {
 			t.Fatalf("directory used credential %q", tok)
 		}
-	}
-	var sawRole bool
-	for _, q := range queries {
-		if strings.Contains(q, "role=admin") {
-			sawRole = true
-		}
-	}
-	if !sawRole {
-		t.Fatalf("member role filter not sent upstream: %q", queries)
 	}
 }
 
@@ -455,16 +462,30 @@ func TestAdministrationInvalidInputsNeverReachGitHub(t *testing.T) {
 		"/operations?cursor=e30", "/operations?limit=500",
 		"/users?q=octo&q=hubot", "/users?q=%C3%A9cto", "/users?q=octo&cursor=",
 	} {
-		rec := h.do("GET", base+suffix, alice, nil, nil)
+		version := base
+		if strings.HasPrefix(suffix, "/operations") {
+			version = strings.Replace(base, "/v1/", "/v2/", 1)
+		}
+		rec := h.do("GET", version+suffix, alice, nil, nil)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s = %d %s", suffix, rec.Code, rec.Body)
 		}
 	}
 	for _, body := range []string{
-		`{"kind":"invite","logins":["octo"]} {}`,
-		`{"kind":"invite","logins":["octo"],"team_slug":"core"}`,
+		`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}]} {}`,
+		`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}],"team_slug":"core"}`,
+		`{"kind":"invite","targets":[{"kind":"login","login":"octo"}]}`,
+		`{"kind":"invite","mode":null,"targets":[{"kind":"login","login":"octo"}]}`,
+		`{"kind":"invite","mode":"execute","logins":["octo"]}`,
+		`{"kind":"invite","mode":"execute","targets":null}`,
+		`{"kind":"invite","mode":"execute","mode":"plan","targets":[{"kind":"login","login":"octo"}]}`,
+		`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo","login":"hubot"}]}`,
+		`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo","id":45}]}`,
+		`{"kind":"invitation_cancellation","mode":"execute","targets":[{"kind":"invitation","id":null}]}`,
+		`{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"description":"","description":"other"}}`,
+		`{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"Platform Team","privacy":"closed","extra":true}}`,
 	} {
-		rec := h.do("POST", base+"/operations", alice, []byte(body), adminHeaders("00000000-0000-4000-8000-000000000001"))
+		rec := h.do("POST", strings.Replace(base, "/v1/", "/v2/", 1)+"/operations", alice, []byte(body), adminHeaders("00000000-0000-4000-8000-000000000001"))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid submit = %d %s", rec.Code, rec.Body)
 		}
@@ -478,9 +499,9 @@ func TestAdministrationSubmissionAuditIsAtomicAndNotDuplicated(t *testing.T) {
 	h, gh := newAdminHarness(t)
 	alice := h.seedActor(1, "alice", "token-alice")
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"] = "admin" })
-	const path = "/v1/organizations/acme/administration/operations"
+	const path = "/v2/organizations/acme/administration/operations"
 	headers := adminHeaders("00000000-0000-4000-8000-000000000001")
-	body := []byte(`{"kind":"team_membership","team_slug":"core","logins":["octo"]}`)
+	body := []byte(`{"kind":"team_membership","mode":"execute","team_slug":"core","targets":[{"kind":"login","login":"octo"}]}`)
 	first := h.do("POST", path, alice, body, headers)
 	op := decode[struct{ Data adminOperation }](t, first).Data
 	if first.Code != http.StatusAccepted {
@@ -524,7 +545,7 @@ func TestAdministrationDirectoryFailuresAreSanitized(t *testing.T) {
 		{500, http.StatusBadGateway, "github_unavailable"},
 	} {
 		gh.set(func(f *adminGitHub) { f.directoryStatus = tc.upstream })
-		for _, suffix := range []string{"/users?q=octo", "/members", "/teams"} {
+		for _, suffix := range []string{"/users?q=octo", "/teams"} {
 			rec := h.do("GET", "/v1/organizations/acme/administration"+suffix, alice, nil, nil)
 			if rec.Code != tc.status || decode[adminError](t, rec).Error.Code != tc.code {
 				t.Fatalf("%d %s = %d %s", tc.upstream, suffix, rec.Code, rec.Body)
@@ -542,6 +563,9 @@ func TestAdministrationDirectoryCursorsCannotCrossActorsOrOrganizations(t *testi
 	h, gh := newAdminHarness(t)
 	alice := h.seedActor(1, "alice", "token-alice")
 	carol := h.seedActor(3, "carol", "token-carol")
+	h.seedTenant(4, "globex", 200, 20)
+	h.exec(`INSERT INTO user_installations (user_id, installation_id)
+		SELECT id, 20 FROM users WHERE github_id = 1`)
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"], f.roles["token-carol"] = "admin", "admin" })
 	const path = "/v1/organizations/acme/administration/teams"
 	page := decode[struct {
@@ -574,9 +598,9 @@ func TestAdministrationTeamReplaySurvivesTeamRemoval(t *testing.T) {
 	h, gh := newAdminHarness(t)
 	alice := h.seedActor(1, "alice", "token-alice")
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"] = "admin" })
-	const path = "/v1/organizations/acme/administration/operations"
+	const path = "/v2/organizations/acme/administration/operations"
 	headers := adminHeaders("00000000-0000-4000-8000-000000000001")
-	body := []byte(`{"kind":"team_membership","team_slug":"core","logins":["octo"]}`)
+	body := []byte(`{"kind":"team_membership","mode":"execute","team_slug":"core","targets":[{"kind":"login","login":"octo"}]}`)
 	first := h.do("POST", path, alice, body, headers)
 	if first.Code != http.StatusAccepted {
 		t.Fatalf("submit = %d %s", first.Code, first.Body)
@@ -606,7 +630,6 @@ func TestAdministrationDirectoryCursorPagesAreBoundedBeforeAuthorization(t *test
 	}{
 		{"users", "octo", "?q=octo&", 35},
 		{"teams", "", "?", 10001},
-		{"members", "all", "?", -1},
 	} {
 		payload, err := json.Marshal(map[string]any{
 			"resource": tc.resource, "actor": h.userID(1), "organization": "acme",
@@ -667,8 +690,8 @@ func TestAdministrationSubmitCapsOutstandingOperationsPerTenant(t *testing.T) {
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"], f.roles["token-bob"] = "admin", "admin" })
 	submit := func(session, org string, n int) *httptest.ResponseRecorder {
 		key := fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
-		return h.do("POST", "/v1/organizations/"+org+"/administration/operations", session,
-			[]byte(`{"kind":"invite","logins":["octo-cat"]}`), adminHeaders(key))
+		return h.do("POST", "/v2/organizations/"+org+"/administration/operations", session,
+			[]byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo-cat"}]}`), adminHeaders(key))
 	}
 	for n := 1; n <= 3; n++ {
 		if rec := submit(alice, "acme", n); rec.Code != http.StatusAccepted {

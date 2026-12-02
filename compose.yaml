@@ -8,8 +8,8 @@ x-core: &core
   env_file:
     - path: .env.local
       required: true
-  environment:
-    DATABASE_URL: postgres://gitorgasm:gitorgasm@postgres:5432/gitorgasm?sslmode=disable
+  environment: &core-environment
+    SYSTEM_DATABASE_URL: postgres://gitorgasm_system:gitorgasm_system@postgres:5432/gitorgasm?sslmode=disable
     HTTP_ADDR: ':8080'
     METRICS_ADDR: ':9090'
 
@@ -41,15 +41,36 @@ services:
       timeout: 3s
       retries: 30
 
-  migrate:
-    <<: *core
-    command: ['migrate']
+  bootstrap:
+    image: postgres:19-alpine
+    environment:
+      PGPASSWORD: gitorgasm
+      GITORGASM_API_DATABASE_PASSWORD: gitorgasm_api
+      GITORGASM_WORKER_DATABASE_PASSWORD: gitorgasm_worker
+      GITORGASM_SYSTEM_DATABASE_PASSWORD: gitorgasm_system
+    command: ['psql', '-h', 'postgres', '-U', 'gitorgasm', '-d', 'gitorgasm', '-f', '/bootstrap/scripts/bootstrap-database-roles.sql']
+    volumes:
+      - ./scripts/bootstrap-database-roles.sql:/bootstrap/scripts/bootstrap-database-roles.sql:ro
+      - ./core/internal/db/roles:/bootstrap/core/internal/db/roles:ro
     depends_on:
       postgres:
         condition: service_healthy
 
+  migrate:
+    <<: *core
+    environment:
+      <<: *core-environment
+      DATABASE_URL: postgres://gitorgasm:gitorgasm@postgres:5432/gitorgasm?sslmode=disable
+    command: ['migrate']
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
   api:
     <<: *core
+    environment:
+      <<: *core-environment
+      DATABASE_URL: postgres://gitorgasm_api:gitorgasm_api@postgres:5432/gitorgasm?sslmode=disable
     command: ['api']
     ports:
       - '127.0.0.1:8080:8080'
@@ -60,6 +81,9 @@ services:
 
   worker:
     <<: *core
+    environment:
+      <<: *core-environment
+      DATABASE_URL: postgres://gitorgasm_worker:gitorgasm_worker@postgres:5432/gitorgasm?sslmode=disable
     profiles: ['github']
     command: ['worker']
     ports:

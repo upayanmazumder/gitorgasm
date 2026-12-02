@@ -2,7 +2,7 @@ import { LinkButton } from '@/components/ui';
 
 interface Props {
   login: string;
-  current: 'scores' | 'people';
+  current: 'scores' | 'people' | 'repositories' | 'analytics' | 'access';
 }
 
 export function OrganizationNav({ login, current }: Props) {
@@ -10,6 +10,9 @@ export function OrganizationNav({ login, current }: Props) {
   const sections = [
     { id: 'scores', label: 'Scores', href: base },
     { id: 'people', label: 'People', href: `${base}/people` },
+    { id: 'repositories', label: 'Repositories', href: `${base}/repositories` },
+    { id: 'analytics', label: 'Analytics', href: `${base}/analytics` },
+    { id: 'access', label: 'Access', href: `${base}/access` },
   ] as const;
 
   return (

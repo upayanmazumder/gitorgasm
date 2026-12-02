@@ -13,16 +13,38 @@ The worker overrides `DB_MAX_CONNS` in `base/worker.yaml`. The minimum is `2 * W
 
 The API init container runs goose before River. Existing production databases already have goose version 1 (`core/internal/db/migrations/00001_core.sql`); new releases apply `00002_schema_hardening.sql` and `00003_concurrent_indexes.sql` forward, then later versions in order. Never replace or renumber version 1. If a migration fails, the new API pod does not start and the old replica continues serving; do not run a down migration in production.
 
+API and worker retain read-only root filesystems. Their private `/tmp` emptyDir
+(1 GiB, writable by UID/GID 65532) holds mode-0600 scoring input only while a
+calculation runs; input is removed on success, failure or cancellation. This
+releases the coherent database snapshot before subprocess execution without
+buffering an unbounded installation in Go memory.
+
 ## Secrets
 
 `deploy/argocd/secrets.sops.yaml` holds two Secrets, encrypted with SOPS and age to the two cluster recipients in the root `.sops.yaml`. The ksops generator in `deploy/argocd` adds them. Only the Argo CD repo-server decrypts them. `deploy/argocd/check-encrypted.sh` (run by `make manifests` and CI) fails if a value is not `ENC[...]`.
 
-| Secret               | Keys                                                                                                                                                                  |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gitorgasm-core`     | `DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` |
-| `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                   |
+The following are **required release keys**, not a claim that production has been
+provisioned. Add missing values only through a reviewed SOPS-encrypted change:
 
-`DATABASE_URL` is `postgres://gitorgasm:<password>@postgres.gitorgasm.svc:5432/gitorgasm?sslmode=disable`.
+| Secret               | Required keys                                                                                                                                                                                                                                 |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitorgasm-core`     | owner `DATABASE_URL`, `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` |
+| `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                                                                                           |
+
+The migration init container alone uses owner `DATABASE_URL`. API explicitly maps
+`API_DATABASE_URL` to its `DATABASE_URL`; worker maps `WORKER_DATABASE_URL`.
+Both use `SYSTEM_DATABASE_URL` only through narrow privileged store constructors.
+Provision nonowner `gitorgasm_api` / `gitorgasm_worker` NOBYPASSRLS and separate
+nonowner `gitorgasm_system` BYPASSRLS with the reviewed bootstrap SQL before
+rollout. Supply LOGIN passwords through the bootstrap environment, not literals.
+The authorized provisioning connection must support role administration and
+transaction-local credential-log suppression. Never grant runtime role
+memberships or owner credentials to bypass startup validation.
+
+Production provisioning and these encrypted DSNs remain an operator release
+prerequisite. No live cluster changes or plaintext production secrets are part of
+this implementation. Local-only defaults are in Compose; full setup is in
+[local development](../../docs/local-development.md#runtime-database-roles).
 
 ## Image
 
@@ -51,6 +73,7 @@ The NetworkPolicies allow only these paths. Every other path is denied.
 - Traefik (`kube-system`, label `app.kubernetes.io/name=traefik`) to `api` on TCP 8080.
 - Namespace `monitoring` to `api` and `worker` on TCP 9090.
 - `api` and `worker` to `postgres` on TCP 5432, and to public IPv4 addresses on TCP 443 (GitHub).
+- Public HTTP ingress exposes `/v1`, `/v2` and exact `/webhooks/github`; probes and metrics remain private.
 
 An OTLP collector inside the cluster is not reachable. Add an egress rule before you set `OTEL_EXPORTER_OTLP_ENDPOINT`.
 

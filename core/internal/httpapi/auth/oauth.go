@@ -8,13 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/requestid"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
-	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/audit"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 )
 
@@ -70,27 +66,8 @@ func (s *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessionID := secure.RandomToken()
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		userID, err := identity.UpsertUser(ctx, tx, user)
-		if err != nil {
-			return err
-		}
-		ids, err := storeGrants(ctx, tx, userID, insts)
-		if err != nil {
-			return err
-		}
-		if err := s.createSession(ctx, tx, sessionID, userID, tok); err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if _, err := s.Jobs.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, nil); err != nil {
-				return err
-			}
-		}
-		return audit.Audit(ctx, tx, audit.AuditEvent{
-			ActorUserID: &userID, Action: "session.created", RequestID: requestid.From(ctx),
-			Metadata: map[string]any{"installations": len(ids)},
-		})
+	err = s.Identity.PublishOAuth(ctx, user, insts, requestid.From(ctx), s.Jobs, func(userID int64) identity.NewSession {
+		return s.sealSession(sessionID, userID, tok)
 	})
 	if err != nil {
 		response.InternalError(s.Log, w, r, err)

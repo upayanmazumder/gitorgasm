@@ -10,14 +10,10 @@ import (
 	"errors"
 )
 
-// KeyVersion identifies the active sealing key. Increment it when TOKEN_ENCRYPTION_KEY rotates.
-const KeyVersion int16 = 1
+// sealer encrypts secrets at rest with AES-256-GCM. Output is nonce || ciphertext || tag.
+type sealer struct{ aead cipher.AEAD }
 
-// Sealer encrypts secrets at rest with AES-256-GCM. Output is nonce || ciphertext || tag.
-type Sealer struct{ aead cipher.AEAD }
-
-// NewSealer builds a Sealer from a 32-byte key.
-func NewSealer(key []byte) (*Sealer, error) {
+func newSealer(key []byte) (*sealer, error) {
 	if len(key) != 32 {
 		return nil, errors.New("sealing key must be 32 bytes")
 	}
@@ -29,18 +25,18 @@ func NewSealer(key []byte) (*Sealer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Sealer{aead: aead}, nil
+	return &sealer{aead: aead}, nil
 }
 
 // Seal encrypts plaintext. additional binds the ciphertext to a context such as a user id.
-func (s *Sealer) Seal(plaintext, additional []byte) []byte {
+func (s *sealer) Seal(plaintext, additional []byte) []byte {
 	nonce := make([]byte, s.aead.NonceSize(), s.aead.NonceSize()+len(plaintext)+s.aead.Overhead())
 	_, _ = rand.Read(nonce) // crypto/rand.Read never returns an error on supported platforms.
 	return s.aead.Seal(nonce, nonce, plaintext, additional)
 }
 
 // Open decrypts a value produced by Seal with the same additional data.
-func (s *Sealer) Open(sealed, additional []byte) ([]byte, error) {
+func (s *sealer) Open(sealed, additional []byte) ([]byte, error) {
 	n := s.aead.NonceSize()
 	if len(sealed) < n+s.aead.Overhead() {
 		return nil, errors.New("sealed value is too short")

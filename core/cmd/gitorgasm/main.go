@@ -1,4 +1,4 @@
-// Command gitorgasm runs the API, worker, and migration roles from one image.
+// Command gitorgasm runs the API, worker, migration, and key rotation roles.
 package main
 
 import (
@@ -16,7 +16,7 @@ var version = "dev"
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: gitorgasm <api|worker|migrate>")
+		fmt.Fprintln(os.Stderr, "usage: gitorgasm <api|worker|migrate|rotate-key>")
 		os.Exit(2)
 	}
 	role := os.Args[1]
@@ -32,6 +32,8 @@ func main() {
 		err = runWorker(ctx, log)
 	case "migrate":
 		err = runMigrate(ctx, log)
+	case "rotate-key":
+		err = runRotateKey(ctx, log, os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown role %q", role)
 	}

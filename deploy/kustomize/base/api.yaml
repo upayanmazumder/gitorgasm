@@ -34,8 +34,8 @@ spec:
       labels:
         app.kubernetes.io/name: api
       annotations:
-        prometheus.io/scrape: 'true'
-        prometheus.io/port: '9090'
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
         prometheus.io/path: /metrics
     spec:
       automountServiceAccountToken: false
@@ -46,13 +46,14 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       # Migrations use advisory locks. Keep them compatible with the prior release.
       initContainers:
         - name: migrate
           image: gitorgasm-core
-          args: ['migrate']
+          args: ["migrate"]
           envFrom:
             - configMapRef:
                 name: gitorgasm-core
@@ -75,11 +76,11 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
-              drop: ['ALL']
+              drop: ["ALL"]
       containers:
         - name: api
           image: gitorgasm-core
-          args: ['api']
+          args: ["api"]
           envFrom:
             - configMapRef:
                 name: gitorgasm-core
@@ -88,6 +89,14 @@ spec:
           env:
             - name: GOMEMLIMIT
               value: 200MiB
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: API_DATABASE_URL
+          volumeMounts:
+            - name: scoring-input
+              mountPath: /tmp
           ports:
             - name: http
               containerPort: 8080
@@ -125,3 +134,7 @@ spec:
               cpu: 500m
               memory: 256Mi
           securityContext: *containerSecurity
+      volumes:
+        - name: scoring-input
+          emptyDir:
+            sizeLimit: 1Gi

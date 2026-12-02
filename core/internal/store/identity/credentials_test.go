@@ -29,7 +29,7 @@ func TestLookupSessionCredentialRequiresExactActorSessionAndExpiry(t *testing.T)
 	now := time.Now()
 	tokenExpiry := now.Add(time.Hour)
 	for _, name := range []string{"exact", "newer"} {
-		if err := CreateSession(ctx, pool, NewSession{IDHash: secure.Hash(name), UserID: userID, KeyVersion: secure.KeyVersion, TokenSealed: []byte(name + "-secret"), TokenExpiresAt: &tokenExpiry, ExpiresAt: now.Add(time.Hour)}); err != nil {
+		if err := CreateSession(ctx, pool, NewSession{IDHash: secure.Hash(name), UserID: userID, KeyVersion: 1, TokenSealed: []byte(name + "-secret"), TokenExpiresAt: &tokenExpiry, ExpiresAt: now.Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,7 +54,7 @@ func TestLookupSessionCredentialRequiresExactActorSessionAndExpiry(t *testing.T)
 			t.Errorf("admitted wrong actor/session/expiry: %v", err)
 		}
 	}
-	if err := DeleteSession(ctx, pool, secure.Hash("exact")); err != nil {
+	if err := deleteSession(ctx, pool, secure.Hash("exact")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LookupSessionCredential(ctx, pool, userID, secure.Hash("exact"), now); !errors.Is(err, store.ErrNotFound) {

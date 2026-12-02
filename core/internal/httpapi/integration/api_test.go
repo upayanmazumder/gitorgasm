@@ -12,7 +12,7 @@ func TestHealthAndReadiness(t *testing.T) {
 	if rec := h.do("GET", "/readyz", "", nil, nil); rec.Code != 200 {
 		t.Fatalf("readyz = %d", rec.Code)
 	}
-	h.pool.Close()
+	h.api.Close()
 	if rec := h.do("GET", "/readyz", "", nil, nil); rec.Code != 503 {
 		t.Fatalf("readyz with closed pool = %d, want 503", rec.Code)
 	}

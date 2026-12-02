@@ -7,7 +7,9 @@ import { formatDateTime } from '@/utils';
 import { isReceiptId, readFailure, type Operation } from '../data';
 import { describeRequest } from '../draft';
 import { ReadError } from '../read-error';
+import { PlanControls } from './plan-controls';
 import { ResultNotes, StatusLine } from './progress-status';
+import { ReceiptDetails } from './receipt-details';
 import { ResultGroups } from './result-groups';
 
 interface Props {
@@ -18,6 +20,8 @@ interface Props {
   reviewAgainHelp: string | null;
   onReviewAgain: (operation: Operation) => void;
   onClose: () => void;
+  onOpen: (id: string) => void;
+  onCheckRecent: () => void;
   register: (target: string) => (element: HTMLElement | null) => void;
 }
 
@@ -26,6 +30,8 @@ function Body({
   query,
   reviewAgainHelp,
   onReviewAgain,
+  onOpen,
+  onCheckRecent,
 }: Omit<Props, 'receipt' | 'onClose' | 'register'>) {
   const { data, error } = query;
   if (!data) {
@@ -54,7 +60,12 @@ function Body({
     <>
       <p className="font-semibold">
         {describeRequest(
-          { kind: data.kind, count: data.target_count, role: data.role, teamName: data.team_slug },
+          {
+            kind: data.kind,
+            count: data.target_count,
+            role: data.role,
+            teamName: data.team_slug ?? data.results[0]?.target_ref ?? null,
+          },
           login
         )}
       </p>
@@ -89,6 +100,7 @@ function Body({
         </div>
       )}
       <StatusLine operation={data} />
+      <ReceiptDetails operation={data} onOpen={onOpen} />
       <ResultNotes
         operation={data}
         org={login}
@@ -96,6 +108,13 @@ function Body({
         onReviewAgain={() => onReviewAgain(data)}
       />
       <ResultGroups operation={data} />
+      <PlanControls
+        key={data.id}
+        login={login}
+        operation={data}
+        onOpen={onOpen}
+        onCheckRecent={onCheckRecent}
+      />
     </>
   );
 }

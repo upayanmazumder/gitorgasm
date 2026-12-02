@@ -33,5 +33,6 @@ type Installation struct {
 	Account             *Account          `json:"account"`
 	RepositorySelection string            `json:"repository_selection"`
 	Permissions         map[string]string `json:"permissions"`
+	Events              []string          `json:"events"`
 	SuspendedAt         *time.Time        `json:"suspended_at"`
 }

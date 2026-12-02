@@ -30,6 +30,19 @@ pub struct RepositoryScore {
     pub rank: u32,
 }
 
+/// Team definition, including teams without members.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamDefinition {
+    /// Team slug.
+    pub team_slug: String,
+    /// Team display name.
+    pub team_name: String,
+    /// None allows all repositories; an empty list allows none.
+    #[serde(default)]
+    pub repository_names: Option<Vec<String>>,
+}
+
 /// Team membership used for team scoring.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +53,9 @@ pub struct TeamMembership {
     pub team_slug: String,
     /// Team display name.
     pub team_name: String,
-    /// When any membership of a team lists repositories, only signals in those count.
+    /// Repository restriction for membership-only teams; definitions take precedence.
+    /// None allows all repositories unless another membership supplies a restriction.
+    /// An empty list explicitly allows no repositories.
     #[serde(default)]
     pub repository_names: Option<Vec<String>>,
 }

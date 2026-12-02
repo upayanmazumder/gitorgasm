@@ -21,6 +21,7 @@ fn custom_and_relative_periods_use_utc_half_open_boundaries() {
                 signal(4, "end", "repo", SignalType::Commit, "2026-01-08T00:00:00Z"),
             ],
             vec![],
+            vec![],
         )
         .unwrap();
     let mut query = ScoreQuery::default();
@@ -98,6 +99,7 @@ fn calendar_presets_use_utc_across_leap_days_months_and_iso_years() {
                     ),
                     signal(4, "end", "repo", SignalType::Commit, as_of),
                 ],
+                vec![],
                 vec![],
             )
             .unwrap();
@@ -205,6 +207,7 @@ fn leap_second_boundaries_do_not_clamp_or_round_regular_events() {
                 signal(2, "next-minute", "repo", SignalType::Commit, "2017-01-01T00:00:00Z"),
             ],
             vec![],
+            vec![],
         )
         .unwrap();
     let mut query = ScoreQuery {
@@ -252,6 +255,7 @@ fn rolling_periods_count_an_explicit_leap_second_when_subtracting_days() {
                 signal(2, "start", "repo", SignalType::Commit, "2016-12-25T00:00:00.250Z"),
                 signal(3, "end", "repo", SignalType::Commit, "2017-01-01T00:00:00Z"),
             ],
+            vec![],
             vec![],
         )
         .unwrap();

@@ -17,12 +17,14 @@ function selected() {
 describe('current member directory', () => {
   const members = {
     'GET /members': ({ params }: Call) => {
-      if (params.role === 'admin') return { data: [{ id: 21, login: 'zed' }], next_cursor: null };
-      if (params.cursor === 'c2') return { data: [{ id: 12, login: 'carol' }], next_cursor: null };
+      if (params.role === 'admin')
+        return { data: [{ id: 21, login: 'zed', role: 'admin' }], next_cursor: null };
+      if (params.cursor === 'c2')
+        return { data: [{ id: 12, login: 'carol', role: 'member' }], next_cursor: null };
       return {
         data: [
-          { id: actor.github_id, login: actor.login },
-          { id: 11, login: 'alice' },
+          { id: actor.github_id, login: actor.login, role: 'admin' },
+          { id: 11, login: 'alice', role: 'member' },
         ],
         next_cursor: 'c2',
       };
@@ -57,7 +59,7 @@ describe('current member directory', () => {
 
     const self = await screen.findByRole('checkbox', { name: 'Owner (you)' });
     expect(self).toBeDisabled();
-    expect(self).toHaveAccessibleDescription('You cannot change your own role.');
+    expect(self).toHaveAccessibleDescription('You cannot change your own role or remove yourself.');
     expect(screen.getByRole('checkbox', { name: 'alice' })).toBeEnabled();
   });
 });

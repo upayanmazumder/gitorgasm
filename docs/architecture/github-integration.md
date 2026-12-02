@@ -1,10 +1,10 @@
 # GitHub integration
 
-Status: Stage 1 (Foundation). This document describes how `core` talks to GitHub now and the design for later stages.
+Current App authentication, mirroring, scoring and durable administration. Future work is explicitly marked.
 
 Labels: **Verified** (file path, command, or official URL), **Assumption**, **Decision**, **Alternative considered**, **Planned**.
 
-Pinned API description: `github/rest-api-description` release v2.1.0, file `descriptions/api.github.com/api.github.com.json` (OpenAPI `info.version` 1.1.4). Local copy: `/tmp/gh-rest.json`. Every endpoint and `operationId` below was checked with `jq '.paths["<path>"]'` against that file. **Verified**.
+Pinned API description: [`github/rest-api-description` release v2.1.0](https://raw.githubusercontent.com/github/rest-api-description/v2.1.0/descriptions/api.github.com/api.github.com.json), `descriptions/api.github.com/api.github.com.json`. Implemented client comments record operation IDs; additions are verified against this description or primary GitHub documentation.
 
 ## 1. Identity model
 
@@ -20,7 +20,7 @@ Pinned API description: `github/rest-api-description` release v2.1.0, file `desc
 - **Verified** (installation token): "The installation access token will expire after 1 hour." <https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app>
 - **Verified** (user token): "By default, the user access token expires after 8 hours." `refresh_token_expires_in` is "always `15897600` (6 months)". Expiring tokens are an optional App feature. <https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app>
 - **Verified**: the installation token cache is in process memory (`map[int64]installationToken`, field `tokens` in `github/client.go`, logic in `github/tokens.go`). It is not shared between worker replicas. Each replica mints its own tokens. This is acceptable at one worker replica.
-- **Verified**: the user token is used at login and by each session to re-verify installation grants every 15 minutes (`httpapi/auth/grants.go`), and by organization administration (`internal/administration`). The sealed token and refresh token are stored in `sessions` (`httpapi/auth/sessions.go` `createSession`). Refresh is **Planned**: until then a session whose expiring user token has lapsed must sign in again.
+- **Verified**: user tokens authorize login, periodic grant checks and live Owner/People checks. `authn.Manager.Valid` refreshes expiring tokens under an exact-session row lock and atomically stores both rotated credentials and expiries. Non-expiring tokens remain supported. Definitive refresh rejection requires sign-in; transient/configuration failures preserve the session and return retryable errors. See [token refresh and key rotation](authentication-authorization.md#3-token-sealing).
 
 ### Installation and grant-refresh browser entry points
 
@@ -43,11 +43,11 @@ The install entry `/api/v1/auth/install` redirects to GitHub. Its return starts 
 | `GET /user`                                               | `users/get-authenticated`                        | user                                 | none                   | login `callback`    |
 | `GET /user/installations`                                 | `apps/list-installations-for-authenticated-user` | user                                 | `Link`, `per_page=100` | login `callback`, `auth.reverifyGrants` (candidate list only; includes repository collaborators) |
 | `GET /user/memberships/orgs/{org}`                        | `orgs/get-membership-for-authenticated-user`     | user                                 | none                   | login `callback`, `auth.reverifyGrants` (decides the grant; 404 = not affiliated, 403 = blocked or SAML) |
-| `POST https://github.com/login/oauth/access_token`        | not in REST description (OAuth endpoint)         | client id + secret + `code_verifier` | none                   | login `callback`    |
+| `POST https://github.com/login/oauth/access_token` | not in REST description (OAuth endpoint) | client id + secret, PKCE verifier for exchange or refresh token + grant type | none | login `callback`, `authn.Manager.Valid` |
 | `GET https://github.com/login/oauth/authorize`            | browser redirect                                 | none                                 | none                   | `login`             |
 
 - **Verified**: `per_page` max is 100 (`components.parameters.per-page`: "The number of results per page (max 100)").
-- **Verified**: OAuth errors return HTTP 200 with an `error` field. `ExchangeCode` maps that to `KindInvalid`.
+- **Verified**: OAuth errors can return HTTP 200 with an `error` field. `bad_refresh_token` is definitive reauthentication; client-configuration errors remain retryable without destroying the session. [Refresh protocol](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
 ## 3. Required App permissions
 
@@ -65,6 +65,14 @@ The install entry `/api/v1/auth/install` redirects to GitHub. Its return starts 
 
 **Decision**: request the smallest set per stage. Adding a permission makes every org owner approve it again (`installation` event action `new_permissions_accepted`). Plan Stage 4 permission changes ahead.
 
+`permissions.Evaluate` is the shared rank-aware manifest. Granted members can
+inspect `GET /v1/organizations/{login}/access`: it verifies the live installation
+identity and persists permissions/events/check time. Missing Members write blocks
+People, not read scoring. Configurable webhook requirements are shown separately;
+automatic installation events are not represented as selectable subscriptions.
+Outages return classified errors, never cached success.
+
+
 ## 4. Webhook events
 
 **Verified** against <https://docs.github.com/en/webhooks/webhook-events-and-payloads>.
@@ -76,8 +84,8 @@ The install entry `/api/v1/auth/install` redirects to GitHub. Its return starts 
 | `repository`                                            | Subscribe. Needs "Metadata" read.                                                                                                                                                | Enqueue sync.                                                                                                                                                |
 | `github_app_authorization`                              | "A GitHub App receives this webhook by default and cannot unsubscribe from this event."                                                                                          | `revoked`: `identity.RevokeGitHubUser` deletes all sessions and installation grants of `sender.id` in one transaction, then audits `session.revoked_by_github`. |
 | `ping` and others                                       | n/a                                                                                                                                                                              | Acknowledge, no action.                                                                                                                                      |
-| `organization`, `member`, `membership`, `team`          | Subscribe. Needs "Members" read.                                                                                                                                                 | **Planned** (Stage 3). Grants do not depend on them. `organization` `member_removed` concerns organization members. `member` concerns repository collaborators. `membership` concerns team membership, so it never signals org removal. Verified: <https://docs.github.com/en/webhooks/webhook-events-and-payloads#organization>. |
-| `push`, `pull_request`, `pull_request_review`, `issues` | Subscribe.                                                                                                                                                                       | **Planned** (Stage 5), as ingest hints.                                                                                                                      |
+| `organization`, `member`, `membership`, `team`, `team_add` | Subscribe; Members read. | Enqueue `sync_people` for an active stored installation. Grants do not depend on these hints. |
+| `push`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issues`, `issue_comment` | Subscribe; Contents/Issues/Pull requests read as appropriate. | Record an installation/repository-scoped dirty source and enqueue incremental ingestion in one worker transaction. |
 
 ## 5. Webhook ingestion
 
@@ -145,7 +153,89 @@ flowchart TD
 
 **Verified**: `internal/jobs/sync`, `internal/jobs/internal/execution`, and `store/tenancy.TombstoneUnseenRepositories`.
 
+`SyncRequested` commits with each matching `InsertTx`; start precedes the initial
+GitHub fetch and every attempt records a fixed finish code. `GET .../sync` derives
+queued/running from live jobs and projects abandoned attempts as interrupted.
+Last success survives failures. Directory timestamps and scoring generations,
+coverage and failures remain separate from metadata sync. Completed sync/People
+jobs are excluded from minute-level deduplication so later changes enqueue work.
+
+
 Cost estimate (**Assumption**, from decisions workload numbers): one full sync = `ceil(repos / 100)` + 2 requests. 1,000 repos ≈ 12 requests. 10,000 repos ≈ 102 requests. Legacy dev data (372 repos over 10 orgs) needs about 25 requests per full reconcile.
+### Version-2 contribution collection
+
+The nine stored real signals are `commit`, `pr_open`, `pr_merge`,
+`pr_close_no_merge`, `review`, `review_comment`, `comment`, `issue_open`, and
+`issue_close`. Messages, bodies, diffs and raw upstream responses are not stored.
+Metadata contains only normalized bot/self/merged/link/state flags and numeric
+addition/deletion facts. Commit statistics are cached separately from mutable PR
+associations. Merged-PR association reads paginate completely, including merge
+SHAs; one full branch association refresh follows updated merged PRs, rather than
+repeating it for each PR.
+
+Nested detail/review/timeline/commit-association progress, normalized accumulators,
+events and successful immutable facts stage atomically after every nested page.
+Retries resume the failed page, including empty or filtered pages. Complete-source
+markers remove obsolete reopened-PR/dismissed-review signals. Fully paginated
+repository comment passes replace their complete kinds, recovering deletions even
+when a webhook was missed. Issue-close attribution uses the actual timeline
+actor/event ID. Typed `cross-referenced.source.issue.pull_request` distinguishes
+PR links from issue links; untyped `connected` events do not invent link flags.
+
+Old input versions backfill from 2008 regardless of a same-day watermark.
+Incompatible unpublished staging is abandoned; published history and last good
+snapshots remain. Only completely fetched repositories are replaced. Skipped
+repositories preserve their events/watermarks and keep coverage incomplete and
+scores stale. A successful whole-installation pass advances `last_ingested_at`
+and `data_as_of`; a scoped refresh advances only `data_as_of`. Relative periods
+anchor to the latter. Freshness also requires input version 2, recent complete
+coverage, no pending dirty/backfill work, and matching scored generation.
+
+Contribution webhooks are hints, not event copies. Active installation/repository
+identity is checked before dirtying `commits`, `pull:<number>`, `issue:<number>`,
+`comment:<id>`, or `review_comment:<id>`. Only default-branch pushes refresh commits;
+force pushes replace complete branch history after successful collection. PR and
+issue scopes collect complete history, so delayed delivery does not miss old
+activity. Exact signed comment tombstones and object 404s delete a source only
+after a repository-access/identity check; permission loss preserves history.
+Claimed revision acknowledgement is compare-and-swap, leaving arrivals during
+collection pending. Daily and scoped passes share an installation lock and defer
+behind an unfinished run of the other type, preventing an older paused pass from
+overwriting newer scoped publication. Repository reconciliation re-enqueues dirty
+work as well as the daily pass.
+
+Publication rebuilds affected repository rollups from final events, advances the
+generation, and inserts its score job in one transaction under the scoring-input
+lock shared with directory publication. UTC rollups account for both removed and
+new dates; they are not reconstructed from score points.
+
+Primary API references: [commit detail](https://docs.github.com/en/rest/commits/commits#get-a-commit),
+[pull requests](https://docs.github.com/en/rest/pulls/pulls),
+[review comments](https://docs.github.com/en/rest/pulls/comments),
+[issue comments](https://docs.github.com/en/rest/issues/comments),
+[issue timelines](https://docs.github.com/en/rest/issues/timeline), and
+[webhook payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads).
+
+### Coherent scoring and active presets
+
+Background and custom score calculations read generation, coverage, active rules,
+team definitions, memberships and deterministic event order in one read-only
+REPEATABLE READ transaction. Each rowset closes before the next opens. Snapshot
+publication retains its locked generation compare-and-swap. Obsolete calculations
+are discarded and the current generation's job is ensured. Custom requests return
+`409 scores_changed` with retry guidance rather than labelling old inputs current.
+Default reads retain the last successful snapshot while newer work is pending.
+
+Every installation gets an idempotently seeded active `Default` JSON `ScoreQuery`;
+existing Default content and an existing active choice are preserved. Active
+presets supply rules only, never global periods or filters. Explicit request rules
+override active rules. Save, delete and activation require the exact session's
+current live organization Owner; unrelated Members write permission is not needed
+for score configuration. People writes retain that separate capability gate.
+Rules changes atomically advance positive generations, enqueue scoring and audit
+the mutation. View-only changes do not rescore, generation zero stays unscored,
+and active preset deletion returns `409 preset_active`.
+
 
 ## 7. Rate limits and error classification
 
@@ -182,72 +272,61 @@ Gaps (**Planned**):
 
 Security guard (**Verified**, `github/transport.go` `newRequest`): `Link` URLs must start with `APIBaseURL + "/"`. Else the client refuses. This prevents a token leak to another host through a forged `Link` header. Every request is built with `http.NewRequestWithContext`, so job and request cancellation and timeouts reach the GitHub call.
 
-## 8. Bulk operations (Planned, Stage 4)
+## 8. Durable administration
 
-**Decision**: GitHub has no transaction across API calls. A bulk operation has **no atomicity and no universal rollback**. The design gives a durable plan, a dry run, per-item results, and cancellation.
+GitHub offers no transaction across external calls and no universal rollback.
+One serial administration job owns an operation; it does not spawn independent
+per-target mutation jobs. V2 typed intent, advisory read-only plans, confirmation,
+cancellation, actor-scoped receipts and audit are documented in
+[organization administration](organization-administration.md).
 
 ```mermaid
 sequenceDiagram
-  autonumber
-  actor U as Org admin
-  participant API as core api
+  actor U as Organization Owner
+  participant API as API
   participant PG as PostgreSQL
-  participant W as worker (queue github)
+  participant W as Administration worker
   participant GH as GitHub
-  U->>API: POST /v1/organizations/{login}/operations (kind, items, Idempotency-Key)
-  API->>API: validate items (logins, roles), cap count
-  API->>GH: GET /user/memberships/orgs/{org} (user token): role = admin?
-  API->>PG: tx: INSERT operations(status=planned), operation_items(pending)
-  API-->>U: 201 operation id
-  U->>API: POST …/operations/{id}/dry-run
-  API->>W: enqueue dry_run_operation
-  W->>GH: read-only checks per item (user exists, already member, pending invite)
-  W->>PG: item.predicted = would_invite | already_member | not_found
-  U->>API: POST …/operations/{id}/execute
-  API->>GH: re-check admin role (user token)
-  API->>PG: tx: status=running; InsertManyTx one job per item
-  loop each item job (checkpointed)
-    W->>PG: skip if item terminal or operation cancelled
-    W->>GH: mutation (installation token)
-    alt rate limited
-      W->>PG: snooze until reset
-    else ok / 4xx
-      W->>PG: item = succeeded | failed(code)
-    end
+  U->>API: POST v2 operations, mode=plan, typed targets, key
+  API->>GH: Verify live Owner and installation identity
+  API->>PG: Transaction: intent, targets, job, request audit
+  W->>GH: Read-only target prechecks
+  W->>PG: Predictions, ready, expiry in one hour
+  U->>API: POST plan/execute with confirmation key
+  API->>PG: Transaction: new execution, job, confirmation audit
+  loop Each selected target
+    W->>GH: Precheck and fresh exact-session Owner authorization
+    W->>PG: Persist running boundary unless cancelled
+    W->>GH: User-token mutation once
+    W->>PG: Transaction: terminal outcome, item audit, people-sync job
   end
-  W->>PG: when no pending items: status = completed | partially_failed | cancelled
-  U->>API: GET …/operations/{id} (or SSE) → per-item report
-  U->>API: POST …/operations/{id}/cancel → pending items cancelled
+  W->>PG: Complete or safely interrupt receipt
+  U->>API: Read current receipt or snapshot SSE
 ```
 
-Rules:
+Every mutation uses the initiating execution session's user token, never an
+installation token. Stable-ID self-demotion/removal guards and active-membership
+role preconditions remain. Selected maintainer removals are explicit; additions
+never overwrite an existing maintainer. Cancellation stops remaining targets;
+uncertain writes become unknown and are not retried. Creation/update results use
+GitHub-returned IDs/slugs, not a slug guessed from name. Owner-readable
+directories/audit do not require unrelated Members write permission.
 
-1. One River job per item. The job key is `(operation_id, item_key)`, unique. A retry never repeats a succeeded item.
-2. Each item records its outcome before the job ends. Partial success is a normal final state.
-3. Authorization is checked at plan time and again at execute time. Workers do not trust the stored role.
-4. Cancellation sets the operation to `cancelling`. Workers check it before each mutation. In-flight calls finish.
-5. Compensation is per kind and explicit. Example: an invite can be cancelled with `DELETE /orgs/{org}/invitations/{invitation_id}`. A role change cannot be reverted safely in general. The report lists what changed so an admin can act.
-6. Pace mutations to stay under 80 content-generating requests per minute.
-7. Never call `PUT /orgs/{org}/memberships/{username}` for a user who is not a member. GitHub then sends an invitation. With `role: admin` that invites an owner (legacy SEC-9). The dry run must flag non-members.
+## 9. Legacy call disposition
 
-## 9. Legacy GitHub calls to port later
+| Legacy workflow | Current implementation |
+| --- | --- |
+| User resolution and invitations | `users/get-by-username`, `orgs/create-invitation`, stable invitee ID |
+| Membership/role changes | `orgs/get-membership-for-user`, guarded `orgs/set-membership-for-user` |
+| Team additions/removals and team CRUD | Verified user-token REST methods in `github/administration*.go` |
+| Organization list | User installations plus verified organization membership, not `/user/orgs` |
+| GraphQL team/repository directories | Completely paginated REST people/repository mirrors |
+| GraphQL scoring reads | Version-2 REST contribution collector, normalized metadata and local Rust scorer |
+| Viewer/public user search | `GET /user` and bounded unauthenticated `search/users`; no generic GraphQL proxy |
 
-Source: `legacy-audit.md` §5.3. operationIds **Verified** in `/tmp/gh-rest.json`.
-
-| Legacy call                                                | operationId                                      | Target stage | Note                                                                                                                 |
-| ---------------------------------------------------------- | ------------------------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `GET /users/{username}`                                    | `users/get-by-username`                          | 4            | resolve login to id for invites                                                                                      |
-| `POST /orgs/{org}/invitations`                             | `orgs/create-invitation`                         | 4            | Members write. Use `invitee_id`.                                                                                     |
-| `GET /orgs/{org}/members/{username}`                       | `orgs/check-membership-for-user`                 | 4            | prefer `orgs/get-membership-for-user` (`GET /orgs/{org}/memberships/{username}`) for role and state                  |
-| `PUT /orgs/{org}/memberships/{username}`                   | `orgs/set-membership-for-user`                   | 4            | only for existing members                                                                                            |
-| `PUT /orgs/{org}/teams/{team_slug}/memberships/{username}` | `teams/add-or-update-membership-for-user-in-org` | 4            |                                                                                                                      |
-| `GET /user/orgs`                                           | `orgs/list-for-authenticated-user`               | not ported   | replaced by `GET /user/installations` + membership check                                                             |
-| GraphQL `OrgTeamsData`                                     | n/a                                              | 3            | replace with REST `teams/list` + `teams/list-members-in-org` with full pagination (legacy dropped members above 100) |
-| GraphQL `OrgRepositories`                                  | n/a                                              | not ported   | replaced by `apps/list-repos-accessible-to-installation`                                                             |
-| GraphQL `RepoScoring*` (4 queries)                         | n/a                                              | 5            | port with cost accounting. Remove the 20-page cap that ignored `since`.                                              |
-| GraphQL `ViewerProfile`, `SearchUsers`                     | n/a                                              | 2 / 4        | re-evaluate; avoid a generic GraphQL proxy                                                                           |
-
-New calls planned: `GET /user/memberships/orgs/{org}` (`orgs/get-membership-for-authenticated-user`), `GET /orgs/{org}/members` (`orgs/list-members`), `GET /orgs/{org}/invitations` (`orgs/list-pending-invitations`), `GET /orgs/{org}/teams` (`teams/list`), `GET /orgs/{org}/teams/{team_slug}/members` (`teams/list-members-in-org`). All **Verified** present in the pinned description.
+Members, invitations, teams and team-member reads are implemented, not future
+ports. Permission/subscription sources and exact operation IDs remain recorded
+alongside their narrow client methods.
 
 ## 10. GHES and GHEC
 

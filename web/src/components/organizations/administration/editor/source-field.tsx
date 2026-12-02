@@ -2,8 +2,7 @@ import { useState } from 'react';
 
 import { RadioField } from '@/components/ui';
 
-import type { Kind } from '../data';
-import type { Actor, Person } from '../draft';
+import type { Actor, Draft, Person } from '../draft';
 import { ImportPeople } from './import-people';
 import { MemberDirectory } from './member-directory';
 import { UserSearch } from './user-search';
@@ -17,15 +16,21 @@ const LABELS: Record<Source, string> = {
 };
 
 // The members endpoint cannot search, and invites target people outside the organization.
-const ALLOWED: Record<Kind, readonly Source[]> = {
+const ALLOWED: Record<Draft['kind'], readonly Source[]> = {
   invite: ['search', 'paste'],
   team_membership: ['members', 'search', 'paste'],
   organization_role: ['members', 'paste'],
+  member_removal: ['members', 'paste'],
+  team_member_removal: ['members', 'paste'],
+  invitation_cancellation: [],
+  team_create: [],
+  team_update: [],
+  team_delete: [],
 };
 
 interface Props {
   login: string;
-  kind: Kind;
+  kind: Draft['kind'];
   actor: Actor;
   people: readonly Person[];
   max: number;

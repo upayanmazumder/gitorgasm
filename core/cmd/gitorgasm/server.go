@@ -38,9 +38,9 @@ func serve(ctx context.Context, log *slog.Logger, timeout time.Duration, servers
 	return errors.Join(errs...)
 }
 
-func dbLimits(cfg *config.Config) db.Limits {
+func dbLimits(cfg *config.Config, maxConns int32) db.Limits {
 	return db.Limits{
-		MaxConns:         cfg.DBMaxConns,
+		MaxConns:         maxConns,
 		StatementTimeout: cfg.DBStatementTimeout,
 		LockTimeout:      cfg.DBLockTimeout,
 		IdleInTxTimeout:  cfg.DBIdleInTxTimeout,

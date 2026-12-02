@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -31,17 +32,20 @@ func (w *Worker) Timeout(*river.Job[queue.IngestContributions]) time.Duration {
 	return ingestTimeout
 }
 
-const ingestLockKey = `hashtextextended('gitorgasm:ingest_contributions:' || $1::bigint::text, 0)`
+// LockKey serializes daily and source-scoped ingestion of the same installation.
+const LockKey = `hashtextextended('gitorgasm:ingest_contributions:' || $1::bigint::text, 0)`
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestContributions]) error {
 	id := job.Args.InstallationID
-	return execution.WithSessionLock(ctx, w.Pool, ingestLockKey, id, func(conn *pgxpool.Conn) error {
+	return execution.WithSessionLock(ctx, w.Pool, LockKey, id, func(conn *pgxpool.Conn) error {
 		err := w.ingest(ctx, conn, id)
 		var snooze *river.JobSnoozeError
 		if err == nil || errors.As(err, &snooze) || ctx.Err() != nil {
 			return err
 		}
-		if ferr := contributions.RecordIngestionFailure(context.WithoutCancel(ctx), conn, id, err.Error()); ferr != nil {
+		if ferr := execution.WithWorkerConn(context.WithoutCancel(ctx), conn, id, func(tx pgx.Tx) error {
+			return contributions.RecordIngestionFailure(context.WithoutCancel(ctx), tx, id, err.Error())
+		}); ferr != nil {
 			return errors.Join(err, ferr)
 		}
 		return err

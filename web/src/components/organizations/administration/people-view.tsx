@@ -22,7 +22,7 @@ export function PeopleView({ login }: Props) {
             </LinkButton>
           }
           title={`${login} people`}
-          description="Invite people, add them to teams, and change organization roles. You review each request before Gitorgasm sends it to GitHub."
+          description="Review organization, team, and invitation changes in a no-write server plan, then explicitly confirm execution."
         />
         <OrganizationNav login={login} current="people" />
       </div>

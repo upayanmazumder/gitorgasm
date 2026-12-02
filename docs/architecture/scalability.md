@@ -26,7 +26,7 @@ This document states how each part of Gitorgasm scales, what limits it, and the 
 Consequences:
 
 - Any replica can serve any request. No sticky sessions.
-- Each replica opens up to `DB_MAX_CONNS` Postgres connections (code default 10, **Verified**: `core/internal/config/config.go`. Production ConfigMap sets 8 for the api, **Verified**: `deploy/kustomize/base/config.env`. The worker overrides it to 13, **Verified**: `deploy/kustomize/base/worker.yaml`). The worker needs at least 2 × `WORKER_CONCURRENCY` + 5 and refuses to start below it. **Rule**: replicas × `DB_MAX_CONNS` (api + worker, including surge pods during a rollout) must stay below Postgres `max_connections` minus a reserve for migrate and admin. The manifest sets `max_connections=60` (**Verified**: `deploy/kustomize/base/postgres.yaml`). With one replica each and one surge pod each: 2 × (8 + 13) + 2 (migrate) = 44.
+- Each replica has its normal `DB_MAX_CONNS` pool plus a separate system pool capped at 2. Production uses API 8 and worker 15; worker requires at least `2 * WORKER_CONCURRENCY + 7`. Include both privileged pools, surge pods, migration and operator reserves when comparing with PostgreSQL `max_connections=60`. The current worst-case ceiling is 56; see the [connection budget](deployment-topology.md#3-resource-budget-and-cluster-fit). Do not raise concurrency or replica counts without revisiting it.
 - One api replica already rolls without downtime: `maxSurge: 1`, `maxUnavailable: 0`, readiness gate (**Verified**: `deploy/kustomize/base/api.yaml`). **Planned**: a second api replica only if load requires it. One replica is enough for load (**Estimate**). Recheck the connection rule above first.
 - KEDA scale-to-zero is not used for the api (**Decision**): webhook acks must stay inside GitHub's 10 s limit, and a cold start adds latency.
 
@@ -47,16 +47,16 @@ Scaling rules:
 
 ## 4. PostgreSQL
 
-| Lever                                      | When                                       | Notes                                                                                                                                      |
-| ------------------------------------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Indexes for every list query               | Now                                        | Keyset index `repositories_listing_idx` exists (**Verified**: `00001_core.sql`).                                                   |
+| Lever                                      | When                                       | Notes                                                                                                                                        |
+| ------------------------------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Indexes for every list query               | Now                                        | Keyset index `repositories_listing_idx` exists (**Verified**: `00001_core.sql`).                                                             |
 | Retention of `webhook_deliveries` payloads | Now                                        | Largest growth source before Stage 5 (workload-model.md §4). `purge_webhook_deliveries` runs daily (14 days processed, 30 days unprocessed). |
-| River completed-job retention              | Now                                        | River cleaner removes completed jobs after 24 h by default (**Verified**: `rivershared@v0.49.0`).                                          |
-| Vertical resources                         | When cache hit ratio or query p95 degrades | Limit 1000m / 512Mi (D15). Raise within node headroom.                                                                                     |
-| Range partitioning of `signals` by month   | Stage 5                                    | Drop old partitions instead of `DELETE`. Create partitions from a scheduled job, not on the request path (legacy defect, legacy-audit §7). |
-| Rollup tables for analytics                | Stage 5+                                   | Precompute per day per repo per user. Read rollups, not raw signals.                                                                       |
-| Connection pooler (PgBouncer)              | Only if connection count is the limit      | Not needed at ≤ 4 processes × 10 connections.                                                                                              |
-| Read replica                               | Only with a second node                    | No value on one node.                                                                                                                      |
+| River completed-job retention              | Now                                        | River cleaner removes completed jobs after 24 h by default (**Verified**: `rivershared@v0.49.0`).                                            |
+| Vertical resources                         | When cache hit ratio or query p95 degrades | Limit 1000m / 512Mi (D15). Raise within node headroom.                                                                                       |
+| Range partitioning of `signals` by month   | Stage 5                                    | Drop old partitions instead of `DELETE`. Create partitions from a scheduled job, not on the request path (legacy defect, legacy-audit §7).   |
+| Rollup tables for analytics                | Stage 5+                                   | Precompute per day per repo per user. Read rollups, not raw signals.                                                                         |
+| Connection pooler (PgBouncer)              | Only if connection count is the limit      | Not needed at ≤ 4 processes × 10 connections.                                                                                                |
+| Read replica                               | Only with a second node                    | No value on one node.                                                                                                                        |
 
 ## 5. GitHub budget and fairness
 

@@ -4,6 +4,8 @@ import (
 	"crypto/rsa"
 	"net/url"
 	"time"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
 )
 
 // GitHub holds GitHub App settings. The integration is enabled only when every field is set.
@@ -26,6 +28,7 @@ type Config struct {
 	HTTPAddr           string
 	MetricsAddr        string
 	DatabaseURL        string
+	SystemDatabaseURL  string
 	DBMaxConns         int32
 	DBStatementTimeout time.Duration // cancels one statement that runs longer
 	DBLockTimeout      time.Duration // fails a statement that waits longer for a lock
@@ -34,6 +37,9 @@ type Config struct {
 	CookieSecure       bool
 	SessionTTL         time.Duration
 	TokenKey           []byte // 32-byte AES-256-GCM key for GitHub tokens at rest
+	TokenKeyVersion    int16
+	TokenKeyPrevious   map[int16][]byte
+	TokenRefreshSkew   time.Duration
 	OTLPEndpoint       string // empty disables trace export
 	WorkerCount        int
 	ReconcileEvery     time.Duration
@@ -49,4 +55,10 @@ const (
 	ModeAPI Mode = iota
 	ModeWorker
 	ModeMigrate
+	ModeRotateKey
 )
+
+// NewKeyring constructs the validated active and previous token encryption keys.
+func (c *Config) NewKeyring() (*secure.Keyring, error) {
+	return secure.NewKeyring(c.TokenKeyVersion, c.TokenKey, c.TokenKeyPrevious)
+}

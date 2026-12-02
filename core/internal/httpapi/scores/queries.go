@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -12,14 +12,15 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/access"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
 const (
-	// A custom score must finish inside the HTTP server's 30 s write timeout.
 	scoreRequestTimeout = 25 * time.Second
 	scoreStatementLimit = 20 * time.Second
 )
@@ -35,51 +36,114 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), scoreRequestTimeout)
 	defer cancel()
-	state, err := scores.GetScoringState(ctx, s.Pool, id, u.UserID)
+	result, err := s.runQuery(ctx, id, u.UserID, decoded)
 	if err != nil {
 		s.scoreError(w, r, err)
 		return
 	}
-	if state.Generation == 0 || state.ScoredGeneration != state.Generation || state.LastIngestedAt == nil {
-		response.Error(w, r, http.StatusServiceUnavailable, "scores_pending", "the current scores are not ready")
-		return
-	}
-	query := decoded.withAsOf(*state.LastIngestedAt).encode()
-	sum := sha256.Sum256(query)
-	key := hex.EncodeToString(sum[:])
-	result, err := scores.LoadSnapshot(ctx, s.Pool, id, state.Generation, u.UserID, key)
-	if err != nil {
-		s.scoreError(w, r, err)
-		return
-	}
-	if result == nil {
-		if result, err = s.calculate(ctx, id, u.UserID, state.Generation, key, query); err != nil {
-			s.scoreError(w, r, err)
-			return
-		}
-	}
-	response.JSON(w, http.StatusOK, scoreResponse{Data: result, State: state, Fresh: scoreFresh(state, s.Now())})
+	response.JSON(w, http.StatusOK, result)
 }
 
-func (s *Handler) calculate(ctx context.Context, id, userID, generation int64, key string, query json.RawMessage) (json.RawMessage, error) {
-	if err := s.Scorer.Validate(ctx, id, userID, query); err != nil {
-		return nil, err
-	}
-	login, err := tenancy.InstallationLogin(ctx, s.Pool, id, userID)
-	if err != nil {
-		return nil, err
-	}
-	var result json.RawMessage
-	err = scorer.ReadOnly(ctx, s.Pool, scoreStatementLimit, func(tx pgx.Tx) error {
-		var err error
-		result, err = s.Scorer.Calculate(ctx, tx, id, userID, login, query)
+// runQuery is shared by JSON queries and exports so neither can score different inputs.
+func (s *Handler) runQuery(ctx context.Context, id, userID int64, decoded scoreQuery) (scoreResponse, error) {
+	var out scoreResponse
+	var generation int64
+	var key string
+	var input *scorer.Input
+	calculated := false
+	err := scorer.ReadOnlyUser(ctx, s.Pool, userID, id, scoreStatementLimit, func(tx pgx.Tx) error {
+		state, err := scores.GetScoringState(ctx, tx, id, userID)
+		if err != nil {
+			return err
+		}
+		if state.Generation == 0 || state.ScoredGeneration != state.Generation || state.DataAsOf == nil {
+			return errScoresPending
+		}
+		generation = state.Generation
+		effective := decoded
+		if _, explicit := decoded["rules"]; !explicit {
+			rules, err := scores.ActiveRules(ctx, tx, id, userID)
+			if err != nil {
+				return err
+			}
+			if rules != nil {
+				effective = make(scoreQuery, len(decoded)+1)
+				for k, v := range decoded {
+					effective[k] = v
+				}
+				effective["rules"] = rules
+			}
+		}
+		query := effective.withAsOf(*state.DataAsOf).encode()
+		sum := sha256.Sum256(query)
+		key = hex.EncodeToString(sum[:])
+		out.Data, err = scores.LoadSnapshot(ctx, tx, id, generation, userID, key)
+		if err != nil {
+			return err
+		}
+		if out.Data != nil {
+			return nil
+		}
+		login, err := tenancy.InstallationLogin(ctx, tx, id, userID)
+		if err != nil {
+			return err
+		}
+		input, err = s.Scorer.PrepareUserInput(ctx, tx, id, userID, login, query)
 		return err
 	})
-	if err != nil {
-		return nil, err
+	if input != nil {
+		defer func() { _ = input.Close() }()
 	}
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		return scores.StoreSnapshot(ctx, tx, id, generation, userID, key, result, false)
+	if err != nil {
+		return scoreResponse{}, err
+	}
+	if input != nil {
+		if err := s.Scorer.ValidateInput(ctx, input); err != nil {
+			return scoreResponse{}, err
+		}
+		out.Data, err = s.Scorer.Calculate(ctx, input)
+		if err != nil {
+			return scoreResponse{}, err
+		}
+		calculated = true
+	}
+	// The input transaction must close before publication. CAS rejects any generation
+	// that advanced while the subprocess was running, including on cached requests.
+	err = store.WithInstallation(ctx, s.Pool, userID, id, func(tx pgx.Tx) error {
+		if calculated {
+			if err := scores.StoreSnapshot(ctx, tx, id, generation, userID, key, out.Data, false); err != nil {
+				return err
+			}
+		}
+		current, err := scores.GetScoringState(ctx, tx, id, userID)
+		if err != nil {
+			return err
+		}
+		if current.Generation != generation {
+			return scores.ErrStaleGeneration
+		}
+		out.State = current
+		out.Fresh = scoreFresh(current, s.Now())
+		return nil
 	})
-	return result, err
+	if errors.Is(err, scores.ErrStaleGeneration) {
+		if ensureErr := s.ensureCurrent(ctx, id, userID); ensureErr != nil {
+			return scoreResponse{}, ensureErr
+		}
+	}
+	return out, err
+}
+
+func (s *Handler) ensureCurrent(ctx context.Context, id, userID int64) error {
+	return store.WithInstallation(ctx, s.Pool, userID, id, func(tx pgx.Tx) error {
+		state, err := scores.GetScoringState(ctx, tx, id, userID)
+		if err != nil {
+			return err
+		}
+		if state.Generation == 0 || state.ScoredGeneration >= state.Generation {
+			return nil
+		}
+		_, err = s.Jobs.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: state.Generation}, nil)
+		return err
+	})
 }

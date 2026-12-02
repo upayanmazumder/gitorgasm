@@ -3,6 +3,7 @@ package tenancy
 import (
 	"context"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,9 +40,9 @@ const repositoryColumns = `SELECT github_id, name, full_name, description, priva
 		  FROM repositories
 		 WHERE installation_id = $1 AND deleted_at IS NULL`
 
-// ListRepositories returns up to limit repositories after the cursor, ordered by name.
+// WorkerListRepositories returns repositories for an installation-bound ingestion worker.
 // A row-value seek keeps the partial listing index usable for every page.
-func ListRepositories(ctx context.Context, q store.DBTX, installationID int64, after *RepoCursor, limit int) ([]Repository, error) {
+func WorkerListRepositories(ctx context.Context, q store.DBTX, installationID int64, after *RepoCursor, limit int) ([]Repository, error) {
 	var rows pgx.Rows
 	var err error
 	if after == nil {
@@ -53,12 +54,44 @@ func ListRepositories(ctx context.Context, q store.DBTX, installationID int64, a
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Repository, error) {
-		var x Repository
-		err := r.Scan(&x.GitHubID, &x.Name, &x.FullName, &x.Description, &x.Private, &x.Fork, &x.Archived,
-			&x.Visibility, &x.DefaultBranch, &x.Language, &x.Stargazers, &x.PushedAt, &x.SyncedAt)
-		return x, err
-	})
+	return pgx.CollectRows(rows, scanRepository)
+}
+
+var repositorySearchEscapes = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// UserListRepositories lists accessible repositories matching a literal case-insensitive substring.
+// GitHub full_name is owner/name, so this also covers name substrings without an unindexed OR.
+func UserListRepositories(ctx context.Context, q store.DBTX, userID, installationID int64, search string, after *RepoCursor, limit int) ([]Repository, error) {
+	const query = `SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.archived, r.visibility,
+		       r.default_branch, r.language, r.stargazers, r.pushed_at, r.synced_at
+		  FROM repositories r
+		  JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
+		  JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
+		 WHERE r.installation_id = $2 AND r.deleted_at IS NULL
+		   AND ($3 = '' OR lower(r.full_name) LIKE $3 ESCAPE '\')`
+	pattern := ""
+	if search != "" {
+		pattern = "%" + repositorySearchEscapes.Replace(search) + "%"
+	}
+	var rows pgx.Rows
+	var err error
+	if after == nil {
+		rows, err = q.Query(ctx, query+` ORDER BY lower(r.name), r.github_id LIMIT $4`, userID, installationID, pattern, limit)
+	} else {
+		rows, err = q.Query(ctx, query+` AND (lower(r.name), r.github_id) > ($4, $5)
+		 ORDER BY lower(r.name), r.github_id LIMIT $6`, userID, installationID, pattern, after.Name, after.ID, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanRepository)
+}
+
+func scanRepository(r pgx.CollectableRow) (Repository, error) {
+	var x Repository
+	err := r.Scan(&x.GitHubID, &x.Name, &x.FullName, &x.Description, &x.Private, &x.Fork, &x.Archived,
+		&x.Visibility, &x.DefaultBranch, &x.Language, &x.Stargazers, &x.PushedAt, &x.SyncedAt)
+	return x, err
 }
 
 // UpsertRepositories writes one page of repositories in a single statement.
@@ -113,17 +146,18 @@ func TombstoneUnseenRepositories(ctx context.Context, q store.DBTX, installation
 func SyncStarted(ctx context.Context, q store.DBTX, installationID int64, at time.Time) error {
 	_, err := q.Exec(ctx, `
 		INSERT INTO sync_state (installation_id, last_started_at) VALUES ($1, $2)
-		ON CONFLICT (installation_id) DO UPDATE SET last_started_at = EXCLUDED.last_started_at`, installationID, at)
+		ON CONFLICT (installation_id) DO UPDATE SET last_started_at = EXCLUDED.last_started_at,
+			last_error = NULL, last_error_code = NULL, repositories_seen = 0`, installationID, at)
 	return err
 }
 
-// SyncFinished records the outcome of a sync attempt. errText is empty on success.
-func SyncFinished(ctx context.Context, q store.DBTX, installationID int64, seen int, errText string) error {
+// SyncFinished records a fixed safe outcome code, preserving the last success on failure.
+func SyncFinished(ctx context.Context, q store.DBTX, installationID int64, seen int, code string) error {
 	_, err := q.Exec(ctx, `
 		UPDATE sync_state
 		   SET last_succeeded_at = CASE WHEN $3 = '' THEN now() ELSE last_succeeded_at END,
-		       last_error = left(NULLIF($3, ''), $4),
-		       repositories_seen = CASE WHEN $3 = '' THEN $2 ELSE repositories_seen END
-		 WHERE installation_id = $1`, installationID, seen, errText, store.MaxErrorText)
+		       last_finished_at = now(), last_error = NULLIF($3, ''), last_error_code = NULLIF($3, ''),
+		       repositories_seen = $2
+		 WHERE installation_id = $1`, installationID, seen, code)
 	return err
 }

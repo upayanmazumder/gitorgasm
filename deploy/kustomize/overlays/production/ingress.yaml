@@ -18,6 +18,13 @@ spec:
                 name: api
                 port:
                   name: http
+          - path: /v2
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  name: http
           - path: /webhooks/github
             pathType: Exact
             backend:

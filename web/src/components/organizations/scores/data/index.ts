@@ -1,2 +1,12 @@
 export { useScores } from './use-scores';
-export type { Preset, ScoreQuery, ScoreResult, ScoreRow } from './types';
+export { parseScoreQuery, scoreQuerySchema, MAX_QUERY_BYTES } from './query-schema';
+export type {
+  Preset,
+  ScoreQuery,
+  ScoreResult,
+  ContributorScore,
+  RepositoryScore,
+  TeamScore,
+  ScoreTotals,
+  ScoreView,
+} from './types';

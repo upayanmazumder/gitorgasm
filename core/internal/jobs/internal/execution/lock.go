@@ -5,8 +5,11 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
 // WithSessionLock closes connections whose advisory lock cannot be released.
@@ -32,4 +35,14 @@ func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int
 	}
 	conn.Release()
 	return err
+}
+
+// WithWorkerConn binds a short tenant transaction on the session-lock connection.
+func WithWorkerConn(ctx context.Context, conn *pgxpool.Conn, installationID int64, fn func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if err := store.BindWorker(ctx, tx, installationID); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
 }

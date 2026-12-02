@@ -112,7 +112,7 @@ func newGrantHarness(t *testing.T, gh *fakeGitHub) *harness {
 // sealSessionToken stores a real sealed GitHub token for the session so it can be re-verified.
 func (h *harness) sealSessionToken(session, token string, expiresAt *time.Time) {
 	h.t.Helper()
-	sealer, err := secure.NewSealer(bytes.Repeat([]byte{7}, 32))
+	sealer, err := secure.NewKeyring(1, bytes.Repeat([]byte{7}, 32), nil)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func (h *harness) sealSessionToken(session, token string, expiresAt *time.Time) 
 	}
 	sealed := sealer.Seal([]byte(token), []byte(strconv.FormatInt(userID, 10)))
 	h.exec(`UPDATE sessions SET github_token_sealed = $2, key_version = $3, github_token_expires_at = $4 WHERE id_hash = $1`,
-		secure.Hash(session), sealed, secure.KeyVersion, expiresAt)
+		secure.Hash(session), sealed, sealer.Version(), expiresAt)
 }
 
 func (h *harness) ageGrants(session string) {

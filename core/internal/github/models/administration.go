@@ -22,3 +22,17 @@ type Team struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
 }
+
+// TeamResource is the editable subset returned by teams/get-by-name, create and update-in-org.
+type TeamResource struct {
+	Team
+	Description *string `json:"description"`
+	Privacy     string  `json:"privacy"`
+}
+
+// TeamChanges preserves omitted update fields; no parent-team or repository manipulation is exposed.
+type TeamChanges struct {
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Privacy     *string `json:"privacy,omitempty"`
+}

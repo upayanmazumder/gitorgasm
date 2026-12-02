@@ -116,22 +116,6 @@ func (c *Client) SearchUsersPage(ctx context.Context, q string, page int) ([]mod
 	return out.Items, nextLink(hdr.Get("Link")) != "", out.IncompleteResults, nil
 }
 
-// OrganizationMembersPage calls orgs/list-members with the documented role filter.
-func (c *Client) OrganizationMembersPage(ctx context.Context, token, org, role string, page int) ([]models.DirectoryUser, bool, error) {
-	const op = "orgs/list-members"
-	query, ok := administrationPage(page)
-	if !ok || !validAdministrationSegments(org) || (role != "all" && role != "member" && role != "admin") {
-		return nil, false, invalidAdministrationArgument(op)
-	}
-	query.Set("role", role)
-	out := []models.DirectoryUser{}
-	hdr, err := c.administrationRequest(ctx, op, http.MethodGet, "/orgs/"+org+"/members?"+query.Encode(), token, nil, &out)
-	if err != nil {
-		return nil, false, err
-	}
-	return out, nextLink(hdr.Get("Link")) != "", nil
-}
-
 // OrganizationTeamsPage calls teams/list and fetches exactly one bounded page.
 func (c *Client) OrganizationTeamsPage(ctx context.Context, token, org string, page int) ([]models.Team, bool, error) {
 	const op = "teams/list"
@@ -144,16 +128,19 @@ func (c *Client) OrganizationTeamsPage(ctx context.Context, token, org string, p
 	if err != nil {
 		return nil, false, err
 	}
+	if out == nil {
+		return nil, false, &APIError{Operation: op, Kind: KindTransient, Message: "invalid team list response"}
+	}
 	return out, nextLink(hdr.Get("Link")) != "", nil
 }
 
 // OrganizationTeam calls teams/get-by-name.
-func (c *Client) OrganizationTeam(ctx context.Context, token, org, slug string) (*models.Team, error) {
+func (c *Client) OrganizationTeam(ctx context.Context, token, org, slug string) (*models.TeamResource, error) {
 	const op = "teams/get-by-name"
 	if !validAdministrationSegments(org, slug) {
 		return nil, invalidAdministrationArgument(op)
 	}
-	var out models.Team
+	var out models.TeamResource
 	_, err := c.administrationRequest(ctx, op, http.MethodGet, "/orgs/"+org+"/teams/"+slug, token, nil, &out)
 	if err != nil {
 		return nil, err
@@ -236,4 +223,94 @@ func (c *Client) AddTeamMember(ctx context.Context, token, org, slug, login stri
 		return nil, err
 	}
 	return &out, nil
+}
+
+// OrganizationInvitationsPage calls orgs/list-pending-invitations with Members read.
+// Nullable invitee logins are intentionally retained; email is never decoded.
+func (c *Client) OrganizationInvitationsPage(ctx context.Context, token, org string, page int) ([]models.OrganizationInvitation, bool, error) {
+	const op = "orgs/list-pending-invitations"
+	query, ok := administrationPage(page)
+	if !ok || !validAdministrationSegments(org) {
+		return nil, false, invalidAdministrationArgument(op)
+	}
+	out := []models.OrganizationInvitation{}
+	hdr, err := c.administrationRequest(ctx, op, http.MethodGet, "/orgs/"+org+"/invitations?"+query.Encode(), token, nil, &out)
+	if err != nil {
+		return nil, false, err
+	}
+	if out == nil {
+		return nil, false, &APIError{Operation: op, Kind: KindTransient, Message: "invalid invitation list response"}
+	}
+	return out, nextLink(hdr.Get("Link")) != "", nil
+}
+
+// RemoveOrganizationMember calls orgs/remove-member (Members write, owner-only).
+func (c *Client) RemoveOrganizationMember(ctx context.Context, token, org, login string) error {
+	const op = "orgs/remove-member"
+	if !validAdministrationSegments(org, login) {
+		return invalidAdministrationArgument(op)
+	}
+	_, err := c.administrationRequest(ctx, op, http.MethodDelete, "/orgs/"+org+"/members/"+login, token, nil, nil)
+	return err
+}
+
+// CancelOrganizationInvitation calls orgs/cancel-invitation (Members write, owner-only).
+func (c *Client) CancelOrganizationInvitation(ctx context.Context, token, org string, id int64) error {
+	const op = "orgs/cancel-invitation"
+	if !validAdministrationSegments(org) || id <= 0 {
+		return invalidAdministrationArgument(op)
+	}
+	_, err := c.administrationRequest(ctx, op, http.MethodDelete, "/orgs/"+org+"/invitations/"+strconv.FormatInt(id, 10), token, nil, nil)
+	return err
+}
+
+// RemoveTeamMember calls teams/remove-membership-for-user-in-org (Members write).
+// GitHub permits owners/team administrators; application authorization requires Owner.
+func (c *Client) RemoveTeamMember(ctx context.Context, token, org, slug, login string) error {
+	const op = "teams/remove-membership-for-user-in-org"
+	if !validAdministrationSegments(org, slug, login) {
+		return invalidAdministrationArgument(op)
+	}
+	_, err := c.administrationRequest(ctx, op, http.MethodDelete, "/orgs/"+org+"/teams/"+slug+"/memberships/"+login, token, nil, nil)
+	return err
+}
+
+// CreateOrganizationTeam calls teams/create (Members write); GitHub returns the real ID/slug.
+func (c *Client) CreateOrganizationTeam(ctx context.Context, token, org string, changes models.TeamChanges) (*models.TeamResource, error) {
+	const op = "teams/create"
+	if !validAdministrationSegments(org) || changes.Name == nil || *changes.Name == "" || changes.Privacy == nil ||
+		(*changes.Privacy != "closed" && *changes.Privacy != "secret") {
+		return nil, invalidAdministrationArgument(op)
+	}
+	var out models.TeamResource
+	_, err := c.administrationRequest(ctx, op, http.MethodPost, "/orgs/"+org+"/teams", token, changes, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// UpdateOrganizationTeam calls teams/update-in-org (Members write) with sparse fields.
+func (c *Client) UpdateOrganizationTeam(ctx context.Context, token, org, slug string, changes models.TeamChanges) (*models.TeamResource, error) {
+	const op = "teams/update-in-org"
+	if !validAdministrationSegments(org, slug) || (changes.Name == nil && changes.Description == nil && changes.Privacy == nil) ||
+		(changes.Name != nil && *changes.Name == "") || (changes.Privacy != nil && *changes.Privacy != "closed" && *changes.Privacy != "secret") {
+		return nil, invalidAdministrationArgument(op)
+	}
+	var out models.TeamResource
+	_, err := c.administrationRequest(ctx, op, http.MethodPatch, "/orgs/"+org+"/teams/"+slug, token, changes, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteOrganizationTeam calls teams/delete-in-org (Members write); success is HTTP 204.
+func (c *Client) DeleteOrganizationTeam(ctx context.Context, token, org, slug string) error {
+	const op = "teams/delete-in-org"
+	if !validAdministrationSegments(org, slug) {
+		return invalidAdministrationArgument(op)
+	}
+	_, err := c.administrationRequest(ctx, op, http.MethodDelete, "/orgs/"+org+"/teams/"+slug, token, nil, nil)
+	return err
 }

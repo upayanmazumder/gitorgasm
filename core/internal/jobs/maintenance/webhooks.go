@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
@@ -21,14 +20,14 @@ const (
 // PurgeWebhookDeliveriesWorker deletes webhook payloads after their retention window.
 type PurgeWebhookDeliveriesWorker struct {
 	river.WorkerDefaults[queue.PurgeWebhookDeliveries]
-	Pool *pgxpool.Pool
-	Now  func() time.Time
-	Log  *slog.Logger
+	Maintenance *maintenance.System
+	Now         func() time.Time
+	Log         *slog.Logger
 }
 
 func (w *PurgeWebhookDeliveriesWorker) Work(ctx context.Context, _ *river.Job[queue.PurgeWebhookDeliveries]) error {
 	now := w.Now()
-	n, err := maintenance.PurgeWebhookDeliveries(ctx, w.Pool, now.Add(-webhookProcessedRetention), now.Add(-webhookUnprocessedRetention))
+	n, err := w.Maintenance.PurgeWebhookDeliveries(ctx, now.Add(-webhookProcessedRetention), now.Add(-webhookUnprocessedRetention))
 	w.Log.InfoContext(ctx, "purged webhook deliveries", "rows", n)
 	return err
 }

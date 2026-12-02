@@ -1,3 +1,5 @@
+import type { ScoreQuery } from '../data';
+
 export interface ScoreFormValues {
   period: string;
   start: string;
@@ -9,4 +11,5 @@ export interface ScoreFormValues {
   kinds: string;
   excludeBots: boolean;
   rules: string;
+  sourceQuery?: ScoreQuery;
 }

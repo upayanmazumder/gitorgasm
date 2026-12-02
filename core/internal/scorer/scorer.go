@@ -2,7 +2,6 @@
 package scorer
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,10 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 var (
@@ -97,6 +93,15 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 		return err
 	}
 	defer release()
+	return r.validate(ctx, query)
+}
+
+// ValidateInput checks captured rules using the input's existing tenant/process reservation.
+func (r *Runner) ValidateInput(ctx context.Context, input *Input) error {
+	return r.validate(ctx, input.query)
+}
+
+func (r *Runner) validate(ctx context.Context, query json.RawMessage) error {
 	cmd := exec.CommandContext(ctx, r.bin, "--validate-query") //nolint:gosec // binary path comes from validated config
 	cmd.Stdin = bytes.NewReader(query)
 	var stderr bytes.Buffer
@@ -104,42 +109,17 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 	return exitError("score query validation", cmd.Run(), &stderr)
 }
 
-// Calculate streams events within a read-only transaction whose timeout covers the whole stream.
-func (r *Runner) Calculate(ctx context.Context, db pgx.Tx, installationID, userID int64, organization string, query json.RawMessage) (json.RawMessage, error) {
-	release, err := r.acquire(ctx, installationID, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
+// Calculate consumes input after its snapshot transaction closes, releasing it on every outcome.
+func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMessage, resultErr error) {
+	defer func() { resultErr = errors.Join(resultErr, input.Close()) }()
 	cmd := exec.CommandContext(ctx, r.bin) //nolint:gosec // binary path comes from validated config
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
+	cmd.Stdin = input.file
 	stdout := &limitedBuffer{limit: maxOutputBytes}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	buffered := bufio.NewWriterSize(stdin, 64<<10)
-	writeErr := writeInput(ctx, buffered, db, installationID, userID, organization, query)
-	if writeErr == nil {
-		writeErr = buffered.Flush()
-	}
-	if err := stdin.Close(); writeErr == nil {
-		writeErr = err
-	}
-	waitErr := cmd.Wait()
-	// A process that exits early breaks the pipe; then its own error explains why.
-	if writeErr != nil && !errors.Is(writeErr, syscall.EPIPE) {
-		return nil, writeErr
-	}
+	waitErr := cmd.Run()
 	if err := exitError("score calculation", waitErr, &stderr); err != nil {
 		return nil, err
-	}
-	if writeErr != nil {
-		return nil, writeErr
 	}
 	if stdout.exceeded {
 		return nil, fmt.Errorf("score calculation: output exceeds %d bytes", maxOutputBytes)

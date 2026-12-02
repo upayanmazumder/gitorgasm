@@ -27,16 +27,25 @@ fn invoke_mode(input: &Value, mode: Option<&str>) -> std::process::Output {
 
 fn event(kind: &str, at: &str) -> Value {
     json!({"userId": 42, "userLogin": "alice", "type": kind,
-        "repo": "api", "eventTimestamp": at, "metadata": {"isBot": false}})
+        "repo": "org/api", "eventTimestamp": at, "metadata": {"isBot": false}})
 }
 
 #[test]
 fn accepts_full_envelope_and_emits_complete_json_scoreboards() {
     let input = json!({"organization":"1234",
         "signals":[event("commit", "2026-01-05T10:00:00Z"),event("review", "2026-01-06T10:00:00Z")],
-        "memberships":[{"userId":42,"teamSlug":"dev","teamName":"Development","repositoryNames":["api"]}],
+        "teams":[
+            {"teamSlug":"dev","teamName":"Development","repositoryNames":["org/api"]},
+            {"teamSlug":"unassigned","teamName":"Unassigned","repositoryNames":[]},
+            {"teamSlug":"empty","teamName":"Empty","repositoryNames":["org/api"]}
+        ],
+        "memberships":[
+            {"userId":42,"teamSlug":"dev","teamName":"Development"},
+            {"userId":42,"teamSlug":"dev","teamName":"Development"},
+            {"userId":42,"teamSlug":"unassigned","teamName":"Unassigned"}
+        ],
         "query":{"period":{"kind":"custom","start":"2026-01-05T00:00:00Z","end":"2026-01-06T00:00:00Z"},
-            "filter":{"preset":"code","excludeBots":true,"users":[42],"repositories":["api"],"kinds":["commit"],"search":"ALICE"}}
+            "filter":{"preset":"code","excludeBots":true,"users":[42],"repositories":["org/api"],"kinds":["commit"],"search":"ALICE"}}
     });
     let output = invoke(&input);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -44,9 +53,16 @@ fn accepts_full_envelope_and_emits_complete_json_scoreboards() {
     assert_eq!(data["contributors"][0]["userId"], 42);
     assert_eq!(data["contributors"][0]["score"], 1.0);
     assert_eq!(data["contributors"][0]["counts"]["commits"], 1);
-    assert_eq!(data["repositories"][0]["repoName"], "api");
+    assert_eq!(data["repositories"][0]["repoName"], "org/api");
     assert_eq!(data["teams"][0]["teamSlug"], "dev");
     assert_eq!(data["teams"][0]["score"], 1.0);
+    assert_eq!(data["teams"][0]["memberCount"], 1);
+    assert_eq!(data["teams"][1]["teamSlug"], "unassigned");
+    assert_eq!(data["teams"][1]["memberCount"], 1);
+    assert_eq!(data["teams"][1]["score"], 0.0);
+    assert_eq!(data["teams"][2]["teamSlug"], "empty");
+    assert_eq!(data["teams"][2]["memberCount"], 0);
+    assert_eq!(data["teams"][2]["score"], 0.0);
 }
 
 #[test]
@@ -58,6 +74,32 @@ fn defaults_query_and_accepts_empty_memberships() {
     let data: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(data["contributors"][0]["score"], 4.0);
     assert_eq!(data["teams"], json!([]));
+}
+
+#[test]
+fn definitions_emit_empty_teams_without_synthetic_contributors_or_members() {
+    let output = invoke(&json!({
+        "organization":"org",
+        "signals":[],
+        "teams":[
+            {"teamSlug":"empty","teamName":"Empty","repositoryNames":["org/api"]},
+            {"teamSlug":"unassigned","teamName":"Unassigned","repositoryNames":[]}
+        ],
+        "memberships":[],
+        "query":{}
+    }));
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["contributors"], json!([]));
+    assert_eq!(data["repositories"], json!([]));
+    assert_eq!(data["teams"].as_array().unwrap().len(), 2);
+    for (index, slug) in ["empty", "unassigned"].iter().enumerate() {
+        let row = &data["teams"][index];
+        assert_eq!(row["teamSlug"], *slug);
+        assert_eq!(row["score"], 0.0);
+        assert_eq!(row["memberCount"], 0);
+        assert_eq!(row["counts"]["commits"], 0);
+    }
 }
 
 #[test]

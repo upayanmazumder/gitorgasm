@@ -9,10 +9,20 @@ fn organizations_are_isolated_and_replacement_invalidates_only_their_cache() {
     let mut catalog = ScoringCatalog::new(NonZeroUsize::new(2).unwrap());
     let at = "2026-01-06T10:00:00Z";
     catalog
-        .replace_organization("north", vec![signal(1, "alice", "api", SignalType::Commit, at)], vec![])
+        .replace_organization(
+            "north",
+            vec![signal(1, "alice", "api", SignalType::Commit, at)],
+            vec![],
+            vec![],
+        )
         .unwrap();
     catalog
-        .replace_organization("south", vec![signal(2, "bob", "web", SignalType::Review, at)], vec![])
+        .replace_organization(
+            "south",
+            vec![signal(2, "bob", "web", SignalType::Review, at)],
+            vec![],
+            vec![],
+        )
         .unwrap();
     let query = ScoreQuery::default();
     assert_eq!(
@@ -31,7 +41,12 @@ fn organizations_are_isolated_and_replacement_invalidates_only_their_cache() {
     assert_eq!(catalog.cache_stats("north").unwrap().hits, 1);
 
     catalog
-        .replace_organization("north", vec![signal(3, "carol", "api", SignalType::Commit, at)], vec![])
+        .replace_organization(
+            "north",
+            vec![signal(3, "carol", "api", SignalType::Commit, at)],
+            vec![],
+            vec![],
+        )
         .unwrap();
     assert_eq!(
         catalog.query("north", &query).unwrap().contributors[0].user_login,
@@ -55,7 +70,12 @@ fn named_presets_are_org_scoped_and_custom_options_remain_mutable() {
     let at = "2026-01-06T10:00:00Z";
     for org in ["north", "south"] {
         catalog
-            .replace_organization(org, vec![signal(1, "alice", "api", SignalType::Commit, at)], vec![])
+            .replace_organization(
+                org,
+                vec![signal(1, "alice", "api", SignalType::Commit, at)],
+                vec![],
+                vec![],
+            )
             .unwrap();
     }
     let mut custom = ScoreQuery::default();
@@ -89,6 +109,7 @@ fn bounded_cache_reuses_exact_queries_and_evicts_old_entries() {
             "org",
             vec![signal(1, "alice", "api", SignalType::Commit, "2026-01-06T10:00:00Z")],
             vec![],
+            vec![],
         )
         .unwrap();
     let all = ScoreQuery::default();
@@ -113,6 +134,7 @@ fn invalid_input_cannot_poison_cache_and_manual_invalidation_recomputes() {
             "org",
             vec![signal(1, "alice", "api", SignalType::Commit, "invalid")],
             vec![],
+            vec![],
         )
         .unwrap();
     let mut query = ScoreQuery::default();
@@ -135,7 +157,7 @@ fn invalid_input_cannot_poison_cache_and_manual_invalidation_recomputes() {
     );
     assert_eq!(catalog.cache_stats("org").unwrap().misses, 2);
     assert_eq!(
-        catalog.replace_organization(" ", vec![], vec![]),
+        catalog.replace_organization(" ", vec![], vec![], vec![]),
         Err(ScoringError::InvalidOrganization)
     );
     assert_eq!(

@@ -20,18 +20,31 @@ import (
 )
 
 type Handler struct {
-	Pool   *pgxpool.Pool
-	Jobs   *river.Client[pgx.Tx]
-	GitHub *github.Client
-	Sealer *secure.Sealer
-	Log    *slog.Logger
-	Now    func() time.Time
-	Search *SearchGuard
+	Pool             *pgxpool.Pool
+	Jobs             *river.Client[pgx.Tx]
+	GitHub           *github.Client
+	Keyring          *secure.Keyring
+	TokenRefreshSkew time.Duration
+	Log              *slog.Logger
+	Now              func() time.Time
+	Search           *SearchGuard
 }
 
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, u *identity.SessionUser, requireOwner bool) *domain.Access {
-	authorizer := domain.Authorizer{Pool: h.Pool, GitHub: h.GitHub, Sealer: h.Sealer, Now: h.Now}
-	access, err := authorizer.Check(r.Context(), u.UserID, u.SessionHash, r.PathValue("login"))
+	return h.authorizeAccess(w, r, u, requireOwner, true)
+}
+
+func (h *Handler) readOwner(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) *domain.Access {
+	return h.authorizeAccess(w, r, u, true, false)
+}
+
+func (h *Handler) authorizeAccess(w http.ResponseWriter, r *http.Request, u *identity.SessionUser, requireOwner, requireMembersWrite bool) *domain.Access {
+	authorizer := domain.Authorizer{Pool: h.Pool, GitHub: h.GitHub, Keyring: h.Keyring, TokenRefreshSkew: h.TokenRefreshSkew, Now: h.Now}
+	check := authorizer.Check
+	if !requireMembersWrite {
+		check = authorizer.CheckOwner
+	}
+	access, err := check(r.Context(), u.UserID, u.SessionHash, r.PathValue("login"))
 	if err != nil {
 		var denied *domain.AccessError
 		if errors.As(err, &denied) {
@@ -46,7 +59,7 @@ func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, u *identity.
 		if access.Reason != nil {
 			code = *access.Reason
 		}
-		response.Error(w, r, http.StatusForbidden, code, "organization owner access and Members write permission are required")
+		response.Error(w, r, http.StatusForbidden, code, "organization owner access is required")
 		return nil
 	}
 	return access

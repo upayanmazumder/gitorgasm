@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"testing"
@@ -37,10 +36,7 @@ func TestClassifyRateLimits(t *testing.T) {
 			for k, v := range c.hdr {
 				resp.Header.Set(k, v)
 			}
-			var err *APIError
-			if !errors.As(classify("op", resp, []byte(c.body), now), &err) {
-				t.Fatal("classify did not return an APIError")
-			}
+			err := classify("op", resp, []byte(c.body), now)
 			if err.Kind != c.kind || err.RetryAfter != c.wait {
 				t.Fatalf("kind=%d wait=%s, want kind=%d wait=%s", err.Kind, err.RetryAfter, c.kind, c.wait)
 			}

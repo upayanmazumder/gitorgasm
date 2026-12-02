@@ -12,12 +12,16 @@ const image = 'index.docker.io/library/postgres:18.7-alpine@sha256:b6972e1115a4f
 const confirmation = 'RESET gitorgasm DEVELOPMENT DATA on reset-smoke';
 const dataTables = [
   'accounts', 'administration_operations', 'administration_targets', 'audit_events',
+  'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
   'contribution_events', 'contribution_run_repositories', 'contribution_runs',
-  'installations', 'repositories', 'repository_ingest_state', 'river_job', 'river_leader',
+  'installations', 'organization_invitations', 'organization_members',
+  'people_sync_pages', 'people_sync_runs', 'people_sync_state',
+  'repositories', 'repository_ingest_state', 'river_job', 'river_leader',
   'river_notification', 'river_queue', 'score_snapshots', 'scoring_presets', 'scoring_state',
-  'sessions', 'staged_contributions', 'sync_state', 'user_installations', 'users', 'webhook_deliveries',
+  'sessions', 'staged_contributions', 'sync_state', 'team_memberships', 'team_repositories', 'teams',
+  'user_installations', 'users', 'webhook_deliveries',
 ];
-const dataSequences = ['audit_events_id_seq', 'contribution_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'];
+const dataSequences = ['audit_events_id_seq', 'contribution_runs_id_seq', 'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'];
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 300_000, killSignal: 'SIGKILL', ...options });
@@ -44,6 +48,15 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
   const psql = (sql, options = {}) => run('docker', ['exec', '-i', container, 'psql', '-X', '-qAt', '-U', 'gitorgasm', '-d', 'gitorgasm', '--set=ON_ERROR_STOP=1'], { input: sql, ...options });
   const schema = () => run('docker', ['exec', container, 'pg_dump', '-U', 'gitorgasm', '-d', 'gitorgasm', '--schema-only', '--no-owner', '--no-privileges'])
     .split('\n').filter(line => !/^\\(un)?restrict /.test(line)).join('\n');
+  const privileges = () => psql(`SELECT jsonb_agg(item ORDER BY item::text) FROM (
+    SELECT jsonb_build_object('object',c.relname,'kind',c.relkind,'owner',pg_get_userbyid(c.relowner),'acl',c.relacl) item
+      FROM pg_class c WHERE c.relnamespace='public'::regnamespace
+    UNION ALL
+    SELECT jsonb_build_object('function',p.proname,'owner',pg_get_userbyid(p.proowner),'acl',p.proacl)
+      FROM pg_proc p WHERE p.pronamespace='public'::regnamespace
+    UNION ALL
+    SELECT jsonb_build_object('schema',nspname,'acl',nspacl) FROM pg_namespace WHERE nspname='public'
+  ) objects;`);
   const metadata = () => psql(`SELECT jsonb_build_object(
     'goose', (SELECT jsonb_agg(to_jsonb(g) ORDER BY id) FROM public.goose_db_version g),
     'river', (SELECT jsonb_agg(to_jsonb(r) ORDER BY line, version) FROM public.river_migration r),
@@ -56,7 +69,7 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
       FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
       AND schemaname !~ '^pg_(toast_)?temp_' ORDER BY schemaname, tablename;`)),
     sequences: psql(dataSequences.map(name => `SELECT '${name}', last_value, is_called FROM public.${name};`).join('\n')),
-    metadata: metadata(), schema: schema(),
+    metadata: metadata(), schema: schema(), privileges: privileges(),
   });
   function reset(state = {}, args = ['--context', 'reset-smoke', '--confirm', confirmation]) {
     writeFileSync(statePath, JSON.stringify(state));
@@ -110,6 +123,25 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
         VALUES (1, 401, 'fixture', 101, 'reset-user', 'commit', now(), false);
       INSERT INTO contribution_events (installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot)
         VALUES (301, 401, 'fixture', 101, 'reset-user', 'commit', now(), false);
+      INSERT INTO contribution_commit_details (installation_id, repository_id, sha, additions, deletions)
+        VALUES (301, 401, repeat('a',40), 5, 2);
+      INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, revision, requested_at, event_time)
+        VALUES (301, 401, 'commits', 1, now(), now());
+      INSERT INTO contribution_daily_rollups (installation_id, repository_id, user_id, day, kind, is_bot, event_count, additions, deletions)
+        VALUES (301, 401, 101, current_date, 'commit', false, 1, 5, 2);
+      INSERT INTO teams (installation_id, github_id, slug, name, description, privacy)
+        VALUES (301, 501, 'fixture-team', 'Fixture Team', '', 'closed');
+      INSERT INTO organization_members (installation_id, github_user_id, login, role)
+        VALUES (301, 101, 'reset-user', 'admin');
+      INSERT INTO team_memberships (installation_id, team_id, github_user_id, login, role)
+        VALUES (301, 501, 101, 'reset-user', 'maintainer');
+      INSERT INTO team_repositories (installation_id, team_id, repository_id) VALUES (301, 501, 401);
+      INSERT INTO organization_invitations (installation_id, github_id, role, invited_at, team_count)
+        VALUES (301, 601, 'direct_member', now(), 0);
+      INSERT INTO people_sync_state (installation_id) VALUES (301);
+      INSERT INTO people_sync_runs (installation_id) VALUES (301);
+      INSERT INTO people_sync_pages (run_id, resource, parent_id, page_number, rows)
+        VALUES (1, 'teams', 0, 1, '[]');
       INSERT INTO repository_ingest_state (repository_id, ingested_until) VALUES (401, now());
       INSERT INTO scoring_state (installation_id) VALUES (301);
       INSERT INTO scoring_presets (installation_id, name, query) VALUES (301, 'fixture', '{}');
@@ -129,6 +161,7 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
     `);
     const originalMetadata = metadata();
     const originalSchema = schema();
+    const originalPrivileges = privileges();
     await t.test('requires exact explicit context and confirmation, rejects unknown arguments', () => {
       for (const args of [[], ['--context'], ['--confirm'], ['--context', 'reset-smoke'],
         ['--confirm', confirmation], ['--context', 'reset-smoke', '--confirm', 'RESET'],
@@ -186,6 +219,38 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
       'ALTER SEQUENCE public.river_job_id_seq OWNED BY NONE;', 'ALTER SEQUENCE public.river_job_id_seq OWNED BY public.river_job.id;');
     await databaseBoundary('refuses extension-owned application tables',
       'ALTER EXTENSION plpgsql ADD TABLE public.users;', 'ALTER EXTENSION plpgsql DROP TABLE public.users;');
+    await databaseBoundary('refuses unexpected functions',
+      'CREATE FUNCTION public.reset_unexpected() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;',
+      'DROP FUNCTION public.reset_unexpected();');
+    await databaseBoundary('refuses unexpected RLS policies',
+      'CREATE POLICY reset_unexpected ON public.users USING (true);',
+      'DROP POLICY reset_unexpected ON public.users;');
+    const tenantFunction = psql("SELECT pg_get_functiondef('public.app_tenant_allowed()'::regprocedure);");
+    await databaseBoundary('refuses modified tenant helper bodies',
+      'CREATE OR REPLACE FUNCTION public.app_tenant_allowed() RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$ SELECT true $$;',
+      tenantFunction);
+    await databaseBoundary('refuses unsafe helper search paths',
+      'ALTER FUNCTION public.app_tenant_allowed() SET search_path=public,pg_catalog;',
+      'ALTER FUNCTION public.app_tenant_allowed() SET search_path=pg_catalog,public,pg_temp;');
+    await databaseBoundary('refuses public helper execution',
+      'GRANT EXECUTE ON FUNCTION public.app_tenant_allowed() TO PUBLIC;',
+      'REVOKE ALL ON FUNCTION public.app_tenant_allowed() FROM PUBLIC;');
+    const repositoryPolicy = psql("SELECT pg_get_expr(polqual,polrelid) FROM pg_policy WHERE polrelid='public.repositories'::regclass;");
+    await databaseBoundary('refuses broadened tenant USING policies',
+      'ALTER POLICY tenant_scope ON public.repositories USING(true);',
+      `ALTER POLICY tenant_scope ON public.repositories USING(${repositoryPolicy});`);
+    await databaseBoundary('refuses broadened tenant WITH CHECK policies',
+      'ALTER POLICY tenant_scope ON public.repositories WITH CHECK(true);',
+      `ALTER POLICY tenant_scope ON public.repositories WITH CHECK(${repositoryPolicy});`);
+    await databaseBoundary('refuses unexpected tenant policy roles',
+      'ALTER POLICY tenant_scope ON public.repositories TO PUBLIC;',
+      'ALTER POLICY tenant_scope ON public.repositories TO gitorgasm_api,gitorgasm_worker;');
+    await databaseBoundary('refuses disabled row security',
+      'ALTER TABLE public.repositories DISABLE ROW LEVEL SECURITY;',
+      'ALTER TABLE public.repositories ENABLE ROW LEVEL SECURITY;');
+    await databaseBoundary('refuses missing tenant policies',
+      'DROP POLICY tenant_scope ON public.repositories;',
+      `CREATE POLICY tenant_scope ON public.repositories TO gitorgasm_api,gitorgasm_worker USING(${repositoryPolicy}) WITH CHECK(${repositoryPolicy});`);
     await databaseBoundary('refuses user-defined TRUNCATE triggers',
       `CREATE FUNCTION public.reset_trigger() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
        CREATE TRIGGER reset_trigger BEFORE TRUNCATE ON public.users EXECUTE FUNCTION public.reset_trigger();`,
@@ -237,9 +302,11 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
       assert.equal(psql(dataSequences.map(name => `SELECT last_value = 1 AND NOT is_called FROM public.${name};`).join('\n')).split('\n').every(value => value === 't'), true);
       assert.equal(metadata(), originalMetadata);
       assert.equal(schema(), originalSchema);
+      assert.equal(privileges(), originalPrivileges);
       migrate();
       assert.equal(metadata(), originalMetadata);
       assert.equal(schema(), originalSchema);
+      assert.equal(privileges(), originalPrivileges);
       assert.equal(psql("INSERT INTO public.users (github_id, login) VALUES (999, 'after-reset') RETURNING id;"), '1');
       assert.equal(psql("INSERT INTO public.river_job (kind, args) VALUES ('after_reset', '{}') RETURNING id;"), '1');
     });

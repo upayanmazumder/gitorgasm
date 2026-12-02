@@ -35,6 +35,38 @@ Use **Refresh GitHub access** after an organization owner approves installation 
 
 Run `make test` to check the project. See [CONTRIBUTING.md](../CONTRIBUTING.md) for more commands.
 
+## Runtime database roles
+
+`make db` starts PostgreSQL and runs the idempotent role bootstrap on fresh or
+existing volumes. `make up` runs the same bootstrap before migration. Host
+`make run-api` / `make run-worker` migrate as the owner, then use their distinct
+nonowner runtime logins. Existing `.env.local` files are not rewritten; use the
+separate DSNs in `.env.example` when launching a binary directly.
+
+- `DATABASE_URL`: `gitorgasm_api` for API, `gitorgasm_worker` for worker.
+- `SYSTEM_DATABASE_URL`: `gitorgasm_system`, required by both processes. Only
+  narrow auth-bootstrap, webhook discovery/revocation and maintenance stores
+  receive this pool; tenant handlers do not.
+- `MIGRATION_DATABASE_URL` / `TEST_DATABASE_URL`: owner/admin connection for
+  schema management and isolated test provisioning, never normal runtime traffic.
+
+The Compose passwords are local development defaults only. Custom provisioning
+uses `scripts/bootstrap-database-roles.sql` with the three
+`GITORGASM_{API,WORKER,SYSTEM}_DATABASE_PASSWORD` environment variables. Run it
+with an authorized cluster administrator against the shared administration DB.
+Provisioning serializes role creation there, enforces role attributes and removes
+role memberships. Credential statements disable statement/parameter logging
+transaction-locally; the administrator needs permission to set those logging
+parameters. No production password belongs in commands, logs or tracked files.
+
+API/worker startup rejects owner, superuser, BYPASSRLS or inherited-role
+credentials. System startup requires the separate nonowner BYPASSRLS login.
+Migration grants explicit table/sequence rights after both goose and River.
+`rotate-key` requires unrestricted owner/system session access and rejects runtime
+credentials before counting rows, so RLS cannot produce a false zero remaining.
+Production provisioning and encrypted credential updates are a separate reviewed
+release prerequisite; see [deployment configuration](../deploy/kustomize/README.md).
+
 ## Operator-only Gitorgasm development-data reset
 
 `scripts/reset-development-data.sh` removes **all Gitorgasm application data** and
@@ -78,6 +110,7 @@ The script does not use Compose; `compose.yaml` and local volumes are unchanged.
    needed is read Deployments/Pods and exec into container `postgres` in
    `postgres-0`; the script never reads Secrets. It uses the container's existing
    credentials locally without printing them.
+
 5. After a successful commit, open a **separate reviewed GitOps scale-up PR**
    restoring the prior desired replicas. Let Argo reconcile; the ordinary API init
    container runs migrations. Check PostgreSQL/API/worker readiness and normal
@@ -87,7 +120,7 @@ The script does not use Compose; `compose.yaml` and local volumes are unchanged.
 
 ### Exact deletion and retention boundary
 
-The policy is intentionally tied to app migrations `00001`–`00006`, goose
+The policy is intentionally tied to app migrations `00001`–`00013`, goose
 `v3.29.0`, and River `v0.51.1` main migrations `1`–`8` (the pinned Go module
 sources are authoritative). River migration 7 removed `river_client` and
 `river_client_queue`; they are **not** current runtime tables. New schema or
@@ -100,16 +133,20 @@ IDENTITY RESTRICT` inside a PostgreSQL transaction:
   `user_installations`.
 - GitHub mirrors/inbox/audit: `repositories`, `sync_state`,
   `webhook_deliveries`, `audit_events` (including the development audit trail).
+- People directory: `teams`, `organization_members`, `team_memberships`,
+  `team_repositories`, `organization_invitations`, `people_sync_state`,
+  `people_sync_runs`, `people_sync_pages` (including unpublished normalized pages).
 - Scoring: `contribution_runs`, `contribution_run_repositories`,
-  `staged_contributions`, `contribution_events`, `repository_ingest_state`,
+  `staged_contributions`, `contribution_events`, `contribution_commit_details`,
+  `contribution_dirty_sources`, `contribution_daily_rollups`, `repository_ingest_state`,
   `scoring_state`, `scoring_presets`, `score_snapshots`.
 - Administration: `administration_operations`, `administration_targets`.
 - River jobs/runtime: `river_job`, `river_leader`, `river_queue`,
   `river_notification`, including completed jobs, leases, pauses and notifications.
 
 Only the owned application/River data sequences (`users_id_seq`,
-`audit_events_id_seq`, `contribution_runs_id_seq`, `river_job_id_seq`,
-`river_notification_id_seq`) restart. Schema, constraints, indexes, types,
+`audit_events_id_seq`, `contribution_runs_id_seq`, `people_sync_runs_id_seq`,
+`river_job_id_seq`, `river_notification_id_seq`) restart. Schema, constraints, indexes, types,
 extensions and functions remain. The exact rows in `public.goose_db_version` and
 `public.river_migration`, and the state of `public.goose_db_version_id_seq`, remain
 unchanged. Installed GitHub Apps, GitHub organizations/repositories, Kubernetes
@@ -120,8 +157,13 @@ database sessions or prepared transactions, the expected `public` schema and its
 owner, the complete table/sequence inventory and ownership, and the expected
 migration histories. It locks all expected tables, including migration metadata.
 Unknown/missing tables, views, foreign/partitioned/inherited tables, other user
-schemas, extension-owned relations, user triggers, and unexpected sequence
-dependencies cause refusal. `RESTRICT`, **never CASCADE**, also rejects a foreign
+schemas, extension-owned relations, user triggers, unexpected functions or modified
+RLS policies, and unexpected sequence dependencies cause refusal. The four pinned
+tenant helpers require exact signatures, bodies, owner, security attributes,
+search path and execution ACLs. Every policy's role list, USING/WITH CHECK
+expressions and table RLS flags are checked; missing or broadened policies refuse
+the reset. Pinned River and `pg_trgm` functions remain allowed; the only installed
+extensions are `plpgsql` and `pg_trgm`. `RESTRICT`, **never CASCADE**, also rejects a foreign
 key from retained metadata into a cleared table. No extension or migration table
 is automatically selected by a prefix. Lock/statement timeouts or SQL failure roll
 back data removal and sequence restarts together. A lost connection near COMMIT
@@ -144,5 +186,6 @@ volume afterward. A strict test-only `kubectl` adapter never contacts Kubernetes
 or reads the real kubeconfig. It exercises refusal boundaries, compares real
 database state on failures, injects a SQL error after truncation to prove rollback,
 checks every listed table and sequence, preserves exact schema/migration history,
-and reruns the application's normal migration command. CI's existing tooling job
+policies and grants, rejects modified helper bodies/search paths/ACLs and policy
+broadening, and reruns the application's normal migration command. CI's tooling job
 runs this regression; it does not execute the operator script against a cluster.

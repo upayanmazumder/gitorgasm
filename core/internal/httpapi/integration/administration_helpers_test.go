@@ -7,6 +7,8 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -17,9 +19,13 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/riverqueue/river"
+
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
+	adminworker "github.com/upayanmazumder/gitorgasm/core/internal/jobs/administration"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
@@ -44,6 +50,11 @@ type adminGitHub struct {
 	tokens          []string          // Authorization values of user-authenticated requests
 	searchAuth      []string          // Authorization values sent to the search endpoint
 	queries         []string          // raw query strings of directory requests
+	client          *github.Client
+	writes          []string
+	onWrite         func(string)
+	writeStatus     int
+	teamMissing     bool
 }
 
 func newAdminHarness(t *testing.T) (*harness, *adminGitHub) {
@@ -55,7 +66,9 @@ func newAdminHarness(t *testing.T) (*harness, *adminGitHub) {
 	f := &adminGitHub{t: t, key: key, members: "write", roles: map[string]string{}}
 	srv := httptest.NewServer(f.handler())
 	t.Cleanup(srv.Close)
-	h := newHarnessWithGitHub(t, &config.GitHub{AppID: 42, PrivateKey: key, APIBaseURL: srv.URL, WebBaseURL: srv.URL, RequestTimeout: 5 * time.Second})
+	cfg := &config.GitHub{AppID: 42, PrivateKey: key, APIBaseURL: srv.URL, WebBaseURL: srv.URL, RequestTimeout: 5 * time.Second}
+	f.client = github.New(cfg)
+	h := newHarnessWithGitHub(t, cfg)
 	return h, f
 }
 
@@ -179,24 +192,105 @@ func (f *adminGitHub) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /orgs/{org}/teams/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		user(r)
-		if r.PathValue("slug") != "core" {
+		if r.PathValue("slug") != "core" || f.teamMissing {
 			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"id": 3000, "name": "Core", "slug": "core"})
+		writeJSON(w, http.StatusOK, map[string]any{"id": 3000, "name": "Core", "slug": "core", "privacy": "closed", "description": "original"})
 	})
+	mux.HandleFunc("GET /users/{login}", func(w http.ResponseWriter, r *http.Request) {
+		user(r)
+		id := int64(20)
+		if r.PathValue("login") == "renamed-alice" {
+			id = 1
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "login": r.PathValue("login"), "type": "User"})
+	})
+	mux.HandleFunc("GET /orgs/{org}/memberships/{login}", func(w http.ResponseWriter, r *http.Request) {
+		user(r)
+		if strings.HasPrefix(r.PathValue("login"), "new-") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"state": "active", "role": "member", "user": map[string]any{"id": 20, "login": r.PathValue("login")}})
+	})
+	mux.HandleFunc("GET /orgs/{org}/teams/{slug}/memberships/{login}", func(w http.ResponseWriter, r *http.Request) {
+		user(r)
+		role := "member"
+		if r.PathValue("login") == "maintainer" {
+			role = "maintainer"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"state": "active", "role": role})
+	})
+	mux.HandleFunc("GET /orgs/{org}/invitations", func(w http.ResponseWriter, r *http.Request) {
+		user(r)
+		if page(r) == 1 {
+			next(w, r, 1)
+			writeJSON(w, http.StatusOK, []map[string]any{{"id": 44, "login": "pending"}})
+			return
+		}
+		writeJSON(w, http.StatusOK, []map[string]any{{"id": 45, "login": nil, "email": "private@example.com"}})
+	})
+	mutation := func(w http.ResponseWriter, r *http.Request) {
+		user(r)
+		f.writes = append(f.writes, r.Method+" "+r.URL.Path)
+		if f.writeStatus != 0 {
+			writeJSON(w, f.writeStatus, map[string]string{"message": "private-detail token-secret"})
+			return
+		}
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if strings.Contains(r.URL.Path, "/memberships/") {
+			var body struct {
+				Role string `json:"role"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				f.t.Errorf("decode membership mutation: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"state": "active", "role": body.Role})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/teams") {
+			id := 4000
+			if r.Method == http.MethodPatch {
+				id = 3000
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": "Platform Team", "slug": "github-returned-slug", "privacy": "closed"})
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": 99})
+	}
+	for _, route := range []string{
+		"POST /orgs/{org}/invitations", "DELETE /orgs/{org}/invitations/{id}",
+		"DELETE /orgs/{org}/members/{login}", "PUT /orgs/{org}/memberships/{login}",
+		"PUT /orgs/{org}/teams/{slug}/memberships/{login}", "DELETE /orgs/{org}/teams/{slug}/memberships/{login}",
+		"POST /orgs/{org}/teams", "PATCH /orgs/{org}/teams/{slug}", "DELETE /orgs/{org}/teams/{slug}",
+	} {
+		mux.HandleFunc(route, mutation)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		defer f.mu.Unlock()
+		before := len(f.writes)
 		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 		if r.Header.Get("X-GitHub-Api-Version") != github.APIVersion {
 			f.t.Errorf("%s %s without the pinned API version", r.Method, r.URL.Path)
 		}
 		if f.directoryStatus != 0 && (r.URL.Path == "/search/users" || strings.HasPrefix(r.URL.Path, "/orgs/")) {
 			writeJSON(w, f.directoryStatus, map[string]string{"message": "private-detail token-secret private@example.com"})
+			f.mu.Unlock()
 			return
 		}
 		mux.ServeHTTP(w, r)
+		callback := f.onWrite
+		wrote := len(f.writes) > before
+		f.mu.Unlock()
+		if wrote && callback != nil {
+			callback(r.Method + " " + r.URL.Path)
+		}
 	})
 }
 
@@ -221,13 +315,13 @@ func (h *harness) seedActor(githubID int64, login, token string) string {
 // addSession creates another session of an existing user with its own sealed token.
 func (h *harness) addSession(userID int64, token string) string {
 	h.t.Helper()
-	sealer, err := secure.NewSealer(bytes.Repeat([]byte{7}, 32))
+	sealer, err := secure.NewKeyring(1, bytes.Repeat([]byte{7}, 32), nil)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	session := secure.RandomToken()
 	if err := identity.CreateSession(context.Background(), h.pool, identity.NewSession{
-		IDHash: secure.Hash(session), UserID: userID, KeyVersion: secure.KeyVersion,
+		IDHash: secure.Hash(session), UserID: userID, KeyVersion: sealer.Version(),
 		TokenSealed: sealer.Seal([]byte(token), []byte(strconv.FormatInt(userID, 10))), ExpiresAt: time.Now().Add(time.Hour),
 	}); err != nil {
 		h.t.Fatal(err)
@@ -252,23 +346,58 @@ type adminError struct {
 }
 
 type adminResult struct {
-	Login   string  `json:"login"`
-	Status  string  `json:"status"`
-	Code    *string `json:"code"`
-	Message *string `json:"message"`
+	TargetKind      string  `json:"target_kind"`
+	TargetRef       string  `json:"target_ref"`
+	Login           *string `json:"login"`
+	Status          string  `json:"status"`
+	Code            *string `json:"code"`
+	Message         *string `json:"message"`
+	PredictedStatus *string `json:"predicted_status"`
+	PredictedCode   *string `json:"predicted_code"`
+	ResultID        *int64  `json:"result_id"`
+	ResultSlug      *string `json:"result_slug"`
 }
 
 type adminOperation struct {
-	ID          string        `json:"id"`
-	Kind        string        `json:"kind"`
-	Status      string        `json:"status"`
-	TeamSlug    *string       `json:"team_slug"`
-	Role        *string       `json:"role"`
-	TargetCount int           `json:"target_count"`
-	CompletedAt *time.Time    `json:"completed_at"`
-	Results     []adminResult `json:"results"`
+	ID                string          `json:"id"`
+	Kind              string          `json:"kind"`
+	Mode              string          `json:"mode"`
+	Status            string          `json:"status"`
+	TeamSlug          *string         `json:"team_slug"`
+	Role              *string         `json:"role"`
+	PlanOf            *string         `json:"plan_of"`
+	PlanExpiresAt     *time.Time      `json:"plan_expires_at"`
+	CancelRequestedAt *time.Time      `json:"cancel_requested_at"`
+	Payload           json.RawMessage `json:"payload"`
+	TargetCount       int             `json:"target_count"`
+	CompletedAt       *time.Time      `json:"completed_at"`
+	Results           []adminResult   `json:"results"`
 }
 
 func adminHeaders(key string) map[string]string {
 	return map[string]string{"Origin": appOrigin, "Idempotency-Key": key, "Content-Type": "application/json"}
+}
+
+func (h *harness) runAdministration(gh *adminGitHub, id string) {
+	h.t.Helper()
+	if err := h.administrationWork(gh, id); err != nil {
+		h.t.Fatalf("administration worker: %v", err)
+	}
+}
+
+func (h *harness) administrationWork(gh *adminGitHub, id string) error {
+	h.t.Helper()
+	keyring, err := secure.NewKeyring(1, bytes.Repeat([]byte{7}, 32), nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var installationID int64
+	if err := h.worker.QueryRow(context.Background(), `SELECT (args->>'installation_id')::bigint FROM river_job WHERE kind='administer_organization' AND args->>'operation_id'=$1`, id).Scan(&installationID); err != nil {
+		h.t.Fatal(err)
+	}
+	worker := &adminworker.Worker{
+		Pool: h.worker, GitHub: gh.client, Keyring: keyring, Now: time.Now,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), WriteInterval: time.Nanosecond,
+	}
+	return worker.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id, InstallationID: installationID}})
 }

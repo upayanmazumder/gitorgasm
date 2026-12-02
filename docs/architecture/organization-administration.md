@@ -1,6 +1,6 @@
 # Organization administration
 
-Implementation and review plan for issue 59. The public contract is
+Current durable administration architecture. The public contract is
 [`contracts/openapi/v1.yaml`](../../contracts/openapi/v1.yaml); the HTTP entry points
 are `core/internal/httpapi/administration` and `httpapi/routes.go`.
 
@@ -17,12 +17,15 @@ and overwriting a team maintainer's role are unsafe. Request-bound synchronous
 batches also lose their results when the browser disconnects. The old spreadsheet
 parser is unnecessary dependency and input-surface weight.
 
-The improved People workspace uses one selected-people list, action selection,
-an explicit review step, and an itemized durable receipt. Scores remain available
-through the existing organization navigation. Current members can be selected
-from a paginated directory; public username search and pasted lists support
-invitation and external-user selection. Public search can omit managed users, so
-safe pasted usernames remain supported, including underscores.
+The People workspace extends those workflows with all nine typed administration
+actions through one local draft → server plan → prediction review → explicit
+confirmation → durable execution receipt flow. People actions share a selected
+people list; invitation and team actions use typed resource selection and compact
+forms. The organization navigation keeps Scores, People, Repositories, Analytics
+and Access available. Current members can be selected from a paginated directory;
+public username search and pasted lists support invitation and external-user
+selection. Public search can omit managed users, so safe pasted usernames remain
+supported, including underscores.
 
 ## Existing architecture, no new service
 
@@ -41,8 +44,9 @@ Responsibilities remain small and separate:
 - `internal/httpapi/administration`: HTTP validation, safe envelopes and atomic
   receipt/job/audit insertion.
 - `internal/jobs/administration`: serial privileged execution and durable outcomes.
-- The frontend People feature: bounded imports, selection, review, polling and
-  recovery. It never receives GitHub credentials.
+- The frontend People feature: bounded imports, typed drafts, plan review and
+  confirmation, streamed receipts with polling fallback, recovery and owner audit.
+  It never receives GitHub credentials.
 
 Two small durable tables store the operation and ordered targets. Operations
 retain the actor, installation/account identity, originating session hash,
@@ -56,64 +60,83 @@ Every organization-scoped resource resolves the caller's current
 `user_installations` grant before GitHub configuration, token or upstream checks.
 Unknown and inaccessible organizations both return `404 organization_not_found`.
 
-The shared authorizer opens only the sealed token associated with the exact
-session cookie hash and internal user ID. It checks session/token expiry first.
-The live installation is read with the App JWT and must match the granted stored
-account identity, be an organization, not be suspended, and have Organization
-Members **write**. The actor's GitHub App **user** token then checks live
-`GET /user/memberships/orgs/{org}` and requires active `admin` membership.
-Installation tokens are never substituted for actor authority. Capability reads
-may return `can_manage=false` with a fixed reason; all other administration
-resources require `can_manage=true`.
+The shared authorizer uses `authn.Manager.Valid` for the exact live session/user;
+expiring credentials refresh atomically rather than borrowing another session's
+token. The live installation must match the granted stored organization identity
+and not be suspended. The user's token checks active `admin` organization
+membership; installation tokens never substitute for actor authority.
+Mutations, operation receipts and streams require App Members write. Read-only
+Owner directories and audit use `CheckOwner`, without unrelated write permission.
+Capability reads still report `can_manage=false` and a fixed reason when People
+mutations are unavailable.
 
 Deployment prerequisites requiring a human's separate approval are:
 
-1. The GitHub App requests Organization Members write permission and the target
+1. For mutations, the GitHub App requests Organization Members write and the target
    organization approves that permission update.
 2. An organization Owner signs in through the existing `/api/v1/auth/login` flow
    and has a current installation grant and usable user token.
 3. The normal token encryption key, session infrastructure, PostgreSQL migrations,
    and River worker are configured through existing deployment mechanisms.
 
-This feature documents these prerequisites; it does **not** modify a live App,
-organization permission, installation, infrastructure or user role. Expired or
-revoked GitHub tokens return `401 github_reauthentication_required`; no refresh
-rotation is introduced. Session revocation or grant/owner/permission loss stops
-worker execution at the next target's fresh authorization check.
+These prerequisites do **not** authorize live App, organization or infrastructure
+changes. Missing/expired/definitively rejected refresh credentials return
+`401 github_reauthentication_required`; transient refresh failures preserve the
+session. See [token lifecycle](authentication-authorization.md#3-token-sealing).
+Session, grant, owner or permission loss stops execution before the next write.
 
-## HTTP implementation plan and contract
+## HTTP contract
 
-All paths below are under `/v1/organizations/{login}` and require a session.
-The existing global Origin middleware protects POST from cross-origin requests.
-Malformed queries, bodies and cursors are rejected before GitHub authorization
-calls. All errors use the existing Error envelope and fixed safe copy.
+All routes require a session. Capabilities, directories and audit remain under
+`/v1/organizations/{login}/administration`; operations use
+`/v2/organizations/{login}/administration/operations`. Old v1 operation routes are
+removed, not aliases. Global Origin middleware protects POST. Unknown/duplicate
+fields, nulls, trailing JSON and inappropriate combinations are rejected before
+domain authorization; errors use the existing safe Error envelope.
 
-| Method and suffix | Result |
-| --- | --- |
-| GET `/administration` | Canonical organization, stable GitHub actor ID/login, live capability/reason, maximum 50 targets |
-| GET `/administration/users?q=...&cursor=...` | One page of public user ID/login, next cursor and GitHub incomplete-results flag |
-| GET `/administration/teams?cursor=...` | One page of team ID/name/slug only |
-| GET `/administration/members?role=all\|member\|admin&cursor=...` | One page of current member ID/login; no fabricated per-row role |
-| POST `/administration/operations` | 202 active receipt, or 200 terminal idempotent replay, plus relative Location |
-| GET `/administration/operations/{id}` | Full original-actor receipt under current owner/grant authorization |
-| GET `/administration/operations?cursor=...` | Latest ten original-actor summaries, strict created-time/ID keyset pagination |
+| Namespace         | Method and suffix                   | Result                                                                |
+| ----------------- | ----------------------------------- | --------------------------------------------------------------------- |
+| v1 administration | GET root                            | Canonical organization, stable actor, live mutation capability/reason |
+| v1 administration | GET `/users?q=&cursor=`             | Public user identities; incomplete-search flag                        |
+| v1 administration | GET `/teams?cursor=`                | Team ID/name/slug only                                                |
+| v1 administration | GET `/members?role=&cursor=&limit=` | Mirrored actual roles and directory freshness                         |
+| v1 administration | GET `/invitations?cursor=&limit=`   | Mirrored nullable invitee identity, never email                       |
+| v1 administration | GET `/audit?action=&cursor=&limit=` | Owner-only tenant/action/time-ID scoped audit history                 |
+| v2 operations     | POST root                           | Required `mode=plan` or `execute`; 202 active or 200 terminal replay  |
+| v2 operations     | GET root / `/{id}`                  | Ten actor-only summaries / full typed receipt                         |
+| v2 operations     | POST `/{id}/execute`                | Confirm a ready plan as a new execution receipt                       |
+| v2 operations     | POST `/{id}/cancel`                 | Idempotent durable cancellation; 200 current receipt                  |
+| v2 operations     | GET `/{id}/events`                  | Current-receipt SSE snapshots                                         |
 
-Submission accepts at most 16 KiB of JSON, one UUID `Idempotency-Key`, no unknown
-fields or trailing JSON, and only the fields appropriate to the action. Logins
-are trimmed, one optional leading `@` is removed, then safe segments matching
-`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$` are deduplicated case-insensitively in stable
-input order. The maximum is 50 unique users. Invite/team actions are Member-only;
-role changes require explicit `member` or `admin`. A team must already exist.
+Submission accepts at most 16 KiB, one UUID `Idempotency-Key`, and typed targets:
+`{kind:"login",login}`, `{kind:"invitation",id}` or `{kind:"team",slug}`.
+Logins retain trim/optional-leading-`@` normalization, safe segment validation,
+stable case-insensitive deduplication and a 50-unique-user maximum. Generic
+resource actions accept one target. Invite/team additions remain Member-only;
+organization role changes require explicit `member` or `admin`.
 
-The operation and targets are inserted in the same transaction as
-`queue.AdministerOrganization{OperationID}`, the stored River job ID and audit
-`organization.administration_requested`. Audit metadata contains action kind,
-target count and installation identity, not usernames or credentials. The job
-contains only the opaque operation ID. The same actor/installation/key and
-canonical payload returns the same receipt without another job or audit;
-a changed payload returns 409. Terminal replay uses the same interrupted-view
-logic as receipt reads. Team validation happens only for a newly created request,
-so later team removal does not invalidate a historical idempotent replay.
+Team creation supplies `targets:[]` and `{name,description?,privacy}`; the parser
+creates one durable requested-name reference before fingerprinting, never a
+guessed GitHub slug. Updates contain at least one of those fields and preserve
+omission versus empty description. Names are trimmed 1–100 characters without
+controls, descriptions at most 1024 with newline as the only allowed control,
+privacy `closed|secret`, stored payload at most 4 KiB. Parent-team manipulation
+is rejected. Results use GitHub-returned stable IDs/slugs.
+
+Operations, targets, job attachment and request audit commit together. Scope is
+actor/installation/idempotency key; fingerprints include mode, canonical typed
+intent and payload. Identical replay returns the same receipt/job; a changed
+intent returns 409. Team validation cannot invalidate an identical historical
+replay after the team disappears. No response cache or separate mutation engine
+is introduced.
+
+Plans run read-only prechecks, store predictions only, and become `ready` with a
+one-hour expiry. Actual targets remain queued, never mislabeled as successful
+writes. Confirmation requires the original actor, live owner capability and a
+ready/nonexpired plan; it copies immutable intent into an execute receipt bound
+to the confirmer's current session. Its fingerprint includes the plan ID.
+Matching confirmation replay survives later plan expiry. New confirmation of an
+unready/expired plan returns `409 plan_not_ready`/`plan_expired`.
 
 User search accepts 2–64 ASCII letters, digits, underscores, hyphens and spaces,
 normalizes case/spaces, and appends a fixed `type:user` restriction. GitHub public
@@ -124,29 +147,54 @@ and per-installation (6 per minute) allowance. A spent allowance returns `429
 search_rate_limited` with `Retry-After`. Limits and cache are in-process per API replica
 (`httpapi/administration/search_guard.go`), so N replicas allow N times as much, and the
 anonymous quota is still finite: many distinct tenants can still exhaust it together.
-Directory requests fetch one
-30-item page, not every page. Opaque base64url cursors bind actor, organization,
-resource and normalized query/role; search pages are bounded to 34 (GitHub's
-1,000-result window), other directory pages to 10,000. They never carry an
-arbitrary upstream URL. Receipt-history cursors carry only the scoped
-keyset position; changing a cursor cannot grant another actor's rows. Private
-team metadata and user emails are not included in responses.
+Public search and the live team selector fetch one 30-item page, not every page.
+Their opaque base64url cursors bind actor, organization, resource and query; search
+pages are bounded to 34 (GitHub's 1,000-result window), team pages to 10,000.
+They never carry an arbitrary upstream URL. Mirrored member/invitation directories
+use stable-ID keysets, default 50/max 100 rows, and bind cursors to actor,
+organization, installation, resource and role. Receipt-history cursors carry only
+the scoped keyset position; changing a cursor cannot grant another actor's rows.
+Directory responses omit private team descriptions/privacy and user emails.
+An original actor's operation receipt includes their reviewed payload.
+
+`sync_people` reads every page of organization members/all and members/admin,
+teams, team members/all and members/maintainer, team repositories, and pending
+invitations using an installation token. Roles derive from stable-ID membership
+in the filtered results, not invented fields on a user response. Invitation
+responses supply nullable login but no invitee user ID; unresolved identity stays
+null. The personal-account path publishes an empty directory without organization
+endpoint calls.
+
+Normalized pages and resource/team/next-page progress persist together. Failed or
+rate-limited passes preserve both staging and the last complete directory; retry
+continues at the failed nested page. Publication replaces all mirrors atomically
+under the same scoring-input lock as contribution publication. A canonical digest
+includes empty teams, memberships and accessible repository associations. Changes
+advance positive scoring generations and enqueue scoring in the publication
+transaction without changing contribution coverage; generation zero is not scored.
+Repository sync, directory-related webhooks and successful administration writes
+enqueue people sync transactionally; mutation responses never invent mirror rows.
+
+Endpoint sources: [organization members/invitations](https://docs.github.com/en/rest/orgs/members),
+[teams/repositories](https://docs.github.com/en/rest/teams/teams), and
+[team member role filters](https://docs.github.com/en/rest/teams/members#list-team-members).
 
 ## Execution and durable failure behavior
 
 The dedicated administration queue has one worker per process, `MaxAttempts: 1`
 and a 15-minute execution timeout. A PostgreSQL advisory lock keyed by installation
 serializes batches of one installation across replicas; other installations are not
-blocked by it. Submission caps outstanding (queued or running, not abandoned) operations
+blocked by it. Submission caps outstanding queued/running/planning, non-abandoned operations
 at 3 per actor and 5 per installation, enforced in the insert transaction under
 per-actor and per-installation advisory transaction locks; excess new submissions return
 `429 too_many_operations`, and idempotent replays are exempt. Because each process still
 has one administration worker, a running batch delays others by at most one batch's
 duration, and the caps bound each tenant's backlog. Writes are serial with at least one
-second before each target, including the first target of a new batch. After spacing and before each target,
-revalidate the exact session, grant, token, installation permissions and live
-Owner status. Workers claim a batch once and persist a target as running
-**before** its external write. Restart/duplicate jobs must not replay writes.
+second before each execution target, including the first of a new batch.
+After pacing and read-only prechecks, revalidate the exact session, grant,
+installation identity/permissions and live Owner immediately before each write.
+Claim once and persist a target as running **before** its external call.
+Restart/duplicate jobs never replay an uncertain write; plans never enter this boundary.
 The worker pool minimum is `2 * WORKER_CONCURRENCY + 7` connections (15 at default
 concurrency 4), including the extra administration worker and lock headroom.
 
@@ -161,59 +209,186 @@ concurrency 4), including the extra administration worker and lock headroom.
   membership check and the write cannot be excluded atomically. If GitHub returns
   a pending or unexpected state, the item becomes `unknown/membership_changed`.
   Stop the remaining batch. The review warns about this upstream race.
+- Member removal no-ops on absent membership and forbids stable-ID self-removal.
+  Team-member removal affects only the selected membership, including an explicitly
+  selected maintainer; it never silently rewrites another role.
+- Invitation cancellation establishes the positive ID in this organization's live
+  paginated invitations; absent invitations are unchanged and no login is required.
+- Team create/update/delete use verified user-token REST methods. Conflicts produce
+  fixed failed outcomes; successful responses missing resource identity are unknown,
+  never fabricated success or permission to retry.
 - A definite target-specific rejection can fail that target and continue.
   Authentication, global permission loss, rate limits and outages stop the
   remaining batch, preserving earlier outcomes.
 - A timeout, disconnect or server error after a write may mean GitHub applied it.
   Mark that target `unknown/outcome_unknown`, never automatically retry it, and
   instruct the user to check GitHub before starting another operation.
-- Graceful cancellation finalizes unknown/not-attempted outcomes. If a process is
-  killed, receipt reads derive an `interrupted` terminal view from missing or
-  terminal River jobs or attempts older than 30 minutes. Running targets become
-  unknown, queued targets become not_attempted, and completed results remain.
-  The derived receipt has a completion timestamp; GET never repairs rows.
+- Queued work and ready plans cancel immediately. Running work records cancellation
+  and stops before its next target; the locked start boundary prevents a late write
+  when cancellation wins. In-flight writes retain unknown-outcome safety.
+- A killed process leaves a derived interrupted view when its job is missing,
+  terminal or abandoned beyond 30 minutes: running targets become unknown and
+  queued targets not_attempted; finished outcomes remain. GET never repairs rows.
+  A ready plan is terminal for its plan job and is not misclassified as interrupted.
+
+Every first durable terminal target transition records exactly one
+`organization.administration_item` audit in that same transaction, including
+unknown/not-attempted cancellation and finalization. Separate requested,
+planned, confirmed, cancelled and completed audits contain safe kind/status/code
+facts, never usernames, payloads or credentials. Audit pagination defaults to 50,
+max 100, with exact-action and actor/tenant-bound time/ID cursors. Legacy
+null-tenant audit rows are not guessed into an organization.
+
+## Snapshot SSE
+
+Streams immediately send `event: receipt` with bare full v2 receipt JSON, then only
+on change; ready/completed/interrupted snapshots are followed by `event: end`.
+Reconnect always receives current state regardless of Last-Event-ID. Polling is
+one second, heartbeats and exact-session/grant/live-owner rechecks 15 seconds,
+transport cap 15 minutes. Closing transport never cancels the operation.
+Transactions finish before waiting/writing and no idle pool connection is held.
+Per-response write deadlines/Flush traverse middleware without disabling ordinary
+server timeouts. Authorization loss after headers closes the stream, not JSON
+inside it. Normal receipt polling remains available for buffered/failed proxies.
 
 Messages come from a fixed code dictionary, never GitHub response bodies. Receipt
 results distinguish succeeded, invited, unchanged, failed, unknown and
 not_attempted; pending invitations are not represented as completed membership.
 
-## Frontend implementation plan
+## Frontend implementation
 
-Use existing Sunbeam components, typography, tokens, accessible navigation and
-TanStack Query. Provide paste, CSV and JSON imports, not binary Excel. Bound
-UTF-8 imports to 64 KiB and selection to 50 users. Recognize a documented
-login/username/github/github_username column or a single-column CSV list, handle
-quoted CSV and a BOM, and show every invalid nonblank row rather than silently
-skipping it. Imports deduplicate visibly with the same username semantics.
+The workspace uses existing Sunbeam components, typography, tokens, accessible
+navigation and TanStack Query; it does not introduce a second design system or a
+browser-to-GitHub write path. Operation schemas, requests, history and receipt
+recovery use v2 only; capability, directory and audit reads retain v1.
 
-Review shows the exact organization, every target, team and requested role.
-Warn that team adds can invite nonmembers and Owner grants full organization
-control. Input edits invalidate review. No mutation occurs before confirmation.
-Keep submitted intent and idempotency key stable after an uncertain enqueue
-response; do not silently retry mutations. Disable self-demotion in the interface
-using the capability actor's stable ID, independently of the server guard.
+### Typed actions and read-only directory
 
-Persist the active receipt ID in the URL and show recent actor-only receipts for
-lost-response recovery. Query keys include organization/receipt identity; poll
-only queued/running receipts, stop on terminal results, unmount and hidden tabs,
-and use explicit cancellation. Expose accessible progress/live status, visible
-keyboard focus, semantic labels, 44px targets and keyboard-operable review.
+| Kind                      | Frontend intent                                                  |
+| ------------------------- | ---------------------------------------------------------------- |
+| `invite`                  | Invite selected logins as Members                                |
+| `team_membership`         | Add selected logins to an existing team as Members               |
+| `organization_role`       | Change selected existing members to Member or Owner              |
+| `member_removal`          | Remove selected organization members                             |
+| `team_member_removal`     | Remove selected memberships from an existing team                |
+| `invitation_cancellation` | Cancel one invitation by its positive invitation ID              |
+| `team_create`             | Create a team from name, optional description and privacy        |
+| `team_update`             | Update specified name, description or privacy fields on one team |
+| `team_delete`             | Delete one selected team                                         |
 
-## Integration acceptance plan
+Login actions retain paste, CSV and JSON imports, not binary Excel. UTF-8 imports
+are bounded to 64 KiB and selection to 50 users. The parser recognizes a
+documented login/username/github/github_username column or a single-column CSV
+list, handles quoted CSV and a BOM, and reports every invalid nonblank row rather
+than silently skipping it. Imports deduplicate visibly with the same username
+semantics. Resource actions do not invent usernames or derive a new team's slug
+from its name; receipts display upstream-returned resource identity.
 
-Preserved HTTP behavior tests cover tenant/session/live-owner gates, per-session
-credentials, strict requests, CSRF, idempotent receipts, actor-only history,
-interrupted read-only receipts, safe projection and directory cursor confinement.
-Additional tests cover invalid input rejection before any GitHub calls and
-transactional audit failure rollback/no duplicate audits. Real-response OpenAPI
-validation remains part of the integration harness.
+The separate owner directory is read-only, cursor-paged and explicitly warns that
+the mirror may lag live GitHub state. It displays actual Member/Owner roles with
+role filters, stable GitHub IDs, and pending invitations. Nullable identities
+remain “Unresolved invitee”; invitation IDs permit cancellation without a login,
+and no invitee email is displayed.
 
-The integration owner runs formatting, Go/Rust/frontend gates, database
-fresh/upgrade migration tests, and an isolated API/worker/PostgreSQL smoke against
-a local GitHub HTTP fixture. Security and frontend review must cover revoked
-sessions, owner/self-demotion boundaries, write ambiguity, no credential leakage,
-responsive light/dark layouts and keyboard completion. No acceptance test sends
-real invitations or changes live GitHub permissions.
+Mutation capability does not establish read-only Owner authority when Members
+write is missing. The frontend verifies that authority through the existing
+owner-gated `GET /v1/organizations/{login}/administration/members?limit=1` before
+showing the read-only directory and audit in the blocked-mutation view. A failed
+probe offers retry, not an Owner inference from a permission-denial reason.
+Nonowners are not offered mutation controls. The backend remains authoritative
+for every read, confirmation and write.
+
+### Draft, plan, review and explicit execution
+
+Local review freezes the exact organization, typed targets, team, role and team
+payload; editing invalidates that review. Destructive actions and Owner-access
+changes require explicit acknowledgment both at local review and server-plan
+confirmation. Team additions warn and require acknowledgment when selected people
+are not known members. Stable-ID self-role-change and self-removal restrictions
+are reflected in selection and validation independently of the server guards.
+
+“Create server plan” submits `mode=plan` with a new idempotency key. Queued or
+planning receipts perform read-only prechecks only. A ready plan displays every
+target's prediction and its expiry; predictions are not execution outcomes.
+Only the user's explicit “Confirm execution” request creates a separate execute
+receipt referencing immutable plan intent. Execution rechecks current access and
+membership; a reviewed prediction never authorizes a later write. The API's
+direct `mode=execute` option is not the frontend workflow.
+
+An expired plan offers “Create a new plan”, which uses a new key and requires
+fresh prediction review and explicit confirmation. It never silently confirms,
+executes queued plans or replays work on page load, reconnect or expiry.
+
+After an uncertain plan submission or confirmation response, retain the exact
+intent and its key for an explicit “Resend the same request”, or check recent
+requests to recover the receipt. This retries receipt creation idempotently; it
+does not retry an unknown GitHub write. There is no automatic mutation retry.
+Unknown execution outcomes instruct the user to check GitHub. “Review again” for
+supported people actions selects only `not_attempted` targets into a new local
+draft, never unknown or already completed targets.
+
+### Recovery, live receipts and audit
+
+The active receipt ID lives in `?receipt=`. Recent actor-only requests and the
+execution receipt's source-plan link recover submitted work after navigation or
+a lost response. Opening a URL performs a current-receipt read, not confirmation or
+execution. Query keys include organization and receipt identity. URL possession
+does not bypass tenant grants or original-actor receipt scoping. A plan can be
+confirmed only by its original actor; the new execute receipt binds that actor's
+current session, and the worker revalidates that exact originating execution
+session before each write.
+
+Active queued/running/planning receipts use same-origin EventSource. Bare receipt
+snapshots are schema-validated and checked for the requested ID before updating
+the shared query cache. Reconnect recovers the current receipt, not a historical
+event replay. Until a valid snapshot arrives, or when streaming is unavailable,
+invalid or fails through a proxy, visible-tab receipt polling runs every three
+seconds. A healthy snapshot stream suppresses interval polling. Ready/terminal
+receipts stop automatic observation; hidden/unfocused tabs close the stream,
+hidden tabs do not interval-poll, and unmount closes the stream.
+
+Explicit cancellation remains available for queued/ready plans and remaining
+execution work. Closing progress, leaving the page or losing transport never
+cancels the operation. Cancellation cannot undo earlier changes or prove that an
+in-flight write did not occur. Itemized predictions/outcomes, live status,
+semantic labels, visible keyboard focus, 44px targets and keyboard-operable
+review use the existing shared primitives.
+
+The Owner-only audit panel is separate from original-actor receipt history. It
+loads newest-first tenant audit rows with cursor-based “Show older events” and
+explicit refresh. It displays the safe audit facts returned by the server, not
+usernames, reviewed payloads, credentials or raw upstream errors.
+
+## Integration acceptance and recorded evidence
+
+Behavioral tests cover all nine kinds, typed/strict requests, original actor,
+session/grant/live owner, read-owner versus mutation permissions, confirmation
+idempotency/expiry, changed membership, stable-ID self-protection, null-invitee
+cancellation, sparse updates/conflicts, cancellation races, unknown no-replay and
+exact-once transactional audits. Real responses validate against OpenAPI.
+SSE tests exercise real transport, reconnect, revocation, pool availability and
+ordinary write-timeout preservation; synthetic time covers heartbeat/lifetime.
+
+Actual migrate/API/worker fixture smoke under the non-owner runtime roles exercised
+six new resource paths, zero plan writes, nine confirmed executions, one execution
+per repeated confirmation, retained v2 receipts, unknown-write no-replay and one
+item audit per terminal outcome. A one-connection API served ordinary requests
+beside an idle stream, closed on exact-session revocation, retained queued work
+until explicit cancellation and replayed no cancelled write after worker restart.
+A separate direct stream observed `queued` → `running` → `completed`, terminal
+`end`, and a completed snapshot on reconnect.
+
+Managed-browser proof exercised protected Owner/member sign-in, plan predictions
+with zero upstream writes, safe fixture team creation and deletion, destructive
+acknowledgments, receipt URL recovery, cursor-paged audit, read-only Owner access
+without write permission, and denied-member controls. Polling with EventSource
+disabled delivered the completed receipt. The local frontend rewrite did not
+deliver an initial native receipt frame within the observation window; fallback
+polling remained active. Direct API streaming and frontend fallback are distinct
+evidence, not a claim that every deployment streams without buffering.
+
+All upstream mutations targeted the disposable local fixture. A real GitHub
+installation was not exercised.
 
 ## Official GitHub references
 

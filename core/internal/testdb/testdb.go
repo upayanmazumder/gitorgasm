@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,12 @@ func New(t testing.TB) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("connect admin: %v", err)
 	}
+	if err := db.ProvisionRoles(ctx, admin, db.RolePasswords{
+		API: "gitorgasm_api", Worker: "gitorgasm_worker", System: "gitorgasm_system",
+	}); err != nil {
+		_ = admin.Close(ctx)
+		t.Fatalf("provision roles: %v", err)
+	}
 	name := "gitorgasm_test_" + strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(secure.RandomToken()[:12]))
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatalf("create database: %v", err)
@@ -49,10 +56,17 @@ func New(t testing.TB) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}
-	if err := db.Migrate(ctx, pool, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	runtimePools.Lock()
+	runtimePools.byOwner[pool] = make(map[string]*pgxpool.Pool)
+	runtimePools.Unlock()
 	t.Cleanup(func() {
+		runtimePools.Lock()
+		cached := runtimePools.byOwner[pool]
+		delete(runtimePools.byOwner, pool)
+		runtimePools.Unlock()
+		for _, runtimePool := range cached {
+			runtimePool.Close()
+		}
 		pool.Close()
 		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -61,5 +75,65 @@ func New(t testing.TB) *pgxpool.Pool {
 		}
 		_ = admin.Close(cctx)
 	})
+	if err := db.Migrate(ctx, pool, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return pool
+}
+
+var runtimePools = struct {
+	sync.Mutex
+	byOwner map[*pgxpool.Pool]map[string]*pgxpool.Pool
+}{byOwner: make(map[*pgxpool.Pool]map[string]*pgxpool.Pool)}
+
+// API returns the database's cached, bounded API login pool; owner is only for seeding and assertions.
+func API(t testing.TB, owner *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	return runtimePool(t, owner, "gitorgasm_api")
+}
+
+// Worker returns the database's cached, bounded worker login pool.
+func Worker(t testing.TB, owner *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	return runtimePool(t, owner, "gitorgasm_worker")
+}
+
+// System returns the database's cached, bounded privileged system login pool.
+func System(t testing.TB, owner *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	return runtimePool(t, owner, "gitorgasm_system")
+}
+
+func runtimePool(t testing.TB, owner *pgxpool.Pool, role string) *pgxpool.Pool {
+	t.Helper()
+	runtimePools.Lock()
+	defer runtimePools.Unlock()
+	cached, ok := runtimePools.byOwner[owner]
+	if !ok {
+		t.Fatal("runtime login requires an owner pool returned by testdb.New")
+	}
+	if pool := cached[role]; pool != nil {
+		return pool
+	}
+	u, err := url.Parse(owner.Config().ConnString())
+	if err != nil {
+		t.Fatalf("parse owner database URL: %v", err)
+	}
+	u.User = url.UserPassword(role, role)
+	maxConns := int32(2)
+	if role == "gitorgasm_worker" {
+		maxConns = 3
+	}
+	pool, err := db.Open(context.Background(), u.String(), db.Limits{
+		MaxConns: maxConns, StatementTimeout: 15 * time.Second, LockTimeout: 5 * time.Second, IdleInTxTimeout: 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("open %s database: %v", role, err)
+	}
+	if err := db.ValidateRuntimeRole(context.Background(), pool, role); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	cached[role] = pool
 	return pool
 }

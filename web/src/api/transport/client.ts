@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { isAxiosError } from 'axios';
 
 import { API_TIMEOUT_MS } from '@/constants';
 
@@ -13,7 +13,17 @@ export function createApiClient(baseURL: string) {
 
   client.interceptors.response.use(
     response => response,
-    error => Promise.reject(toApiError(error))
+    async (error: unknown) => {
+      if (isAxiosError(error) && error.response?.data instanceof Blob) {
+        try {
+          const body: unknown = JSON.parse(await error.response.data.text());
+          error.response.data = body;
+        } catch {
+          // A non-JSON download failure still retains its HTTP error/status.
+        }
+      }
+      throw toApiError(error);
+    }
   );
 
   return client;

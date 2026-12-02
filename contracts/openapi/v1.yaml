@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Gitorgasm API
-  version: 1.0.0
+  version: 2.0.0
   description: |
     Public API of the Gitorgasm core service. The frontend calls it through a same-origin
     proxy (`/api/*` on Vercel), so session cookies are first-party.
@@ -11,7 +11,8 @@ info:
     - Lists use an opaque `cursor`; stored lists use keysets and live GitHub directories use bounded upstream pages. `next_cursor` is null on the last supported page.
     - State-changing requests must send an `Origin` header that equals the frontend origin.
     - Organizations the caller cannot access return 404, not 403.
-    - Access to an organization requires an active GitHub organization membership (or ownership of a personal account). A session re-confirms this with GitHub when the last confirmation is older than 15 minutes. Any authenticated request can then return 503 `github_unavailable` or `github_rate_limited` (with `Retry-After`) when GitHub cannot confirm it, or 401 `github_reauthentication_required` when the stored GitHub token is expired or rejected; sign in again through `/v1/auth/login`.
+    - Access to an organization requires an active GitHub organization membership (or ownership of a personal account). A session re-confirms this with GitHub when the last confirmation is older than 15 minutes.
+    - Expiring GitHub tokens refresh automatically within the configured skew; concurrent requests reuse one atomic rotation. Protected requests can return retryable 503 `github_unavailable`, `github_rate_limited` or `github_not_configured` with `Retry-After`. Missing, expired or definitively rejected refresh credentials return 401 `github_reauthentication_required`; sign in again through `/v1/auth/login`. Transient refresh failures preserve the session.
 servers:
   - url: /
 security:
@@ -129,6 +130,11 @@ paths:
   /v1/organizations/{login}/repositories:
     get:
       summary: Repositories of an organization, ordered by name
+      description: |
+        Optional q is a trimmed case-insensitive literal substring of name/full_name,
+        at most 100 Unicode characters without controls. Percent and underscore are
+        literal, not wildcards. Cursors bind the normalized query and installation;
+        ordering remains lower(name), GitHub ID.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
         - {
@@ -137,6 +143,7 @@ paths:
             schema: { type: integer, minimum: 1, maximum: 100, default: 50 },
           }
         - { name: cursor, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
       responses:
         default: { $ref: '#/components/responses/Error' }
         '200':
@@ -155,7 +162,44 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /v1/organizations/{login}/access:
+    get:
+      summary: Check live GitHub App permissions and webhook subscriptions.
+      description: Granted members can inspect access. Upstream failure never returns cached access as a live success.
+      parameters:
+        - { name: login, in: path, required: true, schema: { type: string } }
+      responses:
+        default: { $ref: '#/components/responses/Error' }
+        '200':
+          description: Live access and feature requirements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstallationAccess' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        '503':
+          description: GitHub unavailable, unconfigured or rate limited
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds before retrying a rate-limited request. }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /v1/organizations/{login}/sync:
+    get:
+      summary: Inspect repository metadata sync, directory and scoring progress separately.
+      description: Queued/running states require a live River job. Failed attempts preserve the last successful timestamp; no upstream error text is exposed.
+      parameters:
+        - { name: login, in: path, required: true, schema: { type: string } }
+      responses:
+        default: { $ref: '#/components/responses/Error' }
+        '200':
+          description: Current sync and independently published input state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstallationSyncStatus' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
     post:
       summary: Queue a repository sync. Pending syncs for the same organization are deduplicated.
       parameters:
@@ -180,8 +224,9 @@ paths:
     get:
       summary: Get the latest daily organization scores and their freshness.
       description: |
-        `fresh` is false when the last ingest failed, scoring has not caught up, or the data
-        is older than 24 hours. 503 `scores_pending` means no scores exist yet.
+        `fresh` requires complete input version 2, recent whole-organization coverage,
+        no pending dirty/backfill work, no ingest failure, and matching score generation.
+        Last successful results remain available while stale. 503 `scores_pending` means none exist yet.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
       responses:
@@ -198,11 +243,13 @@ paths:
     post:
       summary: Score an organization with a time period, filters, and rules.
       description: |
-        A named period without `as_of` resolves against the latest ingest time. Results are
-        cached per data generation and query. 503 `scores_pending` means the current data is
-        not scored yet; 503 `scores_busy` means no scorer slot became free in time. A user or an organization
-        never holds more than one of the two slots, so a caller can also get `scores_busy` while its
-        own earlier request is still running.
+        A named period without `as_of` resolves against the generation's `data_as_of`,
+        not the last whole-organization coverage time. Active preset rules apply only
+        when explicit rules are absent; preset periods/filters do not become global.
+        Results are cached per generation and effective query. 503 `scores_pending`
+        means the latest default generation is not ready; 503 `scores_busy` means the
+        bounded scorer is busy. Concurrent input publication returns 409 `scores_changed`;
+        retry against the new generation.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -221,7 +268,101 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+  /v1/organizations/{login}/scores/export:
+    post:
+      operationId: exportOrganizationScores
+      summary: Export every row of a validated score query as CSV
+      description: |
+        Uses the same snapshot, readiness, active rules, timeouts and generation guard
+        as scores/query. Text formula prefixes are neutralized; numeric scores are not.
+        Category columns are breakdown points, not event counts. No silent row cap.
+      parameters:
+        - { name: login, in: path, required: true, schema: { type: string } }
+        - { name: view, in: query, schema: { type: string, enum: [contributors, repositories, teams], default: contributors } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScoreQuery' }
+      responses:
+        '200':
+          description: RFC4180 CSV with CRLF and rank, identity, name, memberCount, score, commits, pullRequests, reviews, reviewComments, issues, comments, penalties, additions, deletions columns
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/organizations/{login}/analytics/overview:
+    get:
+      operationId: getOrganizationAnalytics
+      summary: Read real contribution counts and published directory totals
+      description: Bounds are half-open UTC; omitted to anchors to full ingestion coverage and omitted from selects the preceding 30 days.
+      parameters:
+        - { name: login, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Overview and coverage/freshness state; unanchored pending bounds are null
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsOverview' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/organizations/{login}/contributors/{userID}:
+    get:
+      operationId: getContributorAnalytics
+      summary: Read a stable GitHub contributor's activity and paged repositories
+      parameters:
+        - { name: login, in: path, required: true, schema: { type: string } }
+        - { name: userID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: Exact contributor identity, activity totals and one repository page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContributorAnalytics' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/organizations/{login}/contributors/{userID}/heatmap:
+    get:
+      operationId: getContributorHeatmap
+      summary: Read 365 zero-filled UTC activity dates, including bot and zero-point events
+      description: |
+        end is an RFC3339 timestamp whose UTC date is included. The default is the
+        last fully covered date before ingestion's exclusive end. Bounds are null
+        and days empty only when history has never completed and no end is supplied.
+      parameters:
+        - { name: login, in: path, required: true, schema: { type: string } }
+        - { name: userID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: end, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: UTC date buckets; to is the exclusive UTC day after the requested end date
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContributorHeatmap' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /v1/organizations/{login}/scores/presets:
     get:
       summary: List saved scoring options for an organization.
@@ -245,8 +386,12 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
   /v1/organizations/{login}/scores/presets/{name}:
     put:
-      summary: Save scoring options for an organization (at most 50 presets).
-      description: The name is trimmed. A named period is stored without `as_of`.
+      summary: Save scoring options as a current live organization owner (at most 50 presets).
+      description: |
+        Requires the exact session's live owner authorization and App Members write permission.
+        The name is trimmed. A named period is stored without `as_of`. Active rules apply to
+        all-history background scores and custom requests without explicit rules; saved period
+        and filter remain view options. Editing active rules queues scoring atomically.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -269,7 +414,7 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
     delete:
-      summary: Remove saved scoring options. The name is trimmed.
+      summary: Remove inactive saved scoring options as a current live organization owner.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
         - { name: name, in: path, required: true, schema: { type: string } }
@@ -280,6 +425,35 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The active preset cannot be deleted (preset_active).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /v1/organizations/{login}/scores/presets/{name}/active:
+    put:
+      summary: Activate a scoring preset as a current live organization owner.
+      description: |
+        Resolves the current tenant grant before GitHub authorization. Requires the exact
+        session's live owner membership and App Members write permission. Missing presets
+        return preset_not_found. Validates the saved ScoreQuery with the scoring engine.
+        Only rules change global scores; period and filter stay saved view options. Repeating
+        activation of the active preset does not advance the generation or enqueue scoring.
+      parameters:
+        - { name: login, in: path, required: true, schema: { type: string } }
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        default: { $ref: '#/components/responses/Error' }
+        '200':
+          description: Active preset
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScorePreset' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /v1/organizations/{login}/administration:
     parameters:
       - { $ref: '#/components/parameters/AdministrationOrganization' }
@@ -316,7 +490,7 @@ paths:
       operationId: searchAdministrationUsers
       summary: Search one bounded page of public GitHub users
       description: |
-        Requires live owner capability. The upstream public search request sends no
+        Requires a live organization Owner, but not App Members write. The upstream public search request sends no
         authentication. Input is lowercased and spaces collapsed; a fixed type:user
         restriction is appended. Cursors are bound to actor, organization and normalized
         query. No caller-provided GitHub URL is accepted.
@@ -350,7 +524,7 @@ paths:
     get:
       operationId: listAdministrationTeams
       summary: List one page of existing teams using the owner's user token
-      description: Requires live owner capability; team descriptions and privacy metadata are not returned.
+      description: Requires a live organization Owner, but not App Members write; descriptions and privacy metadata are not returned.
       parameters:
         - { $ref: '#/components/parameters/AdministrationCursor' }
       responses:
@@ -371,14 +545,15 @@ paths:
       - { $ref: '#/components/parameters/AdministrationOrganization' }
     get:
       operationId: listAdministrationMembers
-      summary: List one live page of current organization members
+      summary: List a page of mirrored organization members and their roles
       description: |
-        Requires live owner capability. The role filter maps to GitHub's role parameter;
-        admin means organization Owner. Individual rows do not claim a role.
-        Cursors are bound to actor, organization, resource and role.
+        Requires a live organization Owner, but not App Members write. Roles come from the last completely published
+        directory; admin means organization Owner. State exposes directory freshness.
+        Cursors are bound to actor, organization, installation, resource and role.
       parameters:
         - { name: role, in: query, schema: { type: string, enum: [all, member, admin], default: all } }
         - { $ref: '#/components/parameters/AdministrationCursor' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:
         '200':
           description: Current member identities
@@ -392,7 +567,33 @@ paths:
         '502': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /v1/organizations/{login}/administration/operations:
+  /v1/organizations/{login}/administration/invitations:
+    parameters:
+      - { $ref: '#/components/parameters/AdministrationOrganization' }
+    get:
+      operationId: listAdministrationInvitations
+      summary: List mirrored pending invitations without invitee emails
+      description: |
+        Requires a live organization Owner, but not App Members write. Nullable invitee identity means unresolved,
+        never a fabricated username. State exposes last complete directory publication.
+        Cursors are bound to actor, organization, installation and resource.
+      parameters:
+        - { $ref: '#/components/parameters/AdministrationCursor' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: Pending invitation identities and directory freshness
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdministrationInvitationPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/organizations/{login}/administration/operations:
     parameters:
       - { $ref: '#/components/parameters/AdministrationOrganization' }
     get:
@@ -419,7 +620,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     post:
       operationId: submitAdministrationOperation
-      summary: Enqueue an explicitly reviewed administration batch
+      summary: Prepare a read-only plan or enqueue an explicitly reviewed execution
       description: |
         Requires the same-origin Origin header, a current grant, a usable session-bound
         GitHub user token, live organization Owner membership and App Members write.
@@ -428,24 +629,18 @@ paths:
         Trim usernames, remove one leading @, deduplicate case-insensitively in input
         order, and accept at most 50 unique safe usernames. Managed-user underscores
         are supported. Explicit member role for invite/team is equivalent to omission.
-        Team existence is checked before enqueue; missing teams return 422.
-        Operation, targets, River job and audit event commit in one transaction.
+        Mode is required: plan performs read-only prechecks and becomes ready for one
+        hour; execute repeats prechecks before each write. Team creation supplies no
+        wire targets and creates one durable name reference, never a guessed slug.
+        Operation, typed targets, River job and audit event commit in one transaction.
         The same actor/organization/key and canonical payload returns the same receipt
         without another job. Changed payload returns 409. No automatic mutation retry.
-        An actor may have at most 3, and an installation at most 5, queued or running
-        operations; further new submissions return 429 too_many_operations with
-        Retry-After. Replays of an existing key are unaffected.
+        An actor may have at most 3, and an installation at most 5, outstanding queued,
+        running or planning operations; ready plans do not hold a slot. Further new
+        submissions return 429 too_many_operations with Retry-After; replays are unaffected.
       parameters:
-        - name: Idempotency-Key
-          in: header
-          required: true
-          schema: { type: string, format: uuid }
-          description: Opaque UUID, case-insensitive; keep stable after an uncertain response.
-        - name: Origin
-          in: header
-          required: true
-          schema: { type: string, format: uri }
-          description: Must equal the configured frontend origin.
+        - { $ref: '#/components/parameters/AdministrationIdempotencyKey' }
+        - { $ref: '#/components/parameters/FrontendOrigin' }
       requestBody:
         required: true
         content:
@@ -482,10 +677,10 @@ paths:
         '502': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
-  /v1/organizations/{login}/administration/operations/{id}:
+  /v2/organizations/{login}/administration/operations/{id}:
     parameters:
       - { $ref: '#/components/parameters/AdministrationOrganization' }
-      - { name: id, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
+      - { $ref: '#/components/parameters/AdministrationOperationID' }
     get:
       operationId: getAdministrationOperation
       summary: Read an actor-only durable operation receipt
@@ -494,7 +689,9 @@ paths:
         actor. Cross-actor and cross-tenant receipts return 404. Missing/terminal River
         jobs or attempts older than 30 minutes project an interrupted terminal receipt:
         running targets become unknown/outcome_unknown, queued targets become
-        not_attempted/interrupted, completed results remain intact. GET never writes.
+        not_attempted/interrupted, completed results remain intact. Ready plans are
+        terminal for their plan job and never project interrupted merely because that
+        job completed. Historical login receipts remain readable. GET never writes.
       responses:
         '200':
           description: Durable results or a derived interrupted view
@@ -507,6 +704,119 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '502': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/organizations/{login}/administration/operations/{id}/execute:
+    parameters:
+      - { $ref: '#/components/parameters/AdministrationOrganization' }
+      - { $ref: '#/components/parameters/AdministrationOperationID' }
+    post:
+      operationId: executeAdministrationPlan
+      summary: Confirm an original-actor ready plan as a new execution receipt
+      description: |
+        Requires current live Owner capability and a ready, nonexpired plan belonging
+        to this actor/account. No request body. Canonical identity includes immutable
+        plan ID and intent; the plan remains unchanged. Execution binds the current
+        session, repeats all live prechecks and never trusts predictions as authority.
+        Same-key replay returns the same execution/job, even after the plan expires.
+        A not-ready plan returns 409 plan_not_ready; expiry returns 409 plan_expired.
+      parameters:
+        - { $ref: '#/components/parameters/AdministrationIdempotencyKey' }
+        - { $ref: '#/components/parameters/FrontendOrigin' }
+      responses:
+        '202':
+          description: New or existing active execution
+          headers:
+            Location: { schema: { type: string }, description: Relative v2 execution receipt URL. }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdministrationOperationResponse' }
+        '200':
+          description: Existing terminal execution
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdministrationOperationResponse' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/organizations/{login}/administration/operations/{id}/cancel:
+    parameters:
+      - { $ref: '#/components/parameters/AdministrationOrganization' }
+      - { $ref: '#/components/parameters/AdministrationOperationID' }
+    post:
+      operationId: cancelAdministrationOperation
+      summary: Idempotently stop an original actor's plan or remaining execution targets
+      description: |
+        No request body. Queued work and ready plans interrupt immediately; a running
+        worker observes cancellation before its next target. An in-flight write may
+        still have an unknown outcome. Terminal execution cancellation is unchanged.
+        River cancellation alone is never treated as proof that a write did not happen.
+      parameters:
+        - { $ref: '#/components/parameters/FrontendOrigin' }
+      responses:
+        '200':
+          description: Current receipt with durable cancellation state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdministrationOperationResponse' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /v2/organizations/{login}/administration/operations/{id}/events:
+    parameters:
+      - { $ref: '#/components/parameters/AdministrationOrganization' }
+      - { $ref: '#/components/parameters/AdministrationOperationID' }
+    get:
+      operationId: streamAdministrationOperation
+      summary: Stream current receipt snapshots with polling-compatible reconnects
+      description: |
+        event: receipt contains bare AdministrationOperation JSON immediately, then
+        only on change. Ready/completed/interrupted receipts are followed by event: end.
+        Reconnect always sends current state, ignoring Last-Event-ID. Polls once per
+        second, heartbeats every 15 seconds, closes after 15 minutes without cancelling
+        the operation. Exact session/grant/live Owner capability rechecks occur every
+        15 seconds. No idle database connection is held. Authentication errors before
+        headers use Error; access loss after headers closes the stream.
+      responses:
+        '200':
+          description: Receipt snapshot events and heartbeat comments
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/organizations/{login}/administration/audit:
+    parameters:
+      - { $ref: '#/components/parameters/AdministrationOrganization' }
+    get:
+      operationId: listAdministrationAudit
+      summary: Read owner-only tenant audit history with exact-action filtering
+      description: |
+        Time/id keyset pagination is bound to actor, installation and exact action.
+        Historical null-tenant rows are not guessed into an organization. Metadata
+        contains safe outcome facts, never administration usernames, payloads or tokens.
+      parameters:
+        - { $ref: '#/components/parameters/AdministrationCursor' }
+        - { name: action, in: query, schema: { type: string, minLength: 1, maxLength: 100, pattern: '^[a-z][a-z_]*(\.[a-z][a-z_]*)+$' }, description: 'Exact action, not a wildcard or prefix.' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: Tenant-scoped audit page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdministrationAuditPage' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /webhooks/github:
     post:
@@ -555,6 +865,23 @@ components:
       in: query
       schema: { type: string, minLength: 1, maxLength: 2048 }
       description: Opaque next_cursor from this actor, organization, resource and filter; arbitrary upstream URLs are invalid.
+    AdministrationOperationID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    AdministrationIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+      description: Opaque case-insensitive UUID; keep stable after an uncertain response.
+    FrontendOrigin:
+      name: Origin
+      in: header
+      required: true
+      schema: { type: string, format: uri }
+      description: Must equal the configured frontend origin.
   securitySchemes:
     session:
       type: apiKey
@@ -604,12 +931,51 @@ components:
     AdministrationUserPage:
       type: object
       additionalProperties: false
-      required: [data, next_cursor]
+      required: [data, next_cursor, state]
       properties:
         data:
           type: array
-          items: { $ref: '#/components/schemas/AdministrationDirectoryUser' }
+          items: { $ref: '#/components/schemas/AdministrationMember' }
         next_cursor: { type: string, nullable: true }
+        state: { $ref: '#/components/schemas/PeopleSyncState' }
+    AdministrationMember:
+      type: object
+      additionalProperties: false
+      required: [id, login, role]
+      properties:
+        id: { type: integer, format: int64 }
+        login: { type: string }
+        role: { type: string, enum: [member, admin] }
+    PeopleSyncState:
+      type: object
+      additionalProperties: false
+      required: [last_started_at, last_succeeded_at, last_finished_at, last_error_code]
+      properties:
+        last_started_at: { type: string, format: date-time, nullable: true }
+        last_succeeded_at: { type: string, format: date-time, nullable: true }
+        last_finished_at: { type: string, format: date-time, nullable: true }
+        last_error_code: { type: string, nullable: true }
+    AdministrationInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, invitee_id, invitee_login, role, invited_at, team_count]
+      properties:
+        id: { type: integer, format: int64 }
+        invitee_id: { type: integer, format: int64, nullable: true }
+        invitee_login: { type: string, nullable: true }
+        role: { type: string }
+        invited_at: { type: string, format: date-time }
+        team_count: { type: integer, minimum: 0 }
+    AdministrationInvitationPage:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor, state]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/AdministrationInvitation' }
+        next_cursor: { type: string, nullable: true }
+        state: { $ref: '#/components/schemas/PeopleSyncState' }
     AdministrationSearchPage:
       type: object
       additionalProperties: false
@@ -635,64 +1001,166 @@ components:
       maxLength: 100
       pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$'
       description: Canonical safe username after trimming whitespace and removing one leading @.
+    AdministrationMode:
+      type: string
+      enum: [plan, execute]
+    AdministrationLoginTargets:
+      type: array
+      minItems: 1
+      description: At most 50 unique normalized usernames after case-insensitive deduplication, within the 16 KiB body limit.
+      items:
+        type: object
+        additionalProperties: false
+        required: [kind, login]
+        properties:
+          kind: { type: string, enum: [login] }
+          login: { type: string, description: Trim whitespace and remove one leading @ before validating AdministrationLogin. }
+    AdministrationTeamTargets:
+      type: array
+      minItems: 1
+      maxItems: 1
+      items:
+        type: object
+        additionalProperties: false
+        required: [kind, slug]
+        properties:
+          kind: { type: string, enum: [team] }
+          slug: { type: string, description: 'Trimmed/lowercased, then ^[a-z0-9][a-z0-9_-]{0,99}$.' }
+    AdministrationInvitationTargets:
+      type: array
+      minItems: 1
+      maxItems: 1
+      items:
+        type: object
+        additionalProperties: false
+        required: [kind, id]
+        properties:
+          kind: { type: string, enum: [invitation] }
+          id: { type: integer, format: int64, minimum: 1 }
+    AdministrationTeamPayload:
+      type: object
+      additionalProperties: false
+      description: At most 4 KiB as a stored JSON object. Omitted update fields are preserved.
+      properties:
+        name: { type: string, description: Trimmed 1–100 Unicode characters with no controls. }
+        description: { type: string, maxLength: 1024, description: No controls except newline; empty explicitly clears it. }
+        privacy: { type: string, enum: [closed, secret] }
     AdministrationRequest:
       oneOf:
         - type: object
           additionalProperties: false
-          required: [kind, logins]
+          required: [kind, mode, targets]
           properties:
             kind: { type: string, enum: [invite] }
-            logins: { $ref: '#/components/schemas/AdministrationLogins' }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { $ref: '#/components/schemas/AdministrationLoginTargets' }
             role: { type: string, enum: [member] }
         - type: object
           additionalProperties: false
-          required: [kind, logins, team_slug]
+          required: [kind, mode, targets, team_slug]
           properties:
             kind: { type: string, enum: [team_membership] }
-            logins: { $ref: '#/components/schemas/AdministrationLogins' }
-            team_slug: { type: string, description: 'Trimmed and lowercased before validation against ^[a-z0-9][a-z0-9_-]{0,99}$.' }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { $ref: '#/components/schemas/AdministrationLoginTargets' }
+            team_slug: { type: string, description: Trimmed/lowercased safe team slug. }
             role: { type: string, enum: [member] }
         - type: object
           additionalProperties: false
-          required: [kind, logins, role]
+          required: [kind, mode, targets, role]
           properties:
             kind: { type: string, enum: [organization_role] }
-            logins: { $ref: '#/components/schemas/AdministrationLogins' }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { $ref: '#/components/schemas/AdministrationLoginTargets' }
             role: { type: string, enum: [member, admin], description: admin grants full organization Owner authority. }
-    AdministrationLogins:
-      type: array
-      minItems: 1
-      description: At most 50 unique canonical usernames after case-insensitive deduplication; body remains bounded to 16 KiB.
-      items:
-        type: string
-        description: Trimmed, optional one leading @ removed, then validated as AdministrationLogin.
+        - type: object
+          additionalProperties: false
+          required: [kind, mode, targets]
+          properties:
+            kind: { type: string, enum: [member_removal] }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { $ref: '#/components/schemas/AdministrationLoginTargets' }
+        - type: object
+          additionalProperties: false
+          required: [kind, mode, targets, team_slug]
+          properties:
+            kind: { type: string, enum: [team_member_removal] }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { $ref: '#/components/schemas/AdministrationLoginTargets' }
+            team_slug: { type: string, description: Trimmed/lowercased safe team slug. }
+        - type: object
+          additionalProperties: false
+          required: [kind, mode, targets]
+          properties:
+            kind: { type: string, enum: [invitation_cancellation] }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { $ref: '#/components/schemas/AdministrationInvitationTargets' }
+        - type: object
+          additionalProperties: false
+          required: [kind, mode, targets, payload]
+          properties:
+            kind: { type: string, enum: [team_create] }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { type: array, maxItems: 0, items: { type: object }, description: One durable name target is synthesized before fingerprinting. }
+            payload:
+              allOf:
+                - { $ref: '#/components/schemas/AdministrationTeamPayload' }
+                - required: [name, privacy]
+        - type: object
+          additionalProperties: false
+          required: [kind, mode, targets, payload]
+          properties:
+            kind: { type: string, enum: [team_update] }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { $ref: '#/components/schemas/AdministrationTeamTargets' }
+            payload:
+              allOf:
+                - { $ref: '#/components/schemas/AdministrationTeamPayload' }
+                - minProperties: 1
+        - type: object
+          additionalProperties: false
+          required: [kind, mode, targets]
+          properties:
+            kind: { type: string, enum: [team_delete] }
+            mode: { $ref: '#/components/schemas/AdministrationMode' }
+            targets: { $ref: '#/components/schemas/AdministrationTeamTargets' }
     AdministrationOperationSummary:
       type: object
-      required: [id, kind, status, team_slug, role, target_count, created_at, completed_at]
+      required: [id, kind, mode, status, team_slug, role, target_count, created_at, completed_at, plan_of, plan_expires_at, cancel_requested_at]
       properties:
         id: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
-        kind: { type: string, enum: [invite, team_membership, organization_role] }
-        status: { type: string, enum: [queued, running, completed, interrupted] }
+        kind: { type: string, enum: [invite, team_membership, organization_role, member_removal, team_member_removal, invitation_cancellation, team_create, team_update, team_delete] }
+        mode: { $ref: '#/components/schemas/AdministrationMode' }
+        status: { type: string, enum: [queued, running, planning, ready, completed, interrupted] }
         team_slug: { type: string, nullable: true }
         role: { type: string, enum: [member, admin, null], nullable: true }
         target_count: { type: integer, minimum: 1, maximum: 50 }
         created_at: { type: string, format: date-time }
         completed_at: { type: string, format: date-time, nullable: true }
+        plan_of: { type: string, nullable: true }
+        plan_expires_at: { type: string, format: date-time, nullable: true }
+        cancel_requested_at: { type: string, format: date-time, nullable: true }
     AdministrationTargetResult:
       type: object
       additionalProperties: false
-      required: [login, status, code, message]
+      required: [target_kind, target_ref, login, status, code, message, predicted_status, predicted_code, result_id, result_slug]
       properties:
-        login: { $ref: '#/components/schemas/AdministrationLogin' }
+        target_kind: { type: string, enum: [login, invitation, team] }
+        target_ref: { type: string, minLength: 1, maxLength: 100, description: 'Canonical login, decimal invitation ID, team slug or requested creation name; never an invented GitHub slug.' }
+        login: { type: string, nullable: true, minLength: 1, maxLength: 100, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$' }
         status: { type: string, enum: [queued, running, succeeded, invited, unchanged, failed, unknown, not_attempted] }
         code: { type: string, nullable: true, description: Stable outcome code; never an upstream error body. }
         message: { type: string, nullable: true, description: Fixed safe product copy; unknown means check GitHub before retrying. }
+        predicted_status: { type: string, nullable: true, enum: [succeeded, invited, unchanged, failed, unknown, not_attempted, null] }
+        predicted_code: { type: string, nullable: true }
+        result_id: { type: integer, format: int64, minimum: 1, nullable: true }
+        result_slug: { type: string, nullable: true }
     AdministrationOperation:
       allOf:
         - { $ref: '#/components/schemas/AdministrationOperationSummary' }
         - type: object
-          required: [results]
+          required: [payload, results]
           properties:
+            payload: { $ref: '#/components/schemas/AdministrationTeamPayload' }
             results:
               type: array
               maxItems: 50
@@ -712,6 +1180,27 @@ components:
           type: array
           maxItems: 10
           items: { $ref: '#/components/schemas/AdministrationOperationSummary' }
+        next_cursor: { type: string, nullable: true }
+    AdministrationAuditPage:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, occurred_at, actor_user_id, action, target, metadata, request_id]
+            properties:
+              id: { type: integer, format: int64 }
+              occurred_at: { type: string, format: date-time }
+              actor_user_id: { type: integer, format: int64, nullable: true }
+              action: { type: string }
+              target: { type: string, nullable: true }
+              metadata: { type: object, additionalProperties: true }
+              request_id: { type: string, nullable: true }
         next_cursor: { type: string, nullable: true }
     Status:
       type: object
@@ -825,7 +1314,7 @@ components:
             repositories: { type: array, items: { type: string } }
             kinds:
               type: array
-              items: { type: string, enum: [commit, pr_open, pr_merge, review, issue_open, issue_close] }
+              items: { type: string, enum: [commit, pr_open, pr_merge, pr_close_no_merge, review, review_comment, comment, issue_open, issue_close] }
             excludeBots: { type: boolean }
             search: { type: string, nullable: true }
         rules:
@@ -833,11 +1322,14 @@ components:
           description: A complete custom scoring ruleset.
     ScorePreset:
       type: object
-      required: [name, query]
+      required: [name, query, is_active]
       additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 80 }
         query: { $ref: '#/components/schemas/ScoreQuery' }
+        is_active:
+          type: boolean
+          description: This preset supplies rules only to organization scoring.
     ScoreRow:
       type: object
       required: [score, counts, breakdown, rank]
@@ -861,14 +1353,175 @@ components:
             contributors: { type: array, items: { $ref: '#/components/schemas/ScoreRow' } }
             repositories: { type: array, items: { $ref: '#/components/schemas/ScoreRow' } }
             teams: { type: array, items: { $ref: '#/components/schemas/ScoreRow' } }
-        state:
+        state: { $ref: '#/components/schemas/ScoringState' }
+        fresh: { type: boolean }
+    ScoringState:
+      type: object
+      additionalProperties: false
+      required: [generation, scored_generation, last_ingested_at, last_scored_at, ingestion_failed, input_version, data_as_of, pending_work]
+      properties:
+        generation: { type: integer, format: int64 }
+        scored_generation: { type: integer, format: int64 }
+        last_ingested_at: { type: string, format: date-time, nullable: true }
+        last_scored_at: { type: string, format: date-time, nullable: true }
+        ingestion_failed: { type: boolean }
+        input_version: { type: integer, minimum: 0 }
+        data_as_of:
+          type: string
+          format: date-time
+          nullable: true
+          description: Latest scoped or full data publication exclusive end; not a full-organization coverage watermark.
+        pending_work: { type: boolean }
+    InstallationAccess:
+      type: object
+      additionalProperties: false
+      required: [installation_id, repository_selection, suspended, permissions, events, requirements, capabilities, checked_at]
+      properties:
+        installation_id: { type: integer, format: int64 }
+        repository_selection: { type: string, enum: [all, selected] }
+        suspended: { type: boolean }
+        permissions: { type: object, additionalProperties: { type: string } }
+        events: { type: array, items: { type: string } }
+        requirements:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, required, granted, satisfied, feature]
+            properties:
+              key: { type: string }
+              required: { type: string, enum: [read, write, admin, subscribed] }
+              granted: { type: string }
+              satisfied: { type: boolean }
+              feature: { type: string, enum: [sync, ingest, team_scores, people, directory_sync, incremental_ingest] }
+        capabilities:
           type: object
           additionalProperties: false
-          required: [generation, scored_generation, last_ingested_at, last_scored_at, ingestion_failed]
+          required: [sync, ingest, team_scores, people]
           properties:
-            generation: { type: integer, format: int64 }
-            scored_generation: { type: integer, format: int64 }
-            last_ingested_at: { type: string, format: date-time, nullable: true }
-            last_scored_at: { type: string, format: date-time, nullable: true }
-            ingestion_failed: { type: boolean }
+            sync: { type: boolean }
+            ingest: { type: boolean }
+            team_scores: { type: boolean }
+            people: { type: boolean }
+        checked_at: { type: string, format: date-time }
+    InstallationSyncStatus:
+      type: object
+      additionalProperties: false
+      required: [state, requested_at, started_at, finished_at, succeeded_at, repositories_seen, error, people, scoring]
+      properties:
+        state: { type: string, enum: [never, queued, running, succeeded, failed] }
+        requested_at: { type: string, format: date-time, nullable: true }
+        started_at: { type: string, format: date-time, nullable: true }
+        finished_at: { type: string, format: date-time, nullable: true }
+        succeeded_at: { type: string, format: date-time, nullable: true }
+        repositories_seen: { type: integer, minimum: 0 }
+        error:
+          type: string
+          nullable: true
+          enum: [github_rate_limited, github_unavailable, github_forbidden, installation_not_found, installation_suspended, github_invalid, interrupted, internal_error, null]
+        people: { $ref: '#/components/schemas/PeopleSyncState' }
+        scoring: { $ref: '#/components/schemas/ScoringState' }
+    AnalyticsState:
+      type: object
+      additionalProperties: false
+      required: [generation, scored_generation, last_ingested_at, last_scored_at, ingestion_failed, input_version, data_as_of, pending_work, fresh, pending]
+      properties:
+        generation: { type: integer, format: int64 }
+        scored_generation: { type: integer, format: int64 }
+        last_ingested_at: { type: string, format: date-time, nullable: true }
+        last_scored_at: { type: string, format: date-time, nullable: true }
+        ingestion_failed: { type: boolean }
+        input_version: { type: integer, minimum: 0 }
+        data_as_of: { type: string, format: date-time, nullable: true }
+        pending_work: { type: boolean }
         fresh: { type: boolean }
+        pending: { type: boolean }
+    ContributionKindCounts:
+      type: object
+      additionalProperties: false
+      required: [commit, pr_open, pr_merge, pr_close_no_merge, review, review_comment, comment, issue_open, issue_close]
+      properties:
+        commit: { type: integer, format: int64, minimum: 0 }
+        pr_open: { type: integer, format: int64, minimum: 0 }
+        pr_merge: { type: integer, format: int64, minimum: 0 }
+        pr_close_no_merge: { type: integer, format: int64, minimum: 0 }
+        review: { type: integer, format: int64, minimum: 0 }
+        review_comment: { type: integer, format: int64, minimum: 0 }
+        comment: { type: integer, format: int64, minimum: 0 }
+        issue_open: { type: integer, format: int64, minimum: 0 }
+        issue_close: { type: integer, format: int64, minimum: 0 }
+    AnalyticsOverview:
+      type: object
+      additionalProperties: false
+      required: [state, from, to, repository_count, member_count, team_count, active_contributors, counts, top_contributors]
+      properties:
+        state: { $ref: '#/components/schemas/AnalyticsState' }
+        from: { type: string, format: date-time, nullable: true }
+        to: { type: string, format: date-time, nullable: true }
+        repository_count: { type: integer, format: int64, minimum: 0 }
+        member_count: { type: integer, format: int64, minimum: 0 }
+        team_count: { type: integer, format: int64, minimum: 0 }
+        active_contributors: { type: integer, format: int64, minimum: 0 }
+        counts: { $ref: '#/components/schemas/ContributionKindCounts' }
+        top_contributors:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, user_login, event_count]
+            properties:
+              user_id: { type: integer, format: int64 }
+              user_login: { type: string }
+              event_count: { type: integer, format: int64, minimum: 0 }
+    ContributorRepositoryAnalytics:
+      type: object
+      additionalProperties: false
+      required: [repository_id, name, full_name, counts, additions, deletions]
+      properties:
+        repository_id: { type: integer, format: int64 }
+        name: { type: string }
+        full_name: { type: string }
+        counts: { $ref: '#/components/schemas/ContributionKindCounts' }
+        additions: { type: integer, format: int64 }
+        deletions: { type: integer, format: int64 }
+    ContributorAnalytics:
+      type: object
+      additionalProperties: false
+      required: [user_id, user_login, from, to, counts, additions, deletions, repositories, state]
+      properties:
+        user_id: { type: integer, format: int64 }
+        user_login: { type: string }
+        from: { type: string, format: date-time, nullable: true }
+        to: { type: string, format: date-time, nullable: true }
+        counts: { $ref: '#/components/schemas/ContributionKindCounts' }
+        additions: { type: integer, format: int64 }
+        deletions: { type: integer, format: int64 }
+        repositories:
+          type: object
+          additionalProperties: false
+          required: [data, next_cursor]
+          properties:
+            data:
+              type: array
+              items: { $ref: '#/components/schemas/ContributorRepositoryAnalytics' }
+            next_cursor: { type: string, nullable: true }
+        state: { $ref: '#/components/schemas/AnalyticsState' }
+    ContributorHeatmap:
+      type: object
+      additionalProperties: false
+      required: [from, to, days, state]
+      properties:
+        from: { type: string, format: date-time, nullable: true }
+        to: { type: string, format: date-time, nullable: true }
+        days:
+          type: array
+          maxItems: 365
+          items:
+            type: object
+            additionalProperties: false
+            required: [date, count]
+            properties:
+              date: { type: string, format: date }
+              count: { type: integer, format: int64, minimum: 0 }
+        state: { $ref: '#/components/schemas/AnalyticsState' }

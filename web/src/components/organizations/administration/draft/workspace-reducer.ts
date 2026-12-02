@@ -1,11 +1,13 @@
-import type { Kind, Rejection, Role } from '../data';
+import type { Rejection, Role } from '../data';
 import type { Draft, DraftError, Frozen, Person, Team, WorkspaceState } from './types';
 
 export type WorkspaceAction =
-  | { type: 'setKind'; kind: Kind }
+  | { type: 'setKind'; kind: Draft['kind'] }
   | { type: 'setPeople'; people: Person[] }
   | { type: 'setTeam'; team: Team | null }
   | { type: 'setRole'; role: Role | null }
+  | { type: 'setInvitation'; invitation: Draft['invitation'] }
+  | { type: 'setPayload'; payload: Draft['payload'] }
   | { type: 'review'; errors: DraftError[]; frozen: Frozen | null }
   | { type: 'edit' }
   | { type: 'acknowledge'; value: boolean }
@@ -18,7 +20,7 @@ export type WorkspaceAction =
   | { type: 'discard' }
   | { type: 'loadRetry'; draft: Draft };
 
-function emptyDraft(kind: Kind): Draft {
+function emptyDraft(kind: Draft['kind']): Draft {
   return { kind, people: [], team: null, role: null };
 }
 
@@ -44,6 +46,10 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return edited(state, { team: action.team });
     case 'setRole':
       return edited(state, { role: action.role });
+    case 'setInvitation':
+      return edited(state, { invitation: action.invitation });
+    case 'setPayload':
+      return edited(state, { payload: action.payload });
     case 'loadRetry':
       return phase.name === 'editing'
         ? { draft: action.draft, phase: { name: 'editing', errors: [] } }

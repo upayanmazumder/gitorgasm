@@ -1,6 +1,6 @@
 use std::io;
 
-use gitorgasm_scoring::{ScoreQuery, Signal, TeamMembership};
+use gitorgasm_scoring::{ScoreQuery, Signal, TeamDefinition, TeamMembership};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -8,6 +8,8 @@ use serde::Deserialize;
 pub(super) struct Request {
     pub(super) organization: String,
     pub(super) signals: Vec<Signal>,
+    #[serde(default)]
+    pub(super) teams: Vec<TeamDefinition>,
     pub(super) memberships: Vec<TeamMembership>,
     pub(super) query: ScoreQuery,
 }

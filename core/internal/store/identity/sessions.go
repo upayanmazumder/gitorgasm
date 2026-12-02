@@ -25,22 +25,25 @@ func UpsertUser(ctx context.Context, q store.DBTX, u *models.User) (int64, error
 
 // NewSession is the data needed to create a session row.
 type NewSession struct {
-	IDHash         []byte
-	UserID         int64
-	KeyVersion     int16
-	TokenSealed    []byte
-	RefreshSealed  []byte
-	TokenExpiresAt *time.Time
-	ExpiresAt      time.Time
+	IDHash           []byte
+	UserID           int64
+	KeyVersion       int16
+	TokenSealed      []byte
+	RefreshSealed    []byte
+	TokenExpiresAt   *time.Time
+	RefreshExpiresAt *time.Time
+	TokenRefreshedAt *time.Time
+	ExpiresAt        time.Time
 }
 
 // CreateSession inserts a session.
 func CreateSession(ctx context.Context, q store.DBTX, s NewSession) error {
 	_, err := q.Exec(ctx, `
 		INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, github_refresh_sealed,
-		                      github_token_expires_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		s.IDHash, s.UserID, s.KeyVersion, s.TokenSealed, s.RefreshSealed, s.TokenExpiresAt, s.ExpiresAt)
+		                      github_token_expires_at, expires_at, github_refresh_expires_at, token_refreshed_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		s.IDHash, s.UserID, s.KeyVersion, s.TokenSealed, s.RefreshSealed, s.TokenExpiresAt, s.ExpiresAt,
+		s.RefreshExpiresAt, s.TokenRefreshedAt)
 	return err
 }
 
@@ -57,9 +60,9 @@ type SessionUser struct {
 	GrantsStale bool `json:"-"`
 }
 
-// LookupSession updates last_seen_at at most once per minute to limit writes.
+// lookupSession updates last_seen_at at most once per minute to limit writes.
 // maxGrantAge decides SessionUser.GrantsStale against the database clock.
-func LookupSession(ctx context.Context, q store.DBTX, idHash []byte, maxGrantAge time.Duration) (*SessionUser, error) {
+func lookupSession(ctx context.Context, q store.DBTX, idHash []byte, maxGrantAge time.Duration) (*SessionUser, error) {
 	var u SessionUser
 	err := q.QueryRow(ctx, `
 		WITH s AS (
@@ -78,8 +81,8 @@ func LookupSession(ctx context.Context, q store.DBTX, idHash []byte, maxGrantAge
 	return &u, err
 }
 
-// DeleteSession removes one session.
-func DeleteSession(ctx context.Context, q store.DBTX, idHash []byte) error {
+// deleteSession removes one session resolved only by its opaque cookie hash.
+func deleteSession(ctx context.Context, q store.DBTX, idHash []byte) error {
 	_, err := q.Exec(ctx, `DELETE FROM sessions WHERE id_hash = $1`, idHash)
 	return err
 }
@@ -88,15 +91,4 @@ func DeleteSession(ctx context.Context, q store.DBTX, idHash []byte) error {
 func MarkGrantsVerified(ctx context.Context, q store.DBTX, idHash []byte) error {
 	_, err := q.Exec(ctx, `UPDATE sessions SET grants_verified_at = now() WHERE id_hash = $1`, idHash)
 	return err
-}
-
-// RevokeGitHubUser removes sessions and grants; a fresh login rebuilds authorized installations.
-func RevokeGitHubUser(ctx context.Context, q store.DBTX, githubID int64) (int64, error) {
-	if _, err := q.Exec(ctx, `
-		DELETE FROM user_installations WHERE user_id = (SELECT id FROM users WHERE github_id = $1)`, githubID); err != nil {
-		return 0, err
-	}
-	tag, err := q.Exec(ctx, `
-		DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE github_id = $1)`, githubID)
-	return tag.RowsAffected(), err
 }

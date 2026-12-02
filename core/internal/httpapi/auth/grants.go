@@ -7,15 +7,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
-	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
 // GrantMaxAge bounds how long a session keeps installation grants without GitHub confirming them.
@@ -76,63 +71,38 @@ func (s *Handler) reverifyGrants(w http.ResponseWriter, r *http.Request, u *iden
 		response.Error(w, r, http.StatusUnauthorized, "github_reauthentication_required", "Sign in again to reconnect your GitHub account.")
 		return false
 	}
-	cred, err := identity.LookupSessionCredential(ctx, s.Pool, u.UserID, u.SessionHash, s.Now())
-	if errors.Is(err, store.ErrNotFound) {
-		response.Error(w, r, http.StatusUnauthorized, "unauthenticated", "session expired")
-		return false
-	}
+	token, err := s.tokenManager().Valid(ctx, u.UserID, u.SessionHash)
 	if err != nil {
-		response.InternalError(s.Log, w, r, err)
+		s.tokenFailure(w, r, err)
 		return false
 	}
-	if s.GitHub == nil || s.Sealer == nil || cred.KeyVersion != secure.KeyVersion || len(cred.TokenSealed) == 0 ||
-		(cred.TokenExpiresAt != nil && !cred.TokenExpiresAt.After(s.Now())) {
-		return reauthenticate()
-	}
-	plain, err := s.Sealer.Open(cred.TokenSealed, []byte(strconv.FormatInt(u.UserID, 10)))
-	if err != nil || len(plain) == 0 {
-		return reauthenticate()
-	}
-	token := string(plain)
-	clear(plain)
 
 	insts, err := s.verifiedInstallations(ctx, token, u.GitHubID)
 	if github.IsKind(err, github.KindUnauthorized) {
-		// GitHub rejected the stored token, so this session can never be verified again.
-		if err := identity.DeleteSession(ctx, s.Pool, u.SessionHash); err != nil {
-			response.InternalError(s.Log, w, r, err)
+		// Another process may have rotated the token during this GitHub read.
+		current, tokenErr := s.tokenManager().Valid(ctx, u.UserID, u.SessionHash)
+		if tokenErr != nil {
+			s.tokenFailure(w, r, tokenErr)
 			return false
 		}
-		return reauthenticate()
+		if current != token {
+			insts, err = s.verifiedInstallations(ctx, current, u.GitHubID)
+		}
+		if github.IsKind(err, github.KindUnauthorized) {
+			return reauthenticate()
+		}
 	}
 	if err != nil {
 		// Fail closed: a user must not keep access by making GitHub verification fail.
 		s.refreshFailure(w, r, err)
 		return false
 	}
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := storeGrants(ctx, tx, u.UserID, insts); err != nil {
-			return err
-		}
-		return identity.MarkGrantsVerified(ctx, tx, u.SessionHash)
-	})
+	err = s.Identity.RefreshGrants(ctx, u.UserID, u.SessionHash, insts)
 	if err != nil {
 		response.InternalError(s.Log, w, r, err)
 		return false
 	}
 	return true
-}
-
-// storeGrants mirrors the verified installations and makes them the user's complete grant set.
-func storeGrants(ctx context.Context, tx pgx.Tx, userID int64, insts []models.Installation) ([]int64, error) {
-	ids := make([]int64, 0, len(insts))
-	for i := range insts {
-		if err := tenancy.UpsertInstallation(ctx, tx, &insts[i]); err != nil {
-			return nil, err
-		}
-		ids = append(ids, insts[i].ID)
-	}
-	return ids, tenancy.ReplaceUserInstallations(ctx, tx, userID, ids)
 }
 
 // refreshFailure maps a failed re-verification to a retryable error without upstream detail.

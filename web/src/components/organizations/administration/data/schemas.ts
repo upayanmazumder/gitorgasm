@@ -2,7 +2,17 @@ import * as z from 'zod';
 
 import { roleSchema } from './request-schema';
 
-const kindSchema = z.enum(['invite', 'team_membership', 'organization_role']);
+const kindSchema = z.enum([
+  'invite',
+  'team_membership',
+  'organization_role',
+  'member_removal',
+  'team_member_removal',
+  'invitation_cancellation',
+  'team_create',
+  'team_update',
+  'team_delete',
+]);
 const identitySchema = z.object({ id: z.number(), login: z.string() });
 
 export const accessSchema = z.object({
@@ -29,7 +39,7 @@ export const usersPageSchema = z.object({
 });
 
 export const membersPageSchema = z.object({
-  data: z.array(identitySchema),
+  data: z.array(identitySchema.extend({ role: roleSchema })),
   next_cursor: z.string().nullable(),
 });
 
@@ -41,7 +51,11 @@ export const teamsPageSchema = z.object({
 const summarySchema = z.object({
   id: z.string(),
   kind: kindSchema,
-  status: z.enum(['queued', 'running', 'completed', 'interrupted']),
+  mode: z.enum(['plan', 'execute']),
+  status: z.enum(['queued', 'planning', 'ready', 'running', 'completed', 'interrupted']),
+  plan_of: z.string().nullable(),
+  plan_expires_at: z.string().nullable(),
+  cancel_requested_at: z.string().nullable(),
   team_slug: z.string().nullable(),
   role: roleSchema.nullable(),
   target_count: z.number().int(),
@@ -49,30 +63,61 @@ const summarySchema = z.object({
   completed_at: z.string().nullable(),
 });
 
+const resultStatusSchema = z.enum([
+  'queued',
+  'running',
+  'succeeded',
+  'invited',
+  'unchanged',
+  'failed',
+  'unknown',
+  'not_attempted',
+]);
+
 const resultSchema = z.object({
-  login: z.string(),
-  status: z.enum([
-    'queued',
-    'running',
-    'succeeded',
-    'invited',
-    'unchanged',
-    'failed',
-    'unknown',
-    'not_attempted',
-  ]),
+  target_kind: z.enum(['login', 'invitation', 'team']),
+  target_ref: z.string(),
+  login: z.string().nullable(),
+  status: resultStatusSchema,
+  predicted_status: resultStatusSchema.nullable(),
+  predicted_code: z.string().nullable(),
+  result_id: z.number().int().positive().nullable(),
+  result_slug: z.string().nullable(),
   code: z.string().nullable(),
   message: z.string().nullable(),
 });
 
-export const operationSchema = z.object({
-  data: summarySchema.extend({ results: z.array(resultSchema) }),
+export const operationReceiptSchema = summarySchema.extend({
+  payload: z.object({
+    name: z.string().optional(),
+    description: z.string().optional(),
+    privacy: z.enum(['closed', 'secret']).optional(),
+  }),
+  results: z.array(resultSchema),
 });
+
+export const operationSchema = z.object({ data: operationReceiptSchema });
 
 export const operationsPageSchema = z.object({
   data: z.array(summarySchema),
   next_cursor: z.string().nullable(),
 });
+
+export const invitationsPageSchema = z.object({
+  data: z.array(
+    z.object({
+      id: z.number().int().positive(),
+      invitee_id: z.number().nullable(),
+      invitee_login: z.string().nullable(),
+      role: z.string(),
+      invited_at: z.string(),
+      team_count: z.number().int(),
+    })
+  ),
+  next_cursor: z.string().nullable(),
+});
+
+export type Invitation = z.infer<typeof invitationsPageSchema>['data'][number];
 
 export type Kind = z.infer<typeof kindSchema>;
 export type Role = z.infer<typeof roleSchema>;

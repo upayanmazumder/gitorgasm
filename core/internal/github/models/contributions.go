@@ -1,35 +1,74 @@
 package models
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
+
+// ContributionMetadata contains only normalized scoring facts, never GitHub content.
+type ContributionMetadata struct {
+	IsBot          bool   `json:"isBot"`
+	IsSelfReview   bool   `json:"isSelfReview"`
+	IsSelfMerge    bool   `json:"isSelfMerge"`
+	IsInMergedPR   bool   `json:"isInMergedPR"`
+	HasLinkedIssue bool   `json:"hasLinkedIssue"`
+	HasLinkedPR    bool   `json:"hasLinkedPR"`
+	State          string `json:"state,omitempty"`
+	Additions      *int64 `json:"additions,omitempty"`
+	Deletions      *int64 `json:"deletions,omitempty"`
+}
 
 // Contribution records an attributed event without storing GitHub content.
 type Contribution struct {
-	EventID      string
-	RepositoryID int64
-	UserID       int64
-	Login        string
-	Kind         string
-	OccurredAt   time.Time
-	IsBot        bool
+	EventID      string               `json:"event_id"`
+	RepositoryID int64                `json:"repository_id"`
+	UserID       int64                `json:"user_id"`
+	Login        string               `json:"login"`
+	Kind         string               `json:"kind"`
+	OccurredAt   time.Time            `json:"occurred_at"`
+	IsBot        bool                 `json:"is_bot"`
+	Metadata     ContributionMetadata `json:"metadata"`
+	SourceScope  string               `json:"source_scope"`
 }
 
-// ContributionWindow gives commits a longer lookback because pushes can carry old committer dates.
+// ContributionCommitDetail is immutable once GitHub has returned both statistics.
+type ContributionCommitDetail struct {
+	SHA       string `json:"sha"`
+	Additions int64  `json:"additions"`
+	Deletions int64  `json:"deletions"`
+}
+
+// ContributionWindow uses an exclusive end and preserves the commit lookback.
 type ContributionWindow struct {
 	CommitsSince  time.Time
 	ActivitySince time.Time
 	Until         time.Time
 }
 
-// Contribution phases in the order a repository pass runs them.
 const (
-	PhaseCommits = "commits"
-	PhasePulls   = "pulls"
-	PhaseIssues  = "issues"
-	PhaseDone    = "done"
+	PhaseCommits        = "commits"
+	PhasePulls          = "pulls"
+	PhaseIssues         = "issues"
+	PhaseComments       = "comments"
+	PhaseReviewComments = "review_comments"
+	PhaseDone           = "done"
 )
 
-// ContributionCursor resumes a phase at Next; an empty Next starts its first page.
+// ContributionCursor checkpoints a parent item and its normalized nested accumulator.
 type ContributionCursor struct {
-	Phase string
-	Next  string
+	Phase       string
+	Next        string
+	ItemID      string
+	NestedStep  string
+	NestedURL   string
+	NestedState json.RawMessage
+}
+
+// ContributionPage must be staged atomically with its facts and progress.
+type ContributionPage struct {
+	Events          []Contribution
+	Next            ContributionCursor
+	CommitDetails   []ContributionCommitDetail
+	CompletedScopes []string
+	CompletedKinds  []string
 }

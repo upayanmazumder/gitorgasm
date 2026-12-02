@@ -12,36 +12,45 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	adminjobs "github.com/upayanmazumder/gitorgasm/core/internal/jobs/administration"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/incremental"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/ingest"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/maintenance"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/people"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/webhook"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	storemaintenance "github.com/upayanmazumder/gitorgasm/core/internal/store/maintenance"
+	storewebhooks "github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 )
 
 // WorkerOptions configures the worker process.
 type WorkerOptions struct {
-	Concurrency    int
-	ReconcileEvery time.Duration
-	Logger         *slog.Logger
-	Scorer         *scorer.Runner
-	Sealer         *secure.Sealer
+	Concurrency      int
+	ReconcileEvery   time.Duration
+	Logger           *slog.Logger
+	Scorer           *scorer.Runner
+	Keyring          *secure.Keyring
+	TokenRefreshSkew time.Duration
+	Deliveries       *storewebhooks.System
+	Maintenance      *storemaintenance.System
 }
 
 // NewWorkerClient returns a River client that executes jobs.
 func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &sync.Worker{Pool: pool, GitHub: gh, Now: time.Now})
+	river.AddWorker(workers, &sync.Worker{Pool: pool, Revocations: opts.Deliveries, GitHub: gh, Now: time.Now})
 	river.AddWorker(workers, &ingest.Worker{Pool: pool, GitHub: gh, Now: time.Now})
+	river.AddWorker(workers, &incremental.Worker{Pool: pool, GitHub: gh, Now: time.Now})
+	river.AddWorker(workers, &people.Worker{Pool: pool, GitHub: gh, Now: time.Now})
 	river.AddWorker(workers, &scoring.Worker{Pool: pool, Scorer: opts.Scorer})
-	river.AddWorker(workers, &adminjobs.Worker{Pool: pool, GitHub: gh, Sealer: opts.Sealer, Now: time.Now, Log: opts.Logger})
-	river.AddWorker(workers, &webhook.Worker{Pool: pool, GitHub: gh})
-	river.AddWorker(workers, &maintenance.ReconcileWorker{Pool: pool})
-	river.AddWorker(workers, &maintenance.PurgeSessionsWorker{Pool: pool, Now: time.Now, Log: opts.Logger})
-	river.AddWorker(workers, &maintenance.PurgeWebhookDeliveriesWorker{Pool: pool, Now: time.Now, Log: opts.Logger})
+	river.AddWorker(workers, &adminjobs.Worker{Pool: pool, GitHub: gh, Keyring: opts.Keyring, TokenRefreshSkew: opts.TokenRefreshSkew, Now: time.Now, Log: opts.Logger})
+	river.AddWorker(workers, &webhook.Worker{Pool: pool, Deliveries: opts.Deliveries, GitHub: gh})
+	river.AddWorker(workers, &maintenance.ReconcileWorker{Pool: pool, Maintenance: opts.Maintenance})
+	river.AddWorker(workers, &maintenance.PurgeSessionsWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
+	river.AddWorker(workers, &maintenance.PurgeWebhookDeliveriesWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
 	return river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:  opts.Logger,
 		Workers: workers,

@@ -1,7 +1,7 @@
 # Gitorgasm design system (Sunbeam)
 
 Owner: design direction by Opus 5.5. Implementation by Sonnet 5.5.
-Scope: every route (`/`, `/organizations`, `/organizations/[login]`, `/organizations/[login]/people`, `/motion`, and the unmatched 404), the brand mark, and the favicon. One theme applies to all routes.
+Scope: every route (`/`, `/organizations`, organization Scores/People/Repositories/Analytics/Access sections, contributor profiles, `/motion`, and the unmatched 404), the brand mark, and the favicon. One theme applies to all routes.
 The homepage keeps its approved composition (sections 9 and 10). Application screens use the same tokens, type, controls, panels, and focus rules.
 This file replaces the older "Signal Field" direction and the earlier homepage-only scope.
 
@@ -191,7 +191,7 @@ Load fonts once, in `src/styles/fonts.ts`, with `next/font/google`. Read the Nex
 - Export `fontVariables`: the two `.variable` class names, joined with a space.
 - `RootLayout` sets `className={cn('h-full', 'antialiased', fontVariables)}` on `<html>`. The loader variables must sit on `<html>`, because `typography.css` resolves them on `:root`.
 - Remove `Inter`, `Geist`, `Geist_Mono`, the `--font-geist-*` variables, and the `font-sans` class from `layout.tsx`. Delete `src/components/home/fonts.ts`.
-- The code role uses a system monospace stack, not a webfont. Its consumers are the JSON rules textarea and native `code`, `kbd`, `samp`, and `pre`.
+- The code role uses a system monospace stack, not a webfont. Its feature consumers are the JSON rules textarea and saved-query inspection; native `code`, `kbd`, `samp`, and `pre` share it.
 
 ### Base roles (`typography.css`)
 
@@ -276,7 +276,7 @@ Type rules:
 - The spacing grid is 4px. Use only these steps: 4, 8, 12, 16, 24, 32, 48, 64, 96, 128. In Tailwind these are `1`, `2`, `3`, `4`, `6`, `8`, `12`, `16`, `24`, `32`. The 20px mobile gutter is the only exception.
 - Breakpoints are 768px and 1024px. In Tailwind, use `md:` and `lg:` only. Do not use `sm:`, `xl:`, or `2xl:`.
 - Gutters are 20px below 768px, 32px from 768px, and 48px from 1024px.
-- Application pages are narrow (`max-w-3xl`) for `/organizations` and `/motion`. They are wide (`max-w-5xl`) for `/organizations/[login]`.
+- Application pages are narrow (`max-w-3xl`) for `/organizations` and `/motion`. Organization sections and contributor profiles are wide (`max-w-5xl`).
 - Application page block padding is 48px below 768px and 64px from 768px. Page sections are 48px apart. Space inside a section is 16px to 24px.
 - Review widths: 390, 768, 1024, and 1440.
 - Touch targets: 44px minimum height and width, 8px minimum gap.
@@ -695,7 +695,7 @@ Opus 5.5 reviewed screenshots of the implementation and approved the design afte
 
 ## 11. Application screens
 
-Keep every label, role, heading level, element order, route path, and handler. Keep feature state and hooks in their feature folders. Change presentation only.
+Use the existing labels, roles, heading levels, routes, and handlers. Keep feature state and hooks in their feature folders. Application features reuse the shared primitives; no new design system or chart library is needed.
 
 ### `/organizations`
 
@@ -710,24 +710,41 @@ Keep every label, role, heading level, element order, route path, and handler. K
 - `directory/organization-list.tsx`: the `ul` uses `panelVariants({ padding: 'none' })` and `divide-y divide-border`. Each row link uses `block space-y-1 p-4 md:p-6 transition-control hover:bg-muted focus-visible:-outline-offset-4`. The login is `font-semibold`. The meta line is `text-sm text-muted-foreground` and keeps its text.
 - `directory/empty-organizations.tsx`: `panelVariants({ tone: 'dashed' })` with `space-y-2`. The h3 uses the base role.
 
-### `/organizations/[login]`
-
-- `scores/scores-view.tsx`: `PageShell width="wide"`. `PageHeader` with `lead={<LinkButton href="/organizations" variant="link">Organizations</LinkButton>}` and the title `` `${login} scores` ``. Statuses stay after the header, in the same order. "Loading scores…" is neutral. The daily and calculation errors use `role="alert"` and tone `error`. The `message` status is neutral with `role="status"`.
-- `form/score-form.tsx`: the `form` uses `panelVariants()` with `grid gap-4 md:grid-cols-2`. The submit control is a primary `Button type="submit"` with `md:col-span-2 md:justify-self-start`. Keep the disabled logic, the pending logic, and the labels.
-- `form/fields/form-fields.ts`: remove `inputClassName`. `textField` returns `value` and `onChange` only.
-- `form/fields/index.ts`: stop exporting `inputClassName`.
-- `form/fields/period-fields.tsx`: each label becomes `Field`. The selects become `NativeSelect`. The date inputs become `Input` with `type="datetime-local"` and `required`.
-- `form/fields/filter-fields.tsx`: the text and number inputs become `Field` with `Input`. "Hide bots" becomes `CheckboxField`. The `details` element gets `md:col-span-2`, and its summary uses the base rule. The JSON field is `Field` (`mt-2`) with `Textarea rows={6} className="font-mono text-sm"`.
-- `presets/presets-panel.tsx`: the `section` uses `panelVariants()` and `space-y-4`. Use `Field` with `NativeSelect` and `Input` from `@/components/ui`. "Save preset" and "Remove preset" become `Button type="button" variant="outline"` inside `flex flex-wrap gap-3`.
-- `results/score-results.tsx`: the freshness line is `StatusMessage role="status"`. Its tone is `success` when fresh, `error` when ingestion failed, and `neutral` otherwise. Each `Board` section uses `panelVariants()` and `space-y-4`. Rows use `flex items-baseline justify-between gap-4 border-b border-border py-3 last:border-b-0`. The score `strong` gets `font-semibold tabular-nums`. "No activity in this period." uses `text-muted-foreground`.
-
 ### Organization navigation
 
-`organizations/navigation/organization-nav.tsx` renders `nav aria-label="Organization sections"` below `PageHeader` on `/organizations/[login]` and `/organizations/[login]/people`. The header and the nav share a `space-y-6` wrapper. The current link is `LinkButton variant="outline"` with `aria-current="page"`. The other link is `LinkButton variant="link"`.
+`organizations/navigation/organization-nav.tsx` renders `nav aria-label="Organization sections"` below `PageHeader` on all organization feature screens. It links **Scores**, **People**, **Repositories**, **Analytics**, and **Access**. Contributor profiles keep Analytics selected. Header and nav share a `space-y-6` wrapper; links wrap rather than overflowing. The current link uses `LinkButton variant="outline"` and `aria-current="page"`; the others use `variant="link"`.
+
+### `/organizations/[login]` (Scores)
+
+- `scores/scores-view.tsx` uses `PageShell width="wide"`, an Organizations back link, and the organization score title. Loading/freshness messages use `StatusMessage role="status"`; request failures use `role="alert"` with explicit retry controls.
+- The form uses shared `Field`, `Input`, `NativeSelect`, `CheckboxField`, and `Textarea` controls. UTC period/filter fields and the raw JSON rules editor keep their current behavior. The complete imported query is preserved when editing basic controls.
+- Saved presets show active rules and expandable query inspection. Granted readers can apply views and transfer full `ScoreQuery` JSON (16 KiB maximum); import loads the editor only. Verified owners get save/activate/remove controls. Active rules affect global scores, not saved dates/filters.
+- Results use one raised section with a **Score table** selector for Contributors, Repositories, and Teams. Semantic tables show ranks, identities, points, line totals, and expandable count/point details; team rows include member counts. Contributor links use stable GitHub IDs. Contain horizontal overflow in a keyboard-focusable table region.
+- Previous scores stay visible while calculation/refresh is pending, with freshness, stale-generation, or ingestion-failure copy. Never replace them with zero-score placeholders. **Export CSV** requests the selected table from the authenticated same-origin server using current form options; surface export errors. JSON transfer and CSV are distinct workflows.
 
 ### `/organizations/[login]/people`
 
-One wide page: header and nav, then "Request progress" when `?receipt=` is set, then the request section ("New request" or "Review request"), then "Recent requests". The request and progress sections are raised panels. Subsections inside a panel use headings and a top border, never a nested panel. The review replaces the editor in place. No modal, toast, image, spinner, or progress bar. `RadioField` in `ui` is a copy of `CheckboxField` for single-choice groups. The file input is `Input type="file"` inside `Field`. The README section "People workspace" describes the workflow and the supported imports.
+One wide page has header/nav, selected receipt progress (`?receipt=`), editor or local review, recent requests, read-only member/invitation directory, and owner-only audit history. Request/progress panels use shared raised surfaces; subsections use headings and borders, not nested panels. Review replaces the editor in place. No modal, decorative image, spinner, or progress bar is added.
+
+- The existing action editor supports all nine kinds: invite, add to team, organization role, remove member, remove team member, cancel invitation, and team create/update/delete. Typed targets distinguish logins, invitation IDs, and team slugs. Team edits cover only selected name/description/privacy fields.
+- Keep typed draft → exact local review → read-only server plan → predictions → explicit execution confirmation → receipt. Destructive and role changes require acknowledgments. Expired plans offer **Create a new plan**, never silent execution. Unknown responses preserve the same request/key for explicit resend; cancellation does not undo applied changes.
+- Use native same-origin v2 EventSource receipt snapshots, with current-receipt recovery on reconnect and visible-tab three-second polling fallback. Ready/terminal receipts stop live updates. Receipt URL recovery and recent requests remain available.
+- The mutation capability gate is distinct from owner-only read access. Verify current ownership independently through the member read (`limit=1`); missing Members write is not evidence of ownership. Verified read-only owners can inspect the synced directory and cursor-paged audit without mutation controls. Nonowners see neither owner data nor mutation controls.
+- Directory rows show actual synced roles/IDs; unknown invitation identity stays **Unresolved invitee**. Use `RadioField` for action/resource selection and `Input type="file"` inside `Field` for imports. The README describes supported username import formats.
+
+### `/organizations/[login]/repositories`
+
+The wide page shares navigation and primitives. The repository directory has literal case-insensitive search, repository links, cursor pages/reset, and distinct no-match, empty, and not-yet-synced states. Search changes reset pagination. **Sync now** and the status panel separate metadata, People-directory, and scoring progress/timestamps; do not equate metadata success with completed ingestion. Pending status polls every three seconds only while visible, with retry/manual refresh on failure or completion.
+
+### `/organizations/[login]/access`
+
+Show live required/granted permissions, webhook subscriptions, capability explanations, installation suspension, repository selection, and UTC check time. Installation write permission and the current user's owner role are separate checks. A failed live check is an error, not cached success. Reuse existing install/refresh actions and shared status controls; do not invent GitHub settings links.
+
+### Analytics and contributor profiles
+
+`/organizations/[login]/analytics` shows real directory totals, nine-kind activity counts, and top contributors. `/organizations/[login]/contributors/[userID]` shows stable-ID totals, cursor-paged repository contributions, and daily activity. Reuse shared loading, denied, empty, retry, and data-freshness states.
+
+The profile heatmap is a CSS grid of 365 server-provided UTC buckets, including zero days. Use neutral `chart-1`/`chart-2`/`chart-3` and `chart-track`, never invented activity. Every cell exposes date/count text. A labeled **Explore a day (UTC)** range control supplies keyboard selection and a visible exact-date/count readout without 365 tab stops. Keep horizontal scrolling inside heatmap/table regions, not the page.
 
 ### `/motion`
 
@@ -768,7 +785,7 @@ Run each search over `web/src`, without `components/react-bits`. Each search mus
 - `outline-none`, `focus-visible:ring`, and `outline-ring`.
 - Raw `<button`, `<input`, `<select`, or `<textarea` in `components/organizations` and `components/motion/demo`. The `m.button` in `gesture-examples.tsx` is the one exception.
 - `var(--ease-out)`, `var(--ease-in-out)`, and `var(--ease-overshoot)`.
-- `font-mono` outside the JSON textarea.
+- `font-mono` outside JSON rules editing and saved-query inspection.
 - Raw hex in components, other than `icon.svg` and `apple-icon.tsx`.
 
 ### Rendered views
@@ -777,7 +794,11 @@ Render each view in light and dark. Check 390, 768, 1024, and 1440 wide. Tab thr
 
 - `/`: compare with the approved screenshots. The fonts, palette, beam, cat, wave, scoreboard, timeline, filter panel, and footer look the same. Reduced motion shows the static greeting image.
 - `/organizations`: session check, session error with "Try again" (service unavailable and other failure, with the button disabled while the retry runs), signed out (sign-in panel), signed in with organizations, no organizations, organization load error (service unavailable and other failure), signing out, and sign-out error.
-- `/organizations/[login]`: loading scores, daily error with "Try again" (service unavailable and other failure, with the button disabled while the retry runs), default form, custom period with date inputs, open "Custom scoring rules" with the JSON textarea, saved presets, a preset status message, calculation error, fresh results, failed results, incomplete results, and an empty board.
+- `/organizations/[login]`: loading/error/retry, UTC periods, raw rules, active/read-only/owner presets, valid and invalid full-query JSON transfer, all three typed tables, selected-table server CSV and errors, pending previous results, stale/failed/empty results.
+- `/organizations/[login]/people`: all nine actions, local review, server-plan predictions, required acknowledgments, explicit confirm, expired-plan renewal, cancellation, unknown outcomes, receipt recovery, stream/fallback polling, read-only owner and nonowner states, unresolved invitations, directory and audit pagination.
+- `/organizations/[login]/repositories`: literal search and cursor reset/pages, repository links, distinct empty/no-match/not-ingested states, sync failure/pending/completion, visible-only pending polling.
+- `/organizations/[login]/access`: live permissions/subscriptions, capability reasons, suspended/selected-repository states, role-check failure, refresh actions.
+- Analytics and contributor profiles: real totals and counts, stable-ID links, repository pagination, 365 UTC day labels including zero days, keyboard day exploration, loading/empty/denied/retry/stale states, contained horizontal overflow.
 - Unmatched 404 (for example `/no-such-theme-route`): the HTTP status is 404. No default `next-error` body styles apply. The theme class overrides the opposite OS color scheme. The fonts load. One `main` and one `h1` exist. Tab order starts at the brand link, then the organizations button. Both targets are 44px or larger. Widths 390, 768, 1024, and 1440 all fit.
 - `/motion`: every section, with and without reduced motion.
 
@@ -876,7 +897,7 @@ Ask Opus before you add a color, a font, an animation, a section, a variant, or 
 
 - `--destructive` and `--success` are the only new color values. The application has real error and success states. Both values pass AA on `background` and `card` in both themes.
 - The `useScoreControls` message mixes success and error text in one string. It renders as a neutral status, because the hook state has no kind and the hook stays feature-owned.
-- The code role uses a system monospace stack, not a webfont. The JSON rules editor is its only feature consumer.
+- The code role uses a system monospace stack, not a webfont. JSON rules editing and saved-query inspection are its feature consumers.
 - The `ghost`, `secondary`, and `destructive` variants and the small sizes are removed. "Check organizations" moves from `ghost` to `outline`, so every control has a visible boundary and a 44px target.
 - The raw `--chart-2` to `--chart-5` values are removed. `chart-2` and `chart-3` map to existing neutral tokens. No `chart-4` or `chart-5` exists, so data stays neutral.
 - The shadcn radius scale is removed. A shadcn component that you add later must use `rounded-control`, `rounded-panel`, or `rounded-full`.

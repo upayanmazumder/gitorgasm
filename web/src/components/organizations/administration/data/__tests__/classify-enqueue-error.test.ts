@@ -38,6 +38,7 @@ describe('classifyEnqueueError', () => {
 
   it.each([
     [400, undefined, 'invalid'],
+    [400, 'too_many_targets', 'invalid'],
     [401, 'unauthenticated', 'signed_out'],
     [403, 'origin_rejected', 'origin'],
     [403, 'forbidden', 'access_changed'],

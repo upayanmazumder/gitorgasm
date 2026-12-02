@@ -7,7 +7,7 @@ type Register = (target: string) => (element: HTMLElement | null) => void;
 function rejectionCopy(rejection: Rejection, org: string) {
   switch (rejection) {
     case 'invalid':
-      return 'Gitorgasm did not accept this request. Check the people and the action, then review again.';
+      return 'Gitorgasm did not accept this request. Check the targets and the action, then review again.';
     case 'conflict':
       return 'This request does not match its first attempt. Gitorgasm did not send it. Confirm again to send it as a new request.';
     case 'too_many':
@@ -63,15 +63,18 @@ export function UncertainAlert({
   return (
     <div role="alert" tabIndex={-1} ref={register('enqueue-alert')} className="space-y-4">
       <h3>Request status unknown</h3>
-      <p>Gitorgasm did not confirm that it received this request. It may have started.</p>
       <p>
-        Send the same request again. Gitorgasm recognizes a repeat and does not apply the changes
-        twice.
+        Gitorgasm did not confirm that it received this server plan request. The plan may exist, but
+        planning makes no GitHub changes.
+      </p>
+      <p>
+        Explicitly resend the same request with the same key to recover that plan without creating a
+        second one.
       </p>
       {rateLimited && <p>GitHub limited requests. Wait a few minutes before you send it again.</p>}
       <p>
-        If you discard it and create a new request, the changes can run twice. Check recent requests
-        first.
+        Check recent requests before discarding. A new plan still requires a separate explicit
+        confirmation before any execution.
       </p>
       <div className="flex flex-wrap gap-3">
         <Button onClick={onResend}>Send the same request again</Button>

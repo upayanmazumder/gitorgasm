@@ -10,17 +10,21 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertest"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/maintenance"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
+	storemaintenance "github.com/upayanmazumder/gitorgasm/core/internal/store/maintenance"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
 func TestPurgeKeepsRowsInsideRetention(t *testing.T) {
 	pool := testdb.New(t)
+	system := storemaintenance.NewSystem(testdb.System(t, pool))
 	ctx := context.Background()
 	now := time.Now()
 	day := 24 * time.Hour
@@ -53,10 +57,10 @@ func TestPurgeKeepsRowsInsideRetention(t *testing.T) {
 
 	log := slog.New(slog.DiscardHandler)
 	clock := func() time.Time { return now }
-	if err := (&maintenance.PurgeSessionsWorker{Pool: pool, Now: clock, Log: log}).Work(ctx, &river.Job[queue.PurgeSessions]{}); err != nil {
+	if err := (&maintenance.PurgeSessionsWorker{Maintenance: system, Now: clock, Log: log}).Work(ctx, &river.Job[queue.PurgeSessions]{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&maintenance.PurgeWebhookDeliveriesWorker{Pool: pool, Now: clock, Log: log}).Work(ctx, &river.Job[queue.PurgeWebhookDeliveries]{}); err != nil {
+	if err := (&maintenance.PurgeWebhookDeliveriesWorker{Maintenance: system, Now: clock, Log: log}).Work(ctx, &river.Job[queue.PurgeWebhookDeliveries]{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -77,5 +81,30 @@ func TestPurgeKeepsRowsInsideRetention(t *testing.T) {
 	}
 	if got := ids(`SELECT delivery_id FROM webhook_deliveries ORDER BY 1`); got != "processed-recent,unprocessed-recent" {
 		t.Fatalf("deliveries = %q, want processed-recent,unprocessed-recent", got)
+	}
+}
+
+func TestReconcilePublishesRequestStateWithSyncJobs(t *testing.T) {
+	pool, _ := setup(t, &fakeGitHub{})
+	seedStale(t, pool)
+	ctx := t.Context()
+	worker := testdb.Worker(t, pool)
+	tw := rivertest.NewWorker(t, riverpgxv5.New(worker), &river.Config{}, &maintenance.ReconcileWorker{Pool: worker, Maintenance: storemaintenance.NewSystem(testdb.System(t, pool))})
+	tx, err := worker.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tw.Work(ctx, t, tx, queue.Reconcile{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var requested, enqueued bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM sync_state WHERE installation_id=$1 AND requested_at IS NOT NULL),
+		EXISTS(SELECT FROM river_job WHERE kind='sync_installation' AND args->>'installation_id'=$1::bigint::text)`, instID).
+		Scan(&requested, &enqueued); err != nil {
+		t.Fatal(err)
+	}
+	if !requested || !enqueued {
+		t.Fatalf("reconcile request=%v job=%v", requested, enqueued)
 	}
 }

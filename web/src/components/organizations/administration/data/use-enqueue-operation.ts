@@ -21,7 +21,7 @@ export function useEnqueueOperation(login: string) {
       (
         await request({
           method: 'POST',
-          url: administrationPath(login, '/operations'),
+          url: administrationPath(login, '/operations', 'v2'),
           data: body,
           headers: { 'Idempotency-Key': idempotencyKey },
           timeout: ENQUEUE_TIMEOUT_MS,

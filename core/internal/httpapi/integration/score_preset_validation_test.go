@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 )
 
@@ -36,10 +35,10 @@ func countingScorer(t *testing.T) (*scorer.Runner, func() int) {
 
 func TestSavingUnchangedPresetSkipsValidation(t *testing.T) {
 	runner, validations := countingScorer(t)
-	h := newHarnessWithScorer(t, &config.GitHub{
-		WebhookSecret: []byte(webhookSecret), APIBaseURL: "http://127.0.0.1:1", WebBaseURL: "http://127.0.0.1:1",
-	}, runner)
-	alice := h.seedTenant(1, "acme", 100, 10, "api")
+	h, fixture := newScoreOwnerHarness(t, runner)
+	h.seedTenant(1, "acme", 100, 10, "api")
+	alice := h.addSession(h.userID(1), "score-owner")
+	fixture.set(func(f *adminGitHub) { f.roles["score-owner"] = "admin" })
 	save := func(body string) int {
 		t.Helper()
 		rec := h.do("PUT", "/v1/organizations/acme/scores/presets/mine", alice, []byte(body), map[string]string{"Origin": appOrigin})
@@ -60,5 +59,15 @@ func TestSavingUnchangedPresetSkipsValidation(t *testing.T) {
 	}
 	if rec := h.do("PUT", "/v1/organizations/acme/scores/presets/mine", alice, []byte(`{"filter":{"preset":"nope"}}`), map[string]string{"Origin": appOrigin}); rec.Code != 400 {
 		t.Fatalf("invalid changed body = %d %s", rec.Code, rec.Body)
+	}
+	for _, rules := range []string{
+		`{}`,
+		`{"basePoints":[{"type":"commit","points":4}]}`,
+		strings.TrimSuffix(presetRules(4), "}") + `,"unknown":true}`,
+	} {
+		rec := h.do("PUT", "/v1/organizations/acme/scores/presets/invalid-rules", alice, []byte(`{"rules":`+rules+`}`), map[string]string{"Origin": appOrigin})
+		if rec.Code != 400 {
+			t.Fatalf("invalid/incomplete rules %s = %d %s", rules, rec.Code, rec.Body)
+		}
 	}
 }

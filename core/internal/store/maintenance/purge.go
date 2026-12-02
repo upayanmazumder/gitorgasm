@@ -25,15 +25,15 @@ func purge(ctx context.Context, q store.DBTX, sql string, args ...any) (int64, e
 	}
 }
 
-// PurgeExpiredSessions deletes sessions that expired before now and returns the row count.
-func PurgeExpiredSessions(ctx context.Context, q store.DBTX, now time.Time) (int64, error) {
+// purgeExpiredSessions deletes sessions that expired before now and returns the row count.
+func purgeExpiredSessions(ctx context.Context, q store.DBTX, now time.Time) (int64, error) {
 	return purge(ctx, q, `
 		DELETE FROM sessions WHERE id_hash IN (
 		  SELECT id_hash FROM sessions WHERE expires_at < $1 LIMIT $2)`, now, purgeBatch)
 }
 
-// PurgeWebhookDeliveries returns the count of old processed and unprocessed deliveries removed.
-func PurgeWebhookDeliveries(ctx context.Context, q store.DBTX, processedBefore, unprocessedBefore time.Time) (int64, error) {
+// purgeWebhookDeliveries returns the count of old processed and unprocessed deliveries removed.
+func purgeWebhookDeliveries(ctx context.Context, q store.DBTX, processedBefore, unprocessedBefore time.Time) (int64, error) {
 	return purge(ctx, q, `
 		DELETE FROM webhook_deliveries WHERE delivery_id IN (
 		  SELECT delivery_id FROM webhook_deliveries

@@ -25,7 +25,7 @@ export {
   type Acknowledgment,
   type Described,
 } from './request';
-export { retryDraft } from './retry-draft';
+export { canRetryPeople, retryDraft } from './retry-draft';
 export type {
   Actor,
   Draft,

@@ -37,7 +37,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	for _, v := range res.Versions {
 		log.Info("applied river migration", "version", v.Version)
 	}
-	return nil
+	return GrantRoles(ctx, pool)
 }
 
 func migrateApp(ctx context.Context, sqlDB *sql.DB, log *slog.Logger) error {

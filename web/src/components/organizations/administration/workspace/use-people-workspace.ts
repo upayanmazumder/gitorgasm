@@ -114,7 +114,9 @@ export function usePeopleWorkspace(login: string, capability: Capability) {
   }
 
   function reviewAgain(source: Operation) {
-    dispatch({ type: 'loadRetry', draft: retryDraft(source) });
+    const draft = retryDraft(source);
+    if (draft === null) return;
+    dispatch({ type: 'loadRetry', draft });
     focus('request');
   }
 

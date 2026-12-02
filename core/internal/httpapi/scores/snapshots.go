@@ -6,8 +6,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/access"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
+	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 )
@@ -23,28 +27,35 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 	if !ok {
 		return
 	}
-	state, err := scores.GetScoringState(r.Context(), s.Pool, id, u.UserID)
+	var state scores.ScoringState
+	var result json.RawMessage
+	err := scorer.ReadOnlyUser(r.Context(), s.Pool, u.UserID, id, scoreStatementLimit, func(tx pgx.Tx) error {
+		var err error
+		state, err = scores.GetScoringState(r.Context(), tx, id, u.UserID)
+		if err != nil {
+			return err
+		}
+		if state.ScoredGeneration == 0 {
+			return errScoresPending
+		}
+		result, err = scores.LoadSnapshot(r.Context(), tx, id, state.ScoredGeneration, u.UserID, "default")
+		if err != nil {
+			return err
+		}
+		if result == nil {
+			return errors.New("default score snapshot missing")
+		}
+		return nil
+	})
 	if err != nil {
 		s.scoreError(w, r, err)
-		return
-	}
-	if state.ScoredGeneration == 0 {
-		response.Error(w, r, http.StatusServiceUnavailable, "scores_pending", "scores are not ready")
-		return
-	}
-	result, err := scores.LoadSnapshot(r.Context(), s.Pool, id, state.ScoredGeneration, u.UserID, "default")
-	if err != nil {
-		s.scoreError(w, r, err)
-		return
-	}
-	if result == nil {
-		response.InternalError(s.Log, w, r, errors.New("default score snapshot missing"))
 		return
 	}
 	response.JSON(w, http.StatusOK, scoreResponse{Data: result, State: state, Fresh: scoreFresh(state, s.Now())})
 }
 
 func scoreFresh(state scores.ScoringState, now time.Time) bool {
-	return !state.IngestionFailed && state.Generation == state.ScoredGeneration && state.LastIngestedAt != nil &&
+	return !state.IngestionFailed && !state.PendingWork && state.InputVersion == contributions.InputVersion &&
+		state.Generation == state.ScoredGeneration && state.LastIngestedAt != nil &&
 		!state.LastIngestedAt.Before(now.UTC().Add(-24*time.Hour))
 }

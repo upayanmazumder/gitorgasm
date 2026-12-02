@@ -6,6 +6,9 @@ const MESSAGES: Record<Exclude<DraftError, 'blocked_people'>, string> = {
   no_people: 'Add at least one person.',
   no_team: 'Choose a team.',
   no_role: 'Choose a role.',
+  no_invitation: 'Choose an invitation.',
+  invalid_fields:
+    'Provide valid team fields. Name: 1–100 characters; description: at most 1024 characters; update at least one field.',
 };
 
 interface Props {

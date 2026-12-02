@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 )
 
 // SyncInstallation requests a full repository sync of one installation.
@@ -13,9 +14,13 @@ type SyncInstallation struct {
 
 func (SyncInstallation) Kind() string { return "sync_installation" }
 
-// InsertOpts opens a new deduplication window each minute so running syncs cannot drop follow-up requests.
+// InsertOpts coalesces live jobs within a minute; completed passes never absorb new requests.
 func (SyncInstallation) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8, UniqueOpts: river.UniqueOpts{ByArgs: true, ByPeriod: time.Minute}}
+	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8, UniqueOpts: river.UniqueOpts{
+		ByArgs: true, ByPeriod: time.Minute,
+		ByState: []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStatePending,
+			rivertype.JobStateRetryable, rivertype.JobStateRunning, rivertype.JobStateScheduled},
+	}}
 }
 
 type IngestContributions struct {

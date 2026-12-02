@@ -17,18 +17,22 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/middleware/security"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 )
 
 // Server holds dependencies of the HTTP handlers.
 type Server struct {
-	Pool   *pgxpool.Pool
-	Jobs   *river.Client[pgx.Tx]
-	GitHub *github.Client // nil when the GitHub App is not configured
-	Sealer *secure.Sealer
-	Cfg    *config.Config
-	Log    *slog.Logger
-	Scorer *scorer.Runner
-	Now    func() time.Time
+	Pool       *pgxpool.Pool
+	Identity   *identity.System
+	Deliveries *webhooks.System
+	Jobs       *river.Client[pgx.Tx]
+	GitHub     *github.Client // nil when the GitHub App is not configured
+	Keyring    *secure.Keyring
+	Cfg        *config.Config
+	Log        *slog.Logger
+	Scorer     *scorer.Runner
+	Now        func() time.Time
 }
 
 // Handler returns the routed and instrumented handler.

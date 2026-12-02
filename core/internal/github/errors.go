@@ -29,6 +29,8 @@ type APIError struct {
 	Kind       ErrorKind
 	RetryAfter time.Duration
 	Message    string
+	// OAuthCode is a fixed OAuth error identifier, never the response description.
+	OAuthCode string
 }
 
 func (e *APIError) Error() string {
@@ -42,7 +44,7 @@ func IsKind(err error, kind ErrorKind) bool {
 }
 
 // classify prioritizes Retry-After, then rate-limit reset, then a one-minute secondary-limit delay.
-func classify(op string, resp *http.Response, body []byte, now time.Time) error {
+func classify(op string, resp *http.Response, body []byte, now time.Time) *APIError {
 	e := &APIError{Operation: op, Status: resp.StatusCode, Message: summarize(body)}
 	remaining := resp.Header.Get("X-RateLimit-Remaining")
 	retryAfter := resp.Header.Get("Retry-After")

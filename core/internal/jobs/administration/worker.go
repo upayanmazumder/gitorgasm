@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -22,12 +23,13 @@ import (
 // Worker revalidates the initiating session and live ownership for every target.
 type Worker struct {
 	river.WorkerDefaults[queue.AdministerOrganization]
-	Pool          *pgxpool.Pool
-	GitHub        *github.Client
-	Sealer        *secure.Sealer
-	Now           func() time.Time
-	Log           *slog.Logger
-	WriteInterval time.Duration
+	Pool             *pgxpool.Pool
+	GitHub           *github.Client
+	Keyring          *secure.Keyring
+	TokenRefreshSkew time.Duration
+	Now              func() time.Time
+	Log              *slog.Logger
+	WriteInterval    time.Duration
 }
 
 func (*Worker) Timeout(*river.Job[queue.AdministerOrganization]) time.Duration {
@@ -41,15 +43,9 @@ const administrationLockKey = `hashtextextended('gitorgasm:administration:' || $
 var errExecution = errors.New("organization administration execution failed")
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.AdministerOrganization]) error {
-	installationID, err := adminstore.OperationInstallation(ctx, w.Pool, job.Args.OperationID)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil // A deleted/missing receipt cannot authorize any work.
-	}
-	if err != nil {
-		return errExecution
-	}
-	err = execution.WithSessionLock(ctx, w.Pool, administrationLockKey, installationID, func(conn *pgxpool.Conn) error {
-		return w.execute(ctx, conn, job.Args.OperationID)
+	installationID := job.Args.InstallationID
+	err := execution.WithSessionLock(ctx, w.Pool, administrationLockKey, installationID, func(conn *pgxpool.Conn) error {
+		return w.execute(ctx, conn, installationID, job.Args.OperationID)
 	})
 	if err == nil {
 		return nil
@@ -62,15 +58,28 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.AdministerOrgani
 	return errExecution
 }
 
-func (w *Worker) execute(ctx context.Context, conn *pgxpool.Conn, id string) (resultErr error) {
-	op, err := adminstore.LoadExecution(ctx, conn, id)
+func (w *Worker) execute(ctx context.Context, conn *pgxpool.Conn, installationID int64, id string) (resultErr error) {
+	withWorker := func(fn func(pgx.Tx) error) error {
+		return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			if err := store.BindWorker(ctx, tx, installationID); err != nil {
+				return err
+			}
+			return fn(tx)
+		})
+	}
+	var op adminstore.Execution
+	err := withWorker(func(tx pgx.Tx) error {
+		var err error
+		op, err = adminstore.LoadExecution(ctx, tx, id)
+		return err
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil // A deleted/missing receipt cannot authorize any work.
 	}
 	if err != nil {
 		return errExecution
 	}
-	if op.Status == "completed" || op.Status == "interrupted" {
+	if op.Status == "ready" || op.Status == "completed" || op.Status == "interrupted" {
 		return nil
 	}
 	remainingCode := "interrupted"
@@ -83,11 +92,18 @@ func (w *Worker) execute(ctx context.Context, conn *pgxpool.Conn, id string) (re
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := adminstore.FinalizeOperation(cleanup, w.Pool, id, "interrupted", remainingCode); err != nil {
+		if err := store.WithWorker(cleanup, w.Pool, installationID, func(tx pgx.Tx) error {
+			return adminstore.FinalizeOperation(cleanup, tx, id, "interrupted", remainingCode)
+		}); err != nil {
 			resultErr = errExecution
 		}
 	}()
-	claimed, err := adminstore.ClaimOperation(ctx, conn, id)
+	var claimed bool
+	err = withWorker(func(tx pgx.Tx) error {
+		var err error
+		claimed, err = adminstore.ClaimOperation(ctx, tx, id)
+		return err
+	})
 	if err != nil {
 		return errExecution
 	}
@@ -96,46 +112,117 @@ func (w *Worker) execute(ctx context.Context, conn *pgxpool.Conn, id string) (re
 		// not permission to replay an item whose write may already have reached GitHub.
 		return nil
 	}
-	authorizer := administration.Authorizer{Pool: w.Pool, GitHub: w.GitHub, Sealer: w.Sealer, Now: w.Now}
+	authorizer := administration.Authorizer{Pool: w.Pool, InstallationID: installationID, GitHub: w.GitHub, Keyring: w.Keyring, TokenRefreshSkew: w.TokenRefreshSkew, Now: w.Now}
 	interval := w.WriteInterval
 	if interval <= 0 {
 		interval = time.Second
 	}
-	for position, target := range op.Results {
-		// Waiting before authorization avoids a stale owner check during the pacing delay.
-		// Also wait for the first target, so consecutive batches remain paced across replicas.
-		if err := wait(ctx, interval); err != nil {
-			return nil
-		}
+	checkAccess := func() (*administration.Access, bool) {
 		access, err := authorizer.Check(ctx, op.ActorUserID, op.SessionHash, op.Organization)
-		if ctx.Err() != nil {
-			return nil
-		}
 		if err != nil {
 			remainingCode = accessFailureCode(err)
-			return nil
+			return nil, false
 		}
 		if !access.CanManage {
 			if access.Reason != nil {
 				remainingCode = allowedAccessCode(*access.Reason)
 			}
-			return nil
+			return nil, false
 		}
-		// A reinstall/rename must not silently redirect the reviewed operation to another account.
 		if access.InstallationID != op.InstallationID || access.AccountID != op.AccountID {
 			remainingCode = "organization_not_found"
+			return nil, false
+		}
+		return access, true
+	}
+	cancelled := func() (bool, error) {
+		var requested bool
+		err := withWorker(func(tx pgx.Tx) error {
+			var err error
+			requested, err = adminstore.CancellationRequested(ctx, tx, id)
+			return err
+		})
+		if requested {
+			remainingCode = "cancelled"
+		}
+		return requested, err
+	}
+	for position, target := range op.Results {
+		if stop, err := cancelled(); err != nil {
+			return errExecution
+		} else if stop {
 			return nil
 		}
-		outcome, err := w.target(ctx, conn, &op, access, position, target.Login)
-		if ctx.Err() != nil {
+		access, ok := checkAccess()
+		if !ok || ctx.Err() != nil {
 			return nil
 		}
+		prepared, outcome, err := w.precheck(ctx, &op, access, target)
 		if err != nil {
 			return errExecution
 		}
-		if outcome.status != "" {
-			if err := adminstore.FinishTarget(ctx, conn, id, position, outcome.status, outcome.code); err != nil {
-				return errExecution
+		if ctx.Err() != nil {
+			return nil
+		}
+		if op.Mode == administration.ModePlan {
+			prediction := outcome
+			if prediction.status == "" && !prediction.stop {
+				prediction = prepared.prediction
+			}
+			if prediction.status != "" {
+				if err := withWorker(func(tx pgx.Tx) error {
+					return adminstore.SetPrediction(ctx, tx, id, position, prediction.status, prediction.code)
+				}); err != nil {
+					return errExecution
+				}
+			}
+		} else {
+			if outcome.status == "" && !outcome.stop {
+				// Pace only writes, then recheck the exact current session, grant, live
+				// installation and Owner AFTER every potentially slow precondition.
+				if err := wait(ctx, interval); err != nil {
+					return nil
+				}
+				if stop, err := cancelled(); err != nil {
+					return errExecution
+				} else if stop {
+					return nil
+				}
+				access, ok = checkAccess()
+				if !ok || ctx.Err() != nil {
+					return nil
+				}
+				if err := withWorker(func(tx pgx.Tx) error {
+					return adminstore.StartTarget(ctx, tx, id, position)
+				}); err != nil {
+					if stop, checkErr := cancelled(); checkErr == nil && stop {
+						return nil
+					}
+					return errExecution
+				}
+				outcome = w.writeTarget(ctx, &op, access, prepared)
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			if outcome.status != "" {
+				err := withWorker(func(tx pgx.Tx) error {
+					if err := adminstore.FinishTarget(ctx, tx, id, position, outcome.status, outcome.code, outcome.resultID, outcome.resultSlug); err != nil {
+						return err
+					}
+					if outcome.status != "succeeded" && outcome.status != "invited" {
+						return nil
+					}
+					client, err := execution.InsertClient(ctx, w.Pool)
+					if err != nil {
+						return err
+					}
+					_, err = client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: op.InstallationID}, nil)
+					return err
+				})
+				if err != nil {
+					return errExecution
+				}
 			}
 		}
 		if outcome.stop {
@@ -146,7 +233,21 @@ func (w *Worker) execute(ctx context.Context, conn *pgxpool.Conn, id string) (re
 			return nil
 		}
 	}
-	if err := adminstore.FinalizeOperation(ctx, conn, id, "completed", ""); err != nil {
+	if op.Mode == administration.ModePlan {
+		if err := withWorker(func(tx pgx.Tx) error {
+			return adminstore.MarkPlanReady(ctx, tx, id)
+		}); err != nil {
+			if stop, checkErr := cancelled(); checkErr == nil && stop {
+				return nil
+			}
+			return errExecution
+		}
+		finalized = true
+		return nil
+	}
+	if err := withWorker(func(tx pgx.Tx) error {
+		return adminstore.FinalizeOperation(ctx, tx, id, "completed", "")
+	}); err != nil {
 		return errExecution
 	}
 	finalized = true

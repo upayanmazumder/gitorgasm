@@ -1,11 +1,12 @@
 use crate::ScoringError;
 use crate::engine::scoreboards;
-use crate::model::{Signal, TeamMembership};
+use crate::model::{Signal, TeamDefinition, TeamMembership};
 use crate::query::{PeriodInstant, ScoreQuery, Scoreboards};
 
 #[derive(Default)]
 pub(super) struct Snapshot {
     pub(super) signals: Vec<Signal>,
+    pub(super) teams: Vec<TeamDefinition>,
     pub(super) memberships: Vec<TeamMembership>,
 }
 
@@ -25,6 +26,6 @@ impl Snapshot {
             }
             selected.push(signal);
         }
-        scoreboards(selected.into_iter(), &query.rules, &self.memberships)
+        scoreboards(selected.into_iter(), &query.rules, &self.teams, &self.memberships)
     }
 }

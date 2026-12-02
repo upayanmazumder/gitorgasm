@@ -53,15 +53,22 @@ func (f fixture) input(n int) adminstore.NewOperation {
 	return adminstore.NewOperation{
 		ID: fmt.Sprintf("receipt-%03d", n), InstallationID: 10, AccountID: 100, ActorUserID: f.actor,
 		SessionHash: hash[:], IdempotencyKey: fmt.Sprintf("00000000-0000-4000-8000-%012d", n),
-		Fingerprint: fingerprint[:], Kind: "invite", Logins: []string{"First", "Second", "Third"},
+		Fingerprint: fingerprint[:], Kind: "invite", Mode: "execute",
+		Targets: []adminstore.TargetInput{
+			{Kind: "login", Ref: "first", Login: stringPointer("First")},
+			{Kind: "login", Ref: "second", Login: stringPointer("Second")},
+			{Kind: "login", Ref: "third", Login: stringPointer("Third")},
+		},
 	}
 }
+
+func stringPointer(value string) *string { return &value }
 
 func (f fixture) insert(t *testing.T, n int, enqueue bool) adminstore.Operation {
 	t.Helper()
 	ctx := context.Background()
 	var op adminstore.Operation
-	err := pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
 		var created bool
 		var err error
 		op, created, err = adminstore.InsertOperation(ctx, tx, f.input(n))
@@ -76,7 +83,7 @@ func (f fixture) insert(t *testing.T, n int, enqueue bool) adminstore.Operation 
 			if err != nil {
 				return err
 			}
-			job, err := client.InsertTx(ctx, tx, queue.AdministerOrganization{OperationID: op.ID}, nil)
+			job, err := client.InsertTx(ctx, tx, queue.AdministerOrganization{OperationID: op.ID, InstallationID: 10}, nil)
 			if err != nil {
 				return err
 			}
@@ -106,7 +113,7 @@ func TestInsertOperationConcurrentReplayAndConflict(t *testing.T) {
 			in := f.input(1)
 			in.ID = fmt.Sprintf("concurrent-%d", i)
 			var r result
-			r.err = pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+			r.err = store.WithInstallation(ctx, f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
 				var err error
 				r.op, r.created, err = adminstore.InsertOperation(ctx, tx, in)
 				return err
@@ -119,12 +126,13 @@ func TestInsertOperationConcurrentReplayAndConflict(t *testing.T) {
 	if first.err != nil || second.err != nil || first.op.ID != second.op.ID || first.created == second.created {
 		t.Fatalf("concurrent results: %+v %+v", first, second)
 	}
-	if len(first.op.Results) != 3 || first.op.Results[0].Login != "First" || first.op.Results[2].Login != "Third" {
+	if len(first.op.Results) != 3 || first.op.Results[0].Login == nil || *first.op.Results[0].Login != "First" ||
+		first.op.Results[2].Login == nil || *first.op.Results[2].Login != "Third" {
 		t.Fatalf("ordered targets = %+v", first.op.Results)
 	}
 	in := f.input(1)
 	in.Fingerprint = make([]byte, 32)
-	err := pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, in)
 		return err
 	})
@@ -157,7 +165,7 @@ func TestOperationActorTenantAndGrantIsolation(t *testing.T) {
 	if _, err := adminstore.LoadExecution(ctx, f.pool, op.ID); err != nil {
 		t.Fatalf("revoked grant must not prevent worker finalization: %v", err)
 	}
-	err := pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, f.input(2))
 		return err
 	})
@@ -170,7 +178,7 @@ func TestOperationInsertRollbackAndKeyScope(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	stop := errors.New("rollback")
-	err := pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
 		if _, _, err := adminstore.InsertOperation(ctx, tx, f.input(1)); err != nil {
 			return err
 		}
@@ -186,7 +194,7 @@ func TestOperationInsertRollbackAndKeyScope(t *testing.T) {
 	f.insert(t, 1, false)
 	in := f.input(1)
 	in.ID, in.InstallationID, in.AccountID = "other-tenant", 20, 200
-	err = pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+	err = store.WithInstallation(ctx, f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
 		_, created, err := adminstore.InsertOperation(ctx, tx, in)
 		if err == nil && !created {
 			return errors.New("key incorrectly shared across tenants")
@@ -205,14 +213,14 @@ func TestCompletedOperationRetainsResultsWithoutRiverJob(t *testing.T) {
 	if claimed, err := adminstore.ClaimOperation(ctx, f.pool, op.ID); err != nil || !claimed {
 		t.Fatalf("claim = %v (%v)", claimed, err)
 	}
-	if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "failed", "upstream-token private@example.com"); err == nil {
+	if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "failed", "upstream-token private@example.com", nil, nil); err == nil {
 		t.Fatal("accepted an untrusted result code")
 	}
 	for position := range 3 {
 		if err := adminstore.StartTarget(ctx, f.pool, op.ID, position); err != nil {
 			t.Fatal(err)
 		}
-		if err := adminstore.FinishTarget(ctx, f.pool, op.ID, position, "invited", "invitation_sent"); err != nil {
+		if err := adminstore.FinishTarget(ctx, f.pool, op.ID, position, "invited", "invitation_sent", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -254,7 +262,7 @@ func TestExecutionTransitionsPreserveFinishedResults(t *testing.T) {
 			t.Fatalf("claim %d = %v (%v)", i, claimed, err)
 		}
 	}
-	if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "unchanged", "already_member"); err != nil {
+	if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "unchanged", "already_member", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := adminstore.StartTarget(ctx, f.pool, op.ID, 1); err != nil {
@@ -269,7 +277,7 @@ func TestExecutionTransitionsPreserveFinishedResults(t *testing.T) {
 	if err := adminstore.FinalizeOperation(ctx, f.pool, op.ID, "interrupted", "not_owner"); err != nil {
 		t.Fatal(err)
 	}
-	if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "failed", "github_forbidden"); err == nil {
+	if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "failed", "github_forbidden", nil, nil); err == nil {
 		t.Fatal("terminal target was overwritten")
 	}
 	execution, err := adminstore.LoadExecution(ctx, f.pool, op.ID)
@@ -296,7 +304,7 @@ func TestChangedMembershipOutcomeStopsWithoutOverwritingUnknownResult(t *testing
 	if err := adminstore.StartTarget(ctx, f.pool, op.ID, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "unknown", "membership_changed"); err != nil {
+	if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "unknown", "membership_changed", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := adminstore.FinalizeOperation(ctx, f.pool, op.ID, "interrupted", "membership_changed"); err != nil {
@@ -326,7 +334,7 @@ func TestPublicInterruptedViewIsReadOnlyAndKeepsCompletedTargets(t *testing.T) {
 			if ok, err := adminstore.ClaimOperation(ctx, f.pool, op.ID); err != nil || !ok {
 				t.Fatalf("claim = %v (%v)", ok, err)
 			}
-			if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "unchanged", "already_member"); err != nil {
+			if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "unchanged", "already_member", nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := adminstore.StartTarget(ctx, f.pool, op.ID, 1); err != nil {
@@ -408,6 +416,7 @@ func TestSafeOutcomeMessagesAndInternalCredentialPrivacy(t *testing.T) {
 func TestInsertOperationCapsOutstandingPerActorAndInstallation(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
+	api := testdb.API(t, f.pool)
 	var second int64
 	if err := f.pool.QueryRow(ctx, `INSERT INTO users (github_id, login) VALUES (2, 'other') RETURNING id`).Scan(&second); err != nil {
 		t.Fatal(err)
@@ -416,16 +425,16 @@ func TestInsertOperationCapsOutstandingPerActorAndInstallation(t *testing.T) {
 	try := func(n int, actor, installation, account int64) error {
 		in := f.input(n)
 		in.ActorUserID, in.InstallationID, in.AccountID = actor, installation, account
-		return pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+		return store.WithInstallation(ctx, api, actor, installation, func(tx pgx.Tx) error {
 			op, _, err := adminstore.InsertOperation(ctx, tx, in)
 			if err != nil {
 				return err
 			}
-			client, err := queue.NewInsertClient(f.pool)
+			client, err := queue.NewInsertClient(api)
 			if err != nil {
 				return err
 			}
-			job, err := client.InsertTx(ctx, tx, queue.AdministerOrganization{OperationID: op.ID}, nil)
+			job, err := client.InsertTx(ctx, tx, queue.AdministerOrganization{OperationID: op.ID, InstallationID: installation}, nil)
 			if err != nil {
 				return err
 			}
@@ -474,7 +483,7 @@ func TestInsertOperationSerializesConcurrentCapChecks(t *testing.T) {
 	for i := range attempts {
 		go func() {
 			<-start
-			results <- pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+			results <- store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
 				op, _, err := adminstore.InsertOperation(ctx, tx, f.input(100+i))
 				if err != nil {
 					return err
@@ -483,7 +492,7 @@ func TestInsertOperationSerializesConcurrentCapChecks(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				job, err := client.InsertTx(ctx, tx, queue.AdministerOrganization{OperationID: op.ID}, nil)
+				job, err := client.InsertTx(ctx, tx, queue.AdministerOrganization{OperationID: op.ID, InstallationID: 10}, nil)
 				if err != nil {
 					return err
 				}

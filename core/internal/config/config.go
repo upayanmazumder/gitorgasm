@@ -2,7 +2,6 @@
 package config
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -13,6 +12,9 @@ import (
 
 // Load reads configuration for the given mode and returns every validation problem at once.
 func Load(mode Mode) (*Config, error) {
+	if mode == ModeRotateKey {
+		return loadRotation()
+	}
 	var errs []error
 	get := func(k, def string) string {
 		if v, ok := os.LookupEnv(k); ok && v != "" {
@@ -66,6 +68,7 @@ func Load(mode Mode) (*Config, error) {
 	if mode == ModeMigrate {
 		return c, errors.Join(errs...)
 	}
+	c.SystemDatabaseURL = req("SYSTEM_DATABASE_URL")
 	if mode == ModeWorker && workers > 0 && int(c.DBMaxConns) < minWorkerConns(workers) {
 		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be at least %d for WORKER_CONCURRENCY=%d (2 queues x workers + 1 scoring job + 2 administration connections + %d for River)",
 			minWorkerConns(workers), workers, riverConns))
@@ -82,11 +85,10 @@ func Load(mode Mode) (*Config, error) {
 		}
 		c.AppOrigin = origin
 	}
-	key, err := base64.StdEncoding.DecodeString(req("TOKEN_ENCRYPTION_KEY"))
-	if err != nil || len(key) != 32 {
-		errs = append(errs, errors.New("TOKEN_ENCRYPTION_KEY must be 32 bytes, base64-encoded"))
+	errs = append(errs, c.loadTokenKeys(get, req)...)
+	if err := c.loadTokenRefreshSkew(get); err != nil {
+		errs = append(errs, err)
 	}
-	c.TokenKey = key
 
 	gh, ghErrs := loadGitHub(get)
 	errs = append(errs, ghErrs...)

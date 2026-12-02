@@ -1,16 +1,15 @@
 package models
 
-import (
-	"encoding/json"
-	"time"
-)
+import "time"
 
+// REST fields are verified against github/rest-api-description v2.1.0.
 type ContributionUser struct {
 	ID    int64  `json:"id"`
 	Login string `json:"login"`
 	Type  string `json:"type"`
 }
 
+// ContributionCommit decodes repos/list-commits and repos/get-commit, without content.
 type ContributionCommit struct {
 	SHA    string            `json:"sha"`
 	Author *ContributionUser `json:"author"`
@@ -19,35 +18,63 @@ type ContributionCommit struct {
 			Date time.Time `json:"date"`
 		} `json:"committer"`
 	} `json:"commit"`
+	Stats *struct {
+		Additions *int64 `json:"additions"`
+		Deletions *int64 `json:"deletions"`
+	} `json:"stats,omitempty"`
 }
 
+// ContributionPull decodes pulls/get; list responses do not establish merger identity.
 type ContributionPull struct {
-	ID        int64             `json:"id"`
-	Number    int64             `json:"number"`
-	User      *ContributionUser `json:"user"`
-	CreatedAt time.Time         `json:"created_at"`
-	UpdatedAt time.Time         `json:"updated_at"`
-	MergedAt  *time.Time        `json:"merged_at"`
+	ID             int64             `json:"id"`
+	Number         int64             `json:"number"`
+	User           *ContributionUser `json:"user"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+	ClosedAt       *time.Time        `json:"closed_at"`
+	MergedAt       *time.Time        `json:"merged_at"`
+	MergedBy       *ContributionUser `json:"merged_by"`
+	MergeCommitSHA string            `json:"merge_commit_sha"`
+	State          string            `json:"state"`
 }
 
+// ContributionReview decodes pulls/list-reviews.
 type ContributionReview struct {
 	ID          int64             `json:"id"`
 	User        *ContributionUser `json:"user"`
 	SubmittedAt *time.Time        `json:"submitted_at"`
+	State       string            `json:"state"`
 }
 
+// ContributionIssue decodes issues/get; pull_request is only a typed presence marker.
 type ContributionIssue struct {
 	ID          int64             `json:"id"`
 	Number      int64             `json:"number"`
 	User        *ContributionUser `json:"user"`
-	PullRequest *json.RawMessage  `json:"pull_request"`
+	PullRequest *struct{}         `json:"pull_request"`
 	CreatedAt   time.Time         `json:"created_at"`
 	UpdatedAt   time.Time         `json:"updated_at"`
+	State       string            `json:"state"`
 }
 
+// ContributionIssueEvent decodes issues/list-events-for-timeline, never message text.
 type ContributionIssueEvent struct {
 	ID        int64             `json:"id"`
 	Event     string            `json:"event"`
 	Actor     *ContributionUser `json:"actor"`
 	CreatedAt time.Time         `json:"created_at"`
+	Source    *struct {
+		Type  string `json:"type"`
+		Issue *struct {
+			PullRequest *struct{} `json:"pull_request"`
+		} `json:"issue"`
+	} `json:"source"`
+}
+
+// ContributionComment is common to issues/get-comment and pulls/get-review-comment.
+type ContributionComment struct {
+	ID        int64             `json:"id"`
+	User      *ContributionUser `json:"user"`
+	CreatedAt time.Time         `json:"created_at"`
+	UpdatedAt time.Time         `json:"updated_at"`
 }

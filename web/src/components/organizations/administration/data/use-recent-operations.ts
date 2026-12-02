@@ -12,7 +12,14 @@ export function useRecentOperations(login: string) {
   return useInfiniteQuery({
     queryKey: operationKeys.list({ login }),
     queryFn: context =>
-      adminGet(context, login, '/operations', operationsPageSchema, { cursor: context.pageParam }),
+      adminGet(
+        context,
+        login,
+        '/operations',
+        operationsPageSchema,
+        { cursor: context.pageParam },
+        'v2'
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: last => last.next_cursor ?? undefined,
     staleTime: 0,

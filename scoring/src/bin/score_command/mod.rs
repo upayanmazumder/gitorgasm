@@ -21,7 +21,12 @@ fn execute() -> Result<(), Failure> {
     }
     let request: Request = serde_json::from_reader(io::BufReader::new(io::stdin().lock()))?;
     let mut catalog = ScoringCatalog::default();
-    catalog.replace_organization(&request.organization, request.signals, request.memberships)?;
+    catalog.replace_organization(
+        &request.organization,
+        request.signals,
+        request.teams,
+        request.memberships,
+    )?;
     let scores = catalog.query(&request.organization, &request.query)?;
     let mut stdout = io::BufWriter::new(io::stdout().lock());
     serde_json::to_writer(&mut stdout, scores)?;

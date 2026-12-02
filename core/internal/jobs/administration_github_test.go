@@ -28,6 +28,7 @@ import (
 	adminjobs "github.com/upayanmazumder/gitorgasm/core/internal/jobs/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	adminstore "github.com/upayanmazumder/gitorgasm/core/internal/store/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
@@ -52,27 +53,33 @@ type orgMember struct {
 type orgGitHub struct {
 	key *rsa.PrivateKey
 
-	mu          sync.Mutex
-	ownerRole   string // the actor's organization role; "revoked" answers 401
-	kinds       map[string]string
-	ids         map[string]int64
-	members     map[string]orgMember
-	team        map[string]orgMember
-	teamMissing bool
-	writeStatus map[string]int
-	readStatus  map[string]int
-	ownerChecks []time.Time
-	onWrite     func(login string)
-	writes      []string // "METHOD path body"
-	badTokens   []string
-	writing     chan struct{}
+	mu               sync.Mutex
+	ownerRole        string // the actor's organization role; "revoked" answers 401
+	kinds            map[string]string
+	ids              map[string]int64
+	members          map[string]orgMember
+	team             map[string]orgMember
+	teamMissing      bool
+	writeStatus      map[string]int
+	readStatus       map[string]int
+	ownerChecks      []time.Time
+	onWrite          func(login string)
+	onRead           func(path string)
+	resources        map[string]models.TeamResource
+	invitations      map[int][]models.OrganizationInvitation
+	omitTeamIdentity bool
+	writes           []string // "METHOD path body"
+	badTokens        []string
+	writing          chan struct{}
 }
 
 func newOrgGitHub() *orgGitHub {
 	return &orgGitHub{
 		ownerRole: "admin", kinds: map[string]string{}, ids: map[string]int64{},
 		members: map[string]orgMember{}, team: map[string]orgMember{}, writeStatus: map[string]int{},
-		writing: make(chan struct{}, 1),
+		writing:     make(chan struct{}, 1),
+		resources:   map[string]models.TeamResource{"core": {Team: models.Team{ID: 5, Name: "Core", Slug: "core"}, Privacy: "closed"}},
+		invitations: map[int][]models.OrganizationInvitation{},
 	}
 }
 
@@ -213,11 +220,12 @@ func (f *orgGitHub) handler() http.Handler {
 		send(w, http.StatusCreated, map[string]any{"id": 9, "role": "direct_member", "login": nil, "email": nil})
 	})
 	mux.HandleFunc("GET /orgs/acme/teams/{slug}", func(w http.ResponseWriter, r *http.Request) {
-		if f.teamMissing || r.PathValue("slug") != "core" {
+		team, ok := f.resources[r.PathValue("slug")]
+		if f.teamMissing || !ok {
 			notFound(w)
 			return
 		}
-		send(w, http.StatusOK, map[string]any{"id": 5, "name": "Core", "slug": "core"})
+		send(w, http.StatusOK, team)
 	})
 	mux.HandleFunc("GET /orgs/acme/teams/core/memberships/{username}", func(w http.ResponseWriter, r *http.Request) {
 		m, ok := f.team[strings.ToLower(r.PathValue("username"))]
@@ -240,6 +248,110 @@ func (f *orgGitHub) handler() http.Handler {
 		f.team[login] = orgMember{State: state, Role: "member"}
 		send(w, http.StatusOK, map[string]any{"state": state, "role": "member"})
 	})
+	mux.HandleFunc("GET /orgs/acme/teams", func(w http.ResponseWriter, r *http.Request) {
+		teams := []models.Team{}
+		if !f.teamMissing {
+			for _, team := range f.resources {
+				teams = append(teams, team.Team)
+			}
+		}
+		send(w, http.StatusOK, teams)
+	})
+	mux.HandleFunc("GET /orgs/acme/invitations", func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if _, ok := f.invitations[page+1]; ok {
+			w.Header().Set("Link", `<https://api.github.com/orgs/acme/invitations?page=2>; rel="next"`)
+		}
+		invitations := f.invitations[page]
+		if invitations == nil {
+			invitations = []models.OrganizationInvitation{}
+		}
+		send(w, http.StatusOK, invitations)
+	})
+	mux.HandleFunc("DELETE /orgs/acme/members/{username}", func(w http.ResponseWriter, r *http.Request) {
+		login := strings.ToLower(r.PathValue("username"))
+		if !write(w, r, login, nil) {
+			return
+		}
+		delete(f.members, login)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("DELETE /orgs/acme/teams/core/memberships/{username}", func(w http.ResponseWriter, r *http.Request) {
+		login := strings.ToLower(r.PathValue("username"))
+		if !write(w, r, login, nil) {
+			return
+		}
+		delete(f.team, login)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("DELETE /orgs/acme/invitations/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !write(w, r, r.PathValue("id"), nil) {
+			return
+		}
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		for page, invitations := range f.invitations {
+			retained := invitations[:0]
+			for _, invitation := range invitations {
+				if invitation.ID != id {
+					retained = append(retained, invitation)
+				}
+			}
+			f.invitations[page] = retained
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /orgs/acme/teams", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !write(w, r, "team", body) {
+			return
+		}
+		var in models.TeamChanges
+		_ = json.Unmarshal(body, &in)
+		team := models.TeamResource{Team: models.Team{ID: 91, Name: *in.Name, Slug: "github-returned-slug"}, Description: in.Description, Privacy: *in.Privacy}
+		f.resources[team.Slug] = team
+		if f.omitTeamIdentity {
+			team.ID = 0
+			team.Slug = ""
+		}
+		send(w, http.StatusCreated, team)
+	})
+	mux.HandleFunc("PATCH /orgs/acme/teams/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !write(w, r, "team", body) {
+			return
+		}
+		team, ok := f.resources[r.PathValue("slug")]
+		if !ok {
+			notFound(w)
+			return
+		}
+		var in models.TeamChanges
+		_ = json.Unmarshal(body, &in)
+		if in.Name != nil {
+			team.Name = *in.Name
+			team.Slug = "renamed-by-github"
+		}
+		if in.Description != nil {
+			team.Description = in.Description
+		}
+		if in.Privacy != nil {
+			team.Privacy = *in.Privacy
+		}
+		delete(f.resources, r.PathValue("slug"))
+		f.resources[team.Slug] = team
+		if f.omitTeamIdentity {
+			team.ID = 0
+			team.Slug = ""
+		}
+		send(w, http.StatusOK, team)
+	})
+	mux.HandleFunc("DELETE /orgs/acme/teams/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		if !write(w, r, "team", nil) {
+			return
+		}
+		delete(f.resources, r.PathValue("slug"))
+		w.WriteHeader(http.StatusNoContent)
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -248,6 +360,9 @@ func (f *orgGitHub) handler() http.Handler {
 		}
 		if r.Header.Get("X-GitHub-Api-Version") != github.APIVersion {
 			f.badTokens = append(f.badTokens, "missing API version")
+		}
+		if r.Method == http.MethodGet && f.onRead != nil {
+			f.onRead(r.URL.Path)
 		}
 		if status := f.readStatus[r.URL.Path]; r.Method == http.MethodGet && status != 0 {
 			if status == http.StatusTooManyRequests {
@@ -290,12 +405,12 @@ func newAdminFixture(t *testing.T, f *orgGitHub) *adminFixture {
 	if err := tenancy.ReplaceUserInstallations(ctx, pool, userID, []int64{instID}); err != nil {
 		t.Fatal(err)
 	}
-	sealer, err := secure.NewSealer(make([]byte, 32))
+	sealer, err := secure.NewKeyring(1, make([]byte, 32), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := identity.CreateSession(ctx, pool, identity.NewSession{
-		IDHash: secure.Hash(actorSession), UserID: userID, KeyVersion: secure.KeyVersion,
+		IDHash: secure.Hash(actorSession), UserID: userID, KeyVersion: sealer.Version(),
 		TokenSealed: sealer.Seal([]byte(actorToken), []byte(strconv.FormatInt(userID, 10))), ExpiresAt: time.Now().Add(time.Hour),
 	}); err != nil {
 		t.Fatal(err)
@@ -303,7 +418,7 @@ func newAdminFixture(t *testing.T, f *orgGitHub) *adminFixture {
 	gh := github.New(&config.GitHub{AppID: 42, PrivateKey: key, APIBaseURL: srv.URL, WebBaseURL: srv.URL, RequestTimeout: 5 * time.Second})
 	return &adminFixture{
 		pool: pool, gh: f, userID: userID,
-		worker: &adminjobs.Worker{Pool: pool, GitHub: gh, Sealer: sealer, Now: time.Now, Log: slog.New(slog.DiscardHandler), WriteInterval: time.Millisecond},
+		worker: &adminjobs.Worker{Pool: testdb.Worker(t, pool), GitHub: gh, Keyring: sealer, Now: time.Now, Log: slog.New(slog.DiscardHandler), WriteInterval: time.Millisecond},
 	}
 }
 
@@ -315,13 +430,17 @@ func (a *adminFixture) submit(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	a.keys++
+	payload := json.RawMessage(`{}`)
+	if req.Payload != nil {
+		payload, _ = json.Marshal(req.Payload)
+	}
 	id := secure.RandomToken()
 	ctx := context.Background()
-	err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+	err = store.WithInstallation(ctx, a.pool, a.userID, instID, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, adminstore.NewOperation{
 			ID: id, InstallationID: instID, AccountID: 100, ActorUserID: a.userID, SessionHash: secure.Hash(actorSession),
 			IdempotencyKey: fmt.Sprintf("00000000-0000-4000-8000-%012d", a.keys), Fingerprint: req.Fingerprint(),
-			Kind: req.Kind, TeamSlug: req.TeamSlug, Role: req.Role, Logins: req.Logins,
+			Kind: req.Kind, Mode: req.Mode, TeamSlug: req.TeamSlug, Role: req.Role, Payload: payload, Targets: adminTargetInputs(req.Targets),
 		})
 		return err
 	})
@@ -333,7 +452,7 @@ func (a *adminFixture) submit(t *testing.T, body string) string {
 
 func (a *adminFixture) run(ctx context.Context, t *testing.T, id string) {
 	t.Helper()
-	if err := a.worker.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id}}); err != nil {
+	if err := a.worker.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id, InstallationID: instID}}); err != nil {
 		t.Fatalf("work: %v", err)
 	}
 }
@@ -346,7 +465,7 @@ func (a *adminFixture) results(t *testing.T, id string) (string, string) {
 	if err := a.pool.QueryRow(ctx, `SELECT status FROM administration_operations WHERE id = $1`, id).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := a.pool.Query(ctx, `SELECT login || '=' || status || ':' || coalesce(code, '') FROM administration_targets WHERE operation_id = $1 ORDER BY position`, id)
+	rows, err := a.pool.Query(ctx, `SELECT coalesce(login,target_ref) || '=' || status || ':' || coalesce(code, '') FROM administration_targets WHERE operation_id = $1 ORDER BY position`, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,4 +474,16 @@ func (a *adminFixture) results(t *testing.T, id string) (string, string) {
 		t.Fatal(err)
 	}
 	return status, strings.Join(got, " ")
+}
+
+func adminTargetInputs(targets []administration.Target) []adminstore.TargetInput {
+	out := make([]adminstore.TargetInput, 0, len(targets))
+	for _, target := range targets {
+		var login *string
+		if target.Kind == administration.TargetLogin {
+			login = &target.Login
+		}
+		out = append(out, adminstore.TargetInput{Kind: target.Kind, Ref: target.Ref, Login: login})
+	}
+	return out
 }

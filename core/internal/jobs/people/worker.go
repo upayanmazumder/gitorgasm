@@ -1,0 +1,152 @@
+package people
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	peoplestore "github.com/upayanmazumder/gitorgasm/core/internal/store/people"
+)
+
+// Worker publishes a directory only after every organization and team page succeeds.
+type Worker struct {
+	river.WorkerDefaults[queue.SyncPeople]
+	Pool   *pgxpool.Pool
+	GitHub *github.Client
+	Now    func() time.Time
+}
+
+const (
+	peopleTimeout = 50 * time.Minute
+	peopleBudget  = 40 * time.Minute
+	peopleLockKey = `hashtextextended('gitorgasm:sync_people:' || $1::bigint::text, 0)`
+)
+
+func (w *Worker) Timeout(*river.Job[queue.SyncPeople]) time.Duration { return peopleTimeout }
+
+func (w *Worker) Work(ctx context.Context, job *river.Job[queue.SyncPeople]) error {
+	id := job.Args.InstallationID
+	return execution.WithSessionLock(ctx, w.Pool, peopleLockKey, id, func(conn *pgxpool.Conn) error {
+		err := w.sync(ctx, conn, id)
+		var snooze *river.JobSnoozeError
+		if err == nil || errors.As(err, &snooze) {
+			return err
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if ferr := execution.WithWorkerConn(cleanup, conn, id, func(tx pgx.Tx) error {
+			return peoplestore.RecordFailure(cleanup, tx, id, failureCode(err), w.Now().UTC())
+		}); ferr != nil {
+			return errors.Join(execution.RetryDecision(err), ferr)
+		}
+		return execution.RetryDecision(err)
+	})
+}
+
+func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) error {
+	var inst peoplestore.Installation
+	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		var err error
+		inst, err = peoplestore.InstallationIdentity(ctx, tx, id)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	started := w.Now().UTC()
+	var run peoplestore.Run
+	err = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		var err error
+		run, err = peoplestore.StartRun(ctx, tx, id, started)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if inst.AccountType != "Organization" && run.Cursor.Resource != peoplestore.ResourceComplete {
+		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+			return peoplestore.StagePage(ctx, tx, run.ID, "teams", 0, 1, []peoplestore.Team{},
+				peoplestore.Cursor{Resource: peoplestore.ResourceComplete})
+		}); err != nil {
+			return err
+		}
+		run.Cursor = peoplestore.Cursor{Resource: peoplestore.ResourceComplete}
+	}
+	var teams []peoplestore.Team
+	teamsLoaded := false
+	for run.Cursor.Resource != peoplestore.ResourceComplete {
+		if w.Now().Sub(started) >= peopleBudget {
+			return river.JobSnooze(time.Second)
+		}
+		rows, nextURL, err := w.readPage(ctx, id, inst.Login, run.Cursor)
+		if err != nil {
+			return err
+		}
+		if !teamsLoaded && nextURL == "" && (run.Cursor.Resource == "owners" || run.Cursor.Resource == "team_repositories") {
+			err = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+				var err error
+				teams, err = peoplestore.RunTeams(ctx, tx, run.ID)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			teamsLoaded = true
+		}
+		next, err := advance(run.Cursor, nextURL, teams)
+		if err != nil {
+			return err
+		}
+		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+			return peoplestore.StagePage(ctx, tx, run.ID, run.Cursor.Resource,
+				run.Cursor.TeamID, run.Cursor.PageNumber, rows, next)
+		}); err != nil {
+			return err
+		}
+		run.Cursor = next
+	}
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
+	return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		generation, err := peoplestore.Publish(ctx, tx, id, run.ID, w.Now().UTC())
+		if err != nil || generation == 0 {
+			return err
+		}
+		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)
+		return err
+	})
+}
+
+func failureCode(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "interrupted"
+	case github.IsKind(err, github.KindRateLimited):
+		return "github_rate_limited"
+	case github.IsKind(err, github.KindUnauthorized):
+		return "github_unauthorized"
+	case github.IsKind(err, github.KindForbidden):
+		return "github_forbidden"
+	case github.IsKind(err, github.KindNotFound):
+		return "github_not_found"
+	case github.IsKind(err, github.KindInvalid):
+		return "github_invalid_request"
+	case github.IsKind(err, github.KindTransient):
+		return "github_unavailable"
+	default:
+		return "sync_failed"
+	}
+}

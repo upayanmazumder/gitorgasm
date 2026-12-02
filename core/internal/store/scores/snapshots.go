@@ -22,18 +22,35 @@ type ScoringState struct {
 	LastIngestedAt   *time.Time `json:"last_ingested_at"`
 	LastScoredAt     *time.Time `json:"last_scored_at"`
 	IngestionFailed  bool       `json:"ingestion_failed"`
+	InputVersion     int16      `json:"input_version"`
+	DataAsOf         *time.Time `json:"data_as_of"`
+	PendingWork      bool       `json:"pending_work"`
 }
 
 func GetScoringState(ctx context.Context, q store.DBTX, installationID, userID int64) (ScoringState, error) {
+	return scanScoringState(q.QueryRow(ctx, scoringStateSelect+`
+		JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
+		WHERE i.github_id = $1 AND i.deleted_at IS NULL`, installationID, userID))
+}
+
+// WorkerScoringState reads only the installation bound by the actual worker login.
+func WorkerScoringState(ctx context.Context, q store.DBTX, installationID int64) (ScoringState, error) {
+	return scanScoringState(q.QueryRow(ctx, scoringStateSelect+`
+		WHERE i.github_id = $1 AND i.deleted_at IS NULL`, installationID))
+}
+
+const scoringStateSelect = `SELECT COALESCE(state.generation, 0), COALESCE(state.scored_generation, 0),
+	state.last_ingested_at, state.last_scored_at, state.last_failed_at IS NOT NULL,
+	COALESCE(state.input_version, 0), state.data_as_of,
+	EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL)
+	    OR EXISTS (SELECT FROM contribution_dirty_sources ds WHERE ds.installation_id = i.github_id)
+	FROM installations i
+	LEFT JOIN scoring_state state ON state.installation_id = i.github_id`
+
+func scanScoringState(row pgx.Row) (ScoringState, error) {
 	var s ScoringState
-	err := q.QueryRow(ctx, `SELECT COALESCE(state.generation, 0), COALESCE(state.scored_generation, 0),
-		state.last_ingested_at, state.last_scored_at, state.last_failed_at IS NOT NULL
-		FROM installations i
-		LEFT JOIN scoring_state state ON state.installation_id = i.github_id
-		LEFT JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
-		WHERE i.github_id = $1 AND i.deleted_at IS NULL AND ($2 = 0 OR ui.user_id IS NOT NULL)`,
-		installationID, userID).
-		Scan(&s.Generation, &s.ScoredGeneration, &s.LastIngestedAt, &s.LastScoredAt, &s.IngestionFailed)
+	err := row.Scan(&s.Generation, &s.ScoredGeneration, &s.LastIngestedAt, &s.LastScoredAt, &s.IngestionFailed,
+		&s.InputVersion, &s.DataAsOf, &s.PendingWork)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, store.ErrNotFound
 	}
@@ -41,11 +58,21 @@ func GetScoringState(ctx context.Context, q store.DBTX, installationID, userID i
 }
 
 func StoreSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation, userID int64, queryKey string, result json.RawMessage, markScored bool) error {
+	row := tx.QueryRow(ctx, `SELECT state.generation FROM scoring_state state
+		JOIN user_installations ui ON ui.installation_id = state.installation_id AND ui.user_id = $2
+		WHERE state.installation_id = $1 FOR UPDATE OF state`, installationID, userID)
+	return storeSnapshot(ctx, tx, row, installationID, generation, queryKey, result, markScored)
+}
+
+// StoreWorkerSnapshot publishes the bound worker's generation with the same CAS fence.
+func StoreWorkerSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
+	row := tx.QueryRow(ctx, `SELECT generation FROM scoring_state WHERE installation_id = $1 FOR UPDATE`, installationID)
+	return storeSnapshot(ctx, tx, row, installationID, generation, queryKey, result, markScored)
+}
+
+func storeSnapshot(ctx context.Context, tx pgx.Tx, row pgx.Row, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
 	var current int64
-	err := tx.QueryRow(ctx, `SELECT state.generation FROM scoring_state state
-		LEFT JOIN user_installations ui ON ui.installation_id = state.installation_id AND ui.user_id = $2
-		WHERE state.installation_id = $1 AND ($2 = 0 OR ui.user_id IS NOT NULL) FOR UPDATE OF state`,
-		installationID, userID).Scan(&current)
+	err := row.Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.ErrNotFound
 	}
@@ -78,9 +105,9 @@ func StoreSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation, u
 func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey string) (json.RawMessage, error) {
 	var data json.RawMessage
 	err := q.QueryRow(ctx, `SELECT ss.result FROM score_snapshots ss
-		LEFT JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $4
-		WHERE ss.installation_id = $1 AND ss.generation = $2 AND ss.query_key = $3
-		AND ($4 = 0 OR ui.user_id IS NOT NULL)`, installationID, generation, queryKey, userID).Scan(&data)
+		JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $4
+		WHERE ss.installation_id = $1 AND ss.generation = $2 AND ss.query_key = $3`,
+		installationID, generation, queryKey, userID).Scan(&data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

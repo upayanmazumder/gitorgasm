@@ -6,7 +6,7 @@ import (
 )
 
 func TestSealedTokenIsBoundToItsOwner(t *testing.T) {
-	s, err := NewSealer(bytes.Repeat([]byte{1}, 32))
+	s, err := newSealer(bytes.Repeat([]byte{1}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestSealedTokenIsBoundToItsOwner(t *testing.T) {
 	if _, err := s.Open(sealed, []byte("user-1")); err == nil {
 		t.Fatal("opened a tampered value")
 	}
-	other, _ := NewSealer(bytes.Repeat([]byte{2}, 32))
+	other, _ := newSealer(bytes.Repeat([]byte{2}, 32))
 	if _, err := other.Open(s.Seal([]byte("x"), nil), nil); err == nil {
 		t.Fatal("opened with another key")
 	}

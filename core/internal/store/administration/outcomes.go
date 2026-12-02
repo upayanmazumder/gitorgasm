@@ -5,6 +5,32 @@ package administration
 // Unknown codes return empty text and are rejected by mutation helpers.
 func OutcomeMessage(code string) string {
 	switch code {
+	case "member_removed":
+		return "The user was removed from the organization."
+	case "team_member_removed":
+		return "The selected team membership was removed."
+	case "invitation_cancelled":
+		return "The organization invitation was cancelled."
+	case "team_created":
+		return "The team was created."
+	case "team_updated":
+		return "The team was updated."
+	case "team_deleted":
+		return "The team was deleted."
+	case "not_member":
+		return "The user is not an organization member."
+	case "not_team_member":
+		return "The user is not a member of the selected team."
+	case "invitation_absent":
+		return "The organization invitation is no longer pending."
+	case "team_unchanged":
+		return "The team already has the requested settings."
+	case "self_removal_forbidden":
+		return "You cannot remove yourself from the organization with this action."
+	case "team_conflict":
+		return "GitHub could not apply the team settings because they conflict with an existing team."
+	case "cancelled":
+		return "The operation was cancelled before this target was attempted."
 	case "role_changed":
 		return "The organization role was changed."
 	case "invitation_sent":

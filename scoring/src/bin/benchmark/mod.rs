@@ -18,7 +18,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         return Err("--limit-seconds must be positive".into());
     }
     let mut catalog = ScoringCatalog::default();
-    catalog.replace_organization("bench", workload::signals(), vec![])?;
+    catalog.replace_organization("bench", workload::signals(), vec![], vec![])?;
     let started = Instant::now();
     let scores = catalog.query("bench", &ScoreQuery::default())?;
     let elapsed = started.elapsed();

@@ -1,10 +1,12 @@
 import { panelVariants } from '@/components/ui';
 
+import { AuditPanel } from '../audit';
 import type { Capability } from '../data';
 import { RequestEditor } from '../editor';
 import { RecentRequests } from '../history';
 import { OperationProgress } from '../progress';
 import { RequestReview } from '../review';
+import { PeopleDirectory } from './people-directory';
 import { usePeopleWorkspace } from './use-people-workspace';
 
 interface Props {
@@ -36,6 +38,8 @@ export function PeopleWorkspace({ login, capability }: Props) {
           onReviewAgain={workspace.reviewAgain}
           onClose={workspace.closeProgress}
           register={register}
+          onOpen={workspace.openReceipt}
+          onCheckRecent={workspace.checkRecent}
         />
       )}
       <section
@@ -76,6 +80,8 @@ export function PeopleWorkspace({ login, capability }: Props) {
         onOpen={workspace.openReceipt}
         register={register}
       />
+      <PeopleDirectory login={login} />
+      <AuditPanel login={login} />
     </>
   );
 }

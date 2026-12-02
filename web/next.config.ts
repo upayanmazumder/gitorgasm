@@ -37,10 +37,13 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: '/((?!api/).*)', headers: securityHeaders }];
   },
-  // Proxy only /v1 so authentication uses the same browser origin.
+  // Keep API requests on the browser origin for session authentication.
   async rewrites() {
     if (!env.API_ORIGIN) return [];
-    return [{ source: '/api/v1/:path*', destination: `${env.API_ORIGIN}/v1/:path*` }];
+    return [
+      { source: '/api/v1/:path*', destination: `${env.API_ORIGIN}/v1/:path*` },
+      { source: '/api/v2/:path*', destination: `${env.API_ORIGIN}/v2/:path*` },
+    ];
   },
 };
 

@@ -1,6 +1,6 @@
 # Scoring
 
-This Rust crate scores a complete snapshot of one organization's GitHub contributions. It does not fetch contributions or persist them. The caller must provide the organization's complete, fresh signal snapshot and memberships; it must not mix organizations. Re-run the scorer on each refreshed snapshot rather than adding scores from earlier runs. Results are deterministic for the same signals, memberships, and query; no implicit current time is used.
+This Rust crate scores a complete snapshot of one organization's GitHub contributions. It does not fetch contributions or persist them. The caller supplies complete signals, team definitions and memberships without mixing organizations. Re-run each refreshed snapshot rather than adding earlier point totals. Results are deterministic for the same inputs and query; no implicit current time is used.
 
 ## Module structure
 
@@ -34,22 +34,27 @@ For custom `rules`, base points are per-type entries, later duplicate entries ov
 
 ## CLI JSON contract
 
-From `scoring/`, run `cargo run --bin score < request.json > scores.json`, or build with `cargo build --bin score` and invoke `target/debug/score`. Input is **one** JSON object on stdin with all four top-level fields:
+From `scoring/`, run `cargo run --bin score < request.json > scores.json`, or build with `cargo build --bin score` and invoke `target/debug/score`. Input is **one** JSON object on stdin; `teams` is optional and defaults to `[]`:
 
 ```json
 {
   "organization": "12345",
   "signals": [
-    {"userId": 42, "userLogin": "alice", "type": "pr_open", "repo": "api", "eventTimestamp": "2026-01-05T10:00:00Z", "metadata": {"isBot": false}}
+    {"userId": 42, "userLogin": "alice", "type": "pr_open", "repo": "org/api", "eventTimestamp": "2026-01-05T10:00:00Z", "metadata": {"isBot": false}}
+  ],
+  "teams": [
+    {"teamSlug": "backend", "teamName": "Backend", "repositoryNames": ["org/api"]}
   ],
   "memberships": [
-    {"userId": 42, "teamSlug": "backend", "teamName": "Backend", "repositoryNames": ["api"]}
+    {"userId": 42, "teamSlug": "backend", "teamName": "Backend"}
   ],
   "query": {}
 }
 ```
 
-`organization` is a nonblank string (an installation ID or account login); `signals` is the complete selected organization snapshot, not incremental point totals; `memberships` may be `[]`. Each signal requires integer `userId`, string `userLogin`, `type`, `repo`, and RFC 3339 `eventTimestamp`. Types are `commit`, `pr_open`, `pr_merge`, `pr_close_no_merge`, `issue_open`, `issue_close`, `review`, `review_comment`, `comment`, or `spam`. `metadata` is optional; fields are optional `isBot`, `isSelfReview`, `isSelfMerge`, `isInMergedPR`, `hasLinkedIssue`, `hasLinkedPR` booleans, `state` string, and `additions`/`deletions` signed integers. Metadata is scoring flags and line counts only; no message/body/content is needed. Each membership requires integer `userId`, string `teamSlug`, `teamName`, and optionally `repositoryNames` (array of repository names or null). If *any* membership of a team has listed repositories, its team score includes only those repositories; otherwise it includes all repos.
+`organization` is a nonblank string (installation ID or account login); `signals` is the complete selected snapshot, not incremental point totals. Each signal requires integer `userId`, string `userLogin`, `type`, `repo`, and RFC 3339 `eventTimestamp`. Types are `commit`, `pr_open`, `pr_merge`, `pr_close_no_merge`, `issue_open`, `issue_close`, `review`, `review_comment`, `comment`, or standalone `spam` (the GitHub ingester never fabricates spam). Optional metadata contains `isBot`, `isSelfReview`, `isSelfMerge`, `isInMergedPR`, `hasLinkedIssue`, `hasLinkedPR` booleans, `state`, and integer `additions`/`deletions`; no message/body/content is needed.
+
+Definitions contain `teamSlug`, `teamName` and optional `repositoryNames`. Definition restrictions are authoritative: absent/null means unrestricted, `[]` means no repositories, and a populated list restricts by qualified name. Definitions without members produce zero-score rows. Memberships contain real integer `userId`, `teamSlug`, `teamName`, and optional `repositoryNames`. Without a definition, listed membership restrictions are combined; no listed restriction means unrestricted. Duplicate memberships do not inflate member counts.
 
 `query: {}` selects all events with the balanced default rules. It can contain:
 
@@ -62,7 +67,7 @@ From `scoring/`, run `cargo run --bin score < request.json > scores.json`, or bu
 
 A period is `{ "kind": "all" }`, `{ "kind": "custom", "start": RFC3339, "end": RFC3339 }`, or `{ "kind": "preset", "preset": NAME, "as_of": RFC3339 }`. Preset names: `today`, `this_week`, `this_month`, `last7_days`, `last30_days`. `as_of` is **required**, is the exclusive end, and eliminates clock-dependent cache keys. Every bounded period includes its start and excludes its end; invalid or zero-width bounds fail. Note `as_of` is snake_case inside `period`, while filter and signal fields are camelCase. All optional filter fields default to no restriction. Preset is `all`, `code` (commits and PRs), `reviews` (reviews and comments), or `issues`. Lists intersect with the preset and each other. `search` is a trimmed ASCII case-insensitive substring of a login **or** repository name. Query may also contain `rules` as a complete camelCase `Ruleset` JSON object with `basePoints`, `multipliers`, `reviewStateWeights`, `dailyQuotas`, `diminishingReturns` (`weeklyThreshold`, `decayFactor`, `floorFraction`), `zeroPointConditions`, `spamPenalty`, and `prClosedNoMergePenalty`. Omit `rules` to use all defaults; specifying it requires the complete object. Rule entries use `type` for contribution types, `kind` for multiplier/zero-point kinds, and `appliesTo` for multiplier signal types.
 
-Stdout contains a single `Scoreboards` JSON object `{ "contributors": [...], "repositories": [...], "teams": [...] }`. Contributor rows contain `userId`, `userLogin`; repository rows `repoName`; team rows `teamSlug`, `teamName`, `memberCount`. Every row also contains `rank`, `score`, `breakdown` (`commits`, `pullRequests`, `reviews`, `reviewComments`, `issues`, `comments`, `penalties`), `counts` (same categories except penalties), `additions`, and `deletions`. Empty memberships produce `teams: []`. Invalid JSON, incomplete envelopes, unsupported event types, invalid timestamps/rules/periods, or empty organization names exit with code 2 and an error on stderr, not success JSON. I/O and other internal failures exit with code 1.
+Stdout is one `Scoreboards` JSON object `{ "contributors": [...], "repositories": [...], "teams": [...] }`. Contributor rows contain `userId`, `userLogin`; repository rows `repoName`; team rows `teamSlug`, `teamName`, `memberCount`. Every row also contains `rank`, `score`, `breakdown` (`commits`, `pullRequests`, `reviews`, `reviewComments`, `issues`, `comments`, `penalties`), `counts` (same categories except penalties), `additions`, and `deletions`. Empty definitions and memberships produce `teams: []`; definitions without members retain zero rows. Invalid JSON, incomplete envelopes, unsupported types, invalid timestamps/rules/periods, or empty organization names exit 2 with stderr, not success JSON. I/O/internal failures exit 1.
 
 To validate a saved query without scoring a snapshot, run `cargo run --bin score -- --validate-query < query.json`. This mode reads a **bare** `ScoreQuery` object (for example `{}` or the query example above), writes no stdout on success, and exits with code 2 on invalid JSON, period, filter enum, or rules. `ScoreQuery::validate()` exposes the same validation to Rust callers.
 
@@ -73,7 +78,7 @@ Out-of-range period dates or overflowing UTC conversions are invalid input, not 
 
 ## Query API, presets and cache
 
-`ScoringCatalog::replace_organization(name, signals, memberships)` replaces that organization's snapshot and invalidates only its cached results. `catalog.query(name, &ScoreQuery::default())` scores the default; custom periods use `Period::Custom { start, end }` and relative periods use `Period::Preset { preset, as_of }`. Use `SignalFilter` for user/repository/type selection, bot exclusion, and search. `save_preset(name, preset_name, query)` and `query_preset(name, preset_name)` retain named options per organization in the catalog process. They are not exposed by the one-shot CLI and are not persistent storage.
+`ScoringCatalog::replace_organization(name, signals, teams, memberships)` replaces one snapshot and invalidates only its cached results. `catalog.query(name, &ScoreQuery::default())` scores the default; custom periods use `Period::Custom { start, end }`, and relative periods use `Period::Preset { preset, as_of }`. `team_leaderboard(signals, rules, definitions, memberships)` provides the team-only adapter. `SignalFilter` selects users, repositories, types, bots and search. Catalog `save_preset`/`query_preset` retain options in process only, not persistent storage or the one-shot CLI.
 
 Rust callers use `PeriodInstant` for `start`, `end`, and `as_of`: `"2024-02-29T00:00:00Z".parse::<PeriodInstant>()?`, or `PeriodInstant::from(offset_datetime)` for an ordinary `time::OffsetDateTime`. The small boundary type retains explicit leap-second metadata; date validity, UTC normalization, ISO weeks, and calendar arithmetic belong to `time`, not a separate calendar implementation.
 

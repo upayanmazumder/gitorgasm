@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '@/api';
 
+import { MAX_QUERY_BYTES, parseScoreQuery } from '../data';
 import { defaultForm, fromQuery, toQuery } from '../form';
 import { errorMessage } from '../state';
+import { rules } from './fixtures';
 
 describe('toQuery', () => {
   it('leaves named periods unanchored so the server uses the latest ingest', () => {
@@ -38,12 +40,49 @@ describe('toQuery', () => {
       userId: '7',
       kinds: 'review, commit',
       excludeBots: false,
-      rules: '{"spamPenalty":0}',
+      rules: JSON.stringify(rules),
     };
     expect(fromQuery(toQuery(form))).toEqual({
       ...form,
-      rules: JSON.stringify({ spamPenalty: 0 }, null, 2),
+      rules: JSON.stringify(rules, null, 2),
+      sourceQuery: toQuery(form),
     });
+  });
+});
+
+describe('complete scoring option transfer', () => {
+  it('preserves multiple users, repositories, and explicit anchors through the form', () => {
+    const query = parseScoreQuery(
+      JSON.stringify({
+        period: { kind: 'preset', preset: 'last7_days', as_of: '2026-12-01T12:34:56.000Z' },
+        filter: {
+          users: [9, 6],
+          repositories: ['acme/api', 'acme/web'],
+          kinds: ['review'],
+          excludeBots: false,
+        },
+        rules,
+      })
+    );
+    const form = fromQuery(query);
+    expect(toQuery(form)).toEqual(query);
+    expect(toQuery({ ...form, search: 'literal%' })).toEqual({
+      ...query,
+      filter: { ...query.filter, search: 'literal%' },
+    });
+  });
+
+  it('bounds UTF-8 bytes and rejects score payloads, unknown fields, and incomplete rules', () => {
+    expect(() =>
+      parseScoreQuery(JSON.stringify({ filter: { search: 'é'.repeat(MAX_QUERY_BYTES / 2) } }))
+    ).toThrow(/16 KiB/);
+    expect(() => parseScoreQuery('{\"data\":{\"contributors\":[]}}')).toThrow(
+      /complete scoring query/
+    );
+    expect(() => parseScoreQuery('{\"rules\":{\"spamPenalty\":0}}')).toThrow(
+      /complete scoring query/
+    );
+    expect(() => parseScoreQuery('{')).toThrow(/valid JSON/);
   });
 });
 

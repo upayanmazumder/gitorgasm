@@ -51,8 +51,10 @@ down: ## Stop the local stack (keeps the database volume)
 	docker compose --profile github down
 
 .PHONY: db
-db: .env.local ## Start only postgres (used by tests)
+db: .env.local ## Start postgres and provision local runtime roles (used by tests)
 	docker compose up -d --wait postgres
+	docker compose run --rm bootstrap
+
 
 SCORE_DEV_BIN := $(abspath $(SCORING))/target/debug/score
 
@@ -62,11 +64,11 @@ score-bin: ## Build the Rust score binary used by host runs and Go tests
 
 .PHONY: run-api
 run-api: db score-bin ## Run migrations, then the API on the host (go run)
-	set -a && . ./.env.local && set +a && cd $(CORE) && go run ./cmd/gitorgasm migrate && SCORING_BIN=$(SCORE_DEV_BIN) go run ./cmd/gitorgasm api
+	set -a && . ./.env.local && set +a && cd $(CORE) && DATABASE_URL="$${MIGRATION_DATABASE_URL:-$(TEST_DATABASE_URL)}" go run ./cmd/gitorgasm migrate && DATABASE_URL="postgres://gitorgasm_api:gitorgasm_api@127.0.0.1:55432/gitorgasm?sslmode=disable" SYSTEM_DATABASE_URL="$${SYSTEM_DATABASE_URL:-postgres://gitorgasm_system:gitorgasm_system@127.0.0.1:55432/gitorgasm?sslmode=disable}" SCORING_BIN=$(SCORE_DEV_BIN) go run ./cmd/gitorgasm api
 
 .PHONY: run-worker
-run-worker: db score-bin ## Run the worker on the host (go run; needs the GITHUB_* group)
-	set -a && . ./.env.local && set +a && cd $(CORE) && METRICS_ADDR=:9091 SCORING_BIN=$(SCORE_DEV_BIN) go run ./cmd/gitorgasm worker
+run-worker: db score-bin ## Run migrations, then the worker on the host (needs the GITHUB_* group)
+	set -a && . ./.env.local && set +a && cd $(CORE) && DATABASE_URL="$${MIGRATION_DATABASE_URL:-$(TEST_DATABASE_URL)}" go run ./cmd/gitorgasm migrate && DATABASE_URL="$${WORKER_DATABASE_URL:-postgres://gitorgasm_worker:gitorgasm_worker@127.0.0.1:55432/gitorgasm?sslmode=disable}" SYSTEM_DATABASE_URL="$${SYSTEM_DATABASE_URL:-postgres://gitorgasm_system:gitorgasm_system@127.0.0.1:55432/gitorgasm?sslmode=disable}" METRICS_ADDR=:9091 SCORING_BIN=$(SCORE_DEV_BIN) go run ./cmd/gitorgasm worker
 
 .PHONY: smoke
 smoke: up ## Start the stack and check health, readiness, and an authenticated route

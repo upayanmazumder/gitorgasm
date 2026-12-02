@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -11,33 +12,59 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
 func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error {
 	started := w.Now().UTC()
-	run, err := contributions.OpenContributionRun(ctx, conn, id, started)
-	if err != nil {
-		return err
-	}
-	if run == nil {
-		last, err := contributions.LastIngestion(ctx, conn, id)
+	var run *contributions.ContributionRun
+	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		if _, err := tenancy.WorkerInstallationLogin(ctx, tx, id); err != nil {
+			return err
+		}
+		kind, err := contributions.PendingRunKind(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if kind == "scoped" {
+			return river.JobSnooze(time.Minute)
+		}
+		run, err = contributions.OpenContributionRun(ctx, tx, id, started)
+		if err != nil || run != nil {
+			return err
+		}
+		last, err := contributions.LastIngestion(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		version, err := contributions.IngestionInputVersion(ctx, tx, id)
 		if err != nil {
 			return err
 		}
 		dayStart := started.Truncate(24 * time.Hour)
-		if last != nil && !last.Before(dayStart) {
+		if version == contributions.InputVersion && last != nil && !last.Before(dayStart) {
 			return nil
 		}
-		if run, err = contributions.BeginContributionRun(ctx, conn, id, started); err != nil {
-			return err
-		}
+		run, err = contributions.BeginContributionRun(ctx, tx, id, started)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil || run == nil {
+		return err
 	}
 
 	var cursor *tenancy.RepoCursor
 	for {
-		repos, err := tenancy.ListRepositories(ctx, conn, id, cursor, 100)
+		var repos []tenancy.Repository
+		err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+			var err error
+			repos, err = tenancy.WorkerListRepositories(ctx, tx, id, cursor, 100)
+			return err
+		})
 		if err != nil {
 			return err
 		}
@@ -59,7 +86,7 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 	if err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+	return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		generation, err := contributions.PublishContributionRun(ctx, tx, run.ID, id)
 		if err != nil {
 			return err

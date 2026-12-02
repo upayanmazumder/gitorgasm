@@ -1,7 +1,7 @@
 //! Balanced event scoring shared by contributor, repository, and team views.
 
 use crate::ScoringError;
-use crate::model::{ContributorScore, RepositoryScore, Ruleset, Signal, TeamMembership, TeamScore};
+use crate::model::{ContributorScore, RepositoryScore, Ruleset, Signal, TeamDefinition, TeamMembership, TeamScore};
 
 mod aggregation;
 mod points;
@@ -14,7 +14,7 @@ pub(crate) use aggregation::scoreboards;
 /// # Errors
 /// Returns an error for invalid rules, timestamps, or overflowing totals.
 pub fn contributor_leaderboard(signals: &[Signal], rules: &Ruleset) -> Result<Vec<ContributorScore>, ScoringError> {
-    Ok(scoreboards(signals.iter(), rules, &[])?.contributors)
+    Ok(scoreboards(signals.iter(), rules, &[], &[])?.contributors)
 }
 
 /// Repository leaderboard using the same scored events as contributors.
@@ -22,17 +22,19 @@ pub fn contributor_leaderboard(signals: &[Signal], rules: &Ruleset) -> Result<Ve
 /// # Errors
 /// Returns an error for invalid rules, timestamps, or overflowing totals.
 pub fn repository_leaderboard(signals: &[Signal], rules: &Ruleset) -> Result<Vec<RepositoryScore>, ScoringError> {
-    Ok(scoreboards(signals.iter(), rules, &[])?.repositories)
+    Ok(scoreboards(signals.iter(), rules, &[], &[])?.repositories)
 }
 
 /// Team leaderboard; team repository restrictions apply after per-user scoring.
+/// Definitions create zero-member rows and take precedence over membership restrictions.
 ///
 /// # Errors
 /// Returns an error for invalid rules, timestamps, or overflowing totals.
 pub fn team_leaderboard(
     signals: &[Signal],
     rules: &Ruleset,
+    definitions: &[TeamDefinition],
     memberships: &[TeamMembership],
 ) -> Result<Vec<TeamScore>, ScoringError> {
-    Ok(scoreboards(signals.iter(), rules, memberships)?.teams)
+    Ok(scoreboards(signals.iter(), rules, definitions, memberships)?.teams)
 }

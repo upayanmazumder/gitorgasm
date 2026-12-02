@@ -7,17 +7,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
+	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
 func TestSyncMirrorsRepositoriesAndTombstonesRemoved(t *testing.T) {
 	f := &fakeGitHub{}
 	pool, gh := setup(t, f)
 	seedStale(t, pool)
-	w := &sync.Worker{Pool: pool, GitHub: gh, Now: time.Now}
+	w := &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}
 
 	if err := work(t, w); err != nil {
 		t.Fatalf("sync: %v", err)
@@ -50,7 +53,7 @@ func TestSyncSnoozesOnRateLimitWithoutTombstoning(t *testing.T) {
 	f := &fakeGitHub{rateLimitPage: 2}
 	pool, gh := setup(t, f)
 	seedStale(t, pool)
-	err := work(t, &sync.Worker{Pool: pool, GitHub: gh, Now: time.Now})
+	err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now})
 
 	var snooze *river.JobSnoozeError
 	if !errors.As(err, &snooze) || snooze.Duration < time.Minute || snooze.Duration > 3*time.Minute {
@@ -62,7 +65,7 @@ func TestSyncSnoozesOnRateLimitWithoutTombstoning(t *testing.T) {
 	}
 	var lastErr *string
 	_ = pool.QueryRow(context.Background(), `SELECT last_error FROM sync_state WHERE installation_id = $1`, instID).Scan(&lastErr)
-	if lastErr == nil || !strings.Contains(*lastErr, "rate limit") {
+	if lastErr == nil || *lastErr != "github_rate_limited" {
 		t.Fatalf("last_error = %v", lastErr)
 	}
 }
@@ -79,7 +82,7 @@ func TestConcurrentSyncOfSameInstallationIsDeferred(t *testing.T) {
 	if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended('gitorgasm:sync_installation:' || $1::bigint::text, 0))`, instID); err != nil {
 		t.Fatal(err)
 	}
-	err = work(t, &sync.Worker{Pool: pool, GitHub: gh, Now: time.Now})
+	err = work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now})
 	var snooze *river.JobSnoozeError
 	if !errors.As(err, &snooze) {
 		t.Fatalf("err = %v, want snooze while another pass holds the lock", err)
@@ -93,11 +96,84 @@ func TestSyncMarksUninstalledInstallationDeleted(t *testing.T) {
 	f := &fakeGitHub{gone: true}
 	pool, gh := setup(t, f)
 	seedStale(t, pool)
-	if err := work(t, &sync.Worker{Pool: pool, GitHub: gh, Now: time.Now}); err != nil {
+	if _, err := pool.Exec(t.Context(), `WITH added AS (
+		INSERT INTO users (github_id, login) VALUES (1, 'first'), (2, 'second') RETURNING id)
+		INSERT INTO user_installations (user_id, installation_id) SELECT id, $1 FROM added`, instID); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	ids, err := tenancy.ActiveInstallationIDs(context.Background(), pool)
-	if err != nil || len(ids) != 0 {
-		t.Fatalf("active installations = %v (%v), want none", ids, err)
+	var active int
+	err := pool.QueryRow(context.Background(), `SELECT count(*) FROM installations WHERE deleted_at IS NULL AND suspended_at IS NULL`).Scan(&active)
+	if err != nil || active != 0 {
+		t.Fatalf("active installations = %d (%v), want none", active, err)
+	}
+	var grants int
+	var finished *time.Time
+	var code *string
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM user_installations WHERE installation_id = $1),
+		last_finished_at, last_error_code FROM sync_state WHERE installation_id = $1`, instID).Scan(&grants, &finished, &code); err != nil {
+		t.Fatal(err)
+	}
+	if grants != 0 || finished == nil || code == nil || *code != "installation_not_found" {
+		t.Fatalf("uninstall grants=%d finished=%v code=%v", grants, finished, code)
+	}
+}
+
+func TestSyncInitialFetchFailureFinishesAttemptAndPreservesSuccess(t *testing.T) {
+	f := &fakeGitHub{installationStatus: 500}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	ctx := t.Context()
+	previous := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	if _, err := pool.Exec(ctx, `INSERT INTO sync_state (installation_id,last_succeeded_at,last_finished_at)
+		VALUES ($1,$2,$2)`, instID, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err == nil {
+		t.Fatal("initial GitHub failure was accepted")
+	}
+	var started, finished, succeeded *time.Time
+	var code, text *string
+	if err := pool.QueryRow(ctx, `SELECT last_started_at,last_finished_at,last_succeeded_at,last_error_code,last_error
+		FROM sync_state WHERE installation_id=$1`, instID).Scan(&started, &finished, &succeeded, &code, &text); err != nil {
+		t.Fatal(err)
+	}
+	if started == nil || finished == nil || finished.Before(*started) || succeeded == nil || !succeeded.Equal(previous) ||
+		code == nil || *code != "github_unavailable" || text == nil || *text != "github_unavailable" {
+		t.Fatalf("attempt started=%v finished=%v success=%v code=%v text=%v", started, finished, succeeded, code, text)
+	}
+	if got := activeRepos(t, pool); len(got) != 1 || got[0] != "removed" {
+		t.Fatalf("failed initial fetch changed repositories: %v", got)
+	}
+	if f.tokenMints.Load() != 0 {
+		t.Fatal("initial fetch failure continued into repository collection")
+	}
+}
+
+func TestSyncPublishesWithSingleWorkerConnection(t *testing.T) {
+	pool, gh := setup(t, &fakeGitHub{})
+	seedStale(t, pool)
+	cfg := testdb.Worker(t, pool).Config()
+	cfg.MaxConns = 1
+	workerPool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(workerPool.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	worker := &sync.Worker{Pool: workerPool, Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}
+	if err := worker.Work(ctx, &river.Job[queue.SyncInstallation]{Args: queue.SyncInstallation{InstallationID: instID}}); err != nil {
+		t.Fatalf("sync holding the only worker connection: %v", err)
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra,web" {
+		t.Fatalf("single-connection publication repositories = %v", got)
+	}
+	var followups int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE args->>'installation_id' = $1::bigint::text
+		AND kind IN ('ingest_contributions','sync_people','ingest_incremental')`, instID).Scan(&followups); err != nil || followups != 3 {
+		t.Fatalf("atomic followups = %d, %v", followups, err)
 	}
 }

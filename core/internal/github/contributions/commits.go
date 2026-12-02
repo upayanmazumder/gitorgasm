@@ -10,29 +10,158 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
-// listCommits uses repos/list-commits; a 409 denotes an empty repository.
+// listCommits uses repos/list-commits on the default branch; 409 means empty.
 func (p *contributionPass) listCommits(ctx context.Context) error {
-	q := url.Values{"per_page": {"100"}, "since": {sinceParam(p.window.CommitsSince)}, "until": {p.window.Until.UTC().Format(time.RFC3339)}}
-	err := contributionPages(ctx, p.client, p.installationID, p.first(0, p.base+"/commits?"+q.Encode()), "repos/list-commits", func(commits []models.ContributionCommit, next string) (bool, error) {
-		batch := make([]models.Contribution, 0, len(commits))
-		for _, commit := range commits {
-			if commit.Author == nil {
-				continue // Unlinked git identity, not a GitHub user.
+	since := p.window.CommitsSince
+	if p.state.CommitRefresh {
+		since = historyStart
+	}
+	q := url.Values{"per_page": {"100"}, "since": {sinceParam(since)}, "until": {p.window.Until.UTC().Format(time.RFC3339)}}
+	path := p.cursor.Next
+	if path == "" {
+		path = p.base + "/commits?" + q.Encode()
+	}
+	pagePath := path
+	var saved []models.ContributionCommit
+	var savedNext string
+	if p.state.Parent != nil {
+		saved, savedNext = p.state.Parent.Commits, p.state.Parent.Next
+	}
+	err := contributionParentPages(ctx, p.client, p.installationID, path, "repos/list-commits", saved, savedNext, func(commits []models.ContributionCommit, next string) (bool, error) {
+		p.cursor.Next = pagePath
+		p.state.Parent = &parentPage{Commits: commits, Next: next}
+		start, err := resumeIndex(commits, p.cursor, func(c models.ContributionCommit) string { return c.SHA })
+		if err != nil {
+			return false, err
+		}
+		for _, commit := range commits[start:] {
+			if p.cursor.ItemID != commit.SHA || p.cursor.NestedStep == "" {
+				p.resetItem()
+				p.cursor.ItemID = commit.SHA
 			}
-			if commit.Commit.Committer == nil || commit.Commit.Committer.Date.IsZero() || commit.SHA == "" {
-				return false, fmt.Errorf("github commits: missing committer date or SHA")
-			}
-			if err := p.add(&batch, p.window.CommitsSince, "commit", commit.SHA, commit.Author, commit.Commit.Committer.Date); err != nil {
+			if err := p.collectCommit(ctx, commit, since); err != nil {
 				return false, err
 			}
 		}
-		return false, p.emit(batch, p.cursorAfter(0, next, false))
+		if next != "" {
+			p.cursor.Next, p.cursor.ItemID = next, ""
+			p.state.Parent = nil
+			p.resetItem()
+			pagePath = next
+			return false, p.checkpoint(nil, nil, nil, nil)
+		}
+		return true, p.finishCommits()
 	})
-	if hasStatus(err, http.StatusConflict) {
-		err = p.emit(nil, models.ContributionCursor{Phase: models.PhasePulls})
+	if hasStatus(err, http.StatusConflict, "repos/list-commits") {
+		return p.finishCommits()
 	}
-	if err != nil {
+	return err
+}
+
+func (p *contributionPass) finishCommits() error {
+	refresh := p.state.CommitRefresh
+	var scopes []string
+	if p.scope == "commits" && !p.window.CommitsSince.After(historyStart) {
+		scopes = []string{"commits"}
+	}
+	p.state = nestedState{}
+	if p.scope != "" {
+		p.cursor = models.ContributionCursor{Phase: models.PhaseDone}
+	} else if refresh {
+		p.cursor = models.ContributionCursor{Phase: models.PhaseIssues}
+	} else {
+		p.cursor = models.ContributionCursor{Phase: models.PhasePulls}
+	}
+	return p.checkpoint(nil, nil, scopes, nil)
+}
+
+func (p *contributionPass) startCommitRefresh(ctx context.Context) error {
+	p.state = nestedState{CommitRefresh: true}
+	p.cursor = models.ContributionCursor{Phase: models.PhasePulls}
+	if err := p.checkpoint(nil, nil, nil, nil); err != nil {
 		return err
 	}
-	return nil
+	return p.listCommits(ctx)
+}
+
+// collectCommit caches repos/get-commit statistics separately from mutable
+// repos/list-pull-requests-associated-with-commit (all association pages).
+func (p *contributionPass) collectCommit(ctx context.Context, commit models.ContributionCommit, since time.Time) error {
+	if p.state.Commit != nil {
+		commit = *p.state.Commit
+	}
+	if commit.SHA == "" {
+		return fmt.Errorf("github commits: missing SHA")
+	}
+	if commit.Author == nil {
+		p.resetItem()
+		return p.checkpoint(nil, nil, nil, nil)
+	}
+	if commit.Commit.Committer == nil || commit.Commit.Committer.Date.IsZero() {
+		return fmt.Errorf("github commits: missing committer date")
+	}
+	if commit.Commit.Committer.Date.Before(since) || !commit.Commit.Committer.Date.Before(p.window.Until) {
+		p.resetItem()
+		return p.checkpoint(nil, nil, nil, nil)
+	}
+	if p.cursor.NestedStep == "" || p.cursor.NestedStep == "detail" {
+		p.state.Commit = &commit
+		var detail models.ContributionCommitDetail
+		var known bool
+		var err error
+		detail, known = p.cache[commit.SHA]
+		if !known && p.options.CommitDetail != nil {
+			detail, known, err = p.options.CommitDetail(ctx, commit.SHA)
+			if err != nil {
+				return err
+			}
+		}
+		var facts []models.ContributionCommitDetail
+		if !known {
+			var response models.ContributionCommit
+			if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+"/commits/"+url.PathEscape(commit.SHA), "repos/get-commit", &response); err != nil {
+				return err
+			}
+			if response.SHA != commit.SHA || response.Stats == nil || response.Stats.Additions == nil || response.Stats.Deletions == nil {
+				return fmt.Errorf("github commits: missing immutable statistics")
+			}
+			detail = models.ContributionCommitDetail{SHA: commit.SHA, Additions: *response.Stats.Additions, Deletions: *response.Stats.Deletions}
+			facts = []models.ContributionCommitDetail{detail}
+		}
+		if detail.SHA != commit.SHA || detail.Additions < 0 || detail.Deletions < 0 {
+			return fmt.Errorf("github commits: invalid immutable statistics")
+		}
+		p.cache[commit.SHA] = detail
+		p.state.Detail = &detail
+		p.cursor.NestedStep = "commit_associations"
+		p.cursor.NestedURL = p.base + "/commits/" + url.PathEscape(commit.SHA) + "/pulls?per_page=100"
+		if err := p.checkpoint(nil, facts, nil, nil); err != nil {
+			return err
+		}
+	}
+	if p.cursor.NestedStep != "commit_associations" || p.state.Detail == nil || p.cursor.NestedURL == "" {
+		return fmt.Errorf("github commits: incomplete association checkpoint")
+	}
+	return contributionPages(ctx, p.client, p.installationID, p.cursor.NestedURL, "repos/list-pull-requests-associated-with-commit", func(pulls []models.ContributionPull, next string) (bool, error) {
+		for _, pull := range pulls {
+			if pull.ID <= 0 || pull.Number <= 0 {
+				return false, fmt.Errorf("github commit associations: missing pull identity")
+			}
+			if pull.MergedAt != nil && pull.MergedAt.Before(p.window.Until) {
+				p.state.Merged = true
+			}
+		}
+		if next != "" {
+			p.cursor.NestedURL = next
+			return false, p.checkpoint(nil, nil, nil, nil)
+		}
+		detail := p.state.Detail
+		metadata := models.ContributionMetadata{IsInMergedPR: p.state.Merged, Additions: &detail.Additions, Deletions: &detail.Deletions}
+		var events []models.Contribution
+		if err := p.add(&events, since, "commit", commit.SHA, "commits", commit.Author, commit.Commit.Committer.Date, metadata); err != nil {
+			return false, err
+		}
+		p.resetItem()
+		return false, p.checkpoint(events, nil, nil, nil)
+	})
 }

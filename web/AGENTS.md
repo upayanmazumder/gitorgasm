@@ -16,7 +16,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Project Overview
 
-Next.js 16 (App Router) production-ready starter with:
+Next.js 16 (App Router) organization activity and administration app with:
 
 - **Tailwind CSS v4** — utility-first styling, `@custom-variant dark` for class-based dark mode
 - **Framer Motion** — animation primitives via `LazyMotion + domAnimation`
@@ -45,6 +45,8 @@ src/
     globals.css         # Imports only — theme modules live in src/styles
     page.tsx            # Home page
     not-found.tsx       # Custom 404. Replaces the Next.js default, which injects unlayered body styles
+    organizations/      # Directory; [login] scores, people, repositories, analytics, access
+                        # [login]/contributors/[userID] uses stable GitHub user IDs
     motion/             # /motion demo route
   styles/               # The single Sunbeam theme (one :root and .dark for every route)
     tokens.css          # Raw color tokens, radii, panel shadow, mascot colors
@@ -62,22 +64,28 @@ src/
       account/          # Identity, installation, and access actions
       authorization/    # Session state and authorization views
       directory/        # Organization list and empty states
-      navigation/       # OrganizationNav: Scores and People links
-      administration/   # People workspace at /organizations/[login]/people
-        access/         # Owner capability gate and blocked states
-        data/           # Zod schemas, query keys, query and mutation hooks, error copy
-        draft/          # Draft model, login rule, import parsers, workspace reducer
-        editor/         # Action, team, role, member directory, search, import, selection
-        review/         # Exact-target review, acknowledgments, enqueue outcomes
-        progress/       # Live receipt status and itemized results
-        history/        # Recent receipts
-        workspace/      # Composition, receipt URL state, focus requests
+      navigation/       # Scores, People, Repositories, Analytics, Access
+      repositories/     # Literal search, cursor pages, repository links
+      sync/             # Shared metadata/people/scoring status and pending polling
+      access/           # Live installation permissions, subscriptions, capabilities
+      analytics/        # Overview counts, top contributors, shared read/status display
+      contributors/     # Stable-ID profile, repository pages, UTC daily heatmap
+      administration/   # Nine-action People workspace at /organizations/[login]/people
+        access/         # Live mutation gate and independent read-only owner probe
+        data/           # Typed v2 plans/receipts/stream; v1 capability/directory/audit reads
+        draft/          # Typed targets, login rules, import parsers, workspace reducer
+        editor/         # Actions, people sources, invitation selection, team field edits
+        review/         # Frozen exact-target review, acknowledgments, plan submission
+        progress/       # Predictions, explicit execution/cancel, itemized receipts
+        history/        # Actor's recent receipts
+        audit/          # Owner-only cursor-paged audit history
+        workspace/      # Composition, directory, receipt URL state, focus requests
       scores/
-        data/           # API types and query state
+        data/           # Typed boards, ScoreQuery validation, query hooks, Blob downloads
         form/
           fields/       # Date and filter controls
-        presets/        # Saved queries
-        results/        # Score tables
+        presets/        # Active owner-managed presets and full query JSON transfer
+        results/        # Contributor/repository/team tables, details, selected-table CSV
         state/          # Form controller and error messages
     layout/             # PageShell and PageHeader for application pages
     not-found/          # NotFoundView for src/app/not-found.tsx (unmatched routes)
@@ -97,10 +105,9 @@ src/
       status-message.tsx, status-icon.tsx  # Icon + text messages, tone neutral|success|error
       panel.ts          # panelVariants: raised or dashed surface
       sonner.tsx        # Themed <Toaster>
-  api/                  # HTTP layer
-    client.ts           # axios instance `api` + createApiClient()
-    errors.ts           # ApiError class, isApiError(), toApiError()
-    request.ts          # request<S>() — typed, optionally schema-validated
+  api/                  # HTTP layer; import public exports from @/api
+    transport/          # Axios client, createApiClient(), schema-validated request()
+    errors/             # ApiError, normalization, service-availability classification
     index.ts            # Barrel export
   lib/                  # Cross-cutting utilities (no side effects, tree-shakeable)
     utils.ts            # cn() — clsx + tailwind-merge
@@ -124,8 +131,6 @@ src/
     api.ts              # API_TIMEOUT_MS, QUERY_STALE_TIME_MS, QUERY_GC_TIME_MS
     env.ts              # IS_PRODUCTION, IS_DEVELOPMENT, IS_TEST
     index.ts
-  types/                # Cross-cutting TypeScript interfaces
-    index.ts            # ApiResponse<T>, PaginatedResponse<T>, ApiErrorData
   test/
     setup.ts            # Vitest global setup (@testing-library/jest-dom)
 ```
@@ -223,9 +228,12 @@ Blank lines between each group are auto-inserted — do not add them by hand.
 
 ### HTTP / API
 
-- Use `api` from `@/api` for browser HTTP calls (`/api/v1/*` is rewritten to `API_ORIGIN/v1/*`). Use `createApiClient(url)` for server-side internal URLs.
-- Use `request({ ..., schema })` for zod-validated typed responses.
-- All rejections from `api` are normalised to `ApiError`. Check with `isApiError(err)`.
+- Import browser HTTP helpers from `@/api`. `api` uses `/api` as its base; pass `/v1/...` or `/v2/...` paths to `request`. `next.config.ts` proxies only `/api/v1/*` and `/api/v2/*` to matching `API_ORIGIN` paths, keeping cookies first-party.
+- `src/api/transport` owns `api`, `createApiClient(url)`, and `request({ ..., schema })`. Use a supplied client for server-side internal URLs.
+- `src/api/errors` owns normalized `ApiError` and `isApiError(err)`. Download errors with JSON Blob bodies retain API error codes/messages through the same interceptor.
+- Administration operation creation/list/get/confirm/cancel/events use v2 only; capability, directory, and audit use v1. Do not add legacy operation routes or shims.
+- Use authenticated server CSV via `request({ responseType: 'blob', schema })`; never synthesize score CSV from UI rows. EventSource is the native same-origin exception to the Axios transport.
+- Never log tokens, cookies, or export contents.
 
 ### Data Fetching (TanStack Query)
 
@@ -233,6 +241,18 @@ Blank lines between each group are auto-inserted — do not add them by hand.
 - Server-side prefetch: `getQueryClient()` → `prefetchQuery` → `<HydrationBoundary state={dehydrate(qc)}>`.
 - Client components use `useQuery`, `useMutation`, `useSuspenseQuery` from `@tanstack/react-query`.
 - The TanStack Query ESLint plugin (`@tanstack/eslint-plugin-query`) enforces exhaustive query keys.
+
+### Organization workflows
+
+- Navigation has Scores, People, Repositories, Analytics, and Access. Profiles at `contributors/[userID]` use stable IDs and keep Analytics selected.
+- Scores validate contributor, repository, and team rows with counts, point breakdowns, and line totals. Retain prior results while pending; distinguish stale, failed, and unavailable results.
+- Full `ScoreQuery` JSON transfers are bounded to 16 KiB. Preserve imported options not exposed by basic fields. Import applies to the editor only; CSV uses the current form query and selected table.
+- Preset inspection/application/JSON transfer are read-access features; saving, activating, and deleting require live owner verification. Active presets supply global rules only, not global dates/filters.
+- `useOwnerAccess(login)` reads the owner-gated v1 members endpoint with `limit=1`, independent of Members write permission. Capability denial does not prove Owner status. A verified read-only owner can see the People directory and audit; nonowners get no owner controls.
+- People supports invite, team membership, organization role, member removal, team-member removal, invitation cancellation, and team create/update/delete through typed draft → exact review → read-only server plan → predictions → explicit confirm → execution receipt. Require destructive/role acknowledgments; expired plans need an explicit new plan.
+- Recover receipts through `?receipt=` and recent requests. Validate SSE snapshots before caching; reconnect gets the current receipt. Retain visible-tab three-second polling when the stream fails or is unavailable; stop live updates for ready/terminal receipts. Never automatically replay uncertain writes.
+- Repository search resets its cursor; directory, no-match, and not-ingested states stay distinct. Shared sync status polls every three seconds only while pending and visible, with separate metadata, People, and scoring progress.
+- Access shows live required/granted permissions, subscriptions, capability reasons, and UTC check time, not stale success on a failed check. Analytics/profile counts and all 365 heatmap buckets come from the API; expose UTC date/count labels and keyboard day exploration. Contain horizontal overflow within tables and heatmaps.
 
 ### State Management (Zustand)
 
@@ -306,12 +326,12 @@ Shared variants and transition presets live in `src/lib/motion.ts` — add new o
 - Use `@testing-library/react` for component tests; `@testing-library/user-event` for interactions.
 - **What to test:** unit tests for all `lib/`, `api/`, `schemas/`, `utils/`, and `stores/` utilities; component tests for interactive components (state, events, ARIA). Skip pure layout/presentational components.
 - Test behaviour, not implementation. Assert roles, labels, and states — not class strings or style values.
-- Set `SKIP_ENV_VALIDATION=true` when running tests that transitively import `@/env` or `@/api/client`.
+- Set `SKIP_ENV_VALIDATION=true` when running tests that transitively import `@/env` or `@/api`.
 
 ---
 
 ## Monorepo Notes
 
 - This app lives in `web`. Repository-level tooling (CI, commit hooks, licence) lives at the monorepo root.
-- The frontend proxies only `/api/v1/*` to the API origin via `next.config.ts`. Keep webhook and health endpoints off the frontend origin.
+- The frontend proxies only `/api/v1/*` and `/api/v2/*` to matching API versions via `next.config.ts`. Keep webhook and health endpoints off the frontend origin.
 - Before you open a PR, run `pnpm lint && pnpm typecheck && pnpm test && pnpm build` in `web`.

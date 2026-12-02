@@ -21,15 +21,16 @@ const instID = 10
 
 // fakeGitHub serves the endpoints used by a sync. It checks App JWTs and installation tokens.
 type fakeGitHub struct {
-	key           *rsa.PrivateKey
-	rateLimitPage int // when > 0, this repository page answers with a primary rate limit
-	gone          bool
-	tokenMints    atomic.Int32
-	contributions bool
-	failEvents    atomic.Bool
-	mu            sync.Mutex
-	repoStatus    map[string]int // per repository commits status override, for example 404 or 403
-	commitCalls   map[string]int
+	key                *rsa.PrivateKey
+	rateLimitPage      int // when > 0, this repository page answers with a primary rate limit
+	gone               bool
+	installationStatus int
+	tokenMints         atomic.Int32
+	contributions      bool
+	failEvents         atomic.Bool
+	mu                 sync.Mutex
+	repoStatus         map[string]int // per repository commits status override, for example 404 or 403
+	commitCalls        map[string]int
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -52,6 +53,11 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		if f.gone {
 			w.WriteHeader(404)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+			return
+		}
+		if f.installationStatus != 0 {
+			w.WriteHeader(f.installationStatus)
+			_, _ = w.Write([]byte(`{"message":"private installation failure"}`))
 			return
 		}
 		_, _ = fmt.Fprintf(w, `{"id":%s,"repository_selection":"all","permissions":{"metadata":"read"},
@@ -132,6 +138,18 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			_, _ = w.Write([]byte("[]"))
 		})
 		mux.HandleFunc("GET /repos/{owner}/{repo}/issues", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("[]"))
+		})
+		mux.HandleFunc("GET /repos/{owner}/{repo}/commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": r.PathValue("sha"), "stats": map[string]int{"additions": 0, "deletions": 0}})
+		})
+		mux.HandleFunc("GET /repos/{owner}/{repo}/commits/{sha}/pulls", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("[]"))
+		})
+		mux.HandleFunc("GET /repos/{owner}/{repo}/issues/comments", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("[]"))
+		})
+		mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/comments", func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte("[]"))
 		})
 	}
