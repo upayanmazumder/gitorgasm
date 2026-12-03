@@ -114,17 +114,26 @@ func TestSyncStatusProcessingFullRun(t *testing.T) {
 	h.exec(`UPDATE river_job SET state='retryable' WHERE kind='ingest_contributions'`)
 	got, _ = readProcessing(t, h, session)
 	assertStage(t, got.Ingestion, "retrying", &resumeAt)
+	// A webhook job cannot drain dirty work until the open full run resumes.
+	h.exec(`INSERT INTO river_job (kind, args, max_attempts, state, attempt, attempted_at)
+		VALUES ('ingest_incremental', '{"installation_id":10}', 8, 'running', 1, now())`)
+	got, _ = readProcessing(t, h, session)
+	assertStage(t, got.Ingestion, "retrying", &resumeAt)
 	h.exec(`UPDATE river_job SET scheduled_at=now()-interval '1 minute' WHERE kind='ingest_contributions'`)
 	got, _ = readProcessing(t, h, session)
 	assertStage(t, got.Ingestion, "retrying", nil)
 
 	h.exec(`UPDATE river_job SET state='discarded', finalized_at=now() WHERE kind='ingest_contributions'`)
+	h.exec(`INSERT INTO river_job (kind, args, max_attempts, state)
+		VALUES ('ingest_contributions', '{"installation_id":10}', 8, 'pending')`)
+
 	h.exec(`UPDATE scoring_state SET last_failed_at=NULL, last_error=NULL WHERE installation_id=10`)
 	got, _ = readProcessing(t, h, session)
 	assertStage(t, got.Ingestion, "failed", nil)
 	if got.Repositories == nil || *got.Repositories != (repositoryProgress{Completed: 2, Total: 3}) {
 		t.Fatalf("stopped full-run progress = %+v; want 2/3", got.Repositories)
 	}
+	h.exec(`DELETE FROM river_job WHERE kind='ingest_incremental' OR state='pending'`)
 
 	h.exec(`DELETE FROM contribution_run_repositories WHERE repository_id=20000`)
 	h.exec(`UPDATE contribution_run_repositories SET phase='done'`)
@@ -221,8 +230,15 @@ func TestSyncStatusProcessingIncrementalWork(t *testing.T) {
 	h.exec(`DELETE FROM contribution_dirty_sources WHERE installation_id=10`)
 	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version, source_repository_id, source_scope, dirty_revision)
 		VALUES (10, now(), 2, 10000, 'commits', 1)`)
+	h.exec(`INSERT INTO river_job (kind, args, max_attempts) VALUES ('ingest_contributions', '{"installation_id":10}', 8)`)
 	got, _ = readProcessing(t, h, session)
 	assertStage(t, got.Ingestion, "failed", nil)
+	retryAt := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	h.exec(`INSERT INTO river_job (kind, args, max_attempts, state, scheduled_at)
+		VALUES ('ingest_incremental', '{"installation_id":10}', 8, 'retryable', $1)`, retryAt)
+	got, _ = readProcessing(t, h, session)
+	assertStage(t, got.Ingestion, "retrying", &retryAt)
+	h.exec(`DELETE FROM river_job WHERE kind IN ('ingest_contributions', 'ingest_incremental')`)
 	h.exec(`UPDATE repositories SET deleted_at=now() WHERE github_id=10000`)
 	got, _ = readProcessing(t, h, session)
 	assertStage(t, got.Ingestion, "complete", nil)
