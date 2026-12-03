@@ -69,7 +69,9 @@ export function SyncDetails({ status }: Props) {
         <h3>Contribution ingestion and scoring</h3>
         {status.scoring.ingestion_failed && (
           <StatusMessage role="alert" tone="error">
-            Contribution ingestion failed. Previously published scores remain available.
+            {status.scoring.scored_generation > 0
+              ? 'Contribution ingestion failed. Previously published scores remain available.'
+              : 'Contribution ingestion failed. No scores have been published yet.'}
           </StatusMessage>
         )}
         <p>

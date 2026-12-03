@@ -8,7 +8,9 @@ interface Props {
 
 export function DataStatus({ state }: Props) {
   const message = state.ingestion_failed
-    ? 'The last ingestion failed. Previously published activity remains visible.'
+    ? state.last_ingested_at
+      ? 'The last ingestion failed. Previously published activity remains visible.'
+      : 'Contribution ingestion failed. No activity has been published yet.'
     : !state.last_ingested_at
       ? 'Activity has not been ingested yet. Counts will appear after the first completed ingestion.'
       : state.pending

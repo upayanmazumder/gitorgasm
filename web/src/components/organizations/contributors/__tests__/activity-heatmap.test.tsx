@@ -77,4 +77,30 @@ describe('ActivityHeatmap', () => {
     expect(screen.queryByRole('region', { name: /Activity heatmap/ })).not.toBeInTheDocument();
     expect(await violations(container)).toEqual([]);
   });
+
+  it('reports a failed first ingestion without claiming there is prior activity', () => {
+    render(
+      <ActivityHeatmap
+        heatmap={{
+          from: null,
+          to: null,
+          days: [],
+          state: {
+            ...state,
+            generation: 0,
+            scored_generation: 0,
+            last_ingested_at: null,
+            last_scored_at: null,
+            data_as_of: null,
+            ingestion_failed: true,
+            fresh: false,
+            pending: true,
+          },
+        }}
+      />
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Contribution ingestion failed. No activity has been published yet.'
+    );
+  });
 });

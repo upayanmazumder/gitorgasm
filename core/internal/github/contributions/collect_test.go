@@ -97,7 +97,9 @@ func TestCollectAllKindsMetadataAndCompleteHistory(t *testing.T) {
 			if r.URL.Query().Get("sha") != "" {
 				t.Error("commit collection left default branch")
 			}
-			body = "[" + commitA + `,{"sha":"orphan","author":null},{"sha":"late","author":{"id":1,"login":"alice"},"commit":{"committer":{"date":"2026-10-27T00:00:00Z"}}}]`
+			body = `[{"sha":"unlinked","author":{},"commit":{"committer":{"date":"2026-10-26T00:00:00Z"}}},` +
+				commitA + `,{"sha":"without-login","author":{"id":2},"commit":{"committer":{"date":"2026-10-26T02:00:00Z"}}},` +
+				`{"sha":"orphan","author":null},{"sha":"late","author":{"id":1,"login":"alice"},"commit":{"committer":{"date":"2026-10-27T00:00:00Z"}}}]`
 		case "/repos/org/repo/commits/a":
 			body = `{"sha":"a","stats":{"additions":3,"deletions":2}}`
 		case "/repos/org/repo/commits/a/pulls":

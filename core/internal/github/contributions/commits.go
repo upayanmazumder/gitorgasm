@@ -93,7 +93,8 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 	if commit.SHA == "" {
 		return fmt.Errorf("github commits: missing SHA")
 	}
-	if commit.Author == nil {
+	// GitHub can return an empty author object when no account can be attributed.
+	if commit.Author == nil || commit.Author.ID <= 0 || commit.Author.Login == "" {
 		p.resetItem()
 		return p.checkpoint(nil, nil, nil, nil)
 	}

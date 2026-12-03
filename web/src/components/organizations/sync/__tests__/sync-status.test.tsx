@@ -67,6 +67,29 @@ describe('independent organization sync state', () => {
     expect(peopleSyncPending({ ...people, last_finished_at: '2026-12-02T00:00:01Z' })).toBe(false);
   });
 
+  it.each([
+    [0, 'Contribution ingestion failed. No scores have been published yet.'],
+    [2, 'Contribution ingestion failed. Previously published scores remain available.'],
+  ])('reports whether a failed ingestion has published scores (%i)', (generation, message) => {
+    const { getByRole } = render(
+      <SyncDetails
+        status={{
+          ...complete,
+          scoring: {
+            ...complete.scoring,
+            generation,
+            scored_generation: generation,
+            last_ingested_at: generation ? complete.scoring.last_ingested_at : null,
+            last_scored_at: generation ? complete.scoring.last_scored_at : null,
+            data_as_of: generation ? complete.scoring.data_as_of : null,
+            ingestion_failed: true,
+          },
+        }}
+      />
+    );
+    expect(getByRole('alert')).toHaveTextContent(message);
+  });
+
   it('converts database offsets to UTC across metadata, directory, and scoring status', () => {
     const { container } = render(
       <SyncDetails
