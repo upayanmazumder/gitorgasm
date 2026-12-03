@@ -123,6 +123,7 @@ score-bench: ## Measure 100,000 scored contributions within 60 seconds
 manifests: ## Render and schema-validate Kubernetes manifests; check that Secrets stay encrypted
 	deploy/argocd/check-encrypted.sh
 	kustomize build deploy/kustomize/overlays/production | $(KUBECONFORM) -strict -summary -kubernetes-version 1.34.0 -
+	cd $(CORE) && go test -count=1 ./internal/deploycheck
 
 .PHONY: vuln
 vuln: ## Check dependencies for known vulnerabilities and license policy
