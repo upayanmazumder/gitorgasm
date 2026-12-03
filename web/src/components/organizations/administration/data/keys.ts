@@ -5,6 +5,7 @@ export const memberKeys = createQueryKeys('administration-members');
 export const teamKeys = createQueryKeys('administration-teams');
 export const userKeys = createQueryKeys('administration-users');
 export const operationKeys = createQueryKeys('administration-operations-v2');
+export const invitationKeys = createQueryKeys('administration-invitations');
 export const auditKeys = createQueryKeys('administration-audit');
 
 // The id alone could collide across organizations, so the detail key carries both.

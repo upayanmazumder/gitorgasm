@@ -11,6 +11,7 @@ import {
   useEnqueueOperation,
   type Operation,
 } from '../data';
+import { rejectionMessage } from '../data/rejection-copy';
 import { useOperationActions } from '../data/use-operation-actions';
 import { buildRequest } from '../draft';
 import { draftFromPlan } from '../draft/retry-draft';
@@ -54,9 +55,9 @@ export function usePlanActions(login: string, operation: Operation, onOpen: (id:
     } else {
       setAttempt(null);
       setMessage(
-        isApiError(error)
-          ? error.message
-          : 'The request was rejected. Check the receipt before trying again.'
+        isApiError(error) && error.code === 'plan_expired'
+          ? 'This plan has expired. Create a new plan and review its fresh predictions.'
+          : rejectionMessage(failure.rejection, login)
       );
     }
   }
@@ -91,7 +92,9 @@ export function usePlanActions(login: string, operation: Operation, onOpen: (id:
           void client.invalidateQueries({ queryKey: accessKeys.detail(login) });
         }
         setMessage(
-          `Cancellation was not confirmed. Check progress before trying again. ${isApiError(error) ? error.message : ''}`
+          failure.kind === 'uncertain'
+            ? 'Cancellation was not confirmed. Check progress before trying again.'
+            : 'Cancellation was rejected. Check current progress before another action.'
         );
       },
     });

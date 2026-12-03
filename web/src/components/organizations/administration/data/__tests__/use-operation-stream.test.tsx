@@ -1,9 +1,10 @@
-import { focusManager } from '@tanstack/react-query';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mockApi, operation, receiptId } from '../../__tests__/people-test-helpers';
-import { memberKeys, operationDetailKey, operationKeys, teamKeys } from '../keys';
+import { invitationKeys, memberKeys, operationDetailKey, operationKeys, teamKeys } from '../keys';
+import { useInvitations } from '../use-invitations';
 import { ReceiptSource, renderReceipt } from './stream-test-helpers';
 
 beforeEach(() => {
@@ -97,6 +98,7 @@ describe('operation receipt stream', () => {
         operationKeys.list({ login: 'acme' }),
         memberKeys.list({ login: 'acme' }),
         teamKeys.list({ login: 'acme' }),
+        invitationKeys.list({ login: 'acme' }),
       ];
       for (const key of keys) client.setQueryData(key, []);
       await act(() => source.receipt(operation({ status })));
@@ -105,6 +107,18 @@ describe('operation receipt stream', () => {
       for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     }
   );
+
+  it('stores invitation pages under the shared invitation key', async () => {
+    mockApi({ 'GET /invitations': () => ({ data: [], next_cursor: null }) });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useInvitations('acme'), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(client.getQueryState(invitationKeys.list({ login: 'acme' }))?.status).toBe('success');
+  });
 
   it.each(['wrapped', 'mismatched', 'malformed'])(
     'rejects %s receipts without replacing the displayed snapshot',

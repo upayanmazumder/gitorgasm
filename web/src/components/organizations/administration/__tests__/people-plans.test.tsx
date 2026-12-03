@@ -102,3 +102,66 @@ describe('explicit server plan confirmation', () => {
     expect(api.to('POST', '/operations/:id/execute')).toHaveLength(0);
   });
 });
+
+describe('plan action failures', () => {
+  it('shows safe copy for a rejected execution and keeps confirmation unlocked for a new key', async () => {
+    const plan = ready();
+    const api = mockApi({
+      'GET /operations/:id': () => ({ data: plan }),
+      'POST /operations/:id/execute': () => {
+        throw new ApiError({
+          message: 'upstream secret detail',
+          status: 403,
+          code: 'forbidden',
+        });
+      },
+    });
+    const { user } = renderPeople({ search: `?receipt=${plan.id}` });
+    await user.click(await screen.findByRole('button', { name: /Confirm execution/ }));
+    expect(await screen.findByText(/Your access to acme changed/)).toBeInTheDocument();
+    expect(screen.queryByText(/upstream secret detail/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Resend the same request' })
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Confirm execution/ }));
+    await waitFor(() => expect(api.to('POST', '/operations/:id/execute')).toHaveLength(2));
+    const [first, second] = api.to('POST', '/operations/:id/execute');
+    expect(second.headers['Idempotency-Key']).not.toBe(first.headers['Idempotency-Key']);
+  });
+
+  it('reports a rejected cancellation without raw upstream text', async () => {
+    const plan = ready();
+    mockApi({
+      'GET /operations/:id': () => ({ data: plan }),
+      'POST /operations/:id/cancel': () => {
+        throw new ApiError({ message: 'upstream secret detail', status: 409, code: 'conflict' });
+      },
+    });
+    const { user } = renderPeople({ search: `?receipt=${plan.id}` });
+    await user.click(await screen.findByRole('button', { name: 'Cancel plan' }));
+    expect(
+      await screen.findByText(
+        'Cancellation was rejected. Check current progress before another action.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/upstream secret detail/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resend cancellation' })).not.toBeInTheDocument();
+  });
+
+  it('keeps uncertain cancellation resendable without claiming the plan was not executed', async () => {
+    const plan = ready();
+    mockApi({
+      'GET /operations/:id': () => ({ data: plan }),
+      'POST /operations/:id/cancel': () => {
+        throw new ApiError({ message: 'upstream secret detail', status: 502 });
+      },
+    });
+    const { user } = renderPeople({ search: `?receipt=${plan.id}` });
+    await user.click(await screen.findByRole('button', { name: 'Cancel plan' }));
+    expect(
+      await screen.findByText('Cancellation was not confirmed. Check progress before trying again.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/upstream secret detail/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Resend cancellation' })).toBeInTheDocument();
+  });
+});

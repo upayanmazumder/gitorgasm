@@ -1,27 +1,9 @@
 import { Button, LinkButton, StatusMessage } from '@/components/ui';
 
 import type { Rejection } from '../data';
+import { rejectionMessage } from '../data/rejection-copy';
 
 type Register = (target: string) => (element: HTMLElement | null) => void;
-
-function rejectionCopy(rejection: Rejection, org: string) {
-  switch (rejection) {
-    case 'invalid':
-      return 'Gitorgasm did not accept this request. Check the targets and the action, then review again.';
-    case 'conflict':
-      return 'This request does not match its first attempt. Gitorgasm did not send it. Confirm again to send it as a new request.';
-    case 'too_many':
-      return 'Too many requests. Gitorgasm did not send this request. Wait a minute, then confirm again.';
-    case 'origin':
-      return 'Gitorgasm did not send this request. Reload the page, then try again.';
-    case 'access_changed':
-      return `Gitorgasm did not send this request. Your access to ${org} changed.`;
-    case 'signed_out':
-      return 'Your session ended. Gitorgasm did not send this request. Sign in again, then create the request again.';
-    case 'reauthenticate':
-      return 'Your GitHub authorization expired. Gitorgasm did not send this request. Sign in with GitHub again, then create the request again.';
-  }
-}
 
 interface RejectedProps {
   rejection: Rejection;
@@ -34,7 +16,7 @@ export function RejectedAlert({ rejection, org, register }: RejectedProps) {
   return (
     <div tabIndex={-1} ref={register('enqueue-alert')} className="space-y-4">
       <StatusMessage role="alert" tone="error">
-        {rejectionCopy(rejection, org)}
+        {rejectionMessage(rejection, org)}
       </StatusMessage>
       {signIn && (
         <LinkButton href="/api/v1/auth/login" native>
