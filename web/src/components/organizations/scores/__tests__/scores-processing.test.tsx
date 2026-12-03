@@ -139,6 +139,27 @@ describe('Scores with queue progress', () => {
     expect(screen.queryByRole('link', { name: 'Review sync status' })).not.toBeInTheDocument();
   });
 
+  it.each([1, 2])('only dates scores from the current generation (published %i)', async scored => {
+    const scoring = { ...published, scored_generation: scored };
+    const current = scored === scoring.generation;
+    serve({
+      scores: () => ({ ...daily, fresh: current, state: scoring }),
+      sync: () =>
+        syncStatus({
+          scoring,
+          processing: processing({ scoring: current ? settled : running }),
+        }),
+    });
+    renderScores();
+    expect(await screen.findByText('alice')).toBeInTheDocument();
+    if (current) {
+      expect(screen.getByText('Data through Tue, 01 Dec 2026 00:00:00 GMT')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(/Data through/)).not.toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('Showing previously published scores.');
+    }
+  });
+
   it('offers a status path for stopped work without hiding published results', async () => {
     const calls = serve({
       scores: () => daily,

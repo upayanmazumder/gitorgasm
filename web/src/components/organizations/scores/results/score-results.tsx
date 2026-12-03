@@ -60,7 +60,7 @@ export function ScoreResults({
                   : 'Scores may be old. The latest update is not complete.'}
         </StatusMessage>
       )}
-      {result.state.data_as_of && (
+      {result.state.data_as_of && result.state.generation === result.state.scored_generation && (
         <p className="text-sm text-muted-foreground">
           Data through {new Date(result.state.data_as_of).toUTCString()}
         </p>
