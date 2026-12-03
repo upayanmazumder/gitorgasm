@@ -1,12 +1,12 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 
-import { isApiError } from '@/api';
+import { isApiError, readFailure } from '@/api';
 import { Button, LinkButton, panelVariants, StatusMessage } from '@/components/ui';
 import { formatDateTime } from '@/utils';
 
-import { isReceiptId, readFailure, type Operation } from '../data';
+import { ReadError } from '../../feedback';
+import { isReceiptId, type Operation } from '../data';
 import { describeRequest } from '../draft';
-import { ReadError } from '../read-error';
 import { PlanControls } from './plan-controls';
 import { ResultNotes, StatusLine } from './progress-status';
 import { ReceiptDetails } from './receipt-details';
@@ -48,7 +48,7 @@ function Body({
         error={error}
         subject="the request"
         org={login}
-        fetching={query.isFetching}
+        retrying={query.isFetching}
         onRetry={() => void query.refetch()}
         retryLabel="Check progress"
       />

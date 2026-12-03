@@ -3,7 +3,8 @@
 import { PageHeader, PageShell } from '@/components/layout';
 import { Button, LinkButton, StatusMessage } from '@/components/ui';
 
-import { DataStatus, isReadDenied, ReadError } from '../analytics/display';
+import { DataStatus } from '../analytics/display';
+import { isReadDenied, ReadError } from '../feedback';
 import { OrganizationNav } from '../navigation';
 import { ActivityHeatmap } from './activity-heatmap';
 import { useContributor } from './data';
@@ -49,6 +50,8 @@ export function ContributorView({ login, userID }: Props) {
           {profile.isError && (!profile.isFetchNextPageError || !first) && (
             <ReadError
               error={profile.error}
+              subject="contributor activity"
+              org={login}
               retrying={profile.isFetching}
               onRetry={() => void profile.refetch()}
             />
@@ -61,6 +64,8 @@ export function ContributorView({ login, userID }: Props) {
               {profile.isFetchNextPageError && (
                 <ReadError
                   error={profile.error}
+                  subject="contributor activity"
+                  org={login}
                   retrying={profile.isFetching}
                   onRetry={() => void profile.fetchNextPage()}
                 />
@@ -80,6 +85,8 @@ export function ContributorView({ login, userID }: Props) {
               {heatmap.isError && (
                 <ReadError
                   error={heatmap.error}
+                  subject="contributor activity"
+                  org={login}
                   retrying={heatmap.isFetching}
                   onRetry={() => void heatmap.refetch()}
                 />

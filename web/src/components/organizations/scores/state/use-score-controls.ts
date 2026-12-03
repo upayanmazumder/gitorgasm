@@ -29,7 +29,8 @@ export function useScoreControls(login: string) {
     try {
       action();
     } catch (error) {
-      setMessage(errorMessage(error, 'Check the scoring options.'));
+      // Only first-party validation errors from toQuery reach here: they carry safe copy.
+      setMessage(error instanceof Error ? error.message : 'Check the scoring options.');
     }
   }
   function load(preset: Preset) {

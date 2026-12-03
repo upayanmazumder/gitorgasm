@@ -3,9 +3,9 @@ import { useId } from 'react';
 import { Button, RadioField, StatusMessage } from '@/components/ui';
 import { formatDateTime } from '@/utils';
 
+import { ReadError } from '../../feedback';
 import type { Invitation } from '../data/schemas';
 import { useInvitations } from '../data/use-invitations';
-import { ReadError } from '../read-error';
 
 interface Props {
   login: string;
@@ -52,7 +52,7 @@ export function InvitationDirectory({ login, selected, onChange }: Props) {
           error={query.error}
           subject="invitations"
           org={login}
-          fetching={query.isFetching}
+          retrying={query.isFetching}
           onRetry={() =>
             void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
           }

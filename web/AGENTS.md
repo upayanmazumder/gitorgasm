@@ -68,7 +68,8 @@ src/
       repositories/     # Literal search, cursor pages, repository links
       sync/             # Shared metadata/people/scoring status and pending polling
       access/           # Live installation permissions, subscriptions, capabilities
-      analytics/        # Overview counts, top contributors, shared read/status display
+      analytics/        # Overview counts, top contributors, status display
+      feedback/         # Shared ReadError panel (session, access, retry) and isReadDenied
       contributors/     # Stable-ID profile, repository pages, UTC daily heatmap
       administration/   # Nine-action People workspace at /organizations/[login]/people
         access/         # Live mutation gate and independent read-only owner probe

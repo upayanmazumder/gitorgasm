@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import { Button, Field, Input, panelVariants, StatusMessage } from '@/components/ui';
 
-import { ReadFailure } from '../access/read-failure';
+import { ReadError } from '../feedback';
 import type { SyncStatus } from '../sync';
 import { RepositoryList } from './repository-list';
 import { useRepositories } from './use-repositories';
@@ -38,8 +38,10 @@ export function RepositoryDirectory({ login, status }: Props) {
       </p>
       {query.isPending && <StatusMessage role="status">Loading repositories…</StatusMessage>}
       {query.isError && (
-        <ReadFailure
+        <ReadError
           error={query.error}
+          subject="repositories"
+          org={login}
           retrying={query.isFetching}
           onRetry={() => void query.refetch()}
         />

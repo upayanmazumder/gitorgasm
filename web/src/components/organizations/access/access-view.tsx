@@ -4,10 +4,10 @@ import { PageHeader, PageShell } from '@/components/layout';
 import { Button, LinkButton, panelVariants, StatusMessage } from '@/components/ui';
 
 import { AccessActions } from '../account/access-actions';
+import { ReadError } from '../feedback';
 import { OrganizationNav } from '../navigation';
 import { AccessCapabilities } from './access-capabilities';
 import { AccessRequirements } from './access-requirements';
-import { ReadFailure } from './read-failure';
 import { useInstallationAccess } from './use-installation-access';
 
 interface Props {
@@ -33,8 +33,10 @@ export function AccessView({ login }: Props) {
       </div>
       {query.isPending && <StatusMessage role="status">Checking live GitHub access…</StatusMessage>}
       {query.isError && (
-        <ReadFailure
+        <ReadError
           error={query.error}
+          subject="organization access"
+          org={login}
           retrying={query.isFetching}
           onRetry={() => void query.refetch()}
         />

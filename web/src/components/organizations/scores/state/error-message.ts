@@ -1,7 +1,9 @@
-import { isApiError, isServiceUnavailable } from '@/api';
+import { isApiError, isServiceUnavailable, scoreStateMessage } from '@/api';
 
 export function errorMessage(error: unknown, fallback: string): string {
-  if (!isApiError(error)) return error instanceof Error ? error.message : fallback;
+  if (!isApiError(error)) return fallback;
+  const scoreMessage = scoreStateMessage(error.code);
+  if (scoreMessage) return scoreMessage;
   switch (error.code) {
     case 'invalid_query':
       return 'The scoring options are not valid. Check the dates, filters, and rules.';
@@ -15,12 +17,6 @@ export function errorMessage(error: unknown, fallback: string): string {
       return 'This preset no longer exists. Reload the saved presets.';
     case 'not_owner':
       return 'Only current organization owners can change saved presets.';
-    case 'scores_changed':
-      return 'Scores changed during this request. Try again using the current generation.';
-    case 'scores_pending':
-      return 'Scores are not ready yet. Check again after the next update.';
-    case 'scores_busy':
-      return 'Scoring is busy. Try again in a moment.';
     case 'organization_not_found':
       return 'You do not have access to this organization.';
   }

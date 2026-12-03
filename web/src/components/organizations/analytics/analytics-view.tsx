@@ -3,9 +3,10 @@
 import { PageHeader, PageShell } from '@/components/layout';
 import { LinkButton, StatusMessage } from '@/components/ui';
 
+import { isReadDenied, ReadError } from '../feedback';
 import { OrganizationNav } from '../navigation';
 import { useOverview } from './data';
-import { DataStatus, isReadDenied, ReadError } from './display';
+import { DataStatus } from './display';
 import { OverviewSummary } from './overview-summary';
 import { TopContributors } from './top-contributors';
 
@@ -32,6 +33,8 @@ export function AnalyticsView({ login }: Props) {
       {overview.isError && (
         <ReadError
           error={overview.error}
+          subject="activity"
+          org={login}
           retrying={overview.isFetching}
           onRetry={() => void overview.refetch()}
         />

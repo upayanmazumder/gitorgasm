@@ -1,6 +1,6 @@
-import { isApiError, isServiceUnavailable } from '@/api';
+import { isApiError, isServiceUnavailable, REAUTHENTICATION_CODE } from '@/api';
 
-import { REAUTHENTICATION_CODE, type Capability } from '../data';
+import { type Capability } from '../data';
 
 export type BlockedKind =
   'signed_out' | 'reauthorize' | 'no_access' | NonNullable<Capability['reason']>;

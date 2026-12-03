@@ -43,6 +43,87 @@ describe('ScoresView', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Show scores' })).toBeEnabled());
   });
 
+  it('keeps the score-specific copy when the organization has not been scored', async () => {
+    vi.spyOn(api, 'request').mockImplementation(async config => {
+      if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      throw new ApiError({ message: 'raw upstream', code: 'scores_pending', status: 503 });
+    });
+    renderScores();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Scores are not ready yet. Check again after the next update.'
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('classifies daily transport failures with the shared panel', async () => {
+    vi.spyOn(api, 'request').mockImplementation(async config => {
+      if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      throw new ApiError({
+        message: 'secret gateway detail',
+        code: 'ERR_BAD_RESPONSE',
+        status: 503,
+      });
+    });
+    renderScores();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load scores. The service may be temporarily unavailable. Try again in a moment.'
+    );
+    expect(screen.queryByText(/secret gateway detail/)).not.toBeInTheDocument();
+  });
+
+  it('offers access recovery when scores are denied', async () => {
+    vi.spyOn(api, 'request').mockImplementation(async config => {
+      if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      throw new ApiError({ message: 'raw', status: 404 });
+    });
+    renderScores();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your access to acme changed.');
+    expect(screen.getByRole('link', { name: 'Refresh GitHub access' })).toHaveAttribute(
+      'href',
+      '/api/v1/auth/login'
+    );
+  });
+
+  it('retries failed saved presets and never shows raw error text', async () => {
+    let presetCalls = 0;
+    vi.spyOn(api, 'request').mockImplementation(async config => {
+      if (config.url?.endsWith('/presets')) {
+        if (++presetCalls === 1) throw new Error('database password leaked');
+        return { data: { data: [] } };
+      }
+      return { data: daily };
+    });
+    renderScores();
+    const retry = await screen.findByRole('button', { name: 'Retry presets' });
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load saved presets. Try again.');
+    expect(screen.queryByText(/leaked/)).not.toBeInTheDocument();
+    await userEvent.setup().click(retry);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Retry presets' })).not.toBeInTheDocument()
+    );
+    expect(presetCalls).toBe(2);
+  });
+
+  it('shows validation guidance but not raw text from unknown calculation errors', async () => {
+    vi.spyOn(api, 'request').mockImplementation(async config => {
+      if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/query')) throw new Error('socket hang up 10.0.0.7');
+      return { data: daily };
+    });
+    renderScores();
+    await screen.findByRole('link', { name: 'alice' });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Complete scoring rules in JSON'), 'nope');
+    await user.click(screen.getByRole('button', { name: 'Show scores' }));
+    expect(await screen.findByText('Scoring rules must be valid JSON.')).toBeInTheDocument();
+    await user.clear(screen.getByLabelText('Complete scoring rules in JSON'));
+    await user.click(screen.getByRole('button', { name: 'Show scores' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not calculate scores. Choose Show scores to retry.'
+    );
+    expect(screen.queryByText(/socket hang up/)).not.toBeInTheDocument();
+  });
+
   it('exposes all boards, stable contributor links, details, and no nonowner mutations', async () => {
     vi.spyOn(api, 'request').mockImplementation(async config => ({
       data: config.url?.endsWith('/presets') ? { data: [] } : daily,

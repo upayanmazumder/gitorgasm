@@ -5,9 +5,9 @@ import { Button, panelVariants, StatusMessage } from '@/components/ui';
 import { cn } from '@/lib';
 import { formatDateTime } from '@/utils';
 
+import { ReadError } from '../../feedback';
 import { useRecentOperations, type Operation, type OperationSummary } from '../data';
 import { ACTION_LABELS, people } from '../draft';
-import { ReadError } from '../read-error';
 
 const STATUS_LABELS: Record<OperationSummary['status'], string> = {
   queued: 'Waiting',
@@ -99,7 +99,7 @@ export function RecentRequests({ login, receipt, active, onOpen, register }: Pro
           error={list.error}
           subject="recent requests"
           org={login}
-          fetching={list.isFetching}
+          retrying={list.isFetching}
           onRetry={() => void (list.isFetchNextPageError ? list.fetchNextPage() : list.refetch())}
         />
       )}

@@ -1,10 +1,12 @@
-import { isApiError, isServiceUnavailable } from '@/api';
-
-import { REAUTHENTICATION_CODE } from './classify-enqueue-error';
+import { isApiError } from './api-error';
+import { REAUTHENTICATION_CODE, scoreStateMessage } from './codes';
+import { isServiceUnavailable } from './service-unavailable';
 
 export interface ReadFailure {
   message: string;
   signIn: boolean;
+  // True when access to the organization was refused or the organization is not visible.
+  denied?: boolean;
   // True when the cause is only a failed or unreachable read, with no specific advice.
   generic?: boolean;
 }
@@ -29,8 +31,10 @@ export function readFailure(
     return { message: rateLimited, signIn: false };
   }
   if (status === 404 || status === 403) {
-    return { message: `Your access to ${org} changed.`, signIn: false };
+    return { message: `Your access to ${org} changed.`, signIn: false, denied: true };
   }
+  const scoreMessage = scoreStateMessage(code);
+  if (scoreMessage) return { message: scoreMessage, signIn: false };
   if (isServiceUnavailable(error)) {
     return {
       message: `Could not load ${subject}. The service may be temporarily unavailable. Try again in a moment.`,

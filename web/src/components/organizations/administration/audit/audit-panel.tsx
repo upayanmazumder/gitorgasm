@@ -2,8 +2,8 @@
 
 import { Button, panelVariants, StatusMessage } from '@/components/ui';
 
+import { ReadError } from '../../feedback';
 import { useAudit } from '../data/use-audit';
-import { ReadError } from '../read-error';
 import { AuditEntry } from './audit-entry';
 
 interface Props {
@@ -34,7 +34,7 @@ export function AuditPanel({ login }: Props) {
           error={audit.error}
           subject="audit history"
           org={login}
-          fetching={audit.isFetching}
+          retrying={audit.isFetching}
           onRetry={() =>
             void (audit.isFetchNextPageError ? audit.fetchNextPage() : audit.refetch())
           }

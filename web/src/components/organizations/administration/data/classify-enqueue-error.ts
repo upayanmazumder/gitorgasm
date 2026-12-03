@@ -1,6 +1,4 @@
-import { isApiError } from '@/api';
-
-export const REAUTHENTICATION_CODE = 'github_reauthentication_required';
+import { isApiError, REAUTHENTICATION_CODE } from '@/api';
 
 export type Rejection =
   | 'invalid'

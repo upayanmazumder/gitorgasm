@@ -2,7 +2,7 @@
 
 import { Button, panelVariants, StatusMessage } from '@/components/ui';
 
-import { ReadFailure } from '../access/read-failure';
+import { ReadError } from '../feedback';
 import { SyncDetails } from './sync-details';
 import { useSyncNow } from './use-sync-now';
 import { syncStatusPending, type SyncStatusQuery } from './use-sync-status';
@@ -33,15 +33,23 @@ export function SyncPanel({ login, query }: Props) {
       </p>
       {query.isPending && <StatusMessage role="status">Loading sync status…</StatusMessage>}
       {query.isError && (
-        <ReadFailure
+        <ReadError
           error={query.error}
+          subject="sync status"
+          org={login}
           retrying={query.isFetching}
           onRetry={() => void query.refetch()}
         />
       )}
       {status && !query.isError && <SyncDetails status={status} />}
       {sync.isError && (
-        <ReadFailure error={sync.error} retrying={sync.isPending} onRetry={() => sync.mutate()} />
+        <ReadError
+          error={sync.error}
+          subject="sync status"
+          org={login}
+          retrying={sync.isPending}
+          onRetry={() => sync.mutate()}
+        />
       )}
       {sync.isSuccess && (
         <StatusMessage role="status" tone="success">

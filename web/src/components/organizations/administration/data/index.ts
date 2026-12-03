@@ -1,11 +1,6 @@
 export { administrationPath } from './admin-get';
-export { readFailure } from './api-error-copy';
 export { auditPageSchema, type AuditEntry } from './audit-schema';
-export {
-  classifyEnqueueError,
-  REAUTHENTICATION_CODE,
-  type Rejection,
-} from './classify-enqueue-error';
+export { classifyEnqueueError, type Rejection } from './classify-enqueue-error';
 export { accessKeys, operationDetailKey, operationKeys } from './keys';
 export { isActive } from './operation-status';
 export {

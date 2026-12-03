@@ -4,9 +4,9 @@ import * as z from 'zod';
 import { Button, CheckboxField, Field, Input, StatusMessage } from '@/components/ui';
 import { useZodForm } from '@/hooks';
 
+import { ReadError } from '../../feedback';
 import { useUserSearch } from '../data';
 import { togglePerson, type Person } from '../draft';
-import { ReadError } from '../read-error';
 import { LimitNotice } from './limit-notice';
 
 // Mirrors the q parameter of searchAdministrationUsers in contracts/openapi/v1.yaml.
@@ -108,7 +108,7 @@ export function UserSearch({ login, people, max, onChange }: Props) {
           error={search.error}
           subject="search results"
           org={login}
-          fetching={search.isFetching}
+          retrying={search.isFetching}
           onRetry={() =>
             void (search.isFetchNextPageError ? search.fetchNextPage() : search.refetch())
           }

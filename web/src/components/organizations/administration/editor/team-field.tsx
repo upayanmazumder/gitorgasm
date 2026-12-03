@@ -1,8 +1,8 @@
 import { Button, Field, NativeSelect, StatusMessage } from '@/components/ui';
 
+import { ReadError } from '../../feedback';
 import { useTeams } from '../data';
 import type { Team } from '../draft';
-import { ReadError } from '../read-error';
 
 interface Props {
   login: string;
@@ -21,7 +21,7 @@ export function TeamField({ login, team, onChange }: Props) {
         error={teams.error}
         subject="teams"
         org={login}
-        fetching={teams.isFetching}
+        retrying={teams.isFetching}
         onRetry={() => void teams.refetch()}
       />
     );
@@ -65,7 +65,7 @@ export function TeamField({ login, team, onChange }: Props) {
           error={teams.error}
           subject="teams"
           org={login}
-          fetching={teams.isFetching}
+          retrying={teams.isFetching}
           onRetry={() =>
             void (teams.isFetchNextPageError ? teams.fetchNextPage() : teams.refetch())
           }

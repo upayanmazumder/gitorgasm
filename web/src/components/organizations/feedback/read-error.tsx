@@ -1,31 +1,45 @@
-import { isApiError } from '@/api';
+import { isApiError, readFailure } from '@/api';
 import { Button, LinkButton, StatusMessage } from '@/components/ui';
 
 interface Props {
   error: unknown;
+  subject: string;
+  org: string;
   retrying: boolean;
   onRetry: () => void;
+  retryLabel?: string;
+  rateLimited?: string;
 }
 
-export function ReadFailure({ error, retrying, onRetry }: Props) {
-  const status = isApiError(error) ? error.status : null;
-  const denied = status === 403 || status === 404;
+// Guards stale content: a refused or expired read must not keep showing earlier rows.
+export function isReadDenied(error: unknown): boolean {
+  return (
+    isApiError(error) && (error.status === 401 || error.status === 403 || error.status === 404)
+  );
+}
+
+export function ReadError({
+  error,
+  subject,
+  org,
+  retrying,
+  onRetry,
+  retryLabel = 'Try again',
+  rateLimited,
+}: Props) {
+  const failure = readFailure(error, subject, org, rateLimited);
   return (
     <div className="space-y-4">
       <StatusMessage role="alert" tone="error">
-        {status === 401
-          ? 'Sign in with GitHub to continue.'
-          : denied
-            ? 'This organization is unavailable to your account. Check your granted organizations or refresh GitHub access.'
-            : 'Could not retrieve current data. The service or GitHub may be temporarily unavailable.'}
+        {failure.message}
       </StatusMessage>
       <div className="flex flex-wrap gap-3">
-        {status === 401 && (
+        {failure.signIn && (
           <LinkButton native href="/api/v1/auth/login">
             Sign in with GitHub
           </LinkButton>
         )}
-        {denied && (
+        {failure.denied && (
           <>
             <LinkButton href="/organizations" variant="outline">
               Your organizations
@@ -36,7 +50,7 @@ export function ReadFailure({ error, retrying, onRetry }: Props) {
           </>
         )}
         <Button variant="outline" disabled={retrying} onClick={onRetry}>
-          Try again
+          {retryLabel}
         </Button>
       </div>
     </div>

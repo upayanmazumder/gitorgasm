@@ -2,9 +2,9 @@ import { useState } from 'react';
 
 import { Button, CheckboxField, Field, NativeSelect, StatusMessage } from '@/components/ui';
 
+import { ReadError } from '../../feedback';
 import { useMemberDirectory, type Kind, type MemberRole } from '../data';
 import { blockedReason, togglePerson, type Actor, type Person } from '../draft';
-import { ReadError } from '../read-error';
 import { LimitNotice } from './limit-notice';
 
 interface Props {
@@ -83,7 +83,7 @@ export function MemberDirectory({ login, kind, actor, people, max, onChange }: P
           error={members.error}
           subject="members"
           org={login}
-          fetching={members.isFetching}
+          retrying={members.isFetching}
           onRetry={() =>
             void (members.isFetchNextPageError ? members.fetchNextPage() : members.refetch())
           }

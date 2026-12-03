@@ -2,9 +2,9 @@ import { useState } from 'react';
 
 import { Button, Field, NativeSelect, panelVariants, StatusMessage } from '@/components/ui';
 
+import { ReadError } from '../../feedback';
 import { useMemberDirectory, type MemberRole } from '../data';
 import { InvitationDirectory } from '../editor/invitation-directory';
-import { ReadError } from '../read-error';
 
 export function PeopleDirectory({ login }: { login: string }) {
   const [role, setRole] = useState<MemberRole>('all');
@@ -46,7 +46,7 @@ export function PeopleDirectory({ login }: { login: string }) {
           error={query.error}
           subject="members"
           org={login}
-          fetching={query.isFetching}
+          retrying={query.isFetching}
           onRetry={() =>
             void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
           }

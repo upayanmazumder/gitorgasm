@@ -3,6 +3,7 @@
 import { PageHeader, PageShell } from '@/components/layout';
 import { Button, LinkButton, StatusMessage } from '@/components/ui';
 
+import { ReadError } from '../feedback';
 import { OrganizationNav } from '../navigation';
 import { ScoreForm } from './form';
 import { PresetsPanel } from './presets';
@@ -32,18 +33,13 @@ export function ScoresView({ login }: Props) {
       </div>
       {daily.isPending && <StatusMessage role="status">Loading scores…</StatusMessage>}
       {daily.isError && (
-        <div className="space-y-4">
-          <StatusMessage role="alert" tone="error">
-            {errorMessage(daily.error, 'Could not load scores. Try again.')}
-          </StatusMessage>
-          <Button
-            variant="outline"
-            onClick={() => void daily.refetch()}
-            disabled={daily.isFetching}
-          >
-            Try again
-          </Button>
-        </div>
+        <ReadError
+          error={daily.error}
+          subject="scores"
+          org={login}
+          retrying={daily.isFetching}
+          onRetry={() => void daily.refetch()}
+        />
       )}
       <ScoreForm
         form={controls.form}
@@ -54,18 +50,14 @@ export function ScoresView({ login }: Props) {
       />
       {presets.isPending && <StatusMessage role="status">Loading presets…</StatusMessage>}
       {presets.isError && (
-        <div className="space-y-4">
-          <StatusMessage role="alert" tone="error">
-            {errorMessage(presets.error, 'Could not load presets.')}
-          </StatusMessage>
-          <Button
-            variant="outline"
-            onClick={() => void presets.refetch()}
-            disabled={presets.isFetching}
-          >
-            Retry presets
-          </Button>
-        </div>
+        <ReadError
+          error={presets.error}
+          subject="saved presets"
+          org={login}
+          retrying={presets.isFetching}
+          onRetry={() => void presets.refetch()}
+          retryLabel="Retry presets"
+        />
       )}
       {owner.isError && (
         <div className="space-y-4">
