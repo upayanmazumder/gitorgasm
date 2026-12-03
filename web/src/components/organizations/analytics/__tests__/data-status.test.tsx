@@ -49,6 +49,26 @@ describe('Analytics DataStatus with queue progress', () => {
     expect(screen.getByText(/Data as of 2026-12-01T00:00:00.000Z/)).toBeInTheDocument();
   });
 
+  it('keeps a scoped publication visible while full collection runs', () => {
+    show(
+      { last_ingested_at: null, fresh: false, pending: true },
+      syncStatus({
+        processing: processing({ ingestion: { state: 'running', retry_at: null } }),
+      })
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Contribution ingestion is running. Showing previously published activity.'
+    );
+    expect(screen.getByText(/Data as of 2026-12-01T00:00:00.000Z/)).toBeInTheDocument();
+  });
+
+  it('does not claim full coverage after a scoped publication', () => {
+    show({ last_ingested_at: null, fresh: false });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Showing published activity. Full organization coverage is not confirmed.'
+    );
+  });
+
   it('does not claim activity exists before the first ingestion and links stopped work to its sync status', () => {
     show(
       { last_ingested_at: null, data_as_of: null },

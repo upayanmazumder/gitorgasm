@@ -11,18 +11,20 @@ interface Props {
 }
 
 export function DataStatus({ login, state, processing }: Props) {
-  const published = state.last_ingested_at !== null;
+  const published = state.data_as_of !== null || state.last_ingested_at !== null;
   const message = state.ingestion_failed
-    ? state.last_ingested_at
+    ? published
       ? 'The last ingestion failed. Previously published activity remains visible.'
       : 'Contribution ingestion failed. No activity has been published yet.'
-    : !state.last_ingested_at
+    : !published
       ? 'Activity has not been ingested yet. Counts will appear after the first completed ingestion.'
       : state.pending
         ? 'An update is pending. Showing previously published activity.'
-        : state.fresh
-          ? 'Activity is up to date.'
-          : 'Activity may be out of date. Showing the last published activity.';
+        : !state.last_ingested_at
+          ? 'Showing published activity. Full organization coverage is not confirmed.'
+          : state.fresh
+            ? 'Activity is up to date.'
+            : 'Activity may be out of date. Showing the last published activity.';
 
   return (
     <div className="space-y-2">
