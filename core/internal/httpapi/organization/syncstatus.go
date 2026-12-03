@@ -17,8 +17,9 @@ import (
 
 type syncStatusResponse struct {
 	tenancy.SyncStatus
-	People  people.SyncState    `json:"people"`
-	Scoring scores.ScoringState `json:"scoring"`
+	People     people.SyncState        `json:"people"`
+	Scoring    scores.ScoringState     `json:"scoring"`
+	Processing scores.ProcessingStatus `json:"processing"`
 }
 
 // SyncStatus keeps metadata, directory and contribution/scoring progress distinct.
@@ -28,17 +29,25 @@ func (s *Handler) SyncStatus(w http.ResponseWriter, r *http.Request, u *identity
 		return
 	}
 	var out syncStatusResponse
-	err := store.WithInstallation(r.Context(), s.Pool, u.UserID, instID, func(tx pgx.Tx) error {
+	ctx := r.Context()
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := store.BindInstallation(ctx, tx, u.UserID, instID); err != nil {
+			return err
+		}
 		var err error
-		out.SyncStatus, err = tenancy.GetSyncStatus(r.Context(), tx, u.UserID, instID)
+		out.SyncStatus, err = tenancy.GetSyncStatus(ctx, tx, u.UserID, instID)
 		if err != nil {
 			return err
 		}
-		out.People, err = people.State(r.Context(), tx, u.UserID, instID)
+		out.People, err = people.State(ctx, tx, u.UserID, instID)
 		if err != nil {
 			return err
 		}
-		out.Scoring, err = scores.GetScoringState(r.Context(), tx, instID, u.UserID)
+		out.Scoring, err = scores.GetScoringState(ctx, tx, instID, u.UserID)
+		if err != nil {
+			return err
+		}
+		out.Processing, err = scores.GetProcessingStatus(ctx, tx, instID, u.UserID)
 		return err
 	})
 	if err != nil {

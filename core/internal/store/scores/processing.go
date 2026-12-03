@@ -1,0 +1,111 @@
+package scores
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+)
+
+type ProcessingStatus struct {
+	Ingestion    ProcessingStage     `json:"ingestion"`
+	Scoring      ProcessingStage     `json:"scoring"`
+	Repositories *RepositoryProgress `json:"repositories"`
+}
+
+type ProcessingStage struct {
+	State   string     `json:"state"`
+	RetryAt *time.Time `json:"retry_at"`
+}
+
+type RepositoryProgress struct {
+	Completed int64 `json:"completed"`
+	Total     int64 `json:"total"`
+}
+
+// GetProcessingStatus projects live attempts and durable publication state without exposing queue rows.
+func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, userID int64) (ProcessingStatus, error) {
+	var out ProcessingStatus
+	var progress RepositoryProgress
+	var hasFullRun bool
+	err := q.QueryRow(ctx, processingStatusSQL, installationID, userID,
+		queue.IngestionTimeout.Seconds(), queue.ScoringTimeout.Seconds(),
+		queue.IngestContributions{}.Kind(), queue.IngestIncremental{}.Kind(), queue.ScoreOrganization{}.Kind()).
+		Scan(&out.Ingestion.State, &out.Ingestion.RetryAt, &out.Scoring.State, &out.Scoring.RetryAt, &hasFullRun, &progress.Completed, &progress.Total)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, store.ErrNotFound
+	}
+	if err != nil {
+		return out, err
+	}
+	if out.Ingestion.RetryAt != nil {
+		*out.Ingestion.RetryAt = out.Ingestion.RetryAt.UTC()
+	}
+	if out.Scoring.RetryAt != nil {
+		*out.Scoring.RetryAt = out.Scoring.RetryAt.UTC()
+	}
+	if hasFullRun {
+		out.Repositories = &progress
+	}
+	return out, nil
+}
+
+// River's 1h rescue window is not a retry schedule. Running rows stay recovering after the worker timeout
+// until River reschedules or finalizes them. A scheduled checkpoint is not a failed attempt.
+const processingStatusSQL = `WITH tenant AS (
+	SELECT i.github_id, s.generation, s.scored_generation, s.last_ingested_at, s.last_failed_at
+	FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
+	LEFT JOIN scoring_state s ON s.installation_id = i.github_id
+	WHERE i.github_id = $1 AND i.deleted_at IS NULL
+), live_jobs AS (
+	SELECT j.kind = $7 AS scoring,
+		CASE WHEN j.state = 'running' THEN CASE
+			WHEN j.attempted_at > now() - make_interval(secs => CASE WHEN j.kind = $7 THEN $4::float8 ELSE $3::float8 END)
+				THEN 'running'
+			ELSE 'recovering' END
+			WHEN j.state = 'retryable' THEN 'retrying'
+			ELSE 'queued' END AS state,
+		CASE WHEN j.state IN ('available', 'scheduled', 'retryable') AND j.scheduled_at > now()
+			THEN j.scheduled_at END AS retry_at
+	FROM tenant t JOIN river_job j ON j.args @> jsonb_build_object('installation_id', t.github_id)
+	WHERE j.state IN ('available', 'pending', 'scheduled', 'retryable', 'running')
+	AND (j.kind IN ($5, $6) OR (j.kind = $7 AND t.generation > t.scored_generation
+		AND j.args->>'generation' = t.generation::text))
+), current_jobs AS (
+	SELECT DISTINCT ON (scoring) scoring, state, retry_at FROM live_jobs
+	ORDER BY scoring,
+		CASE WHEN state = 'running' THEN 0 WHEN state = 'recovering' THEN 1 ELSE 2 END,
+		retry_at NULLS FIRST, (state = 'queued') DESC
+)
+SELECT COALESCE(ingestion.state, CASE
+		WHEN full_run.id IS NOT NULL OR t.last_failed_at IS NOT NULL OR EXISTS (
+			SELECT FROM contribution_runs cr JOIN repositories r ON r.github_id = cr.source_repository_id
+				AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL
+			WHERE cr.installation_id = t.github_id AND cr.completed_at IS NULL
+		) OR EXISTS (
+			SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id
+				AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+			WHERE ds.installation_id = t.github_id
+		) THEN 'failed'
+		WHEN t.last_ingested_at IS NOT NULL THEN 'complete' ELSE 'idle' END), ingestion.retry_at,
+	COALESCE(scoring.state, CASE WHEN t.generation > t.scored_generation THEN 'failed'
+		WHEN t.scored_generation > 0 THEN 'complete' ELSE 'idle' END), scoring.retry_at,
+	full_run.id IS NOT NULL, progress.completed, progress.total
+FROM tenant t
+LEFT JOIN current_jobs ingestion ON NOT ingestion.scoring
+LEFT JOIN current_jobs scoring ON scoring.scoring
+LEFT JOIN LATERAL (
+	SELECT cr.id FROM contribution_runs cr
+	WHERE cr.installation_id = t.github_id AND cr.completed_at IS NULL AND cr.source_scope IS NULL
+	ORDER BY cr.id DESC LIMIT 1
+) full_run ON true
+CROSS JOIN LATERAL (
+	SELECT count(*) FILTER (WHERE rr.phase IN ('done', 'skipped')) AS completed, count(*) AS total
+	FROM repositories r LEFT JOIN contribution_run_repositories rr
+		ON rr.run_id = full_run.id AND rr.repository_id = r.github_id
+	WHERE full_run.id IS NOT NULL AND r.installation_id = t.github_id AND r.deleted_at IS NULL
+) progress`

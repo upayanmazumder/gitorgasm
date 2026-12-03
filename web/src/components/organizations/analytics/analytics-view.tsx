@@ -5,6 +5,7 @@ import { LinkButton, StatusMessage } from '@/components/ui';
 
 import { isReadDenied, ReadError } from '../feedback';
 import { OrganizationNav } from '../navigation';
+import { processingProgress, usePublicationRefetch, useSyncStatus } from '../sync';
 import { useOverview } from './data';
 import { DataStatus } from './display';
 import { OverviewSummary } from './overview-summary';
@@ -16,6 +17,10 @@ interface Props {
 
 export function AnalyticsView({ login }: Props) {
   const overview = useOverview(login);
+  const sync = useSyncStatus(login);
+  usePublicationRefetch(sync.isError ? undefined : sync.data, overview.refetch);
+  // A failed status read must not leave stale queue state on screen.
+  const processing = processingProgress(sync.isError ? undefined : sync.data);
   return (
     <PageShell width="wide" className="min-w-0 wrap-anywhere">
       <div className="min-w-0 space-y-6">
@@ -41,7 +46,16 @@ export function AnalyticsView({ login }: Props) {
       )}
       {overview.data && !isReadDenied(overview.error) && (
         <>
-          <DataStatus state={overview.data.state} />
+          {sync.isError && (
+            <ReadError
+              error={sync.error}
+              subject="processing status"
+              org={login}
+              retrying={sync.isFetching}
+              onRetry={() => void sync.refetch()}
+            />
+          )}
+          <DataStatus login={login} state={overview.data.state} processing={processing} />
           <OverviewSummary overview={overview.data} />
           <TopContributors login={login} overview={overview.data} />
         </>

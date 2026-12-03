@@ -39,6 +39,14 @@ func WorkerScoringState(ctx context.Context, q store.DBTX, installationID int64)
 		WHERE i.github_id = $1 AND i.deleted_at IS NULL`, installationID))
 }
 
+// WorkerUnpublishedGeneration returns zero if the bound installation has no scores to publish.
+func WorkerUnpublishedGeneration(ctx context.Context, q store.DBTX, installationID int64) (int64, error) {
+	var generation int64
+	err := q.QueryRow(ctx, `SELECT COALESCE((SELECT generation FROM scoring_state
+		WHERE installation_id = $1 AND generation > scored_generation), 0)`, installationID).Scan(&generation)
+	return generation, err
+}
+
 const scoringStateSelect = `SELECT COALESCE(state.generation, 0), COALESCE(state.scored_generation, 0),
 	state.last_ingested_at, state.last_scored_at, state.last_failed_at IS NOT NULL,
 	COALESCE(state.input_version, 0), state.data_as_of,

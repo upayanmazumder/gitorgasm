@@ -181,7 +181,11 @@ Saved presets can be inspected and applied to the form by granted readers. Choos
 
 The repository directory uses case-insensitive literal name search (including literal `%` and `_`), cursor-based **Next page**/**First page**, and search/pagination reset. Changing the search resets its cursor. Empty search results, an empty directory, pending metadata sync, and no completed ingestion have distinct messages.
 
-**Sync now** queues metadata sync. The status panel separates metadata, People-directory, and contribution/scoring progress and timestamps; a metadata success does not mean ingestion finished. Status refreshes every three seconds only while work is pending and the page is visible, stops on errors, and has explicit retry/status controls. The repository directory refreshes when the metadata success timestamp changes.
+**Sync now** queues metadata sync. The status panel separates metadata, the People directory, contribution collection, and score calculation. A metadata success does not mean scores are ready.
+
+Scores and Analytics show processing states alongside the last published results. During a repository pass, the status shows how many repositories the collector handled. This count does not estimate completion time. A scheduled retry time is the earliest the queue can try again.
+
+The site refreshes pending status every three seconds while the page is visible. Terminal failures remain visible without continuous polling. The repository directory refreshes when the metadata success timestamp changes.
 
 Access checks live GitHub installation permissions and webhook subscriptions, showing required/granted values, capability explanations, suspension, repository selection, and the UTC check timestamp. Installation People write permission is separate from the user's current owner role. Failed live checks show errors rather than presenting cached access as a successful check. Existing install and refresh-access actions remain available.
 

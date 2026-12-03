@@ -36,7 +36,22 @@ func TestJobMetricsAggregatesAvailableAndActiveSyncs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := client.Insert(ctx, privateJob{}, &river.InsertOpts{Queue: "tenant-private-queue"}); err != nil {
+	inserted, err := client.Insert(ctx, privateJob{}, &river.InsertOpts{Queue: "tenant-private-queue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	scheduledAt := retryAt.Add(30 * time.Minute)
+	if _, err := pool.Exec(ctx, `
+		UPDATE river_job SET state='retryable', scheduled_at=$1 WHERE args->>'installation_id' = '3'`, retryAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO river_job (kind, queue, state, scheduled_at, max_attempts, args)
+		VALUES ('private-future', 'future-queue', 'retryable', now() + interval '2 hours', 8, '{}'),
+		       ('private-pending', 'pending-queue', 'pending', now() - interval '2 hours', 8, '{}'),
+		       ('score_organization', $1, 'scheduled', $2, 8, '{}')`, queue.Scoring, scheduledAt,
+	); err != nil {
 		t.Fatal(err)
 	}
 	created := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -60,7 +75,7 @@ func TestJobMetricsAggregatesAvailableAndActiveSyncs(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE installations SET deleted_at = now() WHERE github_id = 5`); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := system.JobMetrics(ctx, []string{"sync_installation"}, []string{queue.GitHub})
+	snapshot, err := system.JobMetrics(ctx, []string{"sync_installation"}, []string{queue.GitHub, queue.Scoring})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +88,14 @@ func TestJobMetricsAggregatesAvailableAndActiveSyncs(t *testing.T) {
 	}
 	if len(counts) != 2 || counts["sync_installation:"+queue.GitHub] != 2 || counts["other:other"] != 1 {
 		t.Fatalf("available aggregates = %v", counts)
+	}
+	due := make(map[string]time.Time)
+	for _, item := range snapshot.Due {
+		due[item.Queue] = item.ScheduledAt
+	}
+	if len(due) != 3 || !due[queue.GitHub].Equal(retryAt) ||
+		!due[queue.Scoring].Equal(scheduledAt) || !due["other"].Equal(inserted.Job.ScheduledAt) {
+		t.Fatalf("oldest due jobs = %v", due)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE installations SET deleted_at = now()`); err != nil {
 		t.Fatal(err)

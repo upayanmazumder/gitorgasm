@@ -37,6 +37,7 @@ type jobMetrics struct {
 	run           *prometheus.HistogramVec
 	wait          *prometheus.HistogramVec
 	available     *prometheus.GaugeVec
+	oldestDue     *prometheus.GaugeVec
 	oldestSuccess prometheus.Gauge
 	oldestAge     prometheus.Gauge
 	neverSynced   prometheus.Gauge
@@ -59,6 +60,9 @@ func newJobMetrics(reg prometheus.Registerer) (*jobMetrics, error) {
 		available: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "gitorgasm_jobs_available", Help: "Jobs currently in River's available state.",
 		}, []string{"kind", "queue"}),
+		oldestDue: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gitorgasm_job_oldest_due_age_seconds", Help: "Age of the oldest runnable or overdue job by queue.",
+		}, []string{"queue"}),
 		oldestSuccess: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "gitorgasm_installation_sync_oldest_success_timestamp_seconds",
 			Help: "Oldest metadata sync success among active installations; zero if none have succeeded.",
@@ -71,7 +75,7 @@ func newJobMetrics(reg prometheus.Registerer) (*jobMetrics, error) {
 			Name: "gitorgasm_installations_never_synced", Help: "Active installations with no successful metadata sync.",
 		}),
 	}
-	m.collectors = []prometheus.Collector{m.total, m.run, m.wait, m.available, m.oldestSuccess, m.oldestAge, m.neverSynced}
+	m.collectors = []prometheus.Collector{m.total, m.run, m.wait, m.available, m.oldestDue, m.oldestSuccess, m.oldestAge, m.neverSynced}
 	if err := reg.Register(m); err != nil {
 		return nil, fmt.Errorf("register job metrics: %w", err)
 	}
@@ -206,6 +210,14 @@ func (m *jobMetrics) sample(snapshot maintenance.JobMetricsSnapshot, now time.Ti
 	m.available.Reset()
 	for _, item := range snapshot.Available {
 		m.available.WithLabelValues(boundedJobLabel(item.Kind, knownJobKinds), boundedJobLabel(item.Queue, knownJobQueues)).Add(float64(item.Count))
+	}
+	for _, queue := range knownJobQueues {
+		m.oldestDue.WithLabelValues(queue).Set(0)
+	}
+	m.oldestDue.WithLabelValues("other").Set(0)
+	for _, item := range snapshot.Due {
+		queue := boundedJobLabel(item.Queue, knownJobQueues)
+		m.oldestDue.WithLabelValues(queue).Set(max(0, now.Sub(item.ScheduledAt).Seconds()))
 	}
 	m.oldestSuccess.Set(0)
 	if snapshot.OldestSyncSuccess != nil {

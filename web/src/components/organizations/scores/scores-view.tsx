@@ -1,10 +1,12 @@
 'use client';
 
+import { isApiError } from '@/api';
 import { PageHeader, PageShell } from '@/components/layout';
 import { Button, LinkButton, StatusMessage } from '@/components/ui';
 
 import { ReadError } from '../feedback';
 import { OrganizationNav } from '../navigation';
+import { ProcessingNotice, processingProgress } from '../sync';
 import { ScoreForm } from './form';
 import { PresetsPanel } from './presets';
 import { ScoreResults } from './results';
@@ -18,6 +20,11 @@ export function ScoresView({ login }: Props) {
   const controls = useScoreControls(login);
   const { daily, presets, calculate, savePreset, removePreset, activatePreset, shown, owner } =
     controls;
+  const sync = controls.sync;
+  // A failed status read must not leave stale queue state on screen.
+  const processing = processingProgress(sync.isError ? undefined : sync.data);
+  const notReady =
+    daily.isError && isApiError(daily.error) && daily.error.code === 'scores_pending';
   return (
     <PageShell width="wide">
       <div className="space-y-6">
@@ -32,15 +39,38 @@ export function ScoresView({ login }: Props) {
         <OrganizationNav login={login} current="scores" />
       </div>
       {daily.isPending && <StatusMessage role="status">Loading scores…</StatusMessage>}
-      {daily.isError && (
-        <ReadError
-          error={daily.error}
-          subject="scores"
-          org={login}
-          retrying={daily.isFetching}
-          onRetry={() => void daily.refetch()}
-        />
-      )}
+      {daily.isError &&
+        (notReady && processing ? (
+          <div className="space-y-4">
+            <ProcessingNotice
+              progress={processing}
+              subject="scores"
+              published={false}
+              login={login}
+            />
+            <Button
+              variant="outline"
+              disabled={daily.isFetching || sync.isFetching}
+              onClick={() => {
+                void daily.refetch();
+                void sync.refetch();
+              }}
+            >
+              Check progress again
+            </Button>
+          </div>
+        ) : (
+          <ReadError
+            error={daily.error}
+            subject="scores"
+            org={login}
+            retrying={daily.isFetching}
+            onRetry={() => {
+              void daily.refetch();
+              if (notReady) void sync.refetch();
+            }}
+          />
+        ))}
       <ScoreForm
         form={controls.form}
         onChange={controls.setForm}
@@ -105,6 +135,7 @@ export function ScoresView({ login }: Props) {
         <ScoreResults
           login={login}
           result={shown}
+          processing={processing}
           stale={controls.stale}
           pending={calculate.isPending}
           exporting={controls.exporting}

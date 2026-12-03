@@ -49,12 +49,14 @@ Access log (**Verified** `internal/httpapi/middleware/observability` `AccessLog`
 
 **Limitation (Verified)**: the rate-limit gauge holds the last observed value for a credential kind. With several installations it mixes values. It is a coarse signal. Per-installation budgets are visible in logs only.
 
-**Planned** (Stage 2): River job metrics. River has no built-in Prometheus exporter. Subscribe to River events (`client.Subscribe` for completed, failed, snoozed, cancelled) and export:
+The worker exports queue metrics without installation labels.
 
-- `gitorgasm_jobs_total{kind,outcome}` (counter)
-- `gitorgasm_job_duration_seconds{kind}` (histogram)
-- `gitorgasm_jobs_available{queue}` (gauge, from a periodic `SELECT count(*) FROM river_job WHERE state = 'available'`)
-- `gitorgasm_sync_last_success_timestamp_seconds` (gauge, max over installations, no per-installation label)
+- `gitorgasm_jobs_total{kind,queue,outcome}` counts observed attempts.
+- `gitorgasm_job_run_duration_seconds{kind,queue,outcome}` measures job execution time.
+- `gitorgasm_job_queue_wait_duration_seconds{kind,queue,outcome}` measures wait time for observed attempts.
+- `gitorgasm_jobs_available{kind,queue}` counts available jobs.
+- `gitorgasm_job_oldest_due_age_seconds{queue}` includes available jobs and overdue scheduled jobs or retries.
+- `gitorgasm_installation_sync_oldest_age_seconds` measures time since the oldest successful metadata sync. For an installation that never synced, it uses the creation time.
 
 ### Scrape configuration
 
@@ -148,4 +150,4 @@ max(container_memory_working_set_bytes{namespace="gitorgasm", container=~"api|wo
 
 **Assumption**: the `namespace` label exists on scraped series. It depends on relabel rules in `k8s/monitoring/prometheus-configmap.yaml`. Pods carry `app.kubernetes.io/name` (`api`, `worker`), not `app`. Check which pod labels the relabel rules copy before you create per-process alerts.
 
-After River job metrics land (Stage 2): alert when `gitorgasm_jobs_available` grows for 30 minutes, when `discarded` outcomes appear, and when `time() - gitorgasm_sync_last_success_timestamp_seconds > 2 * 6h` (two reconcile intervals). The backup staleness alerts already exist in the cluster (`cluster-audit.md` §6) and cover the Gitorgasm target once it is added.
+For a stalled queue, check `gitorgasm_job_oldest_due_age_seconds` and the `retryable`, `discarded`, and `interrupted` outcomes in `gitorgasm_jobs_total`. A growing age with few completions warrants inspection of worker health and upstream errors. Do not reset the queue to clear the metric. For metadata freshness, use `gitorgasm_installation_sync_oldest_age_seconds` and the configured reconcile interval.

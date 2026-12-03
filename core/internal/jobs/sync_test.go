@@ -12,6 +12,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
@@ -171,9 +172,26 @@ func TestSyncPublishesWithSingleWorkerConnection(t *testing.T) {
 	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra,web" {
 		t.Fatalf("single-connection publication repositories = %v", got)
 	}
-	var followups int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE args->>'installation_id' = $1::bigint::text
-		AND kind IN ('ingest_contributions','sync_people','ingest_incremental')`, instID).Scan(&followups); err != nil || followups != 3 {
-		t.Fatalf("atomic followups = %d, %v", followups, err)
+	var full, people, incremental int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'ingest_contributions'),
+		count(*) FILTER (WHERE kind = 'sync_people'), count(*) FILTER (WHERE kind = 'ingest_incremental')
+		FROM river_job WHERE args->>'installation_id' = $1::bigint::text`, instID).Scan(&full, &people, &incremental); err != nil {
+		t.Fatal(err)
+	}
+	if full != 1 || people != 1 || incremental != 0 {
+		t.Fatalf("followups without dirty work: full=%d people=%d incremental=%d", full, people, incremental)
+	}
+
+	const apiRepoID = 100 // acme/api from the first fake GitHub repository page
+	// Recover durable work even when there is no queued incremental job.
+	if err := contributions.MarkDirtySource(ctx, pool, instID, apiRepoID, "commits", time.Now().UTC(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Work(ctx, &river.Job[queue.SyncInstallation]{Args: queue.SyncInstallation{InstallationID: instID}}); err != nil {
+		t.Fatalf("sync with dirty work: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'ingest_incremental'
+		AND args->>'installation_id' = $1::bigint::text`, instID).Scan(&incremental); err != nil || incremental != 1 {
+		t.Fatalf("incremental jobs for durable work = %d, %v", incremental, err)
 	}
 }

@@ -6,6 +6,7 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { request } from '@/api';
 import { createQueryKeys } from '@/lib';
 
+import { contributionWorkPending } from './processing';
 import { syncStatusSchema, type SyncStatus } from './schemas';
 
 export type SyncStatusQuery = UseQueryResult<SyncStatus, Error>;
@@ -24,8 +25,7 @@ export function syncStatusPending(status: SyncStatus) {
     status.state === 'queued' ||
     status.state === 'running' ||
     peopleSyncPending(status.people) ||
-    status.scoring.pending_work ||
-    status.scoring.generation > status.scoring.scored_generation
+    contributionWorkPending(status)
   );
 }
 

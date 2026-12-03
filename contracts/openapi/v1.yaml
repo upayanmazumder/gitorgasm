@@ -188,7 +188,10 @@ paths:
   /v1/organizations/{login}/sync:
     get:
       summary: Inspect repository metadata sync, directory and scoring progress separately.
-      description: Queued/running states require a live River job. Failed attempts preserve the last successful timestamp; no upstream error text is exposed.
+      description: |
+        Queued and running states require a live job. Failed attempts preserve the last successful
+        timestamp; no upstream error text is exposed. Before first publication, check ingestion
+        before scoring to determine what is holding up publication.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
       responses:
@@ -1421,6 +1424,43 @@ components:
           enum: [github_rate_limited, github_unavailable, github_forbidden, installation_not_found, installation_suspended, github_invalid, interrupted, internal_error, null]
         people: { $ref: '#/components/schemas/PeopleSyncState' }
         scoring: { $ref: '#/components/schemas/ScoringState' }
+        processing: { $ref: '#/components/schemas/InstallationProcessingStatus' }
+    InstallationProcessingStatus:
+      type: object
+      additionalProperties: false
+      required: [ingestion, scoring, repositories]
+      properties:
+        ingestion: { $ref: '#/components/schemas/InstallationProcessingStage' }
+        scoring: { $ref: '#/components/schemas/InstallationProcessingStage' }
+        repositories:
+          type: object
+          nullable: true
+          additionalProperties: false
+          description: Progress of the unfinished full ingestion run, or null if none exists.
+          required: [completed, total]
+          properties:
+            completed: { type: integer, format: int64, minimum: 0, description: 'Tracked repositories handled by this run, including skipped repositories.' }
+            total: { type: integer, format: int64, minimum: 0, description: Currently tracked non-deleted repositories. }
+    InstallationProcessingStage:
+      type: object
+      additionalProperties: false
+      required: [state, retry_at]
+      properties:
+        state:
+          type: string
+          enum: [idle, queued, running, retrying, recovering, failed, complete]
+          description: |
+            A queued stage can include a scheduled continuation. A retrying stage waits for
+            another attempt after a failure. A recovering stage has exceeded its attempt timeout
+            and still awaits queue recovery. Complete means published data is available and no
+            work for this stage remains outstanding.
+        retry_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            Future scheduled not-before time in UTC, not an estimate. Null if no future time is
+            known, including when a retry is due and awaits a worker.
     AnalyticsState:
       type: object
       additionalProperties: false

@@ -15,6 +15,7 @@ GRANT SELECT ON public.users, public.sessions, public.user_installations,
     public.people_sync_state,
     public.contribution_daily_rollups, public.administration_operations, public.administration_targets
     TO gitorgasm_api;
+GRANT SELECT (run_id, repository_id, phase) ON public.contribution_run_repositories TO gitorgasm_api;
 GRANT UPDATE ON public.sessions, public.installations, public.scoring_state TO gitorgasm_api;
 GRANT INSERT, UPDATE, DELETE ON public.scoring_presets, public.score_snapshots TO gitorgasm_api;
 GRANT INSERT, UPDATE ON public.sync_state, public.administration_operations,

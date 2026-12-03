@@ -23,11 +23,16 @@ func (SyncInstallation) InsertOpts() river.InsertOpts {
 	}}
 }
 
+// IngestionTimeout bounds one full or incremental ingestion attempt.
+const IngestionTimeout = 50 * time.Minute
+
 type IngestContributions struct {
 	InstallationID int64 `json:"installation_id"`
 }
 
 func (IngestContributions) Kind() string { return "ingest_contributions" }
+
+// Sync coalesces queued work transactionally, without dropping requests behind a running job.
 func (IngestContributions) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8, UniqueOpts: river.UniqueOpts{ByArgs: true, ByPeriod: time.Minute}}
+	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8}
 }

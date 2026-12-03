@@ -14,9 +14,15 @@ type AvailableJobs struct {
 	Count int64
 }
 
+type DueQueue struct {
+	Queue       string
+	ScheduledAt time.Time
+}
+
 // JobMetricsSnapshot describes queue pressure and active installation metadata sync freshness.
 type JobMetricsSnapshot struct {
 	Available         []AvailableJobs
+	Due               []DueQueue
 	OldestSyncSuccess *time.Time
 	OldestSyncAnchor  *time.Time
 	NeverSynced       int64
@@ -42,6 +48,27 @@ func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobM
 			return result, err
 		}
 		result.Available = append(result.Available, item)
+	}
+	if err := rows.Err(); err != nil {
+		return result, err
+	}
+	rows.Close()
+	rows, err = q.Query(ctx, `
+		SELECT CASE WHEN queue = ANY($1::text[]) THEN queue ELSE 'other' END AS metric_queue,
+		       min(scheduled_at)
+		  FROM river_job
+		 WHERE state IN ('available', 'retryable', 'scheduled') AND scheduled_at <= statement_timestamp()
+		 GROUP BY 1`, queues)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item DueQueue
+		if err := rows.Scan(&item.Queue, &item.ScheduledAt); err != nil {
+			return result, err
+		}
+		result.Due = append(result.Due, item)
 	}
 	if err := rows.Err(); err != nil {
 		return result, err

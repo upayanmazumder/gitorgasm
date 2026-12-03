@@ -28,7 +28,9 @@ const scoreJobStatementTimeout = 5 * time.Minute
 
 var errAlreadyScored = errors.New("generation already scored")
 
-func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration { return 10 * time.Minute }
+func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration {
+	return queue.ScoringTimeout
+}
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganization]) error {
 	id, generation := job.Args.InstallationID, job.Args.Generation

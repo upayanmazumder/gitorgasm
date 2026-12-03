@@ -109,6 +109,9 @@ func TestJobMetricsBoundLabelsAndEmptySamples(t *testing.T) {
 	m.sample(maintenance.JobMetricsSnapshot{Available: []maintenance.AvailableJobs{
 		{Kind: "private-tenant-123", Queue: "user-456", Count: 2},
 		{Kind: "another-secret", Queue: "another-queue", Count: 3},
+	}, Due: []maintenance.DueQueue{
+		{Queue: queue.GitHub, ScheduledAt: past},
+		{Queue: "tenant-private-due-queue", ScheduledAt: past},
 	}, OldestSyncSuccess: &past, OldestSyncAnchor: &past, NeverSynced: 2}, now)
 	if got := metric(t, reg, "gitorgasm_jobs_available", map[string]string{"kind": "other", "queue": "other"}).GetGauge().GetValue(); got != 5 {
 		t.Fatalf("unknown job aggregation = %v", got)
@@ -116,9 +119,12 @@ func TestJobMetricsBoundLabelsAndEmptySamples(t *testing.T) {
 	if got := metric(t, reg, "gitorgasm_installation_sync_oldest_age_seconds", nil).GetGauge().GetValue(); got != 3600 {
 		t.Fatalf("sync age = %v", got)
 	}
+	if got := metric(t, reg, "gitorgasm_job_oldest_due_age_seconds", map[string]string{"queue": queue.GitHub}).GetGauge().GetValue(); got != 3600 {
+		t.Fatalf("oldest due age = %v", got)
+	}
 	r := httptest.NewRecorder()
 	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(r, httptest.NewRequest("GET", "/metrics", nil))
-	for _, secret := range []string{"private-tenant", "user-456", "another-secret", "another-queue"} {
+	for _, secret := range []string{"private-tenant", "user-456", "another-secret", "another-queue", "tenant-private-due-queue"} {
 		if strings.Contains(r.Body.String(), secret) {
 			t.Fatalf("unbounded label leaked: %s", secret)
 		}
@@ -128,6 +134,9 @@ func TestJobMetricsBoundLabelsAndEmptySamples(t *testing.T) {
 		t.Fatalf("negative age = %v", got)
 	}
 	m.sample(maintenance.JobMetricsSnapshot{}, now)
+	if got := metric(t, reg, "gitorgasm_job_oldest_due_age_seconds", map[string]string{"queue": queue.GitHub}).GetGauge().GetValue(); got != 0 {
+		t.Fatalf("empty sample retained oldest due age = %v", got)
+	}
 	for _, name := range []string{"gitorgasm_installation_sync_oldest_success_timestamp_seconds", "gitorgasm_installation_sync_oldest_age_seconds", "gitorgasm_installations_never_synced"} {
 		if got := metric(t, reg, name, nil).GetGauge().GetValue(); got != 0 {
 			t.Fatalf("empty sample retained %s = %v", name, got)

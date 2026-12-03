@@ -1,6 +1,13 @@
 package queue
 
-import "github.com/riverqueue/river"
+import (
+	"time"
+
+	"github.com/riverqueue/river"
+)
+
+// ScoringTimeout bounds one score job attempt.
+const ScoringTimeout = 10 * time.Minute
 
 type ScoreOrganization struct {
 	InstallationID int64 `json:"installation_id"`

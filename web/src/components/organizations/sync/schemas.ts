@@ -13,6 +13,25 @@ export const scoringStateSchema = z.object({
   pending_work: z.boolean(),
 });
 
+const processingStageSchema = z.object({
+  state: z.enum(['idle', 'queued', 'running', 'retrying', 'recovering', 'failed', 'complete']),
+  // A not-before time for the next attempt, never an estimate of completion.
+  retry_at: timestamp,
+});
+
+// Optional: servers from before queue visibility omit it.
+export const processingSchema = z.object({
+  ingestion: processingStageSchema,
+  scoring: processingStageSchema,
+  // Handled repositories include skipped ones. Null when no full run is unfinished.
+  repositories: z
+    .object({
+      completed: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+    })
+    .nullable(),
+});
+
 export const syncStatusSchema = z.object({
   state: z.enum(['never', 'queued', 'running', 'succeeded', 'failed']),
   requested_at: timestamp,
@@ -39,6 +58,7 @@ export const syncStatusSchema = z.object({
     last_error_code: z.string().nullable(),
   }),
   scoring: scoringStateSchema,
+  processing: processingSchema.optional(),
 });
 
 export const syncAcceptedSchema = z.object({
@@ -47,4 +67,5 @@ export const syncAcceptedSchema = z.object({
 });
 
 export type SyncStatus = z.infer<typeof syncStatusSchema>;
+export type Processing = z.infer<typeof processingSchema>;
 export type ScoringState = z.infer<typeof scoringStateSchema>;

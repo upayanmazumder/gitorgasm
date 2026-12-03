@@ -23,13 +23,10 @@ type Worker struct {
 }
 
 // Ingestion attempts snooze before River's rescue deadline and resume from stored cursors.
-const (
-	ingestTimeout = 50 * time.Minute
-	ingestBudget  = 40 * time.Minute
-)
+const ingestBudget = 40 * time.Minute
 
 func (w *Worker) Timeout(*river.Job[queue.IngestContributions]) time.Duration {
-	return ingestTimeout
+	return queue.IngestionTimeout
 }
 
 // LockKey serializes daily and source-scoped ingestion of the same installation.

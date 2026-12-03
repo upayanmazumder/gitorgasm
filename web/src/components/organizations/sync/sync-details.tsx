@@ -1,5 +1,7 @@
 import { StatusMessage } from '@/components/ui';
 
+import { contributionWorkPending, processingProgress } from './processing';
+import { ProcessingNotice } from './processing-notice';
 import type { SyncStatus } from './schemas';
 import { peopleSyncPending } from './use-sync-status';
 
@@ -13,8 +15,8 @@ function utcTimestamp(value: string | null, fallback = 'Never') {
 
 export function SyncDetails({ status }: Props) {
   const peoplePending = peopleSyncPending(status.people);
-  const scoringPending =
-    status.scoring.pending_work || status.scoring.generation > status.scoring.scored_generation;
+  const scoringPending = contributionWorkPending(status);
+  const progress = processingProgress(status);
   return (
     <div className="space-y-6">
       <div className="space-y-2">
@@ -67,22 +69,31 @@ export function SyncDetails({ status }: Props) {
       </div>
       <div className="space-y-2">
         <h3>Contribution ingestion and scoring</h3>
-        {status.scoring.ingestion_failed && (
+        {progress ? (
+          <ProcessingNotice
+            progress={progress}
+            subject="scores"
+            published={status.scoring.scored_generation > 0}
+            previousFailure={status.scoring.ingestion_failed}
+          />
+        ) : status.scoring.ingestion_failed ? (
           <StatusMessage role="alert" tone="error">
             {status.scoring.scored_generation > 0
               ? 'Contribution ingestion failed. Previously published scores remain available.'
               : 'Contribution ingestion failed. No scores have been published yet.'}
           </StatusMessage>
+        ) : null}
+        {!progress && (
+          <p>
+            {scoringPending
+              ? 'Contribution ingestion or scoring is pending.'
+              : status.scoring.input_version < 2
+                ? 'Contribution inputs have not been fully ingested. Repository metadata alone does not create activity scores.'
+                : status.scoring.last_scored_at
+                  ? 'No contribution or scoring work is pending.'
+                  : 'Scores have not been published yet.'}
+          </p>
         )}
-        <p>
-          {scoringPending
-            ? 'Contribution ingestion or scoring is pending.'
-            : status.scoring.input_version < 2
-              ? 'Contribution inputs have not been fully ingested. Repository metadata alone does not create activity scores.'
-              : status.scoring.last_scored_at
-                ? 'No contribution or scoring work is pending.'
-                : 'Scores have not been published yet.'}
-        </p>
         <p className="text-sm text-muted-foreground">
           Generation: {status.scoring.generation}. Scored generation:{' '}
           {status.scoring.scored_generation}. Input version: {status.scoring.input_version}.

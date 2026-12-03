@@ -26,13 +26,10 @@ type Worker struct {
 	Now    func() time.Time
 }
 
-const (
-	attemptTimeout = 50 * time.Minute
-	attemptBudget  = 40 * time.Minute
-)
+const attemptBudget = 40 * time.Minute
 
 func (w *Worker) Timeout(*river.Job[queue.IngestIncremental]) time.Duration {
-	return attemptTimeout
+	return queue.IngestionTimeout
 }
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncremental]) error {

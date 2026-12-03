@@ -13,6 +13,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
@@ -111,13 +113,35 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 		if err := tenancy.SyncFinished(ctx, tx, id, seen, ""); err != nil {
 			return err
 		}
-		if _, err := client.InsertTx(ctx, tx, queue.IngestContributions{InstallationID: id}, nil); err != nil {
+		full := queue.IngestContributions{InstallationID: id}
+		queued, err := contributions.LockQueuedIngestionJob(ctx, tx, id, full.Kind(), queue.GitHub)
+		if err != nil {
 			return err
+		}
+		if !queued {
+			if _, err := client.InsertTx(ctx, tx, full, nil); err != nil {
+				return err
+			}
 		}
 		if _, err := client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: id}, nil); err != nil {
 			return err
 		}
-		_, err := client.InsertTx(ctx, tx, queue.IngestIncremental{InstallationID: id}, nil)
+		// A successful sync can recover a score job that exhausted its attempts.
+		generation, err := scores.WorkerUnpublishedGeneration(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if generation > 0 {
+			if _, err := client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil); err != nil {
+				return err
+			}
+		}
+		dirty, err := contributions.HasDirtySources(ctx, tx, id)
+		if err != nil || !dirty {
+			return err
+		}
+		// Webhooks record dirtiness and enqueue independently in their own transaction.
+		_, err = client.InsertTx(ctx, tx, queue.IngestIncremental{InstallationID: id}, nil)
 		return err
 	})
 	finished = result == nil

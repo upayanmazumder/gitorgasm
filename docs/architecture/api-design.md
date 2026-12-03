@@ -34,7 +34,7 @@ Labels: **Verified** (file path or command), **Assumption**, **Decision**, **Alt
 | `GET /v1/organizations`                      | session           | 200       | accessible organizations           |
 | `GET /v1/organizations/{login}/repositories?q=&cursor=&limit=` | session | 200 | literal substring search and stable name/ID pagination |
 | `POST /v1/organizations/{login}/sync`        | session           | 202       | queue a repository sync            |
-| `GET /v1/organizations/{login}/sync` | session | 200 | metadata job state with separate directory and scoring progress |
+| `GET /v1/organizations/{login}/sync` | session | 200 | metadata and directory status, contribution collection, scoring, and publication progress |
 | `GET /v1/organizations/{login}/access` | session | 200 / 502 / 503 | live grants, subscriptions and feature requirements |
 | `POST /webhooks/github`                      | HMAC              | 202       | GitHub webhook inbox               |
 | `GET /v1/organizations/{login}/scores` | session | 200 / 503 | last successful default boards with freshness |
@@ -251,9 +251,10 @@ use the same-origin Next proxy. Backend integration responses validate against
 
 The worker subscribes before River starts and exports
 `gitorgasm_jobs_total{kind,queue,outcome}`, run and queue-wait histograms, and
-15-second available-job/metadata-freshness samples. Labels use bounded known
-values, never tenant/user IDs. Outcomes distinguish completed, retryable,
-discarded, snoozed, interrupted and cancelled attempts. Cancelling a non-running
+15-second queue and metadata samples. Labels never contain tenant or user IDs.
+`gitorgasm_job_oldest_due_age_seconds{queue}` measures how long the oldest due job has waited.
+It includes overdue scheduled jobs and retries. It excludes future retries and jobs already running.
+Outcomes distinguish completed, retryable, discarded, snoozed, interrupted, and cancelled attempts. Cancelling a non-running
 job emits no River event, so this counter measures observed worked attempts.
 Oldest sync age includes never-synced active installations from their creation;
 deleted/suspended installations are excluded. These metrics do not imply
