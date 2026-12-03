@@ -24,6 +24,7 @@ import (
 // Server holds dependencies of the HTTP handlers.
 type Server struct {
 	Pool       *pgxpool.Pool
+	SystemPool *pgxpool.Pool
 	Identity   *identity.System
 	Deliveries *webhooks.System
 	Jobs       *river.Client[pgx.Tx]

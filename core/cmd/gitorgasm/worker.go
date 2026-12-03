@@ -72,7 +72,9 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	// The worker has no public port. Its metrics port also answers liveness and readiness.
-	metrics := obs.MetricsServer(cfg.MetricsAddr, func(r *http.Request) error { return pool.Ping(r.Context()) })
+	metrics := obs.MetricsServer(cfg.MetricsAddr, func(r *http.Request) error {
+		return db.PingPools(r.Context(), pool, systemPool)
+	})
 	return serve(ctx, log, cfg.ShutdownTimeout, []*http.Server{metrics}, func(c context.Context) error {
 		stopErr := client.Stop(c)
 		stopObserving()

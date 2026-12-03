@@ -82,8 +82,13 @@ func Load(mode Mode) (*Config, error) {
 		origin, err := url.Parse(req("APP_ORIGIN"))
 		if err != nil || origin.Scheme == "" || origin.Host == "" {
 			errs = append(errs, errors.New("APP_ORIGIN must be an absolute URL such as https://gitorgasm.upayan.dev"))
+		} else if c.Env == "production" && origin.Scheme != "https" {
+			errs = append(errs, errors.New("APP_ORIGIN must use https when GITORGASM_ENV=production"))
 		}
 		c.AppOrigin = origin
+		if c.Env == "production" && !c.CookieSecure {
+			errs = append(errs, errors.New("COOKIE_SECURE must be true when GITORGASM_ENV=production"))
+		}
 	}
 	errs = append(errs, c.loadTokenKeys(get, req)...)
 	if err := c.loadTokenRefreshSkew(get); err != nil {

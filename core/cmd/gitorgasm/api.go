@@ -56,7 +56,7 @@ func runAPI(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	srv := &httpapi.Server{
-		Pool: pool, Jobs: jobClient, Keyring: keyring, Cfg: cfg, Log: log, Now: time.Now,
+		Pool: pool, SystemPool: systemPool, Jobs: jobClient, Keyring: keyring, Cfg: cfg, Log: log, Now: time.Now,
 		Identity: identity.NewSystem(systemPool), Deliveries: webhooks.NewSystem(systemPool),
 		Scorer: scorer.New(cfg.ScoringBin, apiScorerSlots, apiScorerWait),
 	}

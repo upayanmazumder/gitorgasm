@@ -77,7 +77,7 @@ func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner
 	origin, _ := url.Parse(appOrigin)
 	cfg := &config.Config{AppOrigin: origin, CookieSecure: true, SessionTTL: time.Hour, GitHub: gh}
 	s := &httpapi.Server{
-		Pool: apiPool, Jobs: jobClient, Keyring: sealer, Cfg: cfg, GitHub: github.New(gh),
+		Pool: apiPool, SystemPool: systemPool, Jobs: jobClient, Keyring: sealer, Cfg: cfg, GitHub: github.New(gh),
 		Identity: identity.NewSystem(systemPool), Deliveries: webhooks.NewSystem(systemPool),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now, Scorer: runner,
 	}
