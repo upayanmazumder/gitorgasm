@@ -32,6 +32,7 @@ type Runner struct {
 	bin           string
 	slots         chan struct{}
 	wait          time.Duration
+	maxOutput     int
 	users         *tenantLimiter
 	installations *tenantLimiter
 }
@@ -41,7 +42,7 @@ func New(bin string, concurrency int, wait time.Duration) *Runner {
 	concurrency = max(concurrency, 1)
 	perTenant := max(concurrency-1, 1)
 	return &Runner{
-		bin: bin, slots: make(chan struct{}, concurrency), wait: wait,
+		bin: bin, slots: make(chan struct{}, concurrency), wait: wait, maxOutput: maxOutputBytes,
 		users: newTenantLimiter(perTenant), installations: newTenantLimiter(perTenant),
 	}
 }
@@ -93,20 +94,15 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 		return err
 	}
 	defer release()
-	return r.validate(ctx, query)
-}
-
-// ValidateInput checks captured rules using the input's existing tenant/process reservation.
-func (r *Runner) ValidateInput(ctx context.Context, input *Input) error {
-	return r.validate(ctx, input.query)
-}
-
-func (r *Runner) validate(ctx context.Context, query json.RawMessage) error {
 	cmd := exec.CommandContext(ctx, r.bin, "--validate-query") //nolint:gosec // binary path comes from validated config
 	cmd.Stdin = bytes.NewReader(query)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	return exitError("score query validation", cmd.Run(), &stderr)
+	waitErr := cmd.Run()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return exitError("score query validation", waitErr, &stderr)
 }
 
 // Calculate consumes input after its snapshot transaction closes, releasing it on every outcome.
@@ -114,20 +110,24 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	defer func() { resultErr = errors.Join(resultErr, input.Close()) }()
 	cmd := exec.CommandContext(ctx, r.bin) //nolint:gosec // binary path comes from validated config
 	cmd.Stdin = input.file
-	stdout := &limitedBuffer{limit: maxOutputBytes}
+	stdout := &limitedBuffer{limit: r.maxOutput}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = stdout, &stderr
 	waitErr := cmd.Run()
-	if err := exitError("score calculation", waitErr, &stderr); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if stdout.exceeded {
-		return nil, fmt.Errorf("score calculation: output exceeds %d bytes", maxOutputBytes)
+		return nil, fmt.Errorf("score calculation: output exceeds %d bytes", r.maxOutput)
 	}
-	if !json.Valid(stdout.Bytes()) {
+	if err := exitError("score calculation", waitErr, &stderr); err != nil {
+		return nil, err
+	}
+	output := stdout.buffer.Bytes()
+	if !json.Valid(output) {
 		return nil, errors.New("score calculation: invalid JSON output")
 	}
-	return json.RawMessage(stdout.Bytes()), nil
+	return json.RawMessage(output), nil
 }
 
 // exitError keeps only the first line of stderr, bounded, so logs never carry input payloads.
@@ -147,15 +147,16 @@ func exitError(op string, err error, stderr *bytes.Buffer) error {
 }
 
 type limitedBuffer struct {
-	bytes.Buffer
+	// Do not expose bytes.Buffer.ReadFrom: io.Copy could bypass Write and its limit.
+	buffer   bytes.Buffer
 	limit    int
 	exceeded bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
+	if b.buffer.Len()+len(p) > b.limit {
 		b.exceeded = true
 		return 0, errors.New("output limit exceeded")
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }

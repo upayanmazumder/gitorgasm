@@ -176,7 +176,7 @@ func TestCalculateReleasesInputAfterEveryOutcome(t *testing.T) {
 				release()
 				t.Fatal(err)
 			}
-			input := &Input{file: file, query: fast, release: release}
+			input := &Input{file: file, release: release}
 			defer func() {
 				if err := input.Close(); err != nil {
 					t.Error(err)

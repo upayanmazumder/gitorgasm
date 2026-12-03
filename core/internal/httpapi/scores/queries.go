@@ -98,9 +98,6 @@ func (s *Handler) runQuery(ctx context.Context, id, userID int64, decoded scoreQ
 		return scoreResponse{}, err
 	}
 	if input != nil {
-		if err := s.Scorer.ValidateInput(ctx, input); err != nil {
-			return scoreResponse{}, err
-		}
 		out.Data, err = s.Scorer.Calculate(ctx, input)
 		if err != nil {
 			return scoreResponse{}, err

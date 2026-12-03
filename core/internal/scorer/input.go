@@ -88,7 +88,6 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 // Input holds one coherent database snapshot without retaining a database connection.
 type Input struct {
 	file    *os.File
-	query   json.RawMessage
 	release func()
 }
 
@@ -129,7 +128,7 @@ func (r *Runner) prepareInput(ctx context.Context, tx pgx.Tx, installationID, us
 		release()
 		return nil, err
 	}
-	input := &Input{file: file, query: query, release: release}
+	input := &Input{file: file, release: release}
 	buffered := bufio.NewWriterSize(file, 64<<10)
 	if err := writeInput(ctx, buffered, tx, installationID, userID, worker, organization, query); err != nil {
 		return nil, errors.Join(err, input.Close())

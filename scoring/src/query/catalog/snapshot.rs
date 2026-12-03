@@ -13,9 +13,10 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub(super) fn score(&self, query: &ScoreQuery) -> Result<Scoreboards, ScoringError> {
         let bounds = query.period.bounds()?;
+        let filter = query.filter.compile();
         let mut selected = Vec::new();
         for signal in &self.signals {
-            if !query.filter.includes(signal) {
+            if !filter.includes(signal) {
                 continue;
             }
             if let Some((start, end)) = bounds {

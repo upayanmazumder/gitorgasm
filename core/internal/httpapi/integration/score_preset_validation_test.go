@@ -10,31 +10,49 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 )
 
-// countingScorer wraps the real binary and appends a line to the returned log per --validate-query run.
-func countingScorer(t *testing.T) (*scorer.Runner, func() int) {
+type scorerCalls struct {
+	validations  int
+	calculations int
+}
+
+// countingScorer wraps the real binary and records which mode each process ran.
+func countingScorer(t *testing.T) (*scorer.Runner, func() scorerCalls) {
 	t.Helper()
+	if os.Getenv("SCORING_BIN") == "" {
+		t.Fatal("SCORING_BIN required")
+	}
 	dir := t.TempDir()
-	log := filepath.Join(dir, "validations")
+	log := filepath.Join(dir, "calls")
 	wrapper := filepath.Join(dir, "score")
-	script := "#!/bin/sh\nif [ \"$1\" = \"--validate-query\" ]; then echo v >> '" + log + "'; fi\nexec '" + os.Getenv("SCORING_BIN") + "' \"$@\"\n"
+	script := `#!/bin/sh
+if [ "$1" = "--validate-query" ]; then
+	echo validate >> "${0%/*}/calls"
+else
+	echo calculate >> "${0%/*}/calls"
+fi
+exec "$SCORING_BIN" "$@"
+`
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { //nolint:gosec // test wrapper script
 		t.Fatal(err)
 	}
-	count := func() int {
+	count := func() scorerCalls {
 		data, err := os.ReadFile(log) //nolint:gosec // path built in this test
 		if os.IsNotExist(err) {
-			return 0
+			return scorerCalls{}
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.Count(string(data), "v\n")
+		return scorerCalls{
+			validations:  strings.Count(string(data), "validate\n"),
+			calculations: strings.Count(string(data), "calculate\n"),
+		}
 	}
 	return scorer.New(wrapper, 2, 5*time.Second), count
 }
 
 func TestSavingUnchangedPresetSkipsValidation(t *testing.T) {
-	runner, validations := countingScorer(t)
+	runner, calls := countingScorer(t)
 	h, fixture := newScoreOwnerHarness(t, runner)
 	h.seedTenant(1, "acme", 100, 10, "api")
 	alice := h.addSession(h.userID(1), "score-owner")
@@ -45,7 +63,7 @@ func TestSavingUnchangedPresetSkipsValidation(t *testing.T) {
 		if rec.Code != 200 {
 			t.Fatalf("save preset = %d %s", rec.Code, rec.Body)
 		}
-		return validations()
+		return calls().validations
 	}
 	if n := save(`{"period":{"kind":"custom","start":"2026-01-01T00:00:00Z","end":"2026-01-02T00:00:00Z"},"filter":{"search":"alice"}}`); n != 1 {
 		t.Fatalf("first save validated %d times, want 1", n)
