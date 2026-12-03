@@ -13,7 +13,7 @@ import (
 )
 
 // WithSessionLock closes connections whose advisory lock cannot be released.
-func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int64, fn func(*pgxpool.Conn) error) error {
+func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int64, fn func(*pgxpool.Conn) error) (result error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -27,14 +27,24 @@ func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int
 		conn.Release()
 		return river.JobSnooze(30 * time.Second)
 	}
-	err = fn(conn)
-	cleanup := context.WithoutCancel(ctx)
-	if _, uerr := conn.Exec(cleanup, `SELECT pg_advisory_unlock(`+key+`)`, id); uerr != nil {
-		_ = conn.Hijack().Close(cleanup)
-		return errors.Join(err, uerr)
-	}
-	conn.Release()
-	return err
+	// Defer the unlock so a panicking callback still releases its connection and
+	// lock before the panic reaches River. The cleanup must outlive a cancelled
+	// job context, but still give up on an unresponsive server.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		unlockErr := conn.QueryRow(cleanup, `SELECT pg_advisory_unlock(`+key+`)`, id).Scan(&unlocked)
+		if unlockErr == nil && !unlocked {
+			unlockErr = errors.New("session advisory lock was not held at release")
+		}
+		if unlockErr != nil {
+			result = errors.Join(result, unlockErr, conn.Hijack().Close(cleanup))
+			return
+		}
+		conn.Release()
+	}()
+	return fn(conn)
 }
 
 // WithWorkerConn binds a short tenant transaction on the session-lock connection.

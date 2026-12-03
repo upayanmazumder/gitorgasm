@@ -50,11 +50,15 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// Reserve a fifth of the shutdown budget for River's own stop sequence, so
+	// active jobs drain without overrunning the pod's termination grace period.
+	softStop := cfg.ShutdownTimeout - cfg.ShutdownTimeout/5
 	client, err := jobs.NewWorkerClient(pool, github.New(cfg.GitHub), jobs.WorkerOptions{
 		Concurrency: cfg.WorkerCount, ReconcileEvery: cfg.ReconcileEvery, Logger: log,
 		Scorer:  scorer.New(cfg.ScoringBin, 1, time.Minute),
 		Keyring: keyring, TokenRefreshSkew: cfg.TokenRefreshSkew,
 		Deliveries: webhooks.NewSystem(systemPool), Maintenance: maintenanceStore,
+		SoftStopTimeout: softStop,
 	})
 	if err != nil {
 		return err

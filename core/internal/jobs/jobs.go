@@ -36,6 +36,8 @@ type WorkerOptions struct {
 	TokenRefreshSkew time.Duration
 	Deliveries       *storewebhooks.System
 	Maintenance      *storemaintenance.System
+	// SoftStopTimeout lets running jobs finish before their contexts are cancelled.
+	SoftStopTimeout time.Duration
 }
 
 // NewWorkerClient returns a River client that executes jobs.
@@ -52,8 +54,9 @@ func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) 
 	river.AddWorker(workers, &maintenance.PurgeSessionsWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &maintenance.PurgeWebhookDeliveriesWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
 	return river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Logger:  opts.Logger,
-		Workers: workers,
+		Logger:          opts.Logger,
+		Workers:         workers,
+		SoftStopTimeout: opts.SoftStopTimeout,
 		Queues: map[string]river.QueueConfig{
 			river.QueueDefault:   {MaxWorkers: opts.Concurrency},
 			queue.GitHub:         {MaxWorkers: opts.Concurrency},
