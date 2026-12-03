@@ -45,11 +45,11 @@ export function ActivityHeatmap({ heatmap }: Props) {
           <div
             className="max-w-full overflow-x-auto"
             role="region"
-            aria-label="365-day contribution heatmap, scroll horizontally for all days"
+            aria-label="Activity heatmap, decorative. Use Explore a day (UTC) for exact dates and counts."
             tabIndex={0}
           >
             <ol
-              aria-label="Daily recorded events, in date order"
+              aria-hidden="true"
               className="grid w-max auto-cols-[0.875rem] grid-flow-col grid-rows-7 gap-1 p-1"
             >
               {heatmap.days.map((bucket, index) => (
@@ -67,8 +67,6 @@ export function ActivityHeatmap({ heatmap }: Props) {
                   }
                 >
                   <span
-                    role="img"
-                    aria-label={`${bucket.date} (UTC): ${bucket.count} recorded events`}
                     title={`${bucket.date} (UTC): ${bucket.count} recorded events`}
                     className="block h-full w-full"
                   />

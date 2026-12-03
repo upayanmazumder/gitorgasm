@@ -9,6 +9,14 @@ import { repositoriesSchema } from './schemas';
 
 export const repositoryKeys = createQueryKeys('organization-repositories');
 
+// Rows from another organization must never stand in for the one being loaded.
+function filterLogin(queryKey: readonly unknown[] | undefined): unknown {
+  const filters = queryKey?.[2];
+  return typeof filters === 'object' && filters !== null && 'login' in filters
+    ? filters.login
+    : undefined;
+}
+
 export function useRepositories(
   login: string,
   q: string,
@@ -24,6 +32,8 @@ export function useRepositories(
         signal,
         schema: repositoriesSchema,
       }),
+    placeholderData: (previous, previousQuery) =>
+      filterLogin(previousQuery?.queryKey) === login ? previous : undefined,
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: true,
