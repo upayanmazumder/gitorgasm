@@ -19,6 +19,8 @@ import (
 
 const instID = 10
 
+const privateContributionError = "private contribution outage details"
+
 // fakeGitHub serves the endpoints used by a sync. It checks App JWTs and installation tokens.
 type fakeGitHub struct {
 	key                *rsa.PrivateKey
@@ -113,8 +115,9 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			status := f.repoStatus[repo]
 			f.mu.Unlock()
 			switch {
-			case f.failEvents.Load():
+			case f.failEvents.Load() || status == http.StatusBadGateway:
 				w.WriteHeader(http.StatusBadGateway)
+				_, _ = fmt.Fprintf(w, `{"message":%q}`, privateContributionError)
 				return
 			case status == http.StatusForbidden:
 				w.Header().Set("X-RateLimit-Remaining", "0")

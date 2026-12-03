@@ -43,8 +43,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestContributi
 		if err == nil || errors.As(err, &snooze) || ctx.Err() != nil {
 			return err
 		}
-		if ferr := execution.WithWorkerConn(context.WithoutCancel(ctx), conn, id, func(tx pgx.Tx) error {
-			return contributions.RecordIngestionFailure(context.WithoutCancel(ctx), tx, id, err.Error())
+		failureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if ferr := execution.WithWorkerConn(failureCtx, conn, id, func(tx pgx.Tx) error {
+			return contributions.RecordIngestionFailure(failureCtx, tx, id, execution.GitHubFailureCode(err))
 		}); ferr != nil {
 			return errors.Join(err, ferr)
 		}

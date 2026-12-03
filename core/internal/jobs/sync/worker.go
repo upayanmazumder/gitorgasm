@@ -56,7 +56,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 			return
 		}
 		if code == "" {
-			code = syncErrorCode(result)
+			code = execution.GitHubFailureCode(result)
 		}
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -74,7 +74,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 		return w.Revocations.RevokeInstallation(ctx, id)
 	}
 	if err != nil {
-		code = syncErrorCode(err)
+		code = execution.GitHubFailureCode(err)
 		return execution.RetryDecision(err)
 	}
 	if inst.ID != id || inst.Account == nil {
@@ -97,7 +97,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 		})
 	})
 	if err != nil {
-		code = syncErrorCode(err)
+		code = execution.GitHubFailureCode(err)
 		return execution.RetryDecision(err)
 	}
 	client, err := execution.InsertClient(ctx, w.Pool)
@@ -122,29 +122,4 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 	})
 	finished = result == nil
 	return result
-}
-
-func syncErrorCode(err error) string {
-	if err == nil {
-		return ""
-	}
-	var api *github.APIError
-	if errors.As(err, &api) {
-		switch api.Kind {
-		case github.KindRateLimited:
-			return "github_rate_limited"
-		case github.KindTransient:
-			return "github_unavailable"
-		case github.KindUnauthorized, github.KindForbidden:
-			return "github_forbidden"
-		case github.KindNotFound:
-			return "installation_not_found"
-		default:
-			return "github_invalid"
-		}
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return "interrupted"
-	}
-	return "internal_error"
 }

@@ -125,11 +125,11 @@ func finishRun(ctx context.Context, tx pgx.Tx, runID, installationID int64) erro
 	return err
 }
 
-func RecordIngestionFailure(ctx context.Context, q store.DBTX, installationID int64, errText string) error {
+func RecordIngestionFailure(ctx context.Context, q store.DBTX, installationID int64, code string) error {
 	_, err := q.Exec(ctx, `INSERT INTO scoring_state (installation_id, last_failed_at, last_error)
 		VALUES ($1, now(), left($2, $3))
 		ON CONFLICT (installation_id) DO UPDATE SET last_failed_at = EXCLUDED.last_failed_at, last_error = EXCLUDED.last_error`,
-		installationID, errText, store.MaxErrorText)
+		installationID, code, store.MaxErrorText)
 	return err
 }
 

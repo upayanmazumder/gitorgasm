@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/ingest"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
@@ -31,6 +32,21 @@ func eventCount(t *testing.T, pool *pgxpool.Pool) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+func assertTransientIngestionFailure(t *testing.T, pool *pgxpool.Pool, err error) {
+	t.Helper()
+	var apiErr *github.APIError
+	if !errors.As(err, &apiErr) || apiErr.Kind != github.KindTransient || apiErr.Status != http.StatusBadGateway || apiErr.Message != privateContributionError {
+		t.Fatalf("worker error = %v, want transient GitHub 502", err)
+	}
+	var code string
+	if err := pool.QueryRow(t.Context(), `SELECT last_error FROM scoring_state WHERE installation_id = $1`, instID).Scan(&code); err != nil {
+		t.Fatal(err)
+	}
+	if code != "github_unavailable" {
+		t.Errorf("stored failure = %q, want github_unavailable without upstream text", code)
+	}
 }
 
 func scoringState(t *testing.T, pool *pgxpool.Pool) scores.ScoringState {
@@ -112,9 +128,7 @@ func TestIngestionSkipsGoneRepositoriesResumesAndPublishesOnlyCompleteRuns(t *te
 
 	// A server error is recorded; published scores stay unchanged.
 	f.setRepoStatus("infra", http.StatusBadGateway)
-	if err := ingester.Work(ctx, job); err == nil {
-		t.Fatal("server error did not stop ingestion")
-	}
+	assertTransientIngestionFailure(t, pool, ingester.Work(ctx, job))
 	if state := scoringState(t, pool); state.Generation != 2 || !state.IngestionFailed {
 		t.Fatalf("after failure: %+v", state)
 	}
