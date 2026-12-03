@@ -226,8 +226,8 @@ fn repository_filter_is_case_sensitive() {
             .collect::<Vec<_>>(),
         ["Api"]
     );
-    assert!(missing.repositories.is_empty());
-    assert!(missing.contributors.is_empty());
+    assert_eq!(missing.repositories, []);
+    assert_eq!(missing.contributors, []);
 
     let mut uppercase_only = ScoringCatalog::default();
     uppercase_only
