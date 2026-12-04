@@ -64,13 +64,13 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DO $reset$
 DECLARE
-  -- App migrations 1..13; River v0.51.1 main migrations 1..8.
+  -- App migrations 1..17; River v0.51.1 main migrations 1..8.
   -- River migration 7 dropped river_client / river_client_queue.
   data_tables constant text[] := ARRAY[
     'accounts', 'administration_operations', 'administration_targets', 'audit_events',
     'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
     'contribution_events', 'contribution_run_repositories', 'contribution_runs',
-    'installations', 'organization_invitations', 'organization_members',
+    'installation_request_budgets', 'installations', 'organization_invitations', 'organization_members',
     'people_sync_pages', 'people_sync_runs', 'people_sync_state',
     'repositories', 'repository_ingest_state',
     'river_job', 'river_leader', 'river_notification', 'river_queue',
@@ -84,6 +84,18 @@ DECLARE
     'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'
   ];
   helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16"}';
+  trigger_hashes constant jsonb := '{
+    "staged_contributions.count_staged_checkpoint_events":"fa9c0d0a8a7f156449eedac9ca1fbe1e",
+    "score_snapshots.require_provisional_snapshot":"0d54a577e59596576aa12878698750ad",
+    "contribution_runs.require_repository_publication_finalization":"9be1929902819ddde91a950a4ce18865",
+    "contribution_run_repositories.stamp_repository_checkpoint":"04ad375fcb48e18fee584163ecc6d658"
+  }';
+  trigger_function_hashes constant jsonb := '{
+    "count_staged_checkpoint_events":"0e1b096c7e4d659b5349a6037d6acb87",
+    "require_provisional_snapshot":"266fddd752afc6ccec0517571e8e901a",
+    "require_repository_publication_finalization":"167f5a3e65b2927f524d8767becfc3a2",
+    "stamp_repository_checkpoint":"7af3efeb815810f1f430044bc6279afe"
+  }';
   policy_groups constant jsonb := '[
   {
     "tables": [
@@ -241,11 +253,15 @@ BEGIN
   EXECUTE 'LOCK TABLE ' || table_sql || ' IN ACCESS EXCLUSIVE MODE';
   IF EXISTS (SELECT FROM pg_inherits WHERE inhrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace)
              OR inhparent IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace))
-     OR EXISTS (SELECT FROM pg_trigger WHERE tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace)
-                AND NOT tgisinternal)
+     OR (SELECT jsonb_object_agg(c.relname || '.' || t.tgname, md5(pg_get_triggerdef(t.oid)))
+         FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+         WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgenabled = 'O')
+         IS DISTINCT FROM trigger_hashes
+     OR EXISTS (SELECT FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgenabled <> 'O')
      OR EXISTS (SELECT FROM pg_depend d JOIN pg_class c ON c.oid = d.objid
                 WHERE d.classid = 'pg_class'::regclass AND d.deptype = 'e' AND c.relnamespace = 'public'::regnamespace) THEN
-    RAISE EXCEPTION 'Reset refused: inheritance, user triggers, or extension-owned relations';
+    RAISE EXCEPTION 'Reset refused: inheritance, missing or modified triggers, or extension-owned relations';
   END IF;
   IF (SELECT array_agg(extname::text ORDER BY extname) FROM pg_extension)
         IS DISTINCT FROM ARRAY['pg_trgm', 'plpgsql']::text[]
@@ -259,6 +275,11 @@ BEGIN
             (p.oid = 'public.river_job_state_in_bitmask(bit,public.river_job_state)'::regprocedure
              AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'gitorgasm')
              AND p.provolatile = 'i' AND NOT p.prosecdef)
+            OR (p.prokind = 'f' AND p.prorettype = 'trigger'::regtype AND
+                p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'gitorgasm') AND
+                CASE WHEN p.prokind = 'f'
+                    THEN md5(pg_get_functiondef(p.oid)) IS NOT DISTINCT FROM (trigger_function_hashes->>p.proname)
+                    ELSE false END)
             OR (
                 p.oid = ANY(ARRAY[
                     to_regprocedure('public.app_installation_allowed(bigint)'),
@@ -322,7 +343,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Reset refused: missing, modified, or unexpected tenant isolation policy';
   END IF;
-  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13]::bigint[]
+  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]::bigint[]
      OR EXISTS (SELECT FROM public.goose_db_version WHERE NOT is_applied)
      OR (SELECT array_agg(version ORDER BY version) FROM public.river_migration WHERE line = 'main') IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8]::bigint[]
      OR EXISTS (SELECT FROM public.river_migration WHERE line <> 'main') THEN
