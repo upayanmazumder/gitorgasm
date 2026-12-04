@@ -34,13 +34,13 @@ func TestRepositoryPublicationResumesBoundedLegacyCheckpoints(t *testing.T) {
 	bucket := sourceTime.Add(5 * time.Minute)
 	for i, want := range [][]string{{"first"}, {"first", "second"}} {
 		var count int
-		var schedule bool
+		var booked *time.Time
 		if err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
 			var err error
-			count, schedule, err = contributions.PublishContributionBatch(ctx, tx, resumed.ID, 11, bucket, 1)
+			count, booked, err = contributions.PublishContributionBatch(ctx, tx, resumed.ID, 11, func() time.Time { return bucket }, 1)
 			return err
-		}); err != nil || count != 1 || schedule != (i == 0) {
-			t.Fatalf("batch %d: published %d, schedule %t, err %v", i, count, schedule, err)
+		}); err != nil || count != 1 || (booked != nil) != (i == 0) {
+			t.Fatalf("batch %d: published %d, booked %v, err %v", i, count, booked, err)
 		}
 		if got := f.ids(t); !slices.Equal(got, want) {
 			t.Fatalf("batch %d visible events = %v, want %v", i, got, want)

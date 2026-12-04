@@ -31,16 +31,16 @@ func TestRepositoryPublicationSurvivesRetryAndFinalizesIncompleteCoverage(t *tes
 	abort := errors.New("abort publication transaction")
 	publish := func(end error) (int, bool, error) {
 		var count int
-		var schedule bool
+		var booked *time.Time
 		err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
 			var err error
-			count, schedule, err = contributions.PublishContributionBatch(ctx, tx, run.ID, 11, bucket, 1)
+			count, booked, err = contributions.PublishContributionBatch(ctx, tx, run.ID, 11, func() time.Time { return bucket }, 1)
 			if err != nil {
 				return err
 			}
 			return end
 		})
-		return count, schedule, err
+		return count, booked != nil, err
 	}
 	if n, schedule, err := publish(abort); n != 1 || !schedule || !errors.Is(err, abort) {
 		t.Fatalf("aborted publication = %d, %t, %v", n, schedule, err)

@@ -29,26 +29,32 @@ func lockFullRun(ctx context.Context, tx pgx.Tx, runID, installationID int64) (p
 	return w, err
 }
 
-// PublishContributionBatch publishes up to limit finished repositories. If schedule is true,
-// the caller must insert the bucket's provisional score job before committing the transaction.
-func PublishContributionBatch(ctx context.Context, tx pgx.Tx, runID, installationID int64, bucket time.Time, limit int) (published int, schedule bool, err error) {
+// PublishContributionBatch publishes up to limit finished repositories before selecting the scoring bucket.
+// If a bucket is returned, insert that bucket's provisional score job before committing.
+func PublishContributionBatch(ctx context.Context, tx pgx.Tx, runID, installationID int64, nextBucket func() time.Time, limit int) (int, *time.Time, error) {
 	window, err := lockFullRun(ctx, tx, runID, installationID)
 	if err != nil {
-		return 0, false, err
+		return 0, nil, err
 	}
-	published, err = replaceReadyRepositories(ctx, tx, runID, installationID, window, &limit)
+	published, err := replaceReadyRepositories(ctx, tx, runID, installationID, window, &limit)
 	if err != nil || published == 0 {
-		return published, false, err
+		return published, nil, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, data_as_of, input_provisional)
 		VALUES ($1, 1, $2, true)
 		ON CONFLICT (installation_id) DO UPDATE SET generation = scoring_state.generation + 1,
 		data_as_of = GREATEST(scoring_state.data_as_of, EXCLUDED.data_as_of), input_provisional = true`, installationID, window.until); err != nil {
-		return 0, false, err
+		return 0, nil, err
 	}
+	// A scorer may have read the previous generation while replacement was running.
+	// Select only after the generation update holds the scoring row lock.
+	bucket := nextBucket()
 	tag, err := tx.Exec(ctx, `UPDATE scoring_state SET provisional_bucket = $2 WHERE installation_id = $1
 		AND (provisional_bucket IS NULL OR provisional_bucket < $2)`, installationID, bucket)
-	return published, tag.RowsAffected() != 0, err
+	if err != nil || tag.RowsAffected() == 0 {
+		return published, nil, err
+	}
+	return published, &bucket, nil
 }
 
 func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installationID int64, window publicationWindow, limit *int) (int, error) {

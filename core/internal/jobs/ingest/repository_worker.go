@@ -125,7 +125,7 @@ func (w *RepositoryWorker) publishCollected(ctx context.Context, conn *pgxpool.C
 		return err
 	}
 	return withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
-		_, err := PublishReady(ctx, tx, client, key.RunID, key.InstallationID, w.Now().UTC())
+		_, err := PublishReady(ctx, tx, client, key.RunID, key.InstallationID, w.Now)
 		return err
 	})
 }

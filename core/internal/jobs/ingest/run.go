@@ -19,13 +19,13 @@ import (
 const publicationBatchSize = 25
 
 // PublishReady publishes one bounded batch and books its score in the same transaction.
-func PublishReady(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], runID, installationID int64, now time.Time) (int, error) {
-	bucket := queue.ProvisionalScoreBucketEnd(now)
-	count, schedule, err := contributions.PublishContributionBatch(ctx, tx, runID, installationID, bucket, publicationBatchSize)
-	if err != nil || !schedule {
+func PublishReady(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], runID, installationID int64, now func() time.Time) (int, error) {
+	count, bucket, err := contributions.PublishContributionBatch(ctx, tx, runID, installationID,
+		func() time.Time { return queue.ProvisionalScoreBucketEnd(now()) }, publicationBatchSize)
+	if err != nil || bucket == nil {
 		return count, err
 	}
-	_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}, nil)
+	_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: installationID, Bucket: *bucket}, nil)
 	return count, err
 }
 
@@ -77,7 +77,7 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		var published int
 		err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 			var err error
-			published, err = PublishReady(ctx, tx, client, run.ID, id, w.Now())
+			published, err = PublishReady(ctx, tx, client, run.ID, id, w.Now)
 			return err
 		})
 		return published, err

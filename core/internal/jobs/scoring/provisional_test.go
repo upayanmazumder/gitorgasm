@@ -72,7 +72,7 @@ func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
 			})
 		})
 		write(func(tx pgx.Tx) error {
-			published, err := ingest.PublishReady(ctx, tx, client, run.ID, installationID, when)
+			published, err := ingest.PublishReady(ctx, tx, client, run.ID, installationID, func() time.Time { return when })
 			if err == nil && published != 1 {
 				return errors.New("checkpoint did not publish exactly one new repository")
 			}
@@ -143,6 +143,82 @@ func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
 	}
 	if err := json.Unmarshal(finalData, &board); err != nil || len(board.Repositories) != 2 || !bytes.Equal(finalData, partialData) {
 		t.Fatalf("same input scored differently: partial=%s final=%s err=%v", partialData, finalData, err)
+	}
+}
+
+func TestProvisionalPublicationBooksNewBucketAfterCutoff(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	client, err := queue.NewInsertClient(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cutoff := time.Date(2026, 1, 1, 12, 5, 0, 0, time.UTC)
+	before := cutoff.Add(-time.Second)
+	write := func(fn func(pgx.Tx) error) {
+		t.Helper()
+		if err := store.WithWorker(ctx, worker, installationID, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var run *contributions.ContributionRun
+	stage := func(tx pgx.Tx, repositoryID int64) error {
+		if _, err := contributions.ClaimRunRepository(ctx, tx, run, repositoryID); err != nil {
+			return err
+		}
+		return contributions.StageContributionPage(ctx, tx, run.ID, repositoryID,
+			models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}})
+	}
+	write(func(tx pgx.Tx) error {
+		var err error
+		run, err = contributions.BeginContributionRun(ctx, tx, installationID, before)
+		if err != nil {
+			return err
+		}
+		if err := stage(tx, 101); err != nil {
+			return err
+		}
+		_, err = ingest.PublishReady(ctx, tx, client, run.ID, installationID, func() time.Time { return before })
+		return err
+	})
+	write(func(tx pgx.Tx) error {
+		if err := stage(tx, 102); err != nil {
+			return err
+		}
+		// The next publication is open across the cutoff. The due scorer can
+		// reserve and read the committed generation before replacement finishes.
+		write(func(scoreTx pgx.Tx) error {
+			ok, delay, err := scores.ReserveWorkerProvisionalScore(ctx, scoreTx, installationID, cutoff, cutoff)
+			if err != nil || !ok || delay != 0 {
+				t.Fatalf("due scorer could not reserve its bucket: %t %s %v", ok, delay, err)
+			}
+			state, err := scores.WorkerScoringState(ctx, scoreTx, installationID)
+			if err != nil || state.Generation != 1 {
+				t.Fatalf("due scorer saw a different generation: %+v %v", state, err)
+			}
+			return err
+		})
+		_, err := ingest.PublishReady(ctx, tx, client, run.ID, installationID, func() time.Time {
+			// Move past the cutoff once replacement establishes the new input generation.
+			state, err := scores.WorkerScoringState(ctx, tx, installationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Generation == 1 {
+				return before
+			}
+			return cutoff.Add(time.Second)
+		})
+		return err
+	})
+	var jobs int
+	var scheduled time.Time
+	if err := owner.QueryRow(ctx, `SELECT count(*), max(scheduled_at) FROM river_job
+		WHERE kind=$1 AND args->>'installation_id'='11'`, queue.ScoreProvisional{}.Kind()).Scan(&jobs, &scheduled); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 2 || !scheduled.Equal(cutoff.Add(5*time.Minute)) {
+		t.Fatalf("new generation reused a bucket already read: jobs=%d latest=%s", jobs, scheduled)
 	}
 }
 
