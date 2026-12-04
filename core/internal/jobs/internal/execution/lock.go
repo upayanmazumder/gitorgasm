@@ -12,38 +12,83 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
+type sessionLock struct {
+	key    string
+	id     int64
+	shared bool
+}
+
+const dispatchLockRetry = 2 * time.Second
+
 // WithSessionLock closes connections whose advisory lock cannot be released.
-func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int64, fn func(*pgxpool.Conn) error) (result error) {
+func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int64, fn func(*pgxpool.Conn) error) error {
+	return withSessionLocks(ctx, pool, fn, 30*time.Second, sessionLock{key: key, id: id})
+}
+
+// WithDispatchSessionLock takes the legacy exclusive lock without delaying a released dispatch slot.
+func WithDispatchSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int64, fn func(*pgxpool.Conn) error) error {
+	return withSessionLocks(ctx, pool, fn, dispatchLockRetry, sessionLock{key: key, id: id})
+}
+
+// WithRepositorySessionLock excludes installation-wide work and duplicate repository jobs.
+func WithRepositorySessionLock(ctx context.Context, pool *pgxpool.Pool, installationKey string, installationID, repositoryID int64, fn func(*pgxpool.Conn) error) error {
+	const repositoryKey = `hashtextextended('gitorgasm:ingest_repository:' || $1::bigint::text, 0)`
+	return withSessionLocks(ctx, pool, fn, dispatchLockRetry,
+		sessionLock{key: installationKey, id: installationID, shared: true},
+		sessionLock{key: repositoryKey, id: repositoryID})
+}
+
+func withSessionLocks(ctx context.Context, pool *pgxpool.Pool, fn func(*pgxpool.Conn) error, retry time.Duration, locks ...sessionLock) (result error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return err
 	}
-	var locked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+key+`)`, id).Scan(&locked); err != nil {
-		conn.Release()
-		return err
-	}
-	if !locked {
-		conn.Release()
-		return river.JobSnooze(30 * time.Second)
-	}
-	// Defer the unlock so a panicking callback still releases its connection and
-	// lock before the panic reaches River. The cleanup must outlive a cancelled
-	// job context, but still give up on an unresponsive server.
+	acquired := 0
+	discard := false
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		var unlocked bool
-		unlockErr := conn.QueryRow(cleanup, `SELECT pg_advisory_unlock(`+key+`)`, id).Scan(&unlocked)
-		if unlockErr == nil && !unlocked {
-			unlockErr = errors.New("session advisory lock was not held at release")
-		}
-		if unlockErr != nil {
-			result = errors.Join(result, unlockErr, conn.Hijack().Close(cleanup))
+		if acquired == 0 && !discard {
+			conn.Release()
 			return
 		}
-		conn.Release()
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		for i := acquired - 1; i >= 0 && !discard; i-- {
+			lock := locks[i]
+			suffix := ""
+			if lock.shared {
+				suffix = "_shared"
+			}
+			var unlocked bool
+			unlockErr := conn.QueryRow(cleanup, `SELECT pg_advisory_unlock`+suffix+`(`+lock.key+`)`, lock.id).Scan(&unlocked)
+			if unlockErr == nil && !unlocked {
+				unlockErr = errors.New("session advisory lock was not held at release")
+			}
+			if unlockErr != nil {
+				discard = true
+				result = errors.Join(result, unlockErr)
+			}
+		}
+		if discard {
+			result = errors.Join(result, conn.Hijack().Close(cleanup))
+		} else {
+			conn.Release()
+		}
 	}()
+	for _, lock := range locks {
+		suffix := ""
+		if lock.shared {
+			suffix = "_shared"
+		}
+		var locked bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock`+suffix+`(`+lock.key+`)`, lock.id).Scan(&locked); err != nil {
+			discard = true // The server may have acquired the lock before the client lost its response.
+			return err
+		}
+		if !locked {
+			return river.JobSnooze(retry)
+		}
+		acquired++
+	}
 	return fn(conn)
 }
 

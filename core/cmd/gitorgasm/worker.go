@@ -13,6 +13,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs"
 	"github.com/upayanmazumder/gitorgasm/core/internal/obs"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/githubbudget"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/maintenance"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 )
@@ -53,7 +54,9 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	// Reserve a fifth of the shutdown budget for River's own stop sequence, so
 	// active jobs drain without overrunning the pod's termination grace period.
 	softStop := cfg.ShutdownTimeout - cfg.ShutdownTimeout/5
-	client, err := jobs.NewWorkerClient(pool, github.New(cfg.GitHub), jobs.WorkerOptions{
+	gh := github.New(cfg.GitHub)
+	gh.SetInstallationRequestBudget(githubbudget.New(systemPool))
+	client, err := jobs.NewWorkerClient(pool, gh, jobs.WorkerOptions{
 		Concurrency: cfg.WorkerCount, ReconcileEvery: cfg.ReconcileEvery, Logger: log,
 		Scorer:  scorer.New(cfg.ScoringBin, 1, time.Minute),
 		Keyring: keyring, TokenRefreshSkew: cfg.TokenRefreshSkew,

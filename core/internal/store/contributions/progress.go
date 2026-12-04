@@ -105,6 +105,7 @@ func ClaimRunRepository(ctx context.Context, q store.DBTX, run *ContributionRun,
 }
 
 // StageContributionPage commits events, immutable facts and normalized nested progress together.
+// Database triggers maintain the public checkpoint for both current and older workers.
 func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID int64, page models.ContributionPage) error {
 	var installationID int64
 	if err := tx.QueryRow(ctx, `SELECT cr.installation_id FROM contribution_runs cr
@@ -180,12 +181,12 @@ func CommitDetail(ctx context.Context, q store.DBTX, installationID, repositoryI
 
 // SkipRunRepository drops unpublished staging only; existing events and watermarks survive.
 func SkipRunRepository(ctx context.Context, tx pgx.Tx, runID, repositoryID int64) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM staged_contributions WHERE run_id = $1 AND repository_id = $2`, runID, repositoryID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE contribution_run_repositories SET phase = 'skipped', next_url = '',
+		item_id = '', nested_step = '', nested_url = '', nested_state = '{}', completed_scopes = '{}', completed_kinds = '{}'
+		WHERE run_id = $1 AND repository_id = $2`, runID, repositoryID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE contribution_run_repositories SET phase = 'skipped', next_url = '',
-		item_id = '', nested_step = '', nested_url = '', nested_state = '{}', completed_scopes = '{}', completed_kinds = '{}'
-		WHERE run_id = $1 AND repository_id = $2`, runID, repositoryID)
+	_, err := tx.Exec(ctx, `DELETE FROM staged_contributions WHERE run_id = $1 AND repository_id = $2`, runID, repositoryID)
 	return err
 }
 

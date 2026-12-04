@@ -1358,6 +1358,9 @@ components:
             teams: { type: array, items: { $ref: '#/components/schemas/ScoreRow' } }
         state: { $ref: '#/components/schemas/ScoringState' }
         fresh: { type: boolean }
+        provisional:
+          type: boolean
+          description: The displayed default snapshot contains activity from repositories published before the full run finished.
     ScoringState:
       type: object
       additionalProperties: false
@@ -1441,6 +1444,25 @@ components:
           properties:
             completed: { type: integer, format: int64, minimum: 0, description: 'Tracked repositories handled by this run, including skipped repositories.' }
             total: { type: integer, format: int64, minimum: 0, description: Currently tracked non-deleted repositories. }
+        active_repositories:
+          type: array
+          maxItems: 8
+          description: |
+            Unfinished repositories with saved progress in the oldest open compatible ingestion run.
+            Newest checkpoints appear first, with undated checkpoints last.
+          items:
+            type: object
+            additionalProperties: false
+            required: [repository, phase, events_collected, checkpoint_at]
+            properties:
+              repository: { type: string, description: The GitHub repository full name. }
+              phase: { type: string, enum: [commits, pulls, issues, comments, review_comments] }
+              events_collected: { type: integer, format: int64, minimum: 0, description: Unique events staged for this repository in this run. }
+              checkpoint_at:
+                type: string
+                format: date-time
+                nullable: true
+                description: Last saved checkpoint time in UTC, or null for older checkpoints without a recorded time.
     InstallationProcessingStage:
       type: object
       additionalProperties: false

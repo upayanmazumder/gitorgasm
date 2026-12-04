@@ -112,7 +112,8 @@ func TestJobMetricsBoundLabelsAndEmptySamples(t *testing.T) {
 	}, Due: []maintenance.DueQueue{
 		{Queue: queue.GitHub, ScheduledAt: past},
 		{Queue: "tenant-private-due-queue", ScheduledAt: past},
-	}, OldestSyncSuccess: &past, OldestSyncAnchor: &past, NeverSynced: 2}, now)
+	}, OldestSyncSuccess: &past, OldestSyncAnchor: &past, NeverSynced: 2,
+		OldestIngestCheckpoint: &past, StalledIngestions: 2}, now)
 	if got := metric(t, reg, "gitorgasm_jobs_available", map[string]string{"kind": "other", "queue": "other"}).GetGauge().GetValue(); got != 5 {
 		t.Fatalf("unknown job aggregation = %v", got)
 	}
@@ -121,6 +122,12 @@ func TestJobMetricsBoundLabelsAndEmptySamples(t *testing.T) {
 	}
 	if got := metric(t, reg, "gitorgasm_job_oldest_due_age_seconds", map[string]string{"queue": queue.GitHub}).GetGauge().GetValue(); got != 3600 {
 		t.Fatalf("oldest due age = %v", got)
+	}
+	if got := metric(t, reg, "gitorgasm_ingestion_oldest_checkpoint_age_seconds", nil).GetGauge().GetValue(); got != 3600 {
+		t.Fatalf("checkpoint age = %v", got)
+	}
+	if got := metric(t, reg, "gitorgasm_ingestions_stalled", nil).GetGauge().GetValue(); got != 2 {
+		t.Fatalf("stalled ingestions = %v", got)
 	}
 	r := httptest.NewRecorder()
 	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(r, httptest.NewRequest("GET", "/metrics", nil))
@@ -137,7 +144,8 @@ func TestJobMetricsBoundLabelsAndEmptySamples(t *testing.T) {
 	if got := metric(t, reg, "gitorgasm_job_oldest_due_age_seconds", map[string]string{"queue": queue.GitHub}).GetGauge().GetValue(); got != 0 {
 		t.Fatalf("empty sample retained oldest due age = %v", got)
 	}
-	for _, name := range []string{"gitorgasm_installation_sync_oldest_success_timestamp_seconds", "gitorgasm_installation_sync_oldest_age_seconds", "gitorgasm_installations_never_synced"} {
+	for _, name := range []string{"gitorgasm_installation_sync_oldest_success_timestamp_seconds", "gitorgasm_installation_sync_oldest_age_seconds",
+		"gitorgasm_installations_never_synced", "gitorgasm_ingestion_oldest_checkpoint_age_seconds", "gitorgasm_ingestions_stalled"} {
 		if got := metric(t, reg, name, nil).GetGauge().GetValue(); got != 0 {
 			t.Fatalf("empty sample retained %s = %v", name, got)
 		}

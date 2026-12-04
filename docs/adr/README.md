@@ -16,3 +16,4 @@ Format: ADR 0001. Status date: 2026-10-26.
 | [0010](0010-kustomize-argocd-cluster-repo.md)        | Kustomize manifests deployed by the existing Argo CD through the cluster repository | Superseded by 0012 |
 | [0011](0011-frontend-vercel-hobby.md)                | Frontend on Vercel Hobby from the template                                          | Accepted           |
 | [0012](0012-argocd-deploys-from-this-repository.md)  | Argo CD deploys from this repository                                                | Accepted           |
+| [0013](0013-repository-ingestion-publication.md)     | Repository-level collection and incremental publication                             | Accepted           |

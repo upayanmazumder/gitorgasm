@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { processingProgress } from '../../sync';
-import { processing, syncStatus } from '../../sync/__tests__/fixtures';
+import { checkpoint, processing, syncStatus } from '../../sync/__tests__/fixtures';
 import type { AnalyticsState } from '../data';
 import { DataStatus } from '../display';
 
@@ -59,6 +59,23 @@ describe('Analytics DataStatus with queue progress', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'Contribution ingestion is running. Showing previously published activity.'
     );
+    expect(screen.getByText(/Data as of 2026-12-01T00:00:00.000Z/)).toBeInTheDocument();
+  });
+
+  it('lists the long-running repository beside the running message and keeps the data boundary', () => {
+    show(
+      { pending: true },
+      syncStatus({
+        processing: processing({
+          ingestion: { state: 'running', retry_at: null },
+          active_repositories: [checkpoint({ phase: 'issues' })],
+        }),
+      })
+    );
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    const item = screen.getByRole('listitem');
+    expect(item).toHaveTextContent('acme/monolith');
+    expect(item).toHaveTextContent('Issues');
     expect(screen.getByText(/Data as of 2026-12-01T00:00:00.000Z/)).toBeInTheDocument();
   });
 

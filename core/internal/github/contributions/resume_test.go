@@ -1,10 +1,12 @@
 package contributions
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
@@ -14,12 +16,16 @@ import (
 func TestCollectResumesEachNestedPage(t *testing.T) {
 	for _, step := range []string{"reviews", "timeline", "commit_associations"} {
 		t.Run(step, func(t *testing.T) {
+			var mu sync.Mutex
 			visits := map[string]int{}
 			fail := true
 			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 				path, page := r.URL.Path, r.URL.Query().Get("page")
 				key := path + "?" + page
+				mu.Lock()
 				visits[key]++
+				shouldFail := fail
+				mu.Unlock()
 				nested := ""
 				switch path {
 				case "/repos/org/repo/pulls/4/reviews":
@@ -32,7 +38,7 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 				if nested != "" && page == "" {
 					w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=2>; rel="next"`, r.Host, path))
 				}
-				if nested == step && page == "2" && fail {
+				if nested == step && page == "2" && shouldFail {
 					w.Header().Set("X-RateLimit-Remaining", "0")
 					w.Header().Set("Retry-After", "60")
 					w.WriteHeader(http.StatusForbidden)
@@ -52,9 +58,13 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 						body = "[" + mergedPull + "]"
 					}
 				case "/repos/org/repo/pulls":
-					if step != "commit_associations" {
+					if step == "commit_associations" {
+						body = "[" + mergedPull + "]"
+					} else {
 						body = "[" + closedPull + "]"
 					}
+				case "/repos/org/repo/pulls/3":
+					body = mergedPull
 				case "/repos/org/repo/pulls/4":
 					body = closedPull
 				case "/repos/org/repo/pulls/4/reviews":
@@ -69,7 +79,7 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 					} else {
 						body = `[{"event":"cross-referenced","created_at":"2009-01-01T00:00:00Z","source":{"type":"issue","issue":{}}}]`
 					}
-				case "/repos/org/repo/issues", "/repos/org/repo/issues/comments", "/repos/org/repo/pulls/comments":
+				case "/repos/org/repo/pulls/3/reviews", "/repos/org/repo/issues/3/timeline", "/repos/org/repo/issues", "/repos/org/repo/issues/comments", "/repos/org/repo/pulls/comments":
 				default:
 					t.Errorf("unexpected request %s", r.URL)
 					w.WriteHeader(http.StatusNotFound)
@@ -86,6 +96,10 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 				}
 				return nil
 			}
+			var before map[string]float64
+			if step == "commit_associations" {
+				before = commitMetricSnapshot(t)
+			}
 			err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), cursor, Options{}, stage)
 			var apiErr *github.APIError
 			if !errors.As(err, &apiErr) || apiErr.Kind != github.KindRateLimited {
@@ -94,24 +108,40 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 			if cursor.NestedStep != step || !strings.Contains(cursor.NestedURL, "page=2") || cursor.ItemID == "" || len(cursor.NestedState) == 0 {
 				t.Fatalf("lost nested checkpoint: %+v", cursor)
 			}
+			var retryOptions Options
 			if step == "commit_associations" {
 				if _, ok := events["99:commit:a"]; ok {
 					t.Fatal("partially checked association emitted a commit")
 				}
+				before = requireCommitMetricDelta(t, before, map[string]float64{
+					"repos/list-commits": 1, "repos/get-commit": 1, "repos/list-pull-requests-associated-with-commit": 2, "miss": 1,
+				})
+				retryOptions.CommitDetail = func(context.Context, string) (models.ContributionCommitDetail, bool, error) {
+					t.Error("looked up immutable statistics already present in the checkpoint")
+					return models.ContributionCommitDetail{SHA: "a", Additions: 0, Deletions: 2}, true, nil
+				}
 			} else if _, ok := events["99:pr_close_no_merge:9"]; ok {
 				t.Fatal("partial timeline emitted PR flags")
 			}
+			mu.Lock()
 			fail = false
-			if err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), cursor, Options{}, stage); err != nil {
+			mu.Unlock()
+			if err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), cursor, retryOptions, stage); err != nil {
 				t.Fatal(err)
 			}
 			if cursor.Phase != models.PhaseDone {
 				t.Fatalf("unfinished cursor=%+v", cursor)
 			}
+			mu.Lock()
+			defer mu.Unlock()
 			if step == "commit_associations" {
-				if visits["/repos/org/repo/commits/a?"] != 1 || visits["/repos/org/repo/commits/a/pulls?"] != 1 || !events["99:commit:a"].Metadata.IsInMergedPR {
+				if visits["/repos/org/repo/commits/a?"] != 1 || visits["/repos/org/repo/commits/a/pulls?"] != 2 ||
+					visits["/repos/org/repo/commits/a/pulls?2"] != 3 || !events["99:commit:a"].Metadata.IsInMergedPR {
 					t.Fatalf("association restarted or lost facts: visits=%v events=%v", visits, events)
 				}
+				requireCommitMetricDelta(t, before, map[string]float64{
+					"repos/list-commits": 1, "repos/list-pull-requests-associated-with-commit": 3, "window": 1, "refresh": 1, "memory_hit": 1,
+				})
 			} else {
 				if visits["/repos/org/repo/pulls/4?"] != 1 || visits["/repos/org/repo/pulls/4/reviews?"] != 1 || visits["/repos/org/repo/issues/4/timeline?"] != 1 {
 					t.Fatalf("completed nested work restarted: %v", visits)

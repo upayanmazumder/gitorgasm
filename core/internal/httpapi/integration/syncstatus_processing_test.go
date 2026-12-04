@@ -7,7 +7,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 )
@@ -22,10 +24,18 @@ type repositoryProgress struct {
 	Total     int64 `json:"total"`
 }
 
+type repositoryCheckpoint struct {
+	Repository      string     `json:"repository"`
+	Phase           string     `json:"phase"`
+	EventsCollected int64      `json:"events_collected"`
+	CheckpointAt    *time.Time `json:"checkpoint_at"`
+}
+
 type processingStatus struct {
-	Ingestion    processingStage     `json:"ingestion"`
-	Scoring      processingStage     `json:"scoring"`
-	Repositories *repositoryProgress `json:"repositories"`
+	Ingestion          processingStage        `json:"ingestion"`
+	Scoring            processingStage        `json:"scoring"`
+	Repositories       *repositoryProgress    `json:"repositories"`
+	ActiveRepositories []repositoryCheckpoint `json:"active_repositories"`
 }
 
 func readProcessing(t *testing.T, h *harness, session string) (processingStatus, scores.ScoringState) {
@@ -230,6 +240,21 @@ func TestSyncStatusProcessingIncrementalWork(t *testing.T) {
 	h.exec(`DELETE FROM contribution_dirty_sources WHERE installation_id=10`)
 	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version, source_repository_id, source_scope, dirty_revision)
 		VALUES (10, now(), 2, 10000, 'commits', 1)`)
+	ctx := t.Context()
+	if err := store.WithWorker(ctx, h.worker, 10, func(tx pgx.Tx) error {
+		run := &contributions.ContributionRun{InstallationID: 10}
+		if err := tx.QueryRow(ctx, `SELECT id, window_end FROM contribution_runs WHERE installation_id = 10`).
+			Scan(&run.ID, &run.WindowEnd); err != nil {
+			return err
+		}
+		if _, err := contributions.ClaimRunRepository(ctx, tx, run, 10000); err != nil {
+			return err
+		}
+		return contributions.StageContributionPage(ctx, tx, run.ID, 10000,
+			models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseCommits, ItemID: "private-commit"}})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	h.exec(`INSERT INTO river_job (kind, args, max_attempts) VALUES ('ingest_contributions', '{"installation_id":10}', 8)`)
 	got, _ = readProcessing(t, h, session)
 	assertStage(t, got.Ingestion, "failed", nil)
@@ -238,8 +263,88 @@ func TestSyncStatusProcessingIncrementalWork(t *testing.T) {
 		VALUES ('ingest_incremental', '{"installation_id":10}', 8, 'retryable', $1)`, retryAt)
 	got, _ = readProcessing(t, h, session)
 	assertStage(t, got.Ingestion, "retrying", &retryAt)
+	if len(got.ActiveRepositories) != 1 || got.ActiveRepositories[0].Repository != "acme/source" ||
+		got.ActiveRepositories[0].Phase != "commits" || got.ActiveRepositories[0].EventsCollected != 0 ||
+		got.ActiveRepositories[0].CheckpointAt == nil {
+		t.Fatalf("scoped checkpoint = %+v; want acme/source with zero staged events", got.ActiveRepositories)
+	}
 	h.exec(`DELETE FROM river_job WHERE kind IN ('ingest_contributions', 'ingest_incremental')`)
 	h.exec(`UPDATE repositories SET deleted_at=now() WHERE github_id=10000`)
 	got, _ = readProcessing(t, h, session)
 	assertStage(t, got.Ingestion, "complete", nil)
+	if got.ActiveRepositories != nil {
+		t.Fatalf("removed repository still exposes checkpoints: %+v", got.ActiveRepositories)
+	}
+}
+
+func TestSyncStatusRepositoryCheckpoints(t *testing.T) {
+	h := newHarness(t)
+	session := h.seedTenant(1, "acme", 100, 10, "legacy", "zero", "same-a", "same-b", "older-a", "older-b",
+		"older-c", "older-d", "older-e", "done", "skipped", "removed", "claimed", "next", "incompatible", "closed")
+	h.seedTenant(2, "globex", 200, 20, "private")
+	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version, completed_at) VALUES
+		(10, now(), 1, NULL), (10, now(), 2, now()), (10, now(), 2, NULL), (10, now(), 2, NULL), (20, now(), 2, NULL)`)
+	h.exec(`INSERT INTO contribution_run_repositories
+		(run_id, repository_id, commits_since, activity_since, phase, next_url, item_id, events_collected, checkpoint_at)
+		SELECT v.run_id, v.repository_id, now(), now(), v.phase, '/private-cursor', 'private-item', v.events, v.checkpoint
+		FROM (VALUES
+			(1, 10014, 'issues', 10, '2026-11-02T00:00:00Z'::timestamptz),
+			(2, 10015, 'issues', 11, '2026-11-02T00:00:00Z'),
+			(3, 10000, 'commits', 5, NULL),
+			(3, 10001, 'pulls', 0, '2026-11-01T13:00:00+01:00'),
+			(3, 10002, 'issues', 1, '2026-11-01T11:00:00Z'),
+			(3, 10003, 'comments', 2, '2026-11-01T11:00:00Z'),
+			(3, 10004, 'review_comments', 3, '2026-11-01T10:00:00Z'),
+			(3, 10005, 'commits', 4, '2026-11-01T09:00:00Z'),
+			(3, 10006, 'commits', 5, '2026-11-01T08:00:00Z'),
+			(3, 10007, 'commits', 6, '2026-11-01T07:00:00Z'),
+			(3, 10008, 'commits', 7, '2026-11-01T06:00:00Z'),
+			(3, 10009, 'done', 8, '2026-11-02T00:00:00Z'),
+			(3, 10010, 'skipped', 9, '2026-11-02T00:00:00Z'),
+			(3, 10011, 'commits', 10, '2026-11-02T00:00:00Z'),
+			(3, 20000, 'commits', 11, '2026-11-02T00:00:00Z'),
+			(4, 10013, 'commits', 12, '2026-11-02T00:00:00Z'),
+			(5, 20000, 'issues', 13, '2026-11-02T00:00:00Z')
+		) v(run_id, repository_id, phase, events, checkpoint)`)
+	h.exec(`INSERT INTO contribution_run_repositories (run_id, repository_id, commits_since, activity_since, phase)
+		VALUES (3, 10012, now(), now(), 'commits')`)
+	h.exec(`UPDATE repositories SET deleted_at = now() WHERE github_id = 10011`)
+
+	got, _ := readProcessing(t, h, session)
+	wantNames := []string{"zero", "same-a", "same-b", "older-a", "older-b", "older-c", "older-d", "older-e"}
+	wantPhases := []string{"pulls", "issues", "comments", "review_comments", "commits", "commits", "commits", "commits"}
+	if len(got.ActiveRepositories) != len(wantNames) {
+		t.Fatalf("active repositories = %+v; want eight", got.ActiveRepositories)
+	}
+	for i, checkpoint := range got.ActiveRepositories {
+		if checkpoint.Repository != "acme/"+wantNames[i] || checkpoint.Phase != wantPhases[i] ||
+			checkpoint.EventsCollected != int64(i) || checkpoint.CheckpointAt == nil || checkpoint.CheckpointAt.Location() != time.UTC {
+			t.Fatalf("active repository %d = %+v", i, checkpoint)
+		}
+	}
+	first := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	if !got.ActiveRepositories[0].CheckpointAt.Equal(first) {
+		t.Fatalf("checkpoint time = %s; want %s", got.ActiveRepositories[0].CheckpointAt, first)
+	}
+	if rec := h.do(http.MethodGet, "/v1/organizations/globex/sync", session, nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("foreign checkpoints = %d %s", rec.Code, rec.Body)
+	}
+
+	h.exec(`UPDATE contribution_run_repositories SET phase = 'done' WHERE run_id = 3 AND repository_id BETWEEN 10001 AND 10008`)
+	got, _ = readProcessing(t, h, session)
+	if len(got.ActiveRepositories) != 1 || got.ActiveRepositories[0] != (repositoryCheckpoint{
+		Repository: "acme/legacy", Phase: "commits", EventsCollected: 5,
+	}) {
+		t.Fatalf("legacy checkpoint = %+v", got.ActiveRepositories)
+	}
+	h.exec(`UPDATE contribution_runs SET completed_at = now() WHERE id = 3`)
+	got, _ = readProcessing(t, h, session)
+	if len(got.ActiveRepositories) != 1 || got.ActiveRepositories[0].Repository != "acme/next" {
+		t.Fatalf("next run checkpoints = %+v", got.ActiveRepositories)
+	}
+	h.exec(`UPDATE contribution_runs SET completed_at = now() WHERE id = 4`)
+	got, _ = readProcessing(t, h, session)
+	if got.ActiveRepositories != nil {
+		t.Fatalf("no compatible open run: active repositories = %+v", got.ActiveRepositories)
+	}
 }

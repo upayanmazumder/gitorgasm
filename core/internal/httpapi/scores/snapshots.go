@@ -17,9 +17,10 @@ import (
 )
 
 type scoreResponse struct {
-	Data  json.RawMessage     `json:"data"`
-	State scores.ScoringState `json:"state"`
-	Fresh bool                `json:"fresh"`
+	Data        json.RawMessage     `json:"data"`
+	State       scores.ScoringState `json:"state"`
+	Fresh       bool                `json:"fresh"`
+	Provisional bool                `json:"provisional,omitempty"`
 }
 
 func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
@@ -29,6 +30,7 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 	}
 	var state scores.ScoringState
 	var result json.RawMessage
+	var provisional bool
 	err := scorer.ReadOnlyUser(r.Context(), s.Pool, u.UserID, id, scoreStatementLimit, func(tx pgx.Tx) error {
 		var err error
 		state, err = scores.GetScoringState(r.Context(), tx, id, u.UserID)
@@ -38,7 +40,7 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 		if state.ScoredGeneration == 0 {
 			return errScoresPending
 		}
-		result, err = scores.LoadSnapshot(r.Context(), tx, id, state.ScoredGeneration, u.UserID, "default")
+		result, provisional, err = scores.LoadDefaultSnapshot(r.Context(), tx, id, state.ScoredGeneration, u.UserID)
 		if err != nil {
 			return err
 		}
@@ -51,11 +53,11 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 		s.scoreError(w, r, err)
 		return
 	}
-	response.JSON(w, http.StatusOK, scoreResponse{Data: result, State: state, Fresh: scoreFresh(state, s.Now())})
+	response.JSON(w, http.StatusOK, scoreResponse{Data: result, State: state, Fresh: !provisional && scoreFresh(state, s.Now()), Provisional: provisional})
 }
 
 func scoreFresh(state scores.ScoringState, now time.Time) bool {
-	return !state.IngestionFailed && !state.PendingWork && state.InputVersion == contributions.InputVersion &&
+	return !state.InputProvisional && !state.IngestionFailed && !state.PendingWork && state.InputVersion == contributions.InputVersion &&
 		state.Generation == state.ScoredGeneration && state.LastIngestedAt != nil &&
 		!state.LastIngestedAt.Before(now.UTC().Add(-24*time.Hour))
 }

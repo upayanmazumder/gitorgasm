@@ -25,6 +25,7 @@ export function ScoresView({ login }: Props) {
   const processing = processingProgress(sync.isError ? undefined : sync.data);
   const notReady =
     daily.isError && isApiError(daily.error) && daily.error.code === 'scores_pending';
+  const provisional = daily.data?.provisional === true;
   return (
     <PageShell width="wide">
       <div className="space-y-6">
@@ -71,11 +72,14 @@ export function ScoresView({ login }: Props) {
             }}
           />
         ))}
+      {provisional && (
+        <p className="text-sm text-muted-foreground">Custom scores need a final score snapshot.</p>
+      )}
       <ScoreForm
         form={controls.form}
         onChange={controls.setForm}
         onSubmit={controls.submit}
-        disabled={!shown}
+        disabled={!shown || provisional}
         pending={calculate.isPending}
       />
       {presets.isPending && <StatusMessage role="status">Loading presets…</StatusMessage>}
@@ -139,6 +143,7 @@ export function ScoresView({ login }: Props) {
           stale={controls.stale}
           pending={calculate.isPending}
           exporting={controls.exporting}
+          exportBlocked={provisional}
           onExport={view => void controls.exportCsv(view)}
           onReset={controls.reset}
         />

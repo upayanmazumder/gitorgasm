@@ -43,27 +43,23 @@ func IsKind(err error, kind ErrorKind) bool {
 	return errors.As(err, &apiErr) && apiErr.Kind == kind
 }
 
-// classify prioritizes Retry-After, then rate-limit reset, then a one-minute secondary-limit delay.
+// classify honors both a primary reset and a secondary Retry-After when GitHub reports both.
 func classify(op string, resp *http.Response, body []byte, now time.Time) *APIError {
 	e := &APIError{Operation: op, Status: resp.StatusCode, Message: summarize(body)}
 	remaining := resp.Header.Get("X-RateLimit-Remaining")
-	retryAfter := resp.Header.Get("Retry-After")
+	retryUntil, hasRetry := rateLimitRetryUntil(resp.Header, now)
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests ||
-		(resp.StatusCode == http.StatusForbidden && (remaining == "0" || retryAfter != "" ||
+		(resp.StatusCode == http.StatusForbidden && (remaining == "0" || hasRetry ||
 			strings.Contains(strings.ToLower(e.Message), "rate limit"))):
 		e.Kind = KindRateLimited
-		switch {
-		case retryAfter != "":
-			if s, err := strconv.Atoi(retryAfter); err == nil {
-				e.RetryAfter = time.Duration(s) * time.Second
-			}
-		case remaining == "0":
-			if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
-				e.RetryAfter = time.Unix(reset, 0).Sub(now) + time.Second
-			}
+		if hasRetry {
+			e.RetryAfter = max(0, retryUntil.Sub(now))
 		}
-		if e.RetryAfter <= 0 {
+		if remaining == "0" {
+			e.RetryAfter = max(e.RetryAfter, rateLimitReset(resp.Header).Sub(now))
+		}
+		if !hasRetry && e.RetryAfter == 0 {
 			e.RetryAfter = time.Minute
 		}
 	case resp.StatusCode == http.StatusUnauthorized:
@@ -78,6 +74,25 @@ func classify(op string, resp *http.Response, body []byte, now time.Time) *APIEr
 		e.Kind = KindInvalid
 	}
 	return e
+}
+
+func rateLimitReset(hdr http.Header) time.Time {
+	seconds, err := strconv.ParseInt(hdr.Get("X-RateLimit-Reset"), 10, 64)
+	if err != nil || seconds <= 0 || seconds >= 253402300799 {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0).Add(time.Second)
+}
+
+func rateLimitRetryUntil(hdr http.Header, now time.Time) (time.Time, bool) {
+	value := hdr.Get("Retry-After")
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds >= 0 && seconds <= (1<<63-1)/int64(time.Second) {
+		return now.Add(time.Duration(seconds) * time.Second), true
+	}
+	if until, err := http.ParseTime(value); err == nil {
+		return until, true
+	}
+	return time.Time{}, false
 }
 
 func summarize(body []byte) string {

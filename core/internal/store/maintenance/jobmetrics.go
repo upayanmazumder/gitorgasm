@@ -7,6 +7,9 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
+// IngestionCheckpointStall is longer than a transient request or normal retry jitter.
+const IngestionCheckpointStall = 15 * time.Minute
+
 // AvailableJobs is a bounded kind/queue aggregate, never an individual job.
 type AvailableJobs struct {
 	Kind  string
@@ -21,11 +24,13 @@ type DueQueue struct {
 
 // JobMetricsSnapshot describes queue pressure and active installation metadata sync freshness.
 type JobMetricsSnapshot struct {
-	Available         []AvailableJobs
-	Due               []DueQueue
-	OldestSyncSuccess *time.Time
-	OldestSyncAnchor  *time.Time
-	NeverSynced       int64
+	Available              []AvailableJobs
+	Due                    []DueQueue
+	OldestSyncSuccess      *time.Time
+	OldestSyncAnchor       *time.Time
+	NeverSynced            int64
+	OldestIngestCheckpoint *time.Time
+	StalledIngestions      int64
 }
 
 // jobMetrics is global worker maintenance, not a tenant-facing read.
@@ -74,6 +79,42 @@ func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobM
 		return result, err
 	}
 	rows.Close()
+	err = q.QueryRow(ctx, `
+		WITH running AS (
+			SELECT j.args->>'installation_id' AS installation_id, j.kind, min(j.attempted_at) AS started
+			FROM river_job j
+			WHERE j.state = 'running' AND j.kind IN ('ingest_contributions', 'ingest_incremental')
+			GROUP BY 1, 2
+		), anchors AS (
+			SELECT GREATEST(j.started, progress.checkpoint) AS anchor
+			FROM running j JOIN installations i ON j.installation_id = i.github_id::text
+			JOIN LATERAL (
+				SELECT r.id, r.source_scope FROM contribution_runs r
+				WHERE r.installation_id = i.github_id AND r.completed_at IS NULL
+				ORDER BY r.id LIMIT 1
+			) active ON (active.source_scope IS NULL) = (j.kind = 'ingest_contributions')
+			CROSS JOIN LATERAL (
+				SELECT max(r.checkpoint_at) AS checkpoint FROM contribution_run_repositories r
+				WHERE r.run_id = active.id
+			) progress
+			WHERE i.deleted_at IS NULL AND i.suspended_at IS NULL
+			AND NOT EXISTS (SELECT FROM contribution_run_repositories rr
+				WHERE rr.run_id = active.id AND rr.collection_started_at IS NOT NULL)
+			UNION ALL
+			SELECT GREATEST(rr.collection_started_at, rr.checkpoint_at) AS anchor
+			FROM contribution_run_repositories rr
+			JOIN contribution_runs r ON r.id = rr.run_id AND r.completed_at IS NULL
+			JOIN installations i ON i.github_id = r.installation_id
+			JOIN river_job j ON j.id = rr.river_job_id AND j.kind = 'ingest_repository'
+			WHERE rr.phase NOT IN ('done','skipped')
+			  AND (j.state = 'running' OR j.state = 'available')
+			  AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+		)
+		SELECT min(anchor), count(*) FILTER (WHERE anchor <= statement_timestamp() - make_interval(secs => $1::float8))
+		FROM anchors`, IngestionCheckpointStall.Seconds()).Scan(&result.OldestIngestCheckpoint, &result.StalledIngestions)
+	if err != nil {
+		return result, err
+	}
 	err = q.QueryRow(ctx, `
 		SELECT min(s.last_succeeded_at), min(coalesce(s.last_succeeded_at, i.created_at)),
 		       count(*) FILTER (WHERE s.last_succeeded_at IS NULL)

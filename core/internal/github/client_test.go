@@ -20,7 +20,9 @@ func TestClassifyRateLimits(t *testing.T) {
 		kind   ErrorKind
 		wait   time.Duration
 	}{
-		{"retry-after wins", 403, map[string]string{"Retry-After": "30", "X-RateLimit-Remaining": "0"}, `{}`, KindRateLimited, 30 * time.Second},
+		{"retry-after without reset", 403, map[string]string{"Retry-After": "30", "X-RateLimit-Remaining": "0"}, `{}`, KindRateLimited, 30 * time.Second},
+		{"honor a later primary reset", 429, map[string]string{"Retry-After": "30", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(now.Unix()+90, 10)}, `{}`, KindRateLimited, 91 * time.Second},
+		{"honor a later secondary deadline", 403, map[string]string{"Retry-After": "120", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(now.Unix()+90, 10)}, `{}`, KindRateLimited, 120 * time.Second},
 		{"primary limit waits for reset", 403, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(now.Unix()+90, 10)}, `{}`, KindRateLimited, 91 * time.Second},
 		{"secondary limit without headers waits a minute", 403, nil, `{"message":"You have exceeded a secondary rate limit"}`, KindRateLimited, time.Minute},
 		{"429 is a rate limit", 429, nil, `{}`, KindRateLimited, time.Minute},

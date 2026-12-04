@@ -1,4 +1,4 @@
-import type { Processing, SyncStatus } from './schemas';
+import type { ActiveRepository, Processing, SyncStatus } from './schemas';
 
 type Stage = 'ingestion' | 'scoring';
 type StageState = Processing['ingestion']['state'];
@@ -11,6 +11,8 @@ export interface ProcessingProgress {
   retryAt: string | null;
   // Handled repositories include skipped ones. Only the ingestion stage owns this run.
   coverage: { completed: number; total: number } | null;
+  // Checkpointed ingestion detail, at most 8, in server order. Empty unless ingestion is working.
+  activeRepositories: ActiveRepository[];
   // Failed work has stopped: nothing will change until someone starts a new run.
   terminal: boolean;
 }
@@ -39,25 +41,39 @@ export function contributionWorkPending(status: SyncStatus): boolean {
   );
 }
 
+const MAX_ACTIVE_REPOSITORIES = 8;
+
 function outstanding(
   stage: Stage,
   entry: Processing['ingestion'],
-  repositories: Processing['repositories']
+  processing: Processing
 ): ProcessingProgress | null {
   if (entry.state === 'idle' || entry.state === 'complete') return null;
   const waiting =
     entry.state === 'queued' || entry.state === 'retrying' || entry.state === 'recovering';
+  const ingestion = stage === 'ingestion';
+  const { repositories } = processing;
   return {
     stage,
     state: entry.state,
     retryAt: waiting && entry.retry_at ? new Date(entry.retry_at).toISOString() : null,
     coverage:
-      stage === 'ingestion' && repositories
+      ingestion && repositories
         ? {
             completed: Math.min(repositories.completed, repositories.total),
             total: repositories.total,
           }
         : null,
+    // Stopped work has no current repository, and scoring is past collection.
+    activeRepositories:
+      ingestion && entry.state !== 'failed'
+        ? (processing.active_repositories ?? []).slice(0, MAX_ACTIVE_REPOSITORIES).map(active => ({
+            ...active,
+            checkpoint_at: active.checkpoint_at
+              ? new Date(active.checkpoint_at).toISOString()
+              : null,
+          }))
+        : [],
     terminal: entry.state === 'failed',
   };
 }
@@ -67,8 +83,8 @@ export function processingProgress(status: SyncStatus | undefined): ProcessingPr
   const processing = status?.processing;
   if (!processing) return null;
   return (
-    outstanding('ingestion', processing.ingestion, processing.repositories) ??
-    outstanding('scoring', processing.scoring, null)
+    outstanding('ingestion', processing.ingestion, processing) ??
+    outstanding('scoring', processing.scoring, processing)
   );
 }
 
@@ -94,25 +110,31 @@ const unpublished: Record<ProcessingSubject, string> = {
   activity: 'No activity has been published yet.',
 };
 
+export const provisionalScores =
+  'Showing provisional scores built from the data collected so far. Final scores will replace them.';
+
 interface MessageOptions {
   subject: ProcessingSubject;
   published: boolean;
   // An earlier attempt failed while the current one has not.
   previousFailure?: boolean;
+  // The published scores are a partial snapshot that final scores will replace.
+  provisional?: boolean;
 }
 
 // One sentence group for the single live announcement. Repository counts stay out of it,
 // so a checkpoint never re-announces.
 export function processingMessage(
   progress: ProcessingProgress,
-  { subject, published, previousFailure = false }: MessageOptions
+  { subject, published, previousFailure = false, provisional = false }: MessageOptions
 ): string {
   const parts = [headline[progress.stage][progress.state]];
   if (previousFailure && !progress.terminal) parts.push('The previous attempt failed.');
   if (progress.retryAt) {
     parts.push(`The next attempt will not start before ${progress.retryAt} (UTC).`);
   }
-  parts.push(published ? `Showing previously published ${subject}.` : unpublished[subject]);
+  if (published && provisional) parts.push(provisionalScores);
+  else parts.push(published ? `Showing previously published ${subject}.` : unpublished[subject]);
   return parts.join(' ');
 }
 

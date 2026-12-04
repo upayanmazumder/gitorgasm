@@ -26,7 +26,7 @@ type Worker struct {
 
 const scoreJobStatementTimeout = 5 * time.Minute
 
-var errAlreadyScored = errors.New("generation already scored")
+var errAlreadyScored = errors.New("generation already scored or not eligible for this job")
 
 func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration {
 	return queue.ScoringTimeout
@@ -49,24 +49,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		if state.Generation != generation {
 			return scores.ErrStaleGeneration
 		}
-		if state.ScoredGeneration >= generation {
+		if state.InputProvisional || state.ScoredGeneration >= generation {
 			return errAlreadyScored
 		}
-		login, err := tenancy.WorkerInstallationLogin(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		rules, err := scores.WorkerActiveRules(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		query, err := json.Marshal(struct {
-			Rules json.RawMessage `json:"rules,omitempty"`
-		}{rules})
-		if err != nil {
-			return err
-		}
-		input, err = w.Scorer.PrepareWorkerInput(ctx, tx, id, login, query)
+		input, err = prepareDefaultInput(ctx, tx, w.Scorer, id)
 		return err
 	})
 	if errors.Is(err, errAlreadyScored) {
@@ -94,6 +80,24 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	return err
 }
 
+func prepareDefaultInput(ctx context.Context, tx pgx.Tx, runner *scorer.Runner, id int64) (*scorer.Input, error) {
+	login, err := tenancy.WorkerInstallationLogin(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := scores.WorkerActiveRules(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	query, err := json.Marshal(struct {
+		Rules json.RawMessage `json:"rules,omitempty"`
+	}{rules})
+	if err != nil {
+		return nil, err
+	}
+	return runner.PrepareWorkerInput(ctx, tx, id, login, query)
+}
+
 func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {
 	client, err := execution.InsertClient(ctx, w.Pool)
 	if err != nil {
@@ -107,7 +111,7 @@ func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {
 		if err != nil {
 			return err
 		}
-		if state.Generation == 0 || state.ScoredGeneration >= state.Generation {
+		if state.InputProvisional || state.Generation == 0 || state.ScoredGeneration >= state.Generation {
 			return nil
 		}
 		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: state.Generation}, nil)

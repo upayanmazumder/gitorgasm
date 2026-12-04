@@ -1,0 +1,213 @@
+package githubbudget
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/config"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
+)
+
+func budgetStores(t *testing.T) (*pgxpool.Pool, *Store, *Store) {
+	t.Helper()
+	owner := testdb.New(t)
+	if _, err := owner.Exec(t.Context(), `
+		INSERT INTO accounts (github_id, login, type) VALUES (1, 'first', 'Organization'), (2, 'second', 'Organization');
+		INSERT INTO installations (github_id, account_id, repository_selection) VALUES (1, 1, 'all'), (2, 2, 'all');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	pool := testdb.System(t, owner)
+	replica, err := pgxpool.NewWithConfig(t.Context(), pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(replica.Close)
+	return owner, New(pool), New(replica)
+}
+
+func reserve(t *testing.T, store *Store, id int64, blocked bool) int64 {
+	t.Helper()
+	generation, delay, err := store.Reserve(t.Context(), id)
+	if err != nil || (delay > 0) != blocked {
+		t.Fatalf("reserve installation %d: delay = %s, error = %v; want blocked = %t", id, delay, err, blocked)
+	}
+	return generation
+}
+
+func observe(t *testing.T, store *Store, generation int64, observation github.BudgetObservation) {
+	t.Helper()
+	if err := store.Observe(t.Context(), 1, generation, observation); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallationBudgetConcurrentReservation(t *testing.T) {
+	_, first, second := budgetStores(t)
+	resetAt := time.Now().Add(time.Hour).Truncate(time.Second)
+	observe(t, first, reserve(t, first, 1, false), github.BudgetObservation{ResetAt: resetAt, Remaining: 3})
+
+	const requests = 24
+	start := make(chan struct{})
+	results := make(chan error, requests)
+	var admitted atomic.Int32
+	for i := range requests {
+		store := first
+		if i%2 == 0 {
+			store = second
+		}
+		go func() {
+			<-start
+			_, delay, err := store.Reserve(t.Context(), 1)
+			if err == nil && delay == 0 {
+				admitted.Add(1)
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	for range requests {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	if got := admitted.Load(); got != 3 {
+		t.Fatalf("replicas admitted %d requests with 3 remaining", got)
+	}
+	reserve(t, second, 2, false)
+}
+
+func TestInstallationBudgetResetRejectsStaleObservations(t *testing.T) {
+	owner, first, second := budgetStores(t)
+	resetAt := time.Now().Add(time.Hour).Truncate(time.Second)
+	older := reserve(t, first, 1, false)
+	newer := reserve(t, second, 1, false)
+	observe(t, second, newer, github.BudgetObservation{ResetAt: resetAt, Remaining: 2})
+	observe(t, first, older, github.BudgetObservation{ResetAt: resetAt, Remaining: 9})
+	reserve(t, second, 1, false) // One of the two slots covered the unresolved request at first observation.
+	reserve(t, first, 1, true)
+
+	if _, err := owner.Exec(t.Context(), `UPDATE installation_request_budgets
+		SET reset_at = statement_timestamp() - interval '1 second' WHERE installation_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	nextReset := resetAt.Add(time.Hour)
+	// Crossing the boundary also prevents the old generation from imposing a different reset as a cooldown.
+	observe(t, first, older, github.BudgetObservation{ResetAt: nextReset, Remaining: 0})
+	current := reserve(t, second, 1, false)
+	// An old response cannot pre-seed or block the next generation, even if its reset looks current.
+	observe(t, first, older, github.BudgetObservation{ResetAt: nextReset, Remaining: 0})
+	observe(t, second, current, github.BudgetObservation{ResetAt: nextReset, Remaining: 1})
+	reserve(t, first, 1, false)
+	reserve(t, second, 1, true)
+}
+
+func TestInstallationBudgetSharedRetryWindow(t *testing.T) {
+	owner, first, second := budgetStores(t)
+	start := time.Now().Truncate(time.Second)
+	reset := start.Add(30 * time.Minute)
+	retry := start.Add(time.Hour)
+	a := reserve(t, first, 1, false)
+	b := reserve(t, second, 1, false)
+	observe(t, second, b, github.BudgetObservation{ResetAt: reset, Remaining: 0, RetryUntil: retry})
+	observe(t, first, a, github.BudgetObservation{RetryUntil: start.Add(time.Minute)})
+
+	_, delay, err := first.Reserve(t.Context(), 1)
+	if err != nil || delay < 59*time.Minute || delay > time.Hour {
+		t.Fatalf("older retry shortened the shared delay: %s, %v", delay, err)
+	}
+	reserve(t, second, 2, false)
+
+	if _, err := owner.Exec(t.Context(), `UPDATE installation_request_budgets
+		SET reset_at = statement_timestamp() - interval '1 second' WHERE installation_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	reserve(t, second, 1, true) // Primary expiry does not clear a live secondary cooldown.
+	if _, err := owner.Exec(t.Context(), `UPDATE installation_request_budgets
+		SET retry_until = statement_timestamp() - interval '1 second' WHERE installation_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	reserve(t, first, 1, false)
+}
+
+func TestInstallationBudgetUsesInstallationResponsesOnly(t *testing.T) {
+	owner, first, second := budgetStores(t)
+	var mints, requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/installations/1/access_tokens":
+			if mints.Add(1) == 1 {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("Retry-After", "600")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = fmt.Fprint(w, `{}`)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"token":"test-installation-token","expires_at":%q}`, time.Now().Add(time.Hour).Format(time.RFC3339))
+		case "/repos/acme/project/commits", "/repos/acme/project/issues":
+			if r.Header.Get("Authorization") != "Bearer test-installation-token" {
+				t.Error("collection did not use the installation token")
+			}
+			if requests.Add(1) == 1 {
+				w.Header().Set("Retry-After", "120")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = fmt.Fprint(w, `{"message":"secondary rate limit"}`)
+				return
+			}
+			w.Header().Set("X-RateLimit-Resource", "core")
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+			_, _ = fmt.Fprint(w, `[]`)
+		default:
+			t.Errorf("unexpected endpoint: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.GitHub{AppID: 13, PrivateKey: key, APIBaseURL: server.URL, RequestTimeout: time.Second}
+	clientA, clientB := github.New(cfg), github.New(cfg)
+	clientA.SetInstallationRequestBudget(first)
+	clientB.SetInstallationRequestBudget(second)
+
+	assertRateLimited := func(client *github.Client, path string, wantStatus int, minDelay time.Duration) {
+		t.Helper()
+		_, err := client.GetInstallationPage(t.Context(), 1, path, "test-collection", nil)
+		var limit *github.APIError
+		if !errors.As(err, &limit) || limit.Kind != github.KindRateLimited || limit.Status != wantStatus || limit.RetryAfter < minDelay {
+			t.Fatalf("request %s: got %v (%+v), want status %d and retry at least %s", path, err, limit, wantStatus, minDelay)
+		}
+	}
+	assertRateLimited(clientA, "/repos/acme/project/commits", http.StatusTooManyRequests, 10*time.Minute)
+	assertRateLimited(clientA, "/repos/acme/project/commits", http.StatusTooManyRequests, 2*time.Minute)
+	assertRateLimited(clientB, "/repos/acme/project/issues", 0, 119*time.Second)
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("dispatched %d collection requests; want only the one before cooldown", got)
+	}
+
+	if _, err := owner.Exec(t.Context(), `UPDATE installation_request_budgets
+		SET retry_until = statement_timestamp() - interval '1 second' WHERE installation_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clientB.GetInstallationPage(t.Context(), 1, "/repos/acme/project/issues", "test-collection", nil); err != nil {
+		t.Fatal(err)
+	}
+	assertRateLimited(clientA, "/repos/acme/project/commits", 0, 59*time.Minute)
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("dispatched %d collection requests after reported primary exhaustion", got)
+	}
+}

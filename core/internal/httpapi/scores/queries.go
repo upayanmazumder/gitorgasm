@@ -56,7 +56,7 @@ func (s *Handler) runQuery(ctx context.Context, id, userID int64, decoded scoreQ
 		if err != nil {
 			return err
 		}
-		if state.Generation == 0 || state.ScoredGeneration != state.Generation || state.DataAsOf == nil {
+		if state.InputProvisional || state.Generation == 0 || state.ScoredGeneration != state.Generation || state.DataAsOf == nil {
 			return errScoresPending
 		}
 		generation = state.Generation
@@ -137,7 +137,7 @@ func (s *Handler) ensureCurrent(ctx context.Context, id, userID int64) error {
 		if err != nil {
 			return err
 		}
-		if state.Generation == 0 || state.ScoredGeneration >= state.Generation {
+		if state.InputProvisional || state.Generation == 0 || state.ScoredGeneration >= state.Generation {
 			return nil
 		}
 		_, err = s.Jobs.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: state.Generation}, nil)

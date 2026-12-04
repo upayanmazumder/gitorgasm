@@ -15,7 +15,8 @@ GRANT SELECT ON public.users, public.sessions, public.user_installations,
     public.people_sync_state,
     public.contribution_daily_rollups, public.administration_operations, public.administration_targets
     TO gitorgasm_api;
-GRANT SELECT (run_id, repository_id, phase) ON public.contribution_run_repositories TO gitorgasm_api;
+GRANT SELECT (run_id, repository_id, phase, events_collected, checkpoint_at, river_job_id)
+    ON public.contribution_run_repositories TO gitorgasm_api;
 GRANT UPDATE ON public.sessions, public.installations, public.scoring_state TO gitorgasm_api;
 GRANT INSERT, UPDATE, DELETE ON public.scoring_presets, public.score_snapshots TO gitorgasm_api;
 GRANT INSERT, UPDATE ON public.sync_state, public.administration_operations,
@@ -44,6 +45,10 @@ GRANT SELECT, INSERT, UPDATE ON public.users, public.accounts, public.installati
     public.scoring_presets, public.sync_state TO gitorgasm_system;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.user_installations,
     public.webhook_deliveries TO gitorgasm_system;
+GRANT SELECT (id, installation_id, completed_at, source_scope) ON public.contribution_runs TO gitorgasm_system;
+GRANT SELECT (run_id, repository_id, phase, checkpoint_at, river_job_id, collection_started_at)
+    ON public.contribution_run_repositories TO gitorgasm_system;
+GRANT SELECT, INSERT, UPDATE ON public.installation_request_budgets TO gitorgasm_system;
 GRANT INSERT ON public.audit_events TO gitorgasm_system;
 GRANT USAGE ON SEQUENCE public.users_id_seq, public.audit_events_id_seq TO gitorgasm_system;
 

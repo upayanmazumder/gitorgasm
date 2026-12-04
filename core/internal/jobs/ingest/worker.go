@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
-	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
@@ -17,9 +16,8 @@ import (
 
 type Worker struct {
 	river.WorkerDefaults[queue.IngestContributions]
-	Pool   *pgxpool.Pool
-	GitHub *github.Client
-	Now    func() time.Time
+	Pool *pgxpool.Pool
+	Now  func() time.Time
 }
 
 // Ingestion attempts snooze before River's rescue deadline and resume from stored cursors.
@@ -34,8 +32,8 @@ const LockKey = `hashtextextended('gitorgasm:ingest_contributions:' || $1::bigin
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestContributions]) error {
 	id := job.Args.InstallationID
-	return execution.WithSessionLock(ctx, w.Pool, LockKey, id, func(conn *pgxpool.Conn) error {
-		err := w.ingest(ctx, conn, id)
+	return execution.WithDispatchSessionLock(ctx, w.Pool, LockKey, id, func(conn *pgxpool.Conn) error {
+		err := w.ingest(ctx, conn, id, job.ID)
 		var snooze *river.JobSnoozeError
 		if err == nil || errors.As(err, &snooze) || ctx.Err() != nil {
 			return err

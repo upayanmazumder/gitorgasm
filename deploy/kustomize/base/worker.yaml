@@ -42,7 +42,7 @@ spec:
           env:
             - name: GOMEMLIMIT
               value: 200MiB
-            # Two ordinary queues need 2 x WORKER_CONCURRENCY. Scoring needs 1, administration 2, River 4.
+            # The GitHub queue shares its worker allocation with repository collection.
             - name: DB_MAX_CONNS
               value: "15"
             - name: DATABASE_URL

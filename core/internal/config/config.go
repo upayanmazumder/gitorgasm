@@ -70,7 +70,7 @@ func Load(mode Mode) (*Config, error) {
 	}
 	c.SystemDatabaseURL = req("SYSTEM_DATABASE_URL")
 	if mode == ModeWorker && workers > 0 && int(c.DBMaxConns) < minWorkerConns(workers) {
-		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be at least %d for WORKER_CONCURRENCY=%d (2 queues x workers + 1 scoring job + 2 administration connections + %d for River)",
+		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be at least %d for WORKER_CONCURRENCY=%d (default and GitHub queues, 1 scoring job, 2 administration connections, and %d for River)",
 			minWorkerConns(workers), workers, riverConns))
 	}
 	c.ScoringBin = get("SCORING_BIN", "/gitorgasm-score")
@@ -104,5 +104,5 @@ func Load(mode Mode) (*Config, error) {
 // riverConns reserves connections for River's listener, fetching, completion, election, and maintenance.
 const riverConns = 4
 
-// minWorkerConns reserves both ordinary queues, scoring, an administration lock plus authorization, and River headroom.
-func minWorkerConns(workers int) int { return 2*workers + 3 + riverConns }
+// minWorkerConns reserves a slot for metadata and one for repository collection even at concurrency one.
+func minWorkerConns(workers int) int { return workers + max(2, workers) + 3 + riverConns }

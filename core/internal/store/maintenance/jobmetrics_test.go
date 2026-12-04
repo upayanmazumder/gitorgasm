@@ -105,3 +105,35 @@ func TestJobMetricsAggregatesAvailableAndActiveSyncs(t *testing.T) {
 		t.Fatalf("no active installations = %+v, %v", snapshot, err)
 	}
 }
+
+func TestCheckpointStallIgnoresWaitingJobsAndClearsAfterProgress(t *testing.T) {
+	pool := testdb.New(t)
+	system := NewSystem(testdb.System(t, pool))
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO accounts (github_id,login,type) VALUES (100,'active','Organization'), (200,'waiting','Organization');
+		INSERT INTO installations (github_id,account_id,repository_selection) VALUES (10,100,'all'), (20,200,'all');
+		INSERT INTO repositories (github_id,installation_id,owner_id,name,full_name,private,fork,archived,synced_at)
+		  VALUES (1000,10,100,'api','active/api',false,false,false,now()), (2000,20,200,'api','waiting/api',false,false,false,now());
+		INSERT INTO contribution_runs (installation_id,window_end,input_version) VALUES (10,now(),2), (20,now(),2);
+		INSERT INTO contribution_run_repositories (run_id,repository_id,commits_since,activity_since,phase,checkpoint_at)
+		  SELECT id, installation_id*100, now(), now(), 'commits', now()-interval '30 minutes' FROM contribution_runs;
+		INSERT INTO river_job (kind,args,max_attempts,state,attempt,attempted_at)
+		  VALUES ('ingest_contributions','{"installation_id":10}',8,'running',1,now()-interval '20 minutes'),
+		         ('ingest_contributions','{"installation_id":20}',8,'scheduled',1,now()-interval '25 minutes'),
+		         ('ingest_incremental','{"installation_id":10}',8,'running',1,now()-interval '25 minutes');`); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := system.JobMetrics(ctx, nil, nil)
+	if err != nil || stale.StalledIngestions != 1 || stale.OldestIngestCheckpoint == nil {
+		t.Fatalf("stalled status = %+v, %v", stale, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE contribution_run_repositories SET item_id='advanced' WHERE repository_id=1000`); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := system.JobMetrics(ctx, nil, nil)
+	if err != nil || resumed.StalledIngestions != 0 || resumed.OldestIngestCheckpoint == nil ||
+		!resumed.OldestIngestCheckpoint.After(*stale.OldestIngestCheckpoint) {
+		t.Fatalf("resumed status = %+v, %v", resumed, err)
+	}
+}

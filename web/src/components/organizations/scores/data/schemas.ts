@@ -48,6 +48,8 @@ export const scoreResultSchema = z.object({
   }),
   state: scoringStateSchema,
   fresh: z.boolean(),
+  // Optional: only default reads from newer servers say whether the snapshot is partial.
+  provisional: z.boolean().optional(),
 });
 export const presetSchema = z.object({
   name: z.string(),

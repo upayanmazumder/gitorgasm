@@ -19,6 +19,15 @@ const processingStageSchema = z.object({
   retry_at: timestamp,
 });
 
+export const activeRepositorySchema = z.object({
+  repository: z.string().min(1),
+  phase: z.enum(['commits', 'pulls', 'issues', 'comments', 'review_comments']),
+  // Unique staged events. They are collected, not necessarily published.
+  events_collected: z.number().int().nonnegative(),
+  // Null for state migrated from before checkpoints recorded a time.
+  checkpoint_at: timestamp,
+});
+
 // Optional: servers from before queue visibility omit it.
 export const processingSchema = z.object({
   ingestion: processingStageSchema,
@@ -30,6 +39,8 @@ export const processingSchema = z.object({
       total: z.number().int().nonnegative(),
     })
     .nullable(),
+  // Optional: servers from before checkpoint detail omit it. The server sends at most 8.
+  active_repositories: z.array(activeRepositorySchema).optional(),
 });
 
 export const syncStatusSchema = z.object({
@@ -68,4 +79,5 @@ export const syncAcceptedSchema = z.object({
 
 export type SyncStatus = z.infer<typeof syncStatusSchema>;
 export type Processing = z.infer<typeof processingSchema>;
+export type ActiveRepository = z.infer<typeof activeRepositorySchema>;
 export type ScoringState = z.infer<typeof scoringStateSchema>;

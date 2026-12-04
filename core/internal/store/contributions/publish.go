@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 )
 
 const publishStatementTimeout = "10min"
@@ -23,22 +22,11 @@ func lockInputs(ctx context.Context, tx pgx.Tx, installationID int64) error {
 	return err
 }
 
-// PublishContributionRun publishes complete repositories only; the caller inserts scoring with InsertTx.
+// PublishContributionRun closes the full pass and advances one final scoring generation.
 func PublishContributionRun(ctx context.Context, tx pgx.Tx, runID, installationID int64) (int64, error) {
-	if err := lockInputs(ctx, tx, installationID); err != nil {
-		return 0, err
-	}
-	var until time.Time
-	var fullHistory bool
-	var version int
-	err := tx.QueryRow(ctx, `SELECT window_end, full_history, input_version FROM contribution_runs
-		WHERE id = $1 AND installation_id = $2 AND source_scope IS NULL AND completed_at IS NULL FOR UPDATE`, runID, installationID).
-		Scan(&until, &fullHistory, &version)
+	window, err := lockFullRun(ctx, tx, runID, installationID)
 	if err != nil {
 		return 0, err
-	}
-	if version != InputVersion {
-		return 0, ErrIncomplete
 	}
 	var unfinished bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM contribution_run_repositories
@@ -55,34 +43,7 @@ func PublishContributionRun(ctx context.Context, tx pgx.Tx, runID, installationI
 		AND NOT EXISTS (SELECT 1 FROM contribution_run_repositories WHERE run_id = $1 AND phase = 'skipped')`, runID, installationID).Scan(&complete); err != nil {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT rr.repository_id FROM contribution_run_repositories rr
-		JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = $2
-		WHERE rr.run_id = $1 AND rr.phase = 'done' ORDER BY rr.repository_id`, runID, installationID)
-	if err != nil {
-		return 0, err
-	}
-	repositories, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM contribution_events e USING contribution_run_repositories rr
-		WHERE rr.run_id = $1 AND rr.phase = 'done' AND e.installation_id = $2 AND e.repository_id = rr.repository_id
-		AND ($4 OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $3)
-		     OR e.source_scope = ANY(rr.completed_scopes) OR e.kind = ANY(rr.completed_kinds))`,
-		runID, installationID, until, fullHistory); err != nil {
-		return 0, err
-	}
-	if err := insertStaged(ctx, tx, runID, installationID); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO repository_ingest_state (repository_id, ingested_until)
-		SELECT rr.repository_id, $3 FROM contribution_run_repositories rr JOIN repositories r ON r.github_id = rr.repository_id
-		WHERE rr.run_id = $1 AND rr.phase = 'done' AND r.installation_id = $2
-		ON CONFLICT (repository_id) DO UPDATE SET ingested_until = GREATEST(repository_ingest_state.ingested_until, EXCLUDED.ingested_until)`,
-		runID, installationID, until); err != nil {
-		return 0, err
-	}
-	if err := analytics.RebuildRepositories(ctx, tx, installationID, repositories); err != nil {
+	if _, err := replaceReadyRepositories(ctx, tx, runID, installationID, window, nil); err != nil {
 		return 0, err
 	}
 	var generation int64
@@ -93,16 +54,18 @@ func PublishContributionRun(ctx context.Context, tx pgx.Tx, runID, installationI
 		last_ingested_at = CASE WHEN $3 THEN GREATEST(scoring_state.last_ingested_at, EXCLUDED.last_ingested_at) ELSE scoring_state.last_ingested_at END,
 		data_as_of = GREATEST(scoring_state.data_as_of, EXCLUDED.data_as_of),
 		input_version = CASE WHEN $3 THEN EXCLUDED.input_version ELSE scoring_state.input_version END,
-		last_failed_at = CASE WHEN $3 THEN NULL ELSE now() END,
+		input_provisional = false, last_failed_at = CASE WHEN $3 THEN NULL ELSE now() END,
 		last_error = CASE WHEN $3 THEN NULL ELSE 'incomplete_repository_coverage' END
-		RETURNING generation`, installationID, until, complete, InputVersion).Scan(&generation)
+		RETURNING generation`, installationID, window.until, complete, InputVersion).Scan(&generation)
 	if err != nil {
 		return 0, err
 	}
-	return generation, finishRun(ctx, tx, runID, installationID)
+	_, err = tx.Exec(ctx, `UPDATE contribution_runs SET completed_at = now(), repository_publication_finalized = true
+		WHERE id = $1 AND installation_id = $2`, runID, installationID)
+	return generation, err
 }
 
-func insertStaged(ctx context.Context, tx pgx.Tx, runID, installationID int64) error {
+func insertStaged(ctx context.Context, tx pgx.Tx, runID, installationID int64, repositoryIDs ...int64) error {
 	_, err := tx.Exec(ctx, `INSERT INTO contribution_events
 		(installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, metadata, source_scope)
 		SELECT $2, s.repository_id, s.event_id, s.user_id, s.user_login, s.kind, s.occurred_at, s.is_bot, s.metadata, s.source_scope
@@ -110,10 +73,10 @@ func insertStaged(ctx context.Context, tx pgx.Tx, runID, installationID int64) e
 		ON rr.run_id = s.run_id AND rr.repository_id = s.repository_id AND rr.phase = 'done'
 		JOIN contribution_runs cr ON cr.id = s.run_id AND cr.installation_id = $2
 		JOIN repositories r ON r.github_id = s.repository_id AND r.installation_id = $2
-		WHERE s.run_id = $1
+		WHERE s.run_id = $1 AND ($3::bigint[] IS NULL OR s.repository_id = ANY($3::bigint[]))
 		ON CONFLICT (installation_id, repository_id, event_id) DO UPDATE SET user_id = EXCLUDED.user_id,
 		user_login = EXCLUDED.user_login, kind = EXCLUDED.kind, occurred_at = EXCLUDED.occurred_at,
-		is_bot = EXCLUDED.is_bot, metadata = EXCLUDED.metadata, source_scope = EXCLUDED.source_scope`, runID, installationID)
+		is_bot = EXCLUDED.is_bot, metadata = EXCLUDED.metadata, source_scope = EXCLUDED.source_scope`, runID, installationID, repositoryIDs)
 	return err
 }
 

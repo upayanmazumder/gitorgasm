@@ -4,6 +4,13 @@ import { scoreResultSchema } from '../data/schemas';
 import { daily } from './fixtures';
 
 describe('score result validation', () => {
+  it('treats provisional as an optional boolean', () => {
+    expect(scoreResultSchema.parse(daily).provisional).toBeUndefined();
+    expect(scoreResultSchema.parse({ ...daily, provisional: true }).provisional).toBe(true);
+    expect(scoreResultSchema.safeParse({ ...daily, provisional: 'yes' }).success).toBe(false);
+    expect(scoreResultSchema.safeParse({ ...daily, provisional: null }).success).toBe(false);
+  });
+
   it('requires each board identity and complete contribution totals', () => {
     expect(scoreResultSchema.safeParse(daily).success).toBe(true);
     expect(

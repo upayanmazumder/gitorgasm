@@ -21,12 +21,13 @@ const jobSampleInterval = 15 * time.Second
 var knownJobKinds = []string{
 	(queue.ProcessWebhook{}).Kind(), (queue.SyncInstallation{}).Kind(),
 	(queue.IngestContributions{}).Kind(), (queue.IngestIncremental{}).Kind(),
+	(queue.IngestRepository{}).Kind(), (queue.ScoreProvisional{}).Kind(),
 	(queue.SyncPeople{}).Kind(), (queue.ScoreOrganization{}).Kind(),
 	(queue.AdministerOrganization{}).Kind(), (queue.Reconcile{}).Kind(),
 	(queue.PurgeSessions{}).Kind(), (queue.PurgeWebhookDeliveries{}).Kind(),
 }
 
-var knownJobQueues = []string{river.QueueDefault, queue.GitHub, queue.Scoring, queue.Administration}
+var knownJobQueues = []string{river.QueueDefault, queue.GitHub, queue.RepositoryIngestion, queue.Scoring, queue.Administration}
 
 type jobSubscriber interface {
 	SubscribeConfig(*river.SubscribeConfig) (<-chan *river.Event, func())
@@ -41,6 +42,8 @@ type jobMetrics struct {
 	oldestSuccess prometheus.Gauge
 	oldestAge     prometheus.Gauge
 	neverSynced   prometheus.Gauge
+	checkpointAge prometheus.Gauge
+	stalled       prometheus.Gauge
 	collectors    []prometheus.Collector
 }
 
@@ -74,8 +77,17 @@ func newJobMetrics(reg prometheus.Registerer) (*jobMetrics, error) {
 		neverSynced: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "gitorgasm_installations_never_synced", Help: "Active installations with no successful metadata sync.",
 		}),
+		checkpointAge: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gitorgasm_ingestion_oldest_checkpoint_age_seconds",
+			Help: "Maximum time without checkpoint progress across running ingestion attempts.",
+		}),
+		stalled: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gitorgasm_ingestions_stalled",
+			Help: "Active ingestion attempts without checkpoint progress for at least fifteen minutes.",
+		}),
 	}
-	m.collectors = []prometheus.Collector{m.total, m.run, m.wait, m.available, m.oldestDue, m.oldestSuccess, m.oldestAge, m.neverSynced}
+	m.collectors = []prometheus.Collector{m.total, m.run, m.wait, m.available, m.oldestDue, m.oldestSuccess,
+		m.oldestAge, m.neverSynced, m.checkpointAge, m.stalled}
 	if err := reg.Register(m); err != nil {
 		return nil, fmt.Errorf("register job metrics: %w", err)
 	}
@@ -136,6 +148,7 @@ func observeJobs(ctx context.Context, client jobSubscriber, sample func(context.
 	wg.Go(func() {
 		ticker := time.NewTicker(jobSampleInterval)
 		defer ticker.Stop()
+		var lastStallWarning time.Time
 		for {
 			if ctx.Err() != nil {
 				return
@@ -144,7 +157,14 @@ func observeJobs(ctx context.Context, client jobSubscriber, sample func(context.
 			snapshot, err := sample(sampleCtx)
 			sampleCancel()
 			if err == nil {
-				metrics.sample(snapshot, time.Now())
+				now := time.Now()
+				metrics.sample(snapshot, now)
+				if snapshot.StalledIngestions == 0 {
+					lastStallWarning = time.Time{}
+				} else if now.Sub(lastStallWarning) >= 30*time.Minute {
+					log.WarnContext(ctx, "ingestion checkpoints stopped advancing", "stalled_ingestions", snapshot.StalledIngestions)
+					lastStallWarning = now
+				}
 			} else if ctx.Err() == nil {
 				log.WarnContext(ctx, "job metrics sample failed", "error", err)
 			}
@@ -228,4 +248,9 @@ func (m *jobMetrics) sample(snapshot maintenance.JobMetricsSnapshot, now time.Ti
 		m.oldestAge.Set(max(0, now.Sub(*snapshot.OldestSyncAnchor).Seconds()))
 	}
 	m.neverSynced.Set(float64(snapshot.NeverSynced))
+	m.checkpointAge.Set(0)
+	if snapshot.OldestIngestCheckpoint != nil {
+		m.checkpointAge.Set(max(0, now.Sub(*snapshot.OldestIngestCheckpoint).Seconds()))
+	}
+	m.stalled.Set(float64(snapshot.StalledIngestions))
 }

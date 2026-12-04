@@ -22,6 +22,7 @@ type Repository struct {
 	DefaultBranch   string     `json:"default_branch"`
 	Language        *string    `json:"language"`
 	StargazersCount int        `json:"stargazers_count"`
+	Size            *int64     `json:"size"`
 	PushedAt        *time.Time `json:"pushed_at"`
 	UpdatedAt       *time.Time `json:"updated_at"`
 }

@@ -44,24 +44,28 @@ type WorkerOptions struct {
 func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &sync.Worker{Pool: pool, Revocations: opts.Deliveries, GitHub: gh, Now: time.Now})
-	river.AddWorker(workers, &ingest.Worker{Pool: pool, GitHub: gh, Now: time.Now})
+	river.AddWorker(workers, &ingest.Worker{Pool: pool, Now: time.Now})
+	river.AddWorker(workers, &ingest.RepositoryWorker{Pool: pool, GitHub: gh, Now: time.Now})
 	river.AddWorker(workers, &incremental.Worker{Pool: pool, GitHub: gh, Now: time.Now})
 	river.AddWorker(workers, &people.Worker{Pool: pool, GitHub: gh, Now: time.Now})
 	river.AddWorker(workers, &scoring.Worker{Pool: pool, Scorer: opts.Scorer})
+	river.AddWorker(workers, &scoring.ProvisionalWorker{Pool: pool, Scorer: opts.Scorer})
 	river.AddWorker(workers, &adminjobs.Worker{Pool: pool, GitHub: gh, Keyring: opts.Keyring, TokenRefreshSkew: opts.TokenRefreshSkew, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &webhook.Worker{Pool: pool, Deliveries: opts.Deliveries, GitHub: gh})
 	river.AddWorker(workers, &maintenance.ReconcileWorker{Pool: pool, Maintenance: opts.Maintenance})
 	river.AddWorker(workers, &maintenance.PurgeSessionsWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &maintenance.PurgeWebhookDeliveriesWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
+	repositoryWorkers := min(2, max(1, opts.Concurrency-1))
 	return river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:          opts.Logger,
 		Workers:         workers,
 		SoftStopTimeout: opts.SoftStopTimeout,
 		Queues: map[string]river.QueueConfig{
-			river.QueueDefault:   {MaxWorkers: opts.Concurrency},
-			queue.GitHub:         {MaxWorkers: opts.Concurrency},
-			queue.Scoring:        {MaxWorkers: 1},
-			queue.Administration: {MaxWorkers: 1},
+			river.QueueDefault:        {MaxWorkers: opts.Concurrency},
+			queue.GitHub:              {MaxWorkers: max(1, opts.Concurrency-repositoryWorkers)},
+			queue.RepositoryIngestion: {MaxWorkers: repositoryWorkers},
+			queue.Scoring:             {MaxWorkers: 1},
+			queue.Administration:      {MaxWorkers: 1},
 		},
 		PeriodicJobs: []*river.PeriodicJob{
 			river.NewPeriodicJob(river.PeriodicInterval(opts.ReconcileEvery),

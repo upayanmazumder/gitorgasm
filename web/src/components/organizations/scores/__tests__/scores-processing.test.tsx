@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '@/api';
 
 import type { SyncStatus } from '../../sync';
-import { processing, settled, syncStatus } from '../../sync/__tests__/fixtures';
+import { checkpoint, processing, settled, syncStatus } from '../../sync/__tests__/fixtures';
 import { ScoresView } from '../scores-view';
 import { daily } from './fixtures';
 
@@ -203,6 +203,89 @@ describe('Scores with queue progress', () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(calls.sync).toBe(2));
+  });
+
+  it('shows one long repository checkpoint without re-announcing it as the count grows', async () => {
+    let step = 0;
+    serve({
+      scores: pendingError,
+      sync: () =>
+        syncStatus({
+          scoring: unpublished,
+          processing: processing({
+            ingestion: running,
+            active_repositories: [checkpoint({ events_collected: 35_214 + 1_000 * step++ })],
+          }),
+        }),
+    });
+    renderScores();
+
+    const status = await screen.findByRole('status');
+    const group = screen.getByRole('group', { name: 'Repositories being collected now' });
+    expect(group).toHaveTextContent('acme/monolith');
+    expect(group).toHaveTextContent('Commits');
+    expect(group).toHaveTextContent(`${(35_214).toLocaleString()} events collected`);
+    expect(group).toHaveTextContent('Last checkpoint (UTC): 2026-12-03T05:00:00.000Z');
+    expect(status).not.toContainElement(group);
+    expect(status).toHaveTextContent(
+      'Contribution ingestion is running. No scores have been published yet.'
+    );
+
+    await tick(3_000);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Repositories being collected now' })
+      ).toHaveTextContent(`${(36_214).toLocaleString()} events collected`)
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Contribution ingestion is running. No scores have been published yet.'
+    );
+  });
+
+  it('labels partial scores, keeps their rows and checkpoints, then lets final scores replace them', async () => {
+    let final = false;
+    serve({
+      scores: () =>
+        final ? { ...daily, provisional: false } : { ...daily, fresh: false, provisional: true },
+      sync: () =>
+        final
+          ? syncStatus({
+              scoring: { ...published, generation: 3, scored_generation: 3 },
+              processing: processing({ ingestion: { state: 'complete', retry_at: null } }),
+            })
+          : syncStatus({
+              processing: processing({
+                ingestion: running,
+                active_repositories: [checkpoint()],
+              }),
+            }),
+    });
+    renderScores();
+
+    expect(await screen.findByText('alice')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(1));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Contribution ingestion is running. Showing provisional scores built from the data collected so far. Final scores will replace them.'
+    );
+    expect(screen.getByText('Provisional')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show scores' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
+    expect(screen.getByRole('status')).not.toHaveTextContent('Showing previously published');
+    expect(
+      screen.getByRole('group', { name: 'Repositories being collected now' })
+    ).toHaveTextContent('acme/monolith');
+
+    final = true;
+    await tick(3_000);
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Scores are current.')
+    );
+    expect(screen.getByText('alice')).toBeInTheDocument();
+    expect(screen.queryByText('Provisional')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show scores' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
+    expect(screen.queryByText(/provisional scores/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Repositories being collected now' })).toBeNull();
   });
 
   it('keeps access recovery for denied cold reads even while work is running', async () => {

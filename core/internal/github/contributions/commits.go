@@ -107,18 +107,22 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 	}
 	if p.cursor.NestedStep == "" || p.cursor.NestedStep == "detail" {
 		p.state.Commit = &commit
-		var detail models.ContributionCommitDetail
-		var known bool
-		var err error
-		detail, known = p.cache[commit.SHA]
-		if !known && p.options.CommitDetail != nil {
+		detail, known := p.cache[commit.SHA]
+		if known {
+			commitDetailMemoryHit.Inc()
+		} else if p.options.CommitDetail != nil {
+			var err error
 			detail, known, err = p.options.CommitDetail(ctx, commit.SHA)
 			if err != nil {
 				return err
 			}
+			if known {
+				commitDetailDurableHit.Inc()
+			}
 		}
 		var facts []models.ContributionCommitDetail
 		if !known {
+			commitDetailCacheMiss.Inc()
 			var response models.ContributionCommit
 			if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+"/commits/"+url.PathEscape(commit.SHA), "repos/get-commit", &response); err != nil {
 				return err
@@ -129,7 +133,7 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 			detail = models.ContributionCommitDetail{SHA: commit.SHA, Additions: *response.Stats.Additions, Deletions: *response.Stats.Deletions}
 			facts = []models.ContributionCommitDetail{detail}
 		}
-		if detail.SHA != commit.SHA || detail.Additions < 0 || detail.Deletions < 0 {
+		if !validCommitDetail(commit.SHA, &detail) {
 			return fmt.Errorf("github commits: invalid immutable statistics")
 		}
 		p.cache[commit.SHA] = detail
@@ -139,6 +143,9 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 		if err := p.checkpoint(nil, facts, nil, nil); err != nil {
 			return err
 		}
+	} else if p.cursor.NestedStep == "commit_associations" && validCommitDetail(commit.SHA, p.state.Detail) {
+		// Keep checkpointed stats available if this pass refreshes the commit again.
+		p.cache[commit.SHA] = *p.state.Detail
 	}
 	if p.cursor.NestedStep != "commit_associations" || p.state.Detail == nil || p.cursor.NestedURL == "" {
 		return fmt.Errorf("github commits: incomplete association checkpoint")
@@ -163,6 +170,14 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 			return false, err
 		}
 		p.resetItem()
-		return false, p.checkpoint(events, nil, nil, nil)
+		if err := p.checkpoint(events, nil, nil, nil); err != nil {
+			return false, err
+		}
+		p.recordCommitProcessed()
+		return false, nil
 	})
+}
+
+func validCommitDetail(sha string, detail *models.ContributionCommitDetail) bool {
+	return detail != nil && detail.SHA == sha && detail.Additions >= 0 && detail.Deletions >= 0
 }

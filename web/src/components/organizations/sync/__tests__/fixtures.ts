@@ -1,4 +1,4 @@
-import type { Processing, SyncStatus } from '../schemas';
+import type { ActiveRepository, Processing, SyncStatus } from '../schemas';
 
 export const settled = { state: 'idle', retry_at: null } as const;
 
@@ -33,4 +33,14 @@ export function syncStatus(overrides: Partial<SyncStatus> = {}): SyncStatus {
 
 export function processing(overrides: Partial<Processing> = {}): Processing {
   return { ingestion: settled, scoring: settled, repositories: null, ...overrides };
+}
+
+export function checkpoint(overrides: Partial<ActiveRepository> = {}): ActiveRepository {
+  return {
+    repository: 'acme/monolith',
+    phase: 'commits',
+    events_collected: 35_214,
+    checkpoint_at: '2026-12-03T10:30:00+05:30',
+    ...overrides,
+  };
 }

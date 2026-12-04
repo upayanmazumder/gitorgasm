@@ -33,7 +33,7 @@ func (c *Client) GetInstallationPage(ctx context.Context, installationID int64, 
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	hdr, err := c.do(ctx, operation, "installation", req, dst)
+	hdr, err := c.doInstallation(ctx, installationID, operation, req, dst)
 	if err != nil {
 		return "", err
 	}

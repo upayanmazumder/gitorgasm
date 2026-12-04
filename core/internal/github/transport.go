@@ -45,7 +45,12 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return nil, &APIError{Operation: op, Kind: KindTransient, Message: err.Error()}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
+			if failure := classify(op, resp, nil, c.now()); failure.Kind == KindRateLimited {
+				return resp.Header, failure
+			}
+		}
+		return resp.Header, &APIError{Operation: op, Kind: KindTransient, Message: err.Error()}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		if credential == "oauth" {
@@ -58,20 +63,20 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 				if classified.Kind == KindRateLimited || resp.StatusCode >= 500 {
 					oauth.Kind, oauth.RetryAfter = classified.Kind, classified.RetryAfter
 				}
-				return nil, oauth
+				return resp.Header, oauth
 			}
 			classified := classify(op, resp, nil, c.now())
 			classified.Message = "oauth request failed"
-			return nil, classified
+			return resp.Header, classified
 		}
-		return nil, classify(op, resp, body, c.now())
+		return resp.Header, classify(op, resp, body, c.now())
 	}
 	if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {
 			if credential == "oauth" {
-				return nil, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindTransient, Message: "invalid oauth response"}
+				return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindTransient, Message: "invalid oauth response"}
 			}
-			return nil, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindInvalid, Message: "decode: " + err.Error()}
+			return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindInvalid, Message: "decode: " + err.Error()}
 		}
 	}
 	return resp.Header, nil

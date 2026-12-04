@@ -104,33 +104,36 @@ func UpsertRepositories(ctx context.Context, q store.DBTX, installationID int64,
 	names, fulls, vis, branches := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	descs, langs := make([]*string, n), make([]*string, n)
 	priv, fork, arch := make([]bool, n), make([]bool, n), make([]bool, n)
+	sizes := make([]*int64, n)
 	pushed, updated := make([]*time.Time, n), make([]*time.Time, n)
 	for i, r := range repos {
 		ids[i], owners[i], stars[i] = r.ID, r.Owner.ID, int32(min(r.StargazersCount, math.MaxInt32)) //nolint:gosec // clamped
 		names[i], fulls[i], vis[i], branches[i] = r.Name, r.FullName, r.Visibility, r.DefaultBranch
 		descs[i], langs[i] = r.Description, r.Language
 		priv[i], fork[i], arch[i] = r.Private, r.Fork, r.Archived
+		sizes[i] = r.Size
 		pushed[i], updated[i] = r.PushedAt, r.UpdatedAt
 	}
 	_, err := q.Exec(ctx, `
 		INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, description, private, fork,
 		                          archived, visibility, default_branch, language, stargazers, pushed_at,
-		                          github_updated_at, synced_at, deleted_at)
+		                          github_updated_at, synced_at, deleted_at, github_size)
 		SELECT t.id, $1, t.owner, t.name, t.fullname, t.descr, t.priv, t.fork, t.arch, NULLIF(t.vis, ''),
-		       NULLIF(t.branch, ''), t.lang, t.stars, t.pushed, t.updated, $2, NULL
+		       NULLIF(t.branch, ''), t.lang, t.stars, t.pushed, t.updated, $2, NULL, t.size
 		  FROM unnest($3::bigint[], $4::bigint[], $5::text[], $6::text[], $7::text[], $8::bool[], $9::bool[],
 		              $10::bool[], $11::text[], $12::text[], $13::text[], $14::int[], $15::timestamptz[],
-		              $16::timestamptz[])
-		       AS t(id, owner, name, fullname, descr, priv, fork, arch, vis, branch, lang, stars, pushed, updated)
+		              $16::timestamptz[], $17::bigint[])
+		       AS t(id, owner, name, fullname, descr, priv, fork, arch, vis, branch, lang, stars, pushed, updated, size)
 		ON CONFLICT (github_id) DO UPDATE
 		   SET installation_id = EXCLUDED.installation_id, owner_id = EXCLUDED.owner_id, name = EXCLUDED.name,
 		       full_name = EXCLUDED.full_name, description = EXCLUDED.description, private = EXCLUDED.private,
 		       fork = EXCLUDED.fork, archived = EXCLUDED.archived, visibility = EXCLUDED.visibility,
 		       default_branch = EXCLUDED.default_branch, language = EXCLUDED.language,
 		       stargazers = EXCLUDED.stargazers, pushed_at = EXCLUDED.pushed_at,
-		       github_updated_at = EXCLUDED.github_updated_at, synced_at = EXCLUDED.synced_at, deleted_at = NULL`,
+		       github_updated_at = EXCLUDED.github_updated_at, synced_at = EXCLUDED.synced_at, deleted_at = NULL,
+		       github_size = COALESCE(EXCLUDED.github_size, repositories.github_size)`,
 		installationID, syncedAt, ids, owners, names, fulls, descs, priv, fork, arch, vis, branches, langs, stars,
-		pushed, updated)
+		pushed, updated, sizes)
 	return err
 }
 

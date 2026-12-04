@@ -28,7 +28,7 @@ func TestWorkerPoolIncludesAdministrationLockAndAuthorizationHeadroom(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := 2*workers + 1 + 2 + riverConns
+			want := workers + max(2, workers) + 1 + 2 + riverConns
 			if int(cfg.DBMaxConns) != want {
 				t.Fatalf("worker pool = %d; want %d", cfg.DBMaxConns, want)
 			}

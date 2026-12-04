@@ -1,0 +1,218 @@
+package scoring_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/ingest"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
+	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
+	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
+)
+
+const installationID = 11
+
+func newProvisionalFixture(t *testing.T) (*pgxpool.Pool, *pgxpool.Pool) {
+	t.Helper()
+	owner := testdb.New(t)
+	if _, err := owner.Exec(t.Context(), `INSERT INTO accounts (github_id, login, type) VALUES (1, 'acme', 'Organization');
+		INSERT INTO installations (github_id, account_id, repository_selection) VALUES (11, 1, 'all');
+		INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
+		VALUES (101, 11, 1, 'first', 'acme/first', false, false, false, now()),
+		       (102, 11, 1, 'second', 'acme/second', false, false, false, now());
+		INSERT INTO users (github_id, login) VALUES (9, 'owner');
+		INSERT INTO user_installations (user_id, installation_id) SELECT id, 11 FROM users WHERE github_id=9;`); err != nil {
+		t.Fatal(err)
+	}
+	return owner, testdb.Worker(t, owner)
+}
+
+func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	client, err := queue.NewInsertClient(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	var run *contributions.ContributionRun
+	write := func(fn func(pgx.Tx) error) {
+		t.Helper()
+		if err := store.WithWorker(ctx, worker, installationID, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(func(tx pgx.Tx) error {
+		var err error
+		run, err = contributions.BeginContributionRun(ctx, tx, installationID, when)
+		return err
+	})
+	for _, id := range []int64{101, 102} {
+		write(func(tx pgx.Tx) error {
+			if _, err := contributions.ClaimRunRepository(ctx, tx, run, id); err != nil {
+				return err
+			}
+			return contributions.StageContributionPage(ctx, tx, run.ID, id, models.ContributionPage{
+				Events: []models.Contribution{{RepositoryID: id, EventID: "commit", UserID: id + 1000,
+					Login: "actor", Kind: "commit", SourceScope: "commits", OccurredAt: when.Add(-time.Hour)}},
+				Next: models.ContributionCursor{Phase: models.PhaseDone},
+			})
+		})
+		write(func(tx pgx.Tx) error {
+			published, err := ingest.PublishReady(ctx, tx, client, run.ID, installationID, when)
+			if err == nil && published != 1 {
+				return errors.New("checkpoint did not publish exactly one new repository")
+			}
+			return err
+		})
+	}
+	var jobs int
+	var bucket time.Time
+	if err := owner.QueryRow(ctx, `SELECT count(*), min(scheduled_at) FROM river_job
+		WHERE kind=$1 AND args->>'installation_id'='11'`, queue.ScoreProvisional{}.Kind()).Scan(&jobs, &bucket); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 || !bucket.Equal(queue.ProvisionalScoreBucketEnd(when)) {
+		t.Fatalf("expected one scheduled score for two batches: jobs=%d bucket=%s", jobs, bucket)
+	}
+	runner := scorer.New(os.Getenv("SCORING_BIN"), 1, time.Minute)
+	provisionalWorker := scoring.ProvisionalWorker{Pool: worker, Scorer: runner}
+	if err := provisionalWorker.Work(ctx, &river.Job[queue.ScoreProvisional]{Args: queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}}); err != nil {
+		t.Fatal(err)
+	}
+	var partialGeneration int64
+	var asOf time.Time
+	if err := owner.QueryRow(ctx, `SELECT state.generation, snapshot.data_as_of FROM scoring_state state
+		JOIN score_snapshots snapshot ON snapshot.installation_id=state.installation_id AND snapshot.generation=state.scored_generation
+		WHERE state.installation_id=11 AND state.generation=state.scored_generation AND snapshot.provisional`).Scan(&partialGeneration, &asOf); err != nil || !asOf.Equal(when) {
+		t.Fatalf("bucket did not score latest coherent input: generation=%d as_of=%s err=%v", partialGeneration, asOf, err)
+	}
+	var userID int64
+	if err := owner.QueryRow(ctx, `SELECT id FROM users WHERE github_id=9`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	api := testdb.API(t, owner)
+	load := func(generation int64, wantProvisional bool) json.RawMessage {
+		t.Helper()
+		var data json.RawMessage
+		err := store.WithInstallation(ctx, api, userID, installationID, func(tx pgx.Tx) error {
+			var provisional bool
+			var err error
+			data, provisional, err = scores.LoadDefaultSnapshot(ctx, tx, installationID, generation, userID)
+			if err == nil && provisional != wantProvisional {
+				return errors.New("snapshot publication label was incorrect")
+			}
+			return err
+		})
+		if err != nil || data == nil {
+			t.Fatalf("read default generation %d: %s, %v", generation, data, err)
+		}
+		return data
+	}
+	partialData := load(partialGeneration, true)
+	var finalGeneration int64
+	write(func(tx pgx.Tx) error {
+		var err error
+		finalGeneration, err = contributions.PublishContributionRun(ctx, tx, run.ID, installationID)
+		return err
+	})
+	if finalGeneration != partialGeneration+1 {
+		t.Fatalf("same-data finalization needs one new generation: %d -> %d", partialGeneration, finalGeneration)
+	}
+	load(partialGeneration, true)
+	finalWorker := scoring.Worker{Pool: worker, Scorer: runner}
+	if err := finalWorker.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: installationID, Generation: finalGeneration}}); err != nil {
+		t.Fatal(err)
+	}
+	finalData := load(finalGeneration, false)
+	var board struct {
+		Repositories []json.RawMessage `json:"repositories"`
+	}
+	if err := json.Unmarshal(finalData, &board); err != nil || len(board.Repositories) != 2 || !bytes.Equal(finalData, partialData) {
+		t.Fatalf("same input scored differently: partial=%s final=%s err=%v", partialData, finalData, err)
+	}
+}
+
+func TestProvisionalScoringClaimAndMonotonicPublication(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	previous := queue.ProvisionalScoreBucketEnd(base)
+	newest := queue.ProvisionalScoreBucketEnd(previous)
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, data_as_of, input_provisional, provisional_bucket)
+		VALUES (11, 3, $1, true, $2)`, base, newest); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(bucket, now time.Time, want bool, wantDelay time.Duration) {
+		t.Helper()
+		var reserved bool
+		var delay time.Duration
+		err := store.WithWorker(ctx, worker, installationID, func(tx pgx.Tx) error {
+			var err error
+			reserved, delay, err = scores.ReserveWorkerProvisionalScore(ctx, tx, installationID, bucket, now)
+			return err
+		})
+		if err != nil || reserved != want || delay != wantDelay {
+			t.Fatalf("claim bucket %s at %s = %t, %s, %v; want %t, %s", bucket, now, reserved, delay, err, want, wantDelay)
+		}
+	}
+	claim(base, previous.Add(time.Second), false, 0)
+	claim(previous, previous.Add(time.Second), true, 0)
+	// An errored attempt cannot claim twice in the same interval. The next
+	// bucket remains eligible, and the older retry cannot consume its slot.
+	claim(previous, previous.Add(2*time.Second), false, newest.Sub(previous)-2*time.Second)
+	claim(previous, newest, false, 0)
+	claim(newest, newest, true, 0)
+	claim(newest, queue.ProvisionalScoreBucketEnd(newest), true, 0)
+
+	writePartial := func(generation int64) error {
+		return store.WithWorker(ctx, worker, installationID, func(tx pgx.Tx) error {
+			return scores.StoreWorkerProvisionalSnapshot(ctx, tx, installationID, generation, base, json.RawMessage(`{"partial":true}`))
+		})
+	}
+	if err := writePartial(2); err != nil {
+		t.Fatalf("generation advancement starved completed provisional score: %v", err)
+	}
+	if _, err := owner.Exec(ctx, `UPDATE scoring_state SET generation=4, input_provisional=false WHERE installation_id=11`); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePartial(3); err != nil {
+		t.Fatalf("finalization without a newer score lost completed provisional score: %v", err)
+	}
+	writeFinal := func(generation int64) error {
+		return store.WithWorker(ctx, worker, installationID, func(tx pgx.Tx) error {
+			return scores.StoreWorkerSnapshot(ctx, tx, installationID, generation, "default", json.RawMessage(`{"final":true}`), true)
+		})
+	}
+	if err := writeFinal(3); !errors.Is(err, scores.ErrStaleGeneration) {
+		t.Fatalf("final worker lost strict generation CAS: %v", err)
+	}
+	if err := writeFinal(4); err != nil {
+		t.Fatal(err)
+	}
+	for _, generation := range []int64{3, 4} {
+		if err := writePartial(generation); !errors.Is(err, scores.ErrStaleGeneration) {
+			t.Fatalf("provisional generation %d supplanted final score: %v", generation, err)
+		}
+	}
+	var generation int64
+	var provisional bool
+	if err := owner.QueryRow(ctx, `SELECT state.scored_generation, snapshot.provisional FROM scoring_state state
+		JOIN score_snapshots snapshot ON snapshot.installation_id=state.installation_id AND snapshot.generation=state.scored_generation
+		WHERE state.installation_id=11`).Scan(&generation, &provisional); err != nil || generation != 4 || provisional {
+		t.Fatalf("final result not retained: generation=%d, provisional=%t, err=%v", generation, provisional, err)
+	}
+}

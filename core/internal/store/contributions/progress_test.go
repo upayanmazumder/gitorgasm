@@ -2,6 +2,7 @@ package contributions_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -125,5 +126,71 @@ func TestWorkerContributionProgressRejectsMissingAndForeignContext(t *testing.T)
 	}
 	if progress := f.claim(t, run, 101); progress.Finished() {
 		t.Fatal("denied checkpoints advanced owned progress")
+	}
+}
+
+func TestRepositoryCheckpointReplayPreservesTimeAndCountsUniqueEvents(t *testing.T) {
+	f := newFixture(t)
+	run := f.begin(t, sourceTime)
+	f.claim(t, run, 101)
+	ctx := t.Context()
+	checkpoint := func() (*int64, *time.Time) {
+		t.Helper()
+		var count *int64
+		var at *time.Time
+		if err := f.pool.QueryRow(ctx, `SELECT events_collected, checkpoint_at
+			FROM contribution_run_repositories WHERE run_id = $1 AND repository_id = 101`, run.ID).Scan(&count, &at); err != nil {
+			t.Fatal(err)
+		}
+		return count, at
+	}
+	if count, at := checkpoint(); count != nil || at != nil {
+		t.Fatalf("claim produced a checkpoint: count = %v, time = %v", count, at)
+	}
+	page := models.ContributionPage{
+		Events: []models.Contribution{contribution("first", "commit", "commits", sourceTime.Add(-time.Minute))},
+		Next: models.ContributionCursor{
+			Phase: models.PhaseCommits, ItemID: "first", NestedStep: "commit_associations",
+			NestedURL: "/private-cursor", NestedState: json.RawMessage(`{"parent":{},"commit_refresh":true}`),
+		},
+	}
+	f.stage(t, run.ID, 101, page)
+	if count, at := checkpoint(); count == nil || *count != 1 || at == nil {
+		t.Fatalf("first checkpoint: count = %v, time = %v", count, at)
+	}
+
+	// A fixed old time makes the replay and advancement checks independent of clock resolution.
+	prior := time.Unix(0, 0).UTC()
+	f.exec(t, `UPDATE contribution_run_repositories SET checkpoint_at = $2 WHERE run_id = $1 AND repository_id = 101`, run.ID, prior)
+	page.Next.NestedState = json.RawMessage(`{"commit_refresh":true,"parent":{}}`)
+	f.stage(t, run.ID, 101, page)
+	if count, at := checkpoint(); count == nil || *count != 1 || at == nil || !at.Equal(prior) {
+		t.Fatalf("replay changed the count or checkpoint time: count = %v, time = %v", count, at)
+	}
+
+	page.Events[0].Login = "updated"
+	page.Events = append(page.Events, contribution("second", "commit", "commits", sourceTime.Add(-2*time.Minute)))
+	page.Next.NestedState = json.RawMessage(`{"parent":{}}`)
+	f.stage(t, run.ID, 101, page)
+	if count, at := checkpoint(); count == nil || *count != 2 || at == nil || !at.After(prior) {
+		t.Fatalf("nested checkpoint did not advance: count = %v, time = %v", count, at)
+	}
+	var login string
+	if err := f.pool.QueryRow(ctx, `SELECT user_login FROM staged_contributions
+		WHERE run_id = $1 AND repository_id = 101 AND event_id = 'first'`, run.ID).Scan(&login); err != nil || login != "updated" {
+		t.Fatalf("replayed event metadata = %q, err = %v", login, err)
+	}
+
+	if err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
+		return contributions.SkipRunRepository(ctx, tx, run.ID, 101)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var staged int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM staged_contributions WHERE run_id = $1`, run.ID).Scan(&staged); err != nil || staged != 0 {
+		t.Fatalf("skip retained %d staged events, err = %v", staged, err)
+	}
+	if count, at := checkpoint(); count != nil || at != nil {
+		t.Fatalf("skip retained checkpoint: count = %v, time = %v", count, at)
 	}
 }

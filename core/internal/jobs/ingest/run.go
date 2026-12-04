@@ -3,7 +3,6 @@ package ingest
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,7 +16,20 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
-func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error {
+const publicationBatchSize = 25
+
+// PublishReady publishes one bounded batch and books its score in the same transaction.
+func PublishReady(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], runID, installationID int64, now time.Time) (int, error) {
+	bucket := queue.ProvisionalScoreBucketEnd(now)
+	count, schedule, err := contributions.PublishContributionBatch(ctx, tx, runID, installationID, bucket, publicationBatchSize)
+	if err != nil || !schedule {
+		return count, err
+	}
+	_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}, nil)
+	return count, err
+}
+
+func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinatorID int64) error {
 	started := w.Now().UTC()
 	var run *contributions.ContributionRun
 	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
@@ -57,36 +69,41 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 		return err
 	}
 
-	var cursor *tenancy.RepoCursor
-	for {
-		var repos []tenancy.Repository
-		err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-			var err error
-			repos, err = tenancy.WorkerListRepositories(ctx, tx, id, cursor, 100)
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		for _, repo := range repos {
-			if w.Now().Sub(started) > ingestBudget {
-				return river.JobSnooze(time.Second)
-			}
-			if err := w.ingestRepository(ctx, conn, id, run, repo, started.Add(ingestBudget)); err != nil {
-				return err
-			}
-		}
-		if len(repos) < 100 {
-			break
-		}
-		end := repos[len(repos)-1]
-		cursor = &tenancy.RepoCursor{Name: strings.ToLower(end.Name), ID: end.GitHubID}
-	}
 	client, err := execution.InsertClient(ctx, w.Pool)
 	if err != nil {
 		return err
 	}
-	return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+	publish := func() (int, error) {
+		var published int
+		err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+			var err error
+			published, err = PublishReady(ctx, tx, client, run.ID, id, w.Now())
+			return err
+		})
+		return published, err
+	}
+	// Recover completed checkpoints before collecting more pages.
+	for {
+		if w.Now().Sub(started) > ingestBudget {
+			return river.JobSnooze(time.Second)
+		}
+		n, err := publish()
+		if err != nil {
+			return err
+		}
+		if n < publicationBatchSize {
+			break
+		}
+	}
+
+	var wait time.Duration
+	err = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		var incomplete bool
+		var err error
+		wait, incomplete, err = DispatchRepositories(ctx, tx, client, run, coordinatorID)
+		if err != nil || wait > 0 || incomplete {
+			return err
+		}
 		generation, err := contributions.PublishContributionRun(ctx, tx, run.ID, id)
 		if err != nil {
 			return err
@@ -94,4 +111,8 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)
 		return err
 	})
+	if err == nil && wait > 0 {
+		return river.JobSnooze(wait)
+	}
+	return err
 }

@@ -13,9 +13,10 @@ import (
 
 // Client calls GitHub with App, installation, or user credentials.
 type Client struct {
-	cfg  *config.GitHub
-	http *http.Client
-	now  func() time.Time
+	cfg    *config.GitHub
+	http   *http.Client
+	now    func() time.Time
+	budget InstallationRequestBudget
 
 	mu     sync.Mutex
 	tokens map[int64]installationToken

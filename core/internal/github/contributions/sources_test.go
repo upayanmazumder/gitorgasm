@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
@@ -84,22 +85,25 @@ func TestCollectSourceReopenDismissalAndEditedComments(t *testing.T) {
 }
 
 func TestCollectSeparatesImmutableStatsFromMutableAssociations(t *testing.T) {
-	merged := false
-	detailRequests, associationRequests := 0, 0
+	var merged atomic.Bool
+	var detailRequests, associationRequests atomic.Int64
 	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/org/repo/commits":
 			_, _ = fmt.Fprint(w, "["+commitA+"]")
 		case "/repos/org/repo/commits/a":
-			detailRequests++
+			detailRequests.Add(1)
 			_, _ = fmt.Fprint(w, `{"sha":"a","stats":{"additions":4,"deletions":0}}`)
 		case "/repos/org/repo/commits/a/pulls":
-			associationRequests++
-			if merged {
-				_, _ = fmt.Fprint(w, "["+mergedPull+"]")
-			} else {
-				_, _ = fmt.Fprint(w, `[]`)
+			associationRequests.Add(1)
+			if r.URL.Query().Get("page") == "" {
+				w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=2>; rel="next"`, r.Host, r.URL.Path))
+			} else if merged.Load() {
+				otherAuthor := strings.ReplaceAll(mergedPull, `"id":1,"login":"alice"`, `"id":2,"login":"bob"`)
+				_, _ = fmt.Fprint(w, "["+otherAuthor+"]")
+				return
 			}
+			_, _ = fmt.Fprint(w, `[]`)
 		default:
 			t.Errorf("commit scope read unrelated endpoint %s", r.URL)
 			w.WriteHeader(http.StatusNotFound)
@@ -115,7 +119,8 @@ func TestCollectSeparatesImmutableStatsFromMutableAssociations(t *testing.T) {
 		merged bool
 	}{{"unmerged", false}, {"merged", true}} {
 		t.Run(pass.name, func(t *testing.T) {
-			merged = pass.merged
+			merged.Store(pass.merged)
+			before := commitMetricSnapshot(t)
 			var event models.Contribution
 			err := CollectSource(t.Context(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "commits", options, func(page models.ContributionPage) error {
 				for _, detail := range page.CommitDetails {
@@ -132,13 +137,23 @@ func TestCollectSeparatesImmutableStatsFromMutableAssociations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if event.Kind != "commit" || event.Metadata.IsInMergedPR != pass.merged || event.Metadata.Additions == nil || *event.Metadata.Additions != 4 {
+			if event.EventID != "99:commit:a" || event.Kind != "commit" || event.SourceScope != "commits" || event.UserID != 1 || event.Login != "alice" ||
+				event.Metadata.IsInMergedPR != pass.merged || event.Metadata.Additions == nil || *event.Metadata.Additions != 4 ||
+				event.Metadata.Deletions == nil || *event.Metadata.Deletions != 0 {
 				t.Fatalf("cached/mutable facts=%+v", event)
 			}
+			want := map[string]float64{"source": 1, "repos/list-commits": 1, "repos/list-pull-requests-associated-with-commit": 2}
+			if pass.merged {
+				want["durable_hit"] = 1
+			} else {
+				want["miss"] = 1
+				want["repos/get-commit"] = 1
+			}
+			requireCommitMetricDelta(t, before, want)
 		})
 	}
-	if detailRequests != 1 || associationRequests != 2 {
-		t.Fatalf("detail=%d association=%d", detailRequests, associationRequests)
+	if detailRequests.Load() != 1 || associationRequests.Load() != 4 {
+		t.Fatalf("detail=%d association=%d", detailRequests.Load(), associationRequests.Load())
 	}
 }
 

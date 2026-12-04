@@ -57,6 +57,14 @@ The worker exports queue metrics without installation labels.
 - `gitorgasm_jobs_available{kind,queue}` counts available jobs.
 - `gitorgasm_job_oldest_due_age_seconds{queue}` includes available jobs and overdue scheduled jobs or retries.
 - `gitorgasm_installation_sync_oldest_age_seconds` measures time since the oldest successful metadata sync. For an installation that never synced, it uses the creation time.
+- `gitorgasm_ingestion_oldest_checkpoint_age_seconds` measures the oldest runnable collection checkpoint.
+- `gitorgasm_ingestions_stalled` counts runnable collection attempts without a new checkpoint for 15 minutes. It excludes scheduled backoff.
+
+The worker logs a warning when it detects a stall. Check GitHub errors and queue age before intervening. Do not reset saved collection state.
+
+For commit collection cost, divide the rate of `gitorgasm_github_requests_total` for `repos/get-commit` and `repos/list-pull-requests-associated-with-commit` by the rate of `gitorgasm_github_commits_processed_total`. Sum each rate across workers first. The ratio includes all association pages and failed HTTP requests. It counts completed commit observations, not unique SHAs.
+
+`gitorgasm_github_commit_detail_cache_total{result}` distinguishes memory hits, durable hits, and misses. A resumed association checkpoint keeps its statistics without a lookup. The collector does not reuse mutable pull request associations.
 
 ### Scrape configuration
 

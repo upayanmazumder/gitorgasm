@@ -13,9 +13,10 @@ import (
 )
 
 type ProcessingStatus struct {
-	Ingestion    ProcessingStage     `json:"ingestion"`
-	Scoring      ProcessingStage     `json:"scoring"`
-	Repositories *RepositoryProgress `json:"repositories"`
+	Ingestion          ProcessingStage        `json:"ingestion"`
+	Scoring            ProcessingStage        `json:"scoring"`
+	Repositories       *RepositoryProgress    `json:"repositories"`
+	ActiveRepositories []repositoryCheckpoint `json:"active_repositories,omitempty"`
 }
 
 type ProcessingStage struct {
@@ -28,6 +29,13 @@ type RepositoryProgress struct {
 	Total     int64 `json:"total"`
 }
 
+type repositoryCheckpoint struct {
+	Repository      string     `json:"repository"`
+	Phase           string     `json:"phase"`
+	EventsCollected int64      `json:"events_collected"`
+	CheckpointAt    *time.Time `json:"checkpoint_at"`
+}
+
 // GetProcessingStatus projects live attempts and durable publication state without exposing queue rows.
 func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, userID int64) (ProcessingStatus, error) {
 	var out ProcessingStatus
@@ -36,8 +44,9 @@ func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, user
 	err := q.QueryRow(ctx, processingStatusSQL, installationID, userID,
 		queue.IngestionTimeout.Seconds(), queue.ScoringTimeout.Seconds(),
 		queue.IngestContributions{}.Kind(), queue.IngestIncremental{}.Kind(), queue.ScoreOrganization{}.Kind(),
-		contributions.InputVersion).
-		Scan(&out.Ingestion.State, &out.Ingestion.RetryAt, &out.Scoring.State, &out.Scoring.RetryAt, &hasFullRun, &progress.Completed, &progress.Total)
+		contributions.InputVersion, queue.IngestRepository{}.Kind(), queue.ScoreProvisional{}.Kind()).
+		Scan(&out.Ingestion.State, &out.Ingestion.RetryAt, &out.Scoring.State, &out.Scoring.RetryAt,
+			&hasFullRun, &progress.Completed, &progress.Total, &out.ActiveRepositories)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, store.ErrNotFound
 	}
@@ -53,6 +62,11 @@ func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, user
 	if hasFullRun {
 		out.Repositories = &progress
 	}
+	for i := range out.ActiveRepositories {
+		if at := out.ActiveRepositories[i].CheckpointAt; at != nil {
+			*at = at.UTC()
+		}
+	}
 	return out, nil
 }
 
@@ -60,20 +74,22 @@ func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, user
 // until River reschedules or finalizes them. A scheduled checkpoint is not a failed attempt.
 // The oldest compatible open run owns ingestion. The other job kind snoozes until it finishes.
 const processingStatusSQL = `WITH tenant AS (
-	SELECT i.github_id, s.generation, s.scored_generation, s.last_ingested_at, s.last_failed_at, owner.kind AS ingestion_kind
+	SELECT i.github_id, s.generation, s.scored_generation, s.last_ingested_at, s.last_failed_at,
+		s.input_provisional, s.provisional_bucket,
+		owner.id AS active_run_id, owner.source_repository_id, owner.kind AS ingestion_kind
 	FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
 	LEFT JOIN scoring_state s ON s.installation_id = i.github_id
 	LEFT JOIN LATERAL (
-		SELECT CASE WHEN cr.source_scope IS NULL THEN $5::text ELSE $6::text END AS kind
+		SELECT cr.id, cr.source_repository_id, CASE WHEN cr.source_scope IS NULL THEN $5::text ELSE $6::text END AS kind
 		FROM contribution_runs cr
 		WHERE cr.installation_id = i.github_id AND cr.input_version = $8 AND cr.completed_at IS NULL
 		ORDER BY cr.id LIMIT 1
 	) owner ON true
 	WHERE i.github_id = $1 AND i.deleted_at IS NULL
 ), live_jobs AS (
-	SELECT j.kind = $7 AS scoring,
+	SELECT j.kind IN ($7, $10) AS scoring,
 		CASE WHEN j.state = 'running' THEN CASE
-			WHEN j.attempted_at > now() - make_interval(secs => CASE WHEN j.kind = $7 THEN $4::float8 ELSE $3::float8 END)
+			WHEN j.attempted_at > now() - make_interval(secs => CASE WHEN j.kind IN ($7, $10) THEN $4::float8 ELSE $3::float8 END)
 				THEN 'running'
 			ELSE 'recovering' END
 			WHEN j.state = 'retryable' THEN 'retrying'
@@ -82,8 +98,21 @@ const processingStatusSQL = `WITH tenant AS (
 			THEN j.scheduled_at END AS retry_at
 	FROM tenant t JOIN river_job j ON j.args @> jsonb_build_object('installation_id', t.github_id)
 	WHERE j.state IN ('available', 'scheduled', 'retryable', 'running')
-	AND ((j.kind IN ($5, $6) AND (t.ingestion_kind IS NULL OR j.kind = t.ingestion_kind))
-		OR (j.kind = $7 AND t.generation > t.scored_generation AND j.args->>'generation' = t.generation::text))
+	AND ((j.kind IN ($5, $6) AND (t.ingestion_kind IS NULL OR j.kind = t.ingestion_kind)
+		AND (j.kind <> $5 OR NOT EXISTS (
+			SELECT FROM contribution_run_repositories rr JOIN river_job child ON child.id = rr.river_job_id
+			WHERE rr.run_id = t.active_run_id AND child.kind = $9
+			  AND child.state IN ('available', 'scheduled', 'retryable', 'running')
+		)))
+		OR (j.kind = $9 AND t.ingestion_kind = $5 AND j.args->>'run_id' = t.active_run_id::text
+			AND EXISTS (SELECT FROM contribution_run_repositories rr
+				WHERE rr.run_id = t.active_run_id AND rr.river_job_id = j.id
+				  AND rr.repository_id::text = j.args->>'repository_id' AND rr.phase NOT IN ('done','skipped')))
+		OR (t.generation > t.scored_generation AND (
+			(j.kind = $7 AND NOT t.input_provisional AND j.args->>'generation' = t.generation::text)
+			OR (j.kind = $10 AND t.input_provisional
+				AND j.args->>'bucket' = to_char(t.provisional_bucket AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+		)))
 ), current_jobs AS (
 	SELECT DISTINCT ON (scoring) scoring, state, retry_at FROM live_jobs
 	ORDER BY scoring,
@@ -103,7 +132,7 @@ SELECT COALESCE(ingestion.state, CASE
 		WHEN t.last_ingested_at IS NOT NULL THEN 'complete' ELSE 'idle' END), ingestion.retry_at,
 	COALESCE(scoring.state, CASE WHEN t.generation > t.scored_generation THEN 'failed'
 		WHEN t.scored_generation > 0 THEN 'complete' ELSE 'idle' END), scoring.retry_at,
-	full_run.id IS NOT NULL, progress.completed, progress.total
+	full_run.id IS NOT NULL, progress.completed, progress.total, checkpoints.active_repositories
 FROM tenant t
 LEFT JOIN current_jobs ingestion ON NOT ingestion.scoring
 LEFT JOIN current_jobs scoring ON scoring.scoring
@@ -117,4 +146,18 @@ CROSS JOIN LATERAL (
 	FROM repositories r LEFT JOIN contribution_run_repositories rr
 		ON rr.run_id = full_run.id AND rr.repository_id = r.github_id
 	WHERE full_run.id IS NOT NULL AND r.installation_id = t.github_id AND r.deleted_at IS NULL
-) progress`
+) progress
+CROSS JOIN LATERAL (
+	SELECT jsonb_agg(jsonb_build_object(
+		'repository', c.full_name, 'phase', c.phase, 'events_collected', c.events_collected, 'checkpoint_at', c.checkpoint_at
+	) ORDER BY c.checkpoint_at DESC NULLS LAST, c.repository_id) AS active_repositories
+	FROM (
+		SELECT r.full_name, rr.repository_id, rr.phase, rr.events_collected, rr.checkpoint_at
+		FROM contribution_run_repositories rr
+		JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = t.github_id
+		WHERE rr.run_id = t.active_run_id AND r.deleted_at IS NULL
+			AND (t.source_repository_id IS NULL OR t.source_repository_id = rr.repository_id)
+			AND rr.phase NOT IN ('done', 'skipped') AND rr.events_collected IS NOT NULL
+		ORDER BY rr.checkpoint_at DESC NULLS LAST, rr.repository_id LIMIT 8
+	) c
+) checkpoints`

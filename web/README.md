@@ -171,6 +171,8 @@ Every organization screen has **Scores**, **People**, **Repositories**, **Analyt
 
 Select Contributors, Repositories, or Teams in **Score table**. Typed rows include points, lines added/deleted, and expandable contribution counts and point breakdowns; teams also show member counts. Contributor names link to profiles by stable GitHub user ID. Previous results stay visible during calculation or pending refresh, with stale/failure status instead of invented zero scores.
 
+During collection, completed repositories publish activity before the full organization is ready. Scores refresh at five-minute intervals when there is new activity. They show a **Provisional** label until the final score replaces them. Custom scores and CSV exports require final inputs.
+
 Saved presets can be inspected and applied to the form by granted readers. Choose **Show scores** to calculate the applied view. Only a verified current owner sees save, activate, and remove controls. The protected `Default` preset cannot be overwritten or removed, and the active preset cannot be removed. Active presets supply global scoring rules only; their saved dates and filters remain view options.
 
 **Import scoring options (JSON)** and **Export scoring options** transfer one complete `ScoreQuery`: period, filters, and optional custom rules, including options not directly exposed by the basic form. UTF-8 JSON is limited to 16 KiB. Import validates and loads the editor without saving or activating a preset; invalid files leave the existing options unchanged. Export contains no scores or credentials.
@@ -184,6 +186,8 @@ The repository directory uses case-insensitive literal name search (including li
 **Sync now** queues metadata sync. The status panel separates metadata, the People directory, contribution collection, and score calculation. A metadata success does not mean scores are ready.
 
 Scores and Analytics show processing states alongside the last published results. During a repository pass, the status shows how many repositories the collector handled. This count does not estimate completion time. A scheduled retry time is the earliest the queue can try again.
+
+Each active repository shows its collection phase, staged event count, and last checkpoint in UTC. Staged events may not be published. The count does not estimate completion time.
 
 The site refreshes pending status every three seconds while the page is visible. Terminal failures remain visible without continuous polling. The repository directory refreshes when the metadata success timestamp changes.
 
