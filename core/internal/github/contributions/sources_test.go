@@ -86,14 +86,15 @@ func TestCollectSourceReopenDismissalAndEditedComments(t *testing.T) {
 
 func TestCollectSeparatesImmutableStatsFromMutableAssociations(t *testing.T) {
 	var merged atomic.Bool
-	var detailRequests, associationRequests atomic.Int64
+	var graphQLRequests, associationRequests atomic.Int64
 	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/org/repo/commits":
 			_, _ = fmt.Fprint(w, "["+commitA+"]")
-		case "/repos/org/repo/commits/a":
-			detailRequests.Add(1)
-			_, _ = fmt.Fprint(w, `{"sha":"a","stats":{"additions":4,"deletions":0}}`)
+		case "/graphql":
+			graphQLRequests.Add(1)
+			// The list continues on a REST page, so the mutable association list is read again on every pass.
+			_, _ = fmt.Fprint(w, graphQLCommitFacts(t, r, map[string]string{"a": commitFactsJSON("a", 4, 0, true)}))
 		case "/repos/org/repo/commits/a/pulls":
 			associationRequests.Add(1)
 			if r.URL.Query().Get("page") == "" {
@@ -142,24 +143,23 @@ func TestCollectSeparatesImmutableStatsFromMutableAssociations(t *testing.T) {
 				event.Metadata.Deletions == nil || *event.Metadata.Deletions != 0 {
 				t.Fatalf("cached/mutable facts=%+v", event)
 			}
-			want := map[string]float64{"source": 1, "repos/list-commits": 1, "repos/list-pull-requests-associated-with-commit": 2}
+			want := map[string]float64{"source": 1, "repos/list-commits": 1, "graphql/commit-facts": 1, "repos/list-pull-requests-associated-with-commit": 2, "rest": 1}
 			if pass.merged {
 				want["durable_hit"] = 1
 			} else {
 				want["miss"] = 1
-				want["repos/get-commit"] = 1
 			}
 			requireCommitMetricDelta(t, before, want)
 		})
 	}
-	if detailRequests.Load() != 1 || associationRequests.Load() != 4 {
-		t.Fatalf("detail=%d association=%d", detailRequests.Load(), associationRequests.Load())
+	if graphQLRequests.Load() != 2 || associationRequests.Load() != 4 {
+		t.Fatalf("graphql=%d association=%d", graphQLRequests.Load(), associationRequests.Load())
 	}
 }
 
 func TestCollectRefreshesOldCommitAssociationsOnceAfterUpdatedPulls(t *testing.T) {
 	const oldCommit = `{"sha":"old-merge","author":{"id":1,"login":"alice"},"commit":{"committer":{"date":"2009-01-01T00:00:00Z"}}}`
-	branchReads, detailReads := 0, 0
+	branchReads, graphQLReads := 0, 0
 	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 		body := "[]"
 		switch r.URL.Path {
@@ -168,11 +168,9 @@ func TestCollectRefreshesOldCommitAssociationsOnceAfterUpdatedPulls(t *testing.T
 			if strings.HasPrefix(r.URL.Query().Get("since"), "2007-12-31") {
 				body = "[" + oldCommit + "]"
 			}
-		case "/repos/org/repo/commits/old-merge":
-			detailReads++
-			body = `{"sha":"old-merge","stats":{"additions":1,"deletions":0}}`
-		case "/repos/org/repo/commits/old-merge/pulls":
-			body = "[" + mergedPull + "]"
+		case "/graphql":
+			graphQLReads++
+			body = graphQLCommitFacts(t, r, map[string]string{"old-merge": commitFactsJSON("old-merge", 1, 0, false, mergedNode)})
 		case "/repos/org/repo/pulls":
 			body = "[" + mergedPull + "," + strings.ReplaceAll(strings.ReplaceAll(mergedPull, `"number":3`, `"number":7`), `"id":8`, `"id":19`) + "]"
 		case "/repos/org/repo/pulls/3":
@@ -197,8 +195,8 @@ func TestCollectRefreshesOldCommitAssociationsOnceAfterUpdatedPulls(t *testing.T
 			found = event.Metadata.IsInMergedPR
 		}
 	}
-	if !found || branchReads != 2 || detailReads != 1 {
-		t.Fatalf("old associations not refreshed once: found=%v branch=%d detail=%d", found, branchReads, detailReads)
+	if !found || branchReads != 2 || graphQLReads != 1 {
+		t.Fatalf("old associations not refreshed once: found=%v branch=%d graphql=%d", found, branchReads, graphQLReads)
 	}
 }
 

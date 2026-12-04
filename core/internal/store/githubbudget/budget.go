@@ -3,6 +3,7 @@ package githubbudget
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -11,21 +12,34 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 )
 
-// Store maintains one budget row per installation using the system pool.
+// Store maintains one budget row per installation and rate-limit resource using the system pool.
 type Store struct {
 	pool *pgxpool.Pool
 }
 
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-// Reserve atomically charges a known primary window or counts an outstanding request in an unknown window.
-// No database transaction spans the HTTP request.
-func (s *Store) Reserve(ctx context.Context, id int64) (int64, time.Duration, error) {
-	var generation int64
-	var until *time.Time
-	var now time.Time
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO installation_request_budgets AS b (installation_id, pending) VALUES ($1, 1)
+// Each resource has its own primary window and cooldowns, so each has its own table.
+var budgetTables = map[github.RateResource]string{
+	github.ResourceCore:    "installation_request_budgets",
+	github.ResourceGraphQL: "installation_graphql_budgets",
+}
+
+// Both statements are written once. Their only variable part is the table name above, never a caller value.
+var reserveSQL, observeSQL = budgetStatements()
+
+func budgetStatements() (reserve, observe map[github.RateResource]string) {
+	reserve = make(map[github.RateResource]string, len(budgetTables))
+	observe = make(map[github.RateResource]string, len(budgetTables))
+	for resource, table := range budgetTables {
+		reserve[resource] = fmt.Sprintf(reserveTemplate, table)
+		observe[resource] = fmt.Sprintf(observeTemplate, table)
+	}
+	return reserve, observe
+}
+
+const reserveTemplate = `
+		INSERT INTO %s AS b (installation_id, pending) VALUES ($1, 1)
 		ON CONFLICT (installation_id) DO UPDATE
 		SET (generation, reset_at, remaining, pending) = (
 			SELECT CASE WHEN expired THEN b.generation + 1 ELSE b.generation END,
@@ -38,24 +52,10 @@ func (s *Store) Reserve(ctx context.Context, id int64) (int64, time.Duration, er
 			                 > statement_timestamp() AS blocked) AS state
 		)
 		RETURNING b.generation, greatest(old.retry_until, CASE WHEN old.remaining = 0 THEN old.reset_at END),
-		          statement_timestamp()`, id).Scan(&generation, &until, &now)
-	if err != nil {
-		return 0, 0, err
-	}
-	if until != nil && until.After(now) {
-		return generation, until.Sub(now), nil
-	}
-	return generation, 0, nil
-}
+		          statement_timestamp()`
 
-// Observe lowers the known allowance, or seeds it once while protecting outstanding reservations.
-// Primary observations only apply to the originating generation; the same window never gains capacity.
-func (s *Store) Observe(ctx context.Context, id, generation int64, observed github.BudgetObservation) error {
-	resetAt := pgtype.Timestamptz{Time: observed.ResetAt, Valid: !observed.ResetAt.IsZero()}
-	retryUntil := pgtype.Timestamptz{Time: observed.RetryUntil, Valid: !observed.RetryUntil.IsZero()}
-	// A differing reset cannot replace an active window. A reported exhaustion at that reset can still pause requests.
-	_, err := s.pool.Exec(ctx, `
-		UPDATE installation_request_budgets AS b
+const observeTemplate = `
+		UPDATE %s AS b
 		SET (reset_at, remaining, pending, retry_until) = (
 			SELECT CASE WHEN seed THEN $3 ELSE b.reset_at END,
 			       CASE WHEN seed THEN greatest(0, $4 - (b.pending - 1))
@@ -74,7 +74,38 @@ func (s *Store) Observe(ctx context.Context, id, generation int64, observed gith
 		          (b.reset_at > statement_timestamp() AND $3 > statement_timestamp() AND (
 		           (b.reset_at = $3 AND $4 < b.remaining) OR
 		           (b.reset_at <> $3 AND $4 = 0 AND (b.retry_until IS NULL OR $3 > b.retry_until))))))
-		       OR ($5 > statement_timestamp() AND (b.retry_until IS NULL OR $5 > b.retry_until)))`,
-		id, generation, resetAt, observed.Remaining, retryUntil)
+		       OR ($5 > statement_timestamp() AND (b.retry_until IS NULL OR $5 > b.retry_until)))`
+
+// Reserve atomically charges a known primary window or counts an outstanding request in an unknown window.
+// No database transaction spans the HTTP request.
+func (s *Store) Reserve(ctx context.Context, id int64, resource github.RateResource) (int64, time.Duration, error) {
+	statement, ok := reserveSQL[resource]
+	if !ok {
+		return 0, 0, fmt.Errorf("unknown GitHub rate resource %q", resource)
+	}
+	var generation int64
+	var until *time.Time
+	var now time.Time
+	err := s.pool.QueryRow(ctx, statement, id).Scan(&generation, &until, &now)
+	if err != nil {
+		return 0, 0, err
+	}
+	if until != nil && until.After(now) {
+		return generation, until.Sub(now), nil
+	}
+	return generation, 0, nil
+}
+
+// Observe lowers the known allowance, or seeds it once while protecting outstanding reservations.
+// Primary observations only apply to the originating generation; the same window never gains capacity.
+func (s *Store) Observe(ctx context.Context, id int64, resource github.RateResource, generation int64, observed github.BudgetObservation) error {
+	statement, ok := observeSQL[resource]
+	if !ok {
+		return fmt.Errorf("unknown GitHub rate resource %q", resource)
+	}
+	resetAt := pgtype.Timestamptz{Time: observed.ResetAt, Valid: !observed.ResetAt.IsZero()}
+	retryUntil := pgtype.Timestamptz{Time: observed.RetryUntil, Valid: !observed.RetryUntil.IsZero()}
+	// A differing reset cannot replace an active window. A reported exhaustion at that reset can still pause requests.
+	_, err := s.pool.Exec(ctx, statement, id, generation, resetAt, observed.Remaining, retryUntil)
 	return err
 }

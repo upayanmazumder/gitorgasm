@@ -42,12 +42,12 @@ Access log (**Verified** `internal/httpapi/middleware/observability` `AccessLog`
 | `gitorgasm_http_requests_total`           | counter                        | `route`, `method`, `status`                          | `httpapi/middleware/observability` |
 | `gitorgasm_http_request_duration_seconds` | histogram, buckets 5 ms to 5 s | `route`                                              | `httpapi/middleware/observability` |
 | `gitorgasm_github_requests_total`         | counter                        | `operation`, `status` (`2xx`, `4xx`, `5xx`, `error`) | `github/transport.go` |
-| `gitorgasm_github_rate_limit_remaining`   | gauge                          | `credential` (credential kind, not per installation) | `github/transport.go` |
+| `gitorgasm_github_rate_limit_remaining`   | gauge                          | `credential` (credential kind, not per installation), `resource` (`core`, `graphql`, `other`) | `github/transport.go` |
 | `go_*`, `process_*`                       | default collectors             | none                                                 | `client_golang`     |
 
 **Decision**: label values stay bounded. Use the route pattern, never the raw path. Never use installation ids, user ids, or logins as labels. Per-tenant detail goes to logs and to the `sync_state` table.
 
-**Limitation (Verified)**: the rate-limit gauge holds the last observed value for a credential kind. With several installations it mixes values. It is a coarse signal. Per-installation budgets are visible in logs only.
+**Limitation (Verified)**: the rate-limit gauge holds the last observed value for a credential kind and rate-limit resource. With several installations it mixes values. It is a coarse signal. Per-installation budgets are visible in logs only. The `resource` label comes from the `x-ratelimit-resource` response header. A missing header counts as `core`.
 
 The worker exports queue metrics without installation labels.
 
@@ -62,7 +62,9 @@ The worker exports queue metrics without installation labels.
 
 The worker logs a warning when it detects a stall. Check GitHub errors and queue age before intervening. Do not reset saved collection state.
 
-For commit collection cost, divide the rate of `gitorgasm_github_requests_total` for `repos/get-commit` and `repos/list-pull-requests-associated-with-commit` by the rate of `gitorgasm_github_commits_processed_total`. Sum each rate across workers first. The ratio includes all association pages and failed HTTP requests. It counts completed commit observations, not unique SHAs.
+For commit collection cost, divide the rate of `gitorgasm_github_requests_total` by the rate of `gitorgasm_github_commits_processed_total`. Use the operations `graphql/commit-facts`, `repos/get-commit`, and `repos/list-pull-requests-associated-with-commit` in the numerator. Sum each rate across workers first. The ratio includes all association pages and failed HTTP requests. It counts completed commit observations, not unique SHAs.
+
+The collector reads commit statistics and pull request associations for up to 50 commits in one GraphQL query. It uses the REST operations only for a commit that GraphQL cannot answer completely. `gitorgasm_github_commit_associations_total{source}` counts resolved associations by source, `graphql` or `rest`. A high `rest` share means that GraphQL often cannot answer a commit completely.
 
 `gitorgasm_github_commit_detail_cache_total{result}` distinguishes memory hits, durable hits, and misses. A resumed association checkpoint keeps its statistics without a lookup. The collector does not reuse mutable pull request associations.
 

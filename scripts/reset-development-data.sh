@@ -64,13 +64,13 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DO $reset$
 DECLARE
-  -- App migrations 1..17; River v0.51.1 main migrations 1..8.
+  -- App migrations 1..18; River v0.51.1 main migrations 1..8.
   -- River migration 7 dropped river_client / river_client_queue.
   data_tables constant text[] := ARRAY[
     'accounts', 'administration_operations', 'administration_targets', 'audit_events',
     'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
     'contribution_events', 'contribution_run_repositories', 'contribution_runs',
-    'installation_request_budgets', 'installations', 'organization_invitations', 'organization_members',
+    'installation_graphql_budgets', 'installation_request_budgets', 'installations', 'organization_invitations', 'organization_members',
     'people_sync_pages', 'people_sync_runs', 'people_sync_state',
     'repositories', 'repository_ingest_state',
     'river_job', 'river_leader', 'river_notification', 'river_queue',
@@ -343,7 +343,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Reset refused: missing, modified, or unexpected tenant isolation policy';
   END IF;
-  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]::bigint[]
+  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18]::bigint[]
      OR EXISTS (SELECT FROM public.goose_db_version WHERE NOT is_applied)
      OR (SELECT array_agg(version ORDER BY version) FROM public.river_migration WHERE line = 'main') IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8]::bigint[]
      OR EXISTS (SELECT FROM public.river_migration WHERE line <> 'main') THEN

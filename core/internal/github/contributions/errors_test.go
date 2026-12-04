@@ -48,8 +48,8 @@ func TestCollectRejectsMalformedPageAndCallbackFailure(t *testing.T) {
 		switch r.URL.Path {
 		case "/repos/org/repo/commits":
 			_, _ = fmt.Fprint(w, "["+commitA+"]")
-		case "/repos/org/repo/commits/a":
-			_, _ = fmt.Fprint(w, `{"sha":"a","stats":{"additions":1,"deletions":0}}`)
+		case "/graphql":
+			_, _ = fmt.Fprint(w, graphQLCommitFacts(t, r, map[string]string{"a": commitFactsJSON("a", 1, 0, true)}))
 		default:
 			t.Errorf("request after failed stage: %s", r.URL)
 			_, _ = fmt.Fprint(w, `[]`)
@@ -66,9 +66,13 @@ func TestCollectRejectsUnknownCommitStatistics(t *testing.T) {
 	for _, response := range []string{`{"sha":"a"}`, `{"sha":"a","stats":{}}`, `{"sha":"a","stats":{"additions":1}}`, `{"sha":"a","stats":{"additions":-1,"deletions":0}}`} {
 		t.Run(response, func(t *testing.T) {
 			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/repos/org/repo/commits" {
+				switch r.URL.Path {
+				case "/repos/org/repo/commits":
 					_, _ = fmt.Fprint(w, "["+commitA+"]")
-				} else {
+				case "/graphql":
+					// GraphQL has no answer for the commit, so the REST statistics decide.
+					_, _ = fmt.Fprint(w, graphQLCommitFacts(t, r, nil))
+				default:
 					_, _ = fmt.Fprint(w, response)
 				}
 			})
@@ -127,10 +131,14 @@ func TestCollectSourceKeepsMissingObjectOperation(t *testing.T) {
 
 func TestCollectPreservesCacheFailure(t *testing.T) {
 	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/commits") {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/commits"):
+			_, _ = fmt.Fprint(w, "["+commitA+"]")
+		case r.URL.Path == "/graphql": // The page's facts are read before the durable lookup fails.
+			_, _ = fmt.Fprint(w, graphQLCommitFacts(t, r, map[string]string{"a": commitFactsJSON("a", 1, 0, true)}))
+		default:
 			t.Errorf("request after cache error: %s", r.URL)
 		}
-		_, _ = fmt.Fprint(w, "["+commitA+"]")
 	})
 	failure := errors.New("cache unavailable")
 	err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{CommitDetail: func(context.Context, string) (models.ContributionCommitDetail, bool, error) {

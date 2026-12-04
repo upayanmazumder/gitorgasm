@@ -14,7 +14,7 @@ const dataTables = [
   'accounts', 'administration_operations', 'administration_targets', 'audit_events',
   'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
   'contribution_events', 'contribution_run_repositories', 'contribution_runs',
-  'installation_request_budgets', 'installations', 'organization_invitations', 'organization_members',
+  'installation_graphql_budgets', 'installation_request_budgets', 'installations', 'organization_invitations', 'organization_members',
   'people_sync_pages', 'people_sync_runs', 'people_sync_state',
   'repositories', 'repository_ingest_state', 'river_job', 'river_leader',
   'river_notification', 'river_queue', 'score_snapshots', 'scoring_presets', 'scoring_state',
@@ -109,6 +109,7 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
       INSERT INTO accounts (github_id, login, type) VALUES (201, 'reset-org', 'Organization');
       INSERT INTO installations (github_id, account_id, repository_selection) VALUES (301, 201, 'all');
       INSERT INTO installation_request_budgets (installation_id) VALUES (301);
+      INSERT INTO installation_graphql_budgets (installation_id) VALUES (301);
       INSERT INTO user_installations (user_id, installation_id) VALUES (1, 301);
       INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at)
         VALUES (decode(repeat('ab',32),'hex'), 1, 1, decode('ab','hex'), now() + interval '1 day');

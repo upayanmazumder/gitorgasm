@@ -34,6 +34,9 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 		if err != nil {
 			return false, err
 		}
+		if err := p.loadCommitFacts(ctx, commits[start:], since); err != nil {
+			return false, err
+		}
 		for _, commit := range commits[start:] {
 			if p.cursor.ItemID != commit.SHA || p.cursor.NestedStep == "" {
 				p.resetItem()
@@ -84,8 +87,9 @@ func (p *contributionPass) startCommitRefresh(ctx context.Context) error {
 	return p.listCommits(ctx)
 }
 
-// collectCommit caches repos/get-commit statistics separately from mutable
-// repos/list-pull-requests-associated-with-commit (all association pages).
+// collectCommit reads immutable statistics separately from mutable pull request associations.
+// loadCommitFacts answers both for most commits. A commit it could not answer completely uses
+// repos/get-commit and every page of repos/list-pull-requests-associated-with-commit.
 func (p *contributionPass) collectCommit(ctx context.Context, commit models.ContributionCommit, since time.Time) error {
 	if p.state.Commit != nil {
 		commit = *p.state.Commit
@@ -120,27 +124,41 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 				commitDetailDurableHit.Inc()
 			}
 		}
-		var facts []models.ContributionCommitDetail
+		fact, answered := p.facts[commit.SHA]
+		var details []models.ContributionCommitDetail
 		if !known {
 			commitDetailCacheMiss.Inc()
-			var response models.ContributionCommit
-			if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+"/commits/"+url.PathEscape(commit.SHA), "repos/get-commit", &response); err != nil {
-				return err
+			if answered {
+				detail = fact.Detail
+			} else {
+				var response models.ContributionCommit
+				if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+"/commits/"+url.PathEscape(commit.SHA), "repos/get-commit", &response); err != nil {
+					return err
+				}
+				if response.SHA != commit.SHA || response.Stats == nil || response.Stats.Additions == nil || response.Stats.Deletions == nil {
+					return fmt.Errorf("github commits: missing immutable statistics")
+				}
+				detail = models.ContributionCommitDetail{SHA: commit.SHA, Additions: *response.Stats.Additions, Deletions: *response.Stats.Deletions}
 			}
-			if response.SHA != commit.SHA || response.Stats == nil || response.Stats.Additions == nil || response.Stats.Deletions == nil {
-				return fmt.Errorf("github commits: missing immutable statistics")
-			}
-			detail = models.ContributionCommitDetail{SHA: commit.SHA, Additions: *response.Stats.Additions, Deletions: *response.Stats.Deletions}
-			facts = []models.ContributionCommitDetail{detail}
+			details = []models.ContributionCommitDetail{detail}
 		}
 		if !validCommitDetail(commit.SHA, &detail) {
 			return fmt.Errorf("github commits: invalid immutable statistics")
 		}
 		p.cache[commit.SHA] = detail
+		if answered && (fact.Merged || fact.Complete) {
+			// One checkpoint carries the event and any new statistics. A merged pull request
+			// ends the REST list early because no later page can change the flag.
+			if err := p.finishCommit(commit, detail, fact.Merged, details, since); err != nil {
+				return err
+			}
+			commitAssociationGraphQL.Inc()
+			return nil
+		}
 		p.state.Detail = &detail
 		p.cursor.NestedStep = "commit_associations"
 		p.cursor.NestedURL = p.base + "/commits/" + url.PathEscape(commit.SHA) + "/pulls?per_page=100"
-		if err := p.checkpoint(nil, facts, nil, nil); err != nil {
+		if err := p.checkpoint(nil, details, nil, nil); err != nil {
 			return err
 		}
 	} else if p.cursor.NestedStep == "commit_associations" && validCommitDetail(commit.SHA, p.state.Detail) {
@@ -163,19 +181,28 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 			p.cursor.NestedURL = next
 			return false, p.checkpoint(nil, nil, nil, nil)
 		}
-		detail := p.state.Detail
-		metadata := models.ContributionMetadata{IsInMergedPR: p.state.Merged, Additions: &detail.Additions, Deletions: &detail.Deletions}
-		var events []models.Contribution
-		if err := p.add(&events, since, "commit", commit.SHA, "commits", commit.Author, commit.Commit.Committer.Date, metadata); err != nil {
+		if err := p.finishCommit(commit, *p.state.Detail, p.state.Merged, nil, since); err != nil {
 			return false, err
 		}
-		p.resetItem()
-		if err := p.checkpoint(events, nil, nil, nil); err != nil {
-			return false, err
-		}
-		p.recordCommitProcessed()
+		commitAssociationREST.Inc()
 		return false, nil
 	})
+}
+
+// finishCommit emits the commit event once its statistics and merge state are final.
+// Immutable statistics that were not stored before share the checkpoint with the event.
+func (p *contributionPass) finishCommit(commit models.ContributionCommit, detail models.ContributionCommitDetail, merged bool, details []models.ContributionCommitDetail, since time.Time) error {
+	metadata := models.ContributionMetadata{IsInMergedPR: merged, Additions: &detail.Additions, Deletions: &detail.Deletions}
+	var events []models.Contribution
+	if err := p.add(&events, since, "commit", commit.SHA, "commits", commit.Author, commit.Commit.Committer.Date, metadata); err != nil {
+		return err
+	}
+	p.resetItem()
+	if err := p.checkpoint(events, details, nil, nil); err != nil {
+		return err
+	}
+	p.recordCommitProcessed()
+	return nil
 }
 
 func validCommitDetail(sha string, detail *models.ContributionCommitDetail) bool {

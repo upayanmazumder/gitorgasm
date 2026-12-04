@@ -1,4 +1,5 @@
 // Package github wraps REST endpoints verified against github/rest-api-description v2.1.0.
+// GraphQL fields are verified against the public schema on docs.github.com.
 package github
 
 import (

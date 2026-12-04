@@ -51,8 +51,8 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 					if step == "commit_associations" {
 						body = "[" + commitA + "]"
 					}
-				case "/repos/org/repo/commits/a":
-					body = `{"sha":"a","stats":{"additions":0,"deletions":2}}`
+				case "/graphql":
+					body = graphQLCommitFacts(t, r, map[string]string{"a": commitFactsJSON("a", 0, 2, true)})
 				case "/repos/org/repo/commits/a/pulls":
 					if page == "2" {
 						body = "[" + mergedPull + "]"
@@ -114,7 +114,7 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 					t.Fatal("partially checked association emitted a commit")
 				}
 				before = requireCommitMetricDelta(t, before, map[string]float64{
-					"repos/list-commits": 1, "repos/get-commit": 1, "repos/list-pull-requests-associated-with-commit": 2, "miss": 1,
+					"repos/list-commits": 1, "graphql/commit-facts": 1, "repos/list-pull-requests-associated-with-commit": 2, "miss": 1,
 				})
 				retryOptions.CommitDetail = func(context.Context, string) (models.ContributionCommitDetail, bool, error) {
 					t.Error("looked up immutable statistics already present in the checkpoint")
@@ -135,12 +135,13 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			if step == "commit_associations" {
-				if visits["/repos/org/repo/commits/a?"] != 1 || visits["/repos/org/repo/commits/a/pulls?"] != 2 ||
+				if visits["/graphql?"] != 2 || visits["/repos/org/repo/commits/a/pulls?"] != 2 ||
 					visits["/repos/org/repo/commits/a/pulls?2"] != 3 || !events["99:commit:a"].Metadata.IsInMergedPR {
 					t.Fatalf("association restarted or lost facts: visits=%v events=%v", visits, events)
 				}
 				requireCommitMetricDelta(t, before, map[string]float64{
-					"repos/list-commits": 1, "repos/list-pull-requests-associated-with-commit": 3, "window": 1, "refresh": 1, "memory_hit": 1,
+					// The resumed association list skips GraphQL. Only the refresh pass reads commit facts.
+					"repos/list-commits": 1, "graphql/commit-facts": 1, "repos/list-pull-requests-associated-with-commit": 3, "window": 1, "refresh": 1, "memory_hit": 1, "rest": 2,
 				})
 			} else {
 				if visits["/repos/org/repo/pulls/4?"] != 1 || visits["/repos/org/repo/pulls/4/reviews?"] != 1 || visits["/repos/org/repo/issues/4/timeline?"] != 1 {
@@ -156,11 +157,11 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 }
 
 func TestCollectTreatsOnlyList409AsEmptyRepository(t *testing.T) {
-	for _, endpoint := range []string{"list", "detail", "association"} {
+	for _, endpoint := range []string{"list", "graphql", "association"} {
 		t.Run(endpoint, func(t *testing.T) {
 			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 				path := r.URL.Path
-				if (endpoint == "list" && path == "/repos/org/repo/commits") || (endpoint == "detail" && path == "/repos/org/repo/commits/a") || (endpoint == "association" && path == "/repos/org/repo/commits/a/pulls") {
+				if (endpoint == "list" && path == "/repos/org/repo/commits") || (endpoint == "graphql" && path == "/graphql") || (endpoint == "association" && path == "/repos/org/repo/commits/a/pulls") {
 					w.WriteHeader(http.StatusConflict)
 					_, _ = fmt.Fprint(w, `{"message":"Git Repository is empty."}`)
 					return
@@ -168,8 +169,8 @@ func TestCollectTreatsOnlyList409AsEmptyRepository(t *testing.T) {
 				switch path {
 				case "/repos/org/repo/commits":
 					_, _ = fmt.Fprint(w, "["+commitA+"]")
-				case "/repos/org/repo/commits/a":
-					_, _ = fmt.Fprint(w, `{"sha":"a","stats":{"additions":1,"deletions":0}}`)
+				case "/graphql":
+					_, _ = fmt.Fprint(w, graphQLCommitFacts(t, r, map[string]string{"a": commitFactsJSON("a", 1, 0, true)}))
 				default:
 					_, _ = fmt.Fprint(w, `[]`)
 				}

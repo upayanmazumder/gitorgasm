@@ -22,6 +22,8 @@ func commitMetricSnapshot(t *testing.T) map[string]float64 {
 			label = "pass"
 		case "gitorgasm_github_commit_detail_cache_total":
 			label = "result"
+		case "gitorgasm_github_commit_associations_total":
+			label = "source"
 		case "gitorgasm_github_requests_total":
 			label = "operation"
 		default:
@@ -35,7 +37,7 @@ func commitMetricSnapshot(t *testing.T) map[string]float64 {
 				value := pair.GetValue()
 				if label == "operation" {
 					switch value {
-					case "repos/list-commits", "repos/get-commit", "repos/list-pull-requests-associated-with-commit":
+					case "repos/list-commits", "repos/get-commit", "repos/list-pull-requests-associated-with-commit", "graphql/commit-facts":
 					default:
 						continue
 					}

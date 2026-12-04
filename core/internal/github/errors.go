@@ -47,21 +47,13 @@ func IsKind(err error, kind ErrorKind) bool {
 func classify(op string, resp *http.Response, body []byte, now time.Time) *APIError {
 	e := &APIError{Operation: op, Status: resp.StatusCode, Message: summarize(body)}
 	remaining := resp.Header.Get("X-RateLimit-Remaining")
-	retryUntil, hasRetry := rateLimitRetryUntil(resp.Header, now)
+	_, hasRetry := rateLimitRetryUntil(resp.Header, now)
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests ||
 		(resp.StatusCode == http.StatusForbidden && (remaining == "0" || hasRetry ||
 			strings.Contains(strings.ToLower(e.Message), "rate limit"))):
 		e.Kind = KindRateLimited
-		if hasRetry {
-			e.RetryAfter = max(0, retryUntil.Sub(now))
-		}
-		if remaining == "0" {
-			e.RetryAfter = max(e.RetryAfter, rateLimitReset(resp.Header).Sub(now))
-		}
-		if !hasRetry && e.RetryAfter == 0 {
-			e.RetryAfter = time.Minute
-		}
+		e.RetryAfter = rateLimitDelay(resp.Header, now)
 	case resp.StatusCode == http.StatusUnauthorized:
 		e.Kind = KindUnauthorized
 	case resp.StatusCode == http.StatusForbidden:
@@ -74,6 +66,23 @@ func classify(op string, resp *http.Response, body []byte, now time.Time) *APIEr
 		e.Kind = KindInvalid
 	}
 	return e
+}
+
+// rateLimitDelay is the wait GitHub asks for: Retry-After, the primary reset when no allowance
+// remains, or one minute when it reports neither. The later of the first two wins.
+func rateLimitDelay(hdr http.Header, now time.Time) time.Duration {
+	var delay time.Duration
+	retryUntil, hasRetry := rateLimitRetryUntil(hdr, now)
+	if hasRetry {
+		delay = max(0, retryUntil.Sub(now))
+	}
+	if hdr.Get("X-RateLimit-Remaining") == "0" {
+		delay = max(delay, rateLimitReset(hdr).Sub(now))
+	}
+	if !hasRetry && delay == 0 {
+		delay = time.Minute
+	}
+	return delay
 }
 
 func rateLimitReset(hdr http.Header) time.Time {

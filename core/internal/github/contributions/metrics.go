@@ -7,7 +7,7 @@ import (
 
 // Requests per processed commit, using the same workers on both sides:
 //
-//	sum(rate(gitorgasm_github_requests_total{operation=~"repos/get-commit|repos/list-pull-requests-associated-with-commit"}[10m]))
+//	sum(rate(gitorgasm_github_requests_total{operation=~"graphql/commit-facts|repos/get-commit|repos/list-pull-requests-associated-with-commit"}[10m]))
 //	  / sum(rate(gitorgasm_github_commits_processed_total[10m]))
 //
 // This counts all HTTP outcomes and every association page. Add repos/list-commits
@@ -36,6 +36,14 @@ var (
 	commitDetailMemoryHit  = commitDetailCache.WithLabelValues("memory_hit")
 	commitDetailDurableHit = commitDetailCache.WithLabelValues("durable_hit")
 	commitDetailCacheMiss  = commitDetailCache.WithLabelValues("miss")
+
+	// Each commit counts once, after its event checkpoint, under the path that resolved its associations.
+	commitAssociations = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "gitorgasm_github_commit_associations_total",
+		Help: "Commit pull request associations resolved, by source: GraphQL batch or REST fallback.",
+	}, []string{"source"})
+	commitAssociationGraphQL = commitAssociations.WithLabelValues("graphql")
+	commitAssociationREST    = commitAssociations.WithLabelValues("rest")
 )
 
 func (p *contributionPass) recordCommitProcessed() {

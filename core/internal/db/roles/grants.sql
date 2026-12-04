@@ -48,7 +48,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.user_installatio
 GRANT SELECT (id, installation_id, completed_at, source_scope) ON public.contribution_runs TO gitorgasm_system;
 GRANT SELECT (run_id, repository_id, phase, checkpoint_at, river_job_id, collection_started_at)
     ON public.contribution_run_repositories TO gitorgasm_system;
-GRANT SELECT, INSERT, UPDATE ON public.installation_request_budgets TO gitorgasm_system;
+GRANT SELECT, INSERT, UPDATE ON public.installation_request_budgets, public.installation_graphql_budgets
+    TO gitorgasm_system;
 GRANT INSERT ON public.audit_events TO gitorgasm_system;
 GRANT USAGE ON SEQUENCE public.users_id_seq, public.audit_events_id_seq TO gitorgasm_system;
 

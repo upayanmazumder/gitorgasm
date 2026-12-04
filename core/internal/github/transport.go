@@ -25,8 +25,8 @@ var (
 	}, []string{"operation", "status"})
 	rateRemaining = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "gitorgasm_github_rate_limit_remaining",
-		Help: "Last observed x-ratelimit-remaining by credential kind.",
-	}, []string{"credential"})
+		Help: "Last observed x-ratelimit-remaining by credential kind and rate-limit resource.",
+	}, []string{"credential", "resource"})
 )
 
 func (c *Client) do(ctx context.Context, op, credential string, req *http.Request, out any) (http.Header, error) {
@@ -41,7 +41,7 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 	defer func() { _ = resp.Body.Close() }()
 	requestsTotal.WithLabelValues(op, strconv.Itoa(resp.StatusCode/100)+"xx").Inc()
 	if v, err := strconv.ParseFloat(resp.Header.Get("X-RateLimit-Remaining"), 64); err == nil {
-		rateRemaining.WithLabelValues(credential).Set(v)
+		rateRemaining.WithLabelValues(credential, rateResourceLabel(resp.Header)).Set(v)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
@@ -80,6 +80,18 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 		}
 	}
 	return resp.Header, nil
+}
+
+// rateResourceLabel keeps the gauge label bounded to the resources this client uses.
+func rateResourceLabel(hdr http.Header) string {
+	switch hdr.Get("X-RateLimit-Resource") {
+	case "", string(ResourceCore):
+		return string(ResourceCore)
+	case string(ResourceGraphQL):
+		return string(ResourceGraphQL)
+	default:
+		return "other"
+	}
 }
 
 // newRequest confines absolute pagination URLs to the API host so credentials cannot leak.

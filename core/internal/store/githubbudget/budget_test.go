@@ -39,7 +39,7 @@ func budgetStores(t *testing.T) (*pgxpool.Pool, *Store, *Store) {
 
 func reserve(t *testing.T, store *Store, id int64, blocked bool) int64 {
 	t.Helper()
-	generation, delay, err := store.Reserve(t.Context(), id)
+	generation, delay, err := store.Reserve(t.Context(), id, github.ResourceCore)
 	if err != nil || (delay > 0) != blocked {
 		t.Fatalf("reserve installation %d: delay = %s, error = %v; want blocked = %t", id, delay, err, blocked)
 	}
@@ -48,7 +48,7 @@ func reserve(t *testing.T, store *Store, id int64, blocked bool) int64 {
 
 func observe(t *testing.T, store *Store, generation int64, observation github.BudgetObservation) {
 	t.Helper()
-	if err := store.Observe(t.Context(), 1, generation, observation); err != nil {
+	if err := store.Observe(t.Context(), 1, github.ResourceCore, generation, observation); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -69,7 +69,7 @@ func TestInstallationBudgetConcurrentReservation(t *testing.T) {
 		}
 		go func() {
 			<-start
-			_, delay, err := store.Reserve(t.Context(), 1)
+			_, delay, err := store.Reserve(t.Context(), 1, github.ResourceCore)
 			if err == nil && delay == 0 {
 				admitted.Add(1)
 			}
@@ -123,7 +123,7 @@ func TestInstallationBudgetSharedRetryWindow(t *testing.T) {
 	observe(t, second, b, github.BudgetObservation{ResetAt: reset, Remaining: 0, RetryUntil: retry})
 	observe(t, first, a, github.BudgetObservation{RetryUntil: start.Add(time.Minute)})
 
-	_, delay, err := first.Reserve(t.Context(), 1)
+	_, delay, err := first.Reserve(t.Context(), 1, github.ResourceCore)
 	if err != nil || delay < 59*time.Minute || delay > time.Hour {
 		t.Fatalf("older retry shortened the shared delay: %s, %v", delay, err)
 	}
@@ -209,5 +209,43 @@ func TestInstallationBudgetUsesInstallationResponsesOnly(t *testing.T) {
 	assertRateLimited(clientA, "/repos/acme/project/commits", 0, 59*time.Minute)
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("dispatched %d collection requests after reported primary exhaustion", got)
+	}
+}
+
+func TestInstallationBudgetResourcesAreIndependent(t *testing.T) {
+	_, first, second := budgetStores(t)
+	resetAt := time.Now().Add(time.Hour).Truncate(time.Second)
+	exhaust := func(store *Store, id int64, resource github.RateResource) {
+		t.Helper()
+		generation, delay, err := store.Reserve(t.Context(), id, resource)
+		if err != nil || delay > 0 {
+			t.Fatalf("reserve %s for installation %d: delay = %s, error = %v", resource, id, delay, err)
+		}
+		if err := store.Observe(t.Context(), id, resource, generation, github.BudgetObservation{ResetAt: resetAt, Remaining: 0}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocked := func(store *Store, id int64, resource github.RateResource, want bool) {
+		t.Helper()
+		_, delay, err := store.Reserve(t.Context(), id, resource)
+		if err != nil || (delay > 0) != want {
+			t.Fatalf("reserve %s for installation %d: delay = %s, error = %v; want blocked = %t", resource, id, delay, err, want)
+		}
+	}
+
+	exhaust(first, 1, github.ResourceGraphQL)
+	blocked(second, 1, github.ResourceGraphQL, true)
+	blocked(second, 1, github.ResourceCore, false)
+
+	exhaust(first, 2, github.ResourceCore)
+	blocked(second, 2, github.ResourceCore, true)
+	blocked(second, 2, github.ResourceGraphQL, false)
+	blocked(second, 1, github.ResourceGraphQL, true) // Another installation's window does not release this one.
+
+	if _, _, err := first.Reserve(t.Context(), 1, "search"); err == nil {
+		t.Fatal("reserved a resource without a budget table")
+	}
+	if err := first.Observe(t.Context(), 1, "search", 0, github.BudgetObservation{}); err == nil {
+		t.Fatal("observed a resource without a budget table")
 	}
 }

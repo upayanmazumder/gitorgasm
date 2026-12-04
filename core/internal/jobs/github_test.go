@@ -143,6 +143,31 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		mux.HandleFunc("GET /repos/{owner}/{repo}/issues", func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte("[]"))
 		})
+		mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer ghs_test" {
+				w.WriteHeader(401)
+				return
+			}
+			var query struct {
+				Variables map[string]any `json:"variables"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
+				w.WriteHeader(400)
+				return
+			}
+			// Every commit has no change and no associated pull request, as the REST fixtures above report.
+			repository := map[string]any{}
+			for i := 0; ; i++ {
+				alias := "c" + strconv.Itoa(i)
+				sha, ok := query.Variables[alias].(string)
+				if !ok {
+					break
+				}
+				repository[alias] = map[string]any{"oid": sha, "additions": 0, "deletions": 0,
+					"associatedPullRequests": map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": []any{}}}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": repository}})
+		})
 		mux.HandleFunc("GET /repos/{owner}/{repo}/commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": r.PathValue("sha"), "stats": map[string]int{"additions": 0, "deletions": 0}})
 		})

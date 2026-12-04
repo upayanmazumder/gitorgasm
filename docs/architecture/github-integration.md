@@ -169,9 +169,11 @@ The nine stored real signals are `commit`, `pr_open`, `pr_merge`,
 `issue_close`. Messages, bodies, diffs and raw upstream responses are not stored.
 Metadata contains only normalized bot/self/merged/link/state flags and numeric
 addition/deletion facts. Commit statistics are cached separately from mutable PR
-associations. Merged-PR association reads paginate completely, including merge
-SHAs; one full branch association refresh follows updated merged PRs, rather than
-repeating it for each PR.
+associations. One GraphQL query reads the statistics and the first 10 associated PRs
+of up to 50 commits ([ADR 0014](../adr/0014-graphql-commit-facts.md)). A commit that
+the query cannot answer completely uses REST, where association reads paginate
+completely, including merge SHAs. One full branch association refresh follows updated
+merged PRs, rather than repeating it for each PR.
 
 Nested detail/review/timeline/commit-association progress, normalized accumulators,
 events and successful immutable facts stage atomically after every nested page.
@@ -262,12 +264,14 @@ Classification (**Verified**, `github/errors.go`):
 | 5xx, network error, read error                                                         | `KindTransient`                                                      | River backoff retry                                    | 502 `github_unavailable`                  |
 | other 4xx, decode error, OAuth `error`                                                 | `KindInvalid`                                                        | `JobCancel`                                            | 400 `github_auth_failed`                  |
 
+GraphQL (**Verified**, `github/graphql.go`): GitHub reports an exhausted primary limit as HTTP 200 with `errors` and `x-ratelimit-remaining: 0`. It reports a secondary limit as 200 or 403 ([GraphQL rate limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#exceeding-the-rate-limit)). The client classifies a 200 body with `errors` as `KindRateLimited` when `x-ratelimit-remaining` is `0`, an error type is `RATE_LIMITED`, or a message contains "rate limit". It uses the same wait rule as above. Any other GraphQL error is `KindInvalid`, and the client never copies the upstream message. The shared installation budget keeps one window for each resource, `core` and `graphql`.
+
 Concurrency (**Verified**, `jobs.NewWorkerClient`): queue `github` has `MaxWorkers = WORKER_CONCURRENCY` (default 4). With one worker replica, at most 4 GitHub-bound jobs run at once. Each sync is sequential. This stays far below 100 concurrent requests.
 
 Gaps (**Planned**):
 
 - Snooze does not apply exponential growth on repeated secondary limits. River's attempt counter does not grow on snooze. Add a per-installation backoff record in Stage 3.
-- No proactive throttle on `x-ratelimit-remaining`. Metric `gitorgasm_github_rate_limit_remaining{credential}` exists. Add a pre-check that snoozes when remaining is below a floor.
+- No proactive throttle on `x-ratelimit-remaining`. Metric `gitorgasm_github_rate_limit_remaining{credential,resource}` exists. Add a pre-check that snoozes when remaining is below a floor.
 - A 404 from a page call (not the installation call) retries with backoff. It cannot tombstone. This is safe.
 
 Security guard (**Verified**, `github/transport.go` `newRequest`): `Link` URLs must start with `APIBaseURL + "/"`. Else the client refuses. This prevents a token leak to another host through a forged `Link` header. Every request is built with `http.NewRequestWithContext`, so job and request cancellation and timeouts reach the GitHub call.

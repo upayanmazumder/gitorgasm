@@ -100,8 +100,9 @@ func TestCollectAllKindsMetadataAndCompleteHistory(t *testing.T) {
 			body = `[{"sha":"unlinked","author":{},"commit":{"committer":{"date":"2026-10-26T00:00:00Z"}}},` +
 				commitA + `,{"sha":"without-login","author":{"id":2},"commit":{"committer":{"date":"2026-10-26T02:00:00Z"}}},` +
 				`{"sha":"orphan","author":null},{"sha":"late","author":{"id":1,"login":"alice"},"commit":{"committer":{"date":"2026-10-27T00:00:00Z"}}}]`
-		case "/repos/org/repo/commits/a":
-			body = `{"sha":"a","stats":{"additions":3,"deletions":2}}`
+		case "/graphql":
+			// The association list continues on a REST page, so association pagination stays covered.
+			body = graphQLCommitFacts(t, r, map[string]string{"a": commitFactsJSON("a", 3, 2, true)})
 		case "/repos/org/repo/commits/a/pulls":
 			if r.URL.Query().Get("page") == "2" {
 				body = "[" + mergedPull + "]"
@@ -195,8 +196,8 @@ func TestCollectAllKindsMetadataAndCompleteHistory(t *testing.T) {
 	if close := got["99:issue_close:31"]; close.UserID != 4 || !close.Metadata.HasLinkedPR || close.Metadata.HasLinkedIssue {
 		t.Errorf("close actor/typed flags=%+v", close)
 	}
-	if visits["/repos/org/repo/commits/a"] != 1 {
-		t.Errorf("stats refetched across branch refresh: %v", visits)
+	if visits["/graphql"] != 2 {
+		t.Errorf("commit facts must be read once per commit pass, not per commit: %v", visits)
 	}
 	if visits["/repos/org/repo/commits/a/pulls"] != 4 {
 		t.Errorf("association pagination/refresh missed: %v", visits)

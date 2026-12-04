@@ -119,7 +119,7 @@ func newPass(client *github.Client, installationID, repoID int64, owner, repo st
 	if client == nil || installationID <= 0 || repoID <= 0 || owner == "" || repo == "" || emit == nil || w.CommitsSince.IsZero() || w.ActivitySince.IsZero() || !w.CommitsSince.Before(w.Until) || !w.ActivitySince.Before(w.Until) {
 		return nil, fmt.Errorf("github contributions: invalid repository, window, or emitter")
 	}
-	p := &contributionPass{client: client, installationID: installationID, repoID: repoID,
+	p := &contributionPass{client: client, installationID: installationID, repoID: repoID, owner: owner, repo: repo,
 		base: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo), window: w,
 		from: from, cursor: from, options: options, emit: emit, cache: make(map[string]models.ContributionCommitDetail)}
 	if p.cursor.Phase == "" {

@@ -40,6 +40,7 @@ type contributionPass struct {
 	client         *github.Client
 	installationID int64
 	repoID         int64
+	owner, repo    string // GraphQL addresses a repository by name, not by the escaped REST base path.
 	base           string
 	window         models.ContributionWindow
 	from           models.ContributionCursor
@@ -49,6 +50,7 @@ type contributionPass struct {
 	cursor         models.ContributionCursor
 	scope          string
 	cache          map[string]models.ContributionCommitDetail
+	facts          map[string]commitFacts // GraphQL answers for the current commit page, in memory only.
 }
 
 func (p *contributionPass) add(batch *[]models.Contribution, since time.Time, kind, source, scope string, user *models.ContributionUser, at time.Time, metadata models.ContributionMetadata) error {
