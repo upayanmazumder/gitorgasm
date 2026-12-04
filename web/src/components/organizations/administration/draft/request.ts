@@ -23,7 +23,7 @@ export function people(count: number) {
 
 export type Acknowledgment = 'owner' | 'outsiders' | 'destructive';
 
-// Access-changing actions are acknowledged at local review and again at server-plan confirmation.
+// Access-changing actions are acknowledged at local review and again before a preview is applied.
 export function requiredAcknowledgment({ body, unconfirmed }: Frozen): Acknowledgment | null {
   if (body.kind === 'organization_role' && body.role === 'admin') return 'owner';
   if (
@@ -70,18 +70,4 @@ export function describeRequest({ kind, count, role, teamName }: Described, org:
       : `Make ${count} people owners of ${org}.`;
   }
   return `Set the role of ${people(count)} in ${org} to Member.`;
-}
-
-export function confirmLabel({ kind, count, role, teamName }: Described) {
-  if (kind === 'invite') return count === 1 ? 'Send 1 invitation' : `Send ${count} invitations`;
-  if (kind === 'team_membership') return `Add ${people(count)} to ${teamName}`;
-  if (kind === 'member_removal') return `Remove ${people(count)} from the organization`;
-  if (kind === 'team_member_removal') return `Remove ${people(count)} from ${teamName}`;
-  if (kind === 'invitation_cancellation') return 'Cancel invitation';
-  if (kind === 'team_create') return 'Create team';
-  if (kind === 'team_update') return 'Update team';
-  if (kind === 'team_delete') return 'Delete team';
-  if (role === 'admin')
-    return count === 1 ? 'Make 1 person an owner' : `Make ${count} people owners`;
-  return `Set ${people(count)} to Member`;
 }

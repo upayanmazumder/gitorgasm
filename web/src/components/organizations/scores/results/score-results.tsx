@@ -1,15 +1,20 @@
-import { useState } from 'react';
+'use client';
 
-import { Button, Field, NativeSelect, panelVariants, StatusMessage } from '@/components/ui';
+import { RotateCcw } from 'lucide-react';
 
-import {
-  ActiveRepositories,
-  ProcessingNotice,
-  provisionalScores,
-  type ProcessingProgress,
-} from '../../sync';
+import { Notice, StatusBadge, Timestamp } from '@/components/common';
+import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
+
+import { ActiveRepositories, ProcessingNotice, type ProcessingProgress } from '../../sync';
 import type { ScoreResult, ScoreView } from '../data';
+import { resultsBadge, resultsMessage } from './results-status';
 import { ScoreBoard } from './score-board';
+
+const VIEWS: { value: ScoreView; label: string }[] = [
+  { value: 'contributors', label: 'Contributors' },
+  { value: 'repositories', label: 'Repositories' },
+  { value: 'teams', label: 'Teams' },
+];
 
 interface Props {
   login: string;
@@ -18,43 +23,29 @@ interface Props {
   processing: ProcessingProgress | null;
   stale: boolean;
   pending: boolean;
-  exporting: boolean;
-  exportBlocked?: boolean;
-  onExport: (view: ScoreView) => void;
+  view: ScoreView;
+  onViewChange: (view: ScoreView) => void;
   onReset: () => void;
 }
 
-export function ScoreResults({
-  login,
-  result,
-  processing,
-  stale,
-  pending,
-  exporting,
-  exportBlocked = result.provisional === true,
-  onExport,
-  onReset,
-}: Props) {
-  const [view, setView] = useState<ScoreView>('contributors');
-  const provisional = result.provisional === true;
-  const tone =
-    result.fresh && !stale && !provisional
-      ? 'success'
-      : result.state.ingestion_failed
-        ? 'error'
-        : 'neutral';
-  const title =
-    view === 'contributors' ? 'Contributors' : view === 'repositories' ? 'Repositories' : 'Teams';
+export function ScoreResults(props: Props) {
+  const { login, result, processing, stale, pending, view, onViewChange, onReset } = props;
+  const badge = resultsBadge({ result, stale, pending });
+  const message = resultsMessage({ result, stale, pending });
+  const { data_as_of: asOf, generation, scored_generation: scored } = result.state;
   return (
-    <section
-      className={panelVariants({ className: 'min-w-0 space-y-6' })}
-      aria-labelledby="score-results-heading"
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 id="score-results-heading">Score results</h2>
-        {provisional && (
-          <span className="rounded-control border border-input px-2 text-sm">Provisional</span>
+    <section aria-label="Score results" className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+        {asOf && generation === scored && (
+          <span className="text-sm text-muted-foreground">
+            Data up to <Timestamp value={asOf} mode="datetime" />
+          </span>
         )}
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={onReset} disabled={pending}>
+          <RotateCcw aria-hidden="true" />
+          Reset
+        </Button>
       </div>
       {processing && !pending && !stale ? (
         <ProcessingNotice
@@ -62,74 +53,36 @@ export function ScoreResults({
           subject="scores"
           published
           previousFailure={result.state.ingestion_failed}
-          provisional={provisional}
+          provisional={result.provisional === true}
           login={login}
         />
       ) : (
-        <div className="space-y-2">
-          <StatusMessage role="status" tone={tone}>
-            {[
-              pending
-                ? 'Calculating new scores. Previous results remain visible.'
-                : stale
-                  ? 'These custom results use an earlier scoring generation. Choose Show scores to update this view.'
-                  : provisional
-                    ? provisionalScores
-                    : result.fresh
-                      ? 'Scores are current.'
-                      : result.state.ingestion_failed
-                        ? 'The last update failed. These scores may be old.'
-                        : 'Scores may be old. The latest update is not complete.',
-              (pending || stale) && provisional ? provisionalScores : null,
-            ]
-              .filter(Boolean)
-              .join(' ')}
-          </StatusMessage>
+        <>
+          {message && (
+            <Notice tone={result.state.ingestion_failed && !pending ? 'warning' : 'info'}>
+              {message}
+            </Notice>
+          )}
           {processing && <ActiveRepositories repositories={processing.activeRepositories} />}
-        </div>
+        </>
       )}
-      {result.state.data_as_of && result.state.generation === result.state.scored_generation && (
-        <p className="text-sm text-muted-foreground">
-          Data through {new Date(result.state.data_as_of).toUTCString()}
-        </p>
-      )}
-      <div className="flex flex-wrap items-end gap-3">
-        <Field label="Score table">
-          <NativeSelect
-            value={view}
-            onChange={event => {
-              const selected = event.target.value;
-              if (
-                selected === 'contributors' ||
-                selected === 'repositories' ||
-                selected === 'teams'
-              )
-                setView(selected);
-            }}
-          >
-            <option value="contributors">Contributors</option>
-            <option value="repositories">Repositories</option>
-            <option value="teams">Teams</option>
-          </NativeSelect>
-        </Field>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => onExport(view)}
-          disabled={exporting || exportBlocked}
-        >
-          {exporting ? 'Exporting CSV…' : 'Export CSV'}
-        </Button>
-        <Button type="button" variant="outline" onClick={onReset} disabled={pending}>
-          Use default scores
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">
-        {exportBlocked
-          ? 'CSV export needs a final score snapshot.'
-          : 'CSV is calculated on the server for the selected table using the current form options.'}
-      </p>
-      <ScoreBoard login={login} title={title} rows={result.data[view]} />
+      <Tabs
+        value={view}
+        onValueChange={next => onViewChange(VIEWS.find(v => v.value === next)?.value ?? view)}
+      >
+        <TabsList>
+          {VIEWS.map(item => (
+            <TabsTrigger key={item.value} value={item.value}>
+              {item.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {VIEWS.map(item => (
+          <TabsContent key={item.value} value={item.value} className="pt-2">
+            <ScoreBoard login={login} view={item.value} rows={result.data[item.value]} />
+          </TabsContent>
+        ))}
+      </Tabs>
     </section>
   );
 }

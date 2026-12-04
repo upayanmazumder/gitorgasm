@@ -14,9 +14,9 @@ import {
 
 afterEach(() => vi.restoreAllMocks());
 
-// jsdom has no layout, so color contrast is checked in the browser flows instead.
+// Every step lives in the change sheet. jsdom has no layout, so contrast is checked in the browser.
 async function violations() {
-  const results = await axe.run(screen.getByRole('main'), {
+  const results = await axe.run(screen.getByRole('dialog'), {
     rules: { 'color-contrast': { enabled: false } },
   });
   return results.violations.map(
@@ -50,7 +50,7 @@ describe('People workspace accessibility', () => {
     await paste(user, 'alice bob');
     await choose(user, 'Organization owner');
     await review(user);
-    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
+    await user.click(screen.getByRole('button', { name: 'Create preview' }));
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(await violations()).toEqual([]);

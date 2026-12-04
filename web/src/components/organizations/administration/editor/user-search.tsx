@@ -1,13 +1,23 @@
 import { useState } from 'react';
 import * as z from 'zod';
 
-import { Button, CheckboxField, Field, Input, StatusMessage } from '@/components/ui';
+import { LoadingRows, Notice } from '@/components/common';
+import {
+  Button,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  Input,
+  ScrollArea,
+} from '@/components/ui';
 import { useZodForm } from '@/hooks';
 
 import { ReadError } from '../../feedback';
 import { useUserSearch } from '../data';
 import { togglePerson, type Person } from '../draft';
 import { LimitNotice } from './limit-notice';
+import { PersonCheckRow } from './person-check-row';
 
 // Mirrors the q parameter of searchAdministrationUsers in contracts/openapi/v1.yaml.
 const searchSchema = z.object({
@@ -37,15 +47,17 @@ export function UserSearch({ login, people, max, onChange }: Props) {
 
   return (
     <div className="space-y-4">
-      <h3>Search public GitHub users</h3>
+      <h4>Search public GitHub users</h4>
       <form
         role="search"
         aria-label="Public GitHub users"
         onSubmit={form.handleSubmit(values => setSubmitted(values.q))}
         className="flex flex-col gap-3 md:flex-row md:items-end"
       >
-        <Field label="Username or name" className="md:flex-1">
+        <Field data-invalid={error ? true : undefined} className="md:flex-1">
+          <FieldLabel htmlFor="people-search-q">Username or name</FieldLabel>
           <Input
+            id="people-search-q"
             {...form.register('q')}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? 'people-search-error' : 'people-search-help'}
@@ -55,53 +67,44 @@ export function UserSearch({ login, people, max, onChange }: Props) {
           Search
         </Button>
       </form>
-      {error && (
-        <div id="people-search-error">
-          <StatusMessage role="alert" tone="error">
-            {error}
-          </StatusMessage>
-        </div>
-      )}
-      <p id="people-search-help" className="text-sm text-muted-foreground">
-        Search finds public accounts only. Paste or import usernames for managed or private
-        accounts.
-      </p>
-      {submitted !== null && search.isPending && (
-        <StatusMessage role="status">Searching…</StatusMessage>
-      )}
+      <FieldError id="people-search-error">{error}</FieldError>
+      <FieldDescription id="people-search-help">
+        Search finds public accounts only. Paste usernames for private or managed accounts.
+      </FieldDescription>
+      {submitted !== null && search.isPending && <LoadingRows rows={3} columns={2} />}
       {search.isSuccess && rows.length === 0 && (
-        <StatusMessage role="status">No public GitHub users match “{submitted}”.</StatusMessage>
+        <Notice tone="info">No public GitHub users match “{submitted}”.</Notice>
       )}
       {partial && (
-        <StatusMessage role="status">
-          GitHub returned partial results. Some matching people may be missing.
-        </StatusMessage>
+        <Notice tone="warning">GitHub returned partial results. Some people may be missing.</Notice>
       )}
       {rows.length > 0 && (
-        <ul aria-label="Search results" className="divide-y divide-border border-y border-border">
-          {rows.map(row => {
-            const checked = people.some(person => person.key === row.login.toLowerCase());
-            return (
-              <li key={row.id} className="py-1">
-                <CheckboxField
+        <ScrollArea className="max-h-80 rounded-lg border">
+          <ul aria-label="Search results" className="divide-y">
+            {rows.map(row => {
+              const checked = people.some(person => person.key === row.login.toLowerCase());
+              return (
+                <PersonCheckRow
+                  key={row.id}
+                  login={row.login}
                   label={row.login}
                   checked={checked}
                   disabled={!checked && people.length >= max}
-                  onChange={event =>
+                  onCheckedChange={next =>
                     onChange(
                       togglePerson(
                         people,
                         { login: row.login, id: row.id, member: false },
-                        event.target.checked,
+                        next,
                         max
                       )
                     )
                   }
                 />
-              </li>
-            );
-          })}
-        </ul>
+              );
+            })}
+          </ul>
+        </ScrollArea>
       )}
       {search.isError && (
         <ReadError
@@ -118,6 +121,7 @@ export function UserSearch({ login, people, max, onChange }: Props) {
       {search.hasNextPage && (
         <Button
           variant="outline"
+          size="sm"
           onClick={() => void search.fetchNextPage()}
           disabled={search.isFetchingNextPage}
         >

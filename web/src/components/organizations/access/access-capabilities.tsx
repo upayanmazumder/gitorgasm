@@ -1,85 +1,65 @@
-import { Button, panelVariants, StatusMessage } from '@/components/ui';
+import { SectionCard } from '@/components/common';
 
-import { useAdministrationAccess } from '../administration/access/use-administration-access';
+import { FEATURE_LABELS, isEventRequirement, permissionLabel } from './access-labels';
+import { CapabilityRow } from './capability-row';
+import { PeopleCapability } from './people-capability';
 import type { InstallationAccess } from './schemas';
 
-interface Props {
-  login: string;
-  access: InstallationAccess;
+type Feature = keyof InstallationAccess['capabilities'];
+
+// A feature also depends on everything earlier in its chain.
+const FEATURES: { key: Feature; needs: InstallationAccess['requirements'][number]['feature'][] }[] =
+  [
+    { key: 'sync', needs: ['sync'] },
+    { key: 'ingest', needs: ['sync', 'ingest'] },
+    { key: 'team_scores', needs: ['sync', 'ingest', 'team_scores'] },
+    { key: 'people', needs: ['people'] },
+  ];
+
+function unavailableReason(access: InstallationAccess, needs: readonly string[]): string {
+  if (access.suspended) return 'The app is suspended in this organization.';
+  const missing = access.requirements.filter(
+    requirement =>
+      !isEventRequirement(requirement) &&
+      !requirement.satisfied &&
+      needs.includes(requirement.feature)
+  );
+  if (!missing.length) return 'GitHub has not allowed this.';
+  return missing
+    .map(
+      item =>
+        `Needs ${permissionLabel(item.key)} (${item.required}), has ${item.granted || 'none'}.`
+    )
+    .join(' ');
 }
 
-const features = [
-  { key: 'sync', label: 'Repository metadata sync', required: ['sync'] },
-  { key: 'ingest', label: 'Contribution ingestion', required: ['sync', 'ingest'] },
-  { key: 'team_scores', label: 'Team scores', required: ['sync', 'ingest', 'team_scores'] },
-  { key: 'people', label: 'People write permission', required: ['people'] },
-] as const;
-
-export function AccessCapabilities({ login, access }: Props) {
-  const administration = useAdministrationAccess(login);
+export function AccessCapabilities({
+  login,
+  access,
+}: {
+  login: string;
+  access: InstallationAccess;
+}) {
   return (
-    <section className={panelVariants({ className: 'space-y-4 p-6' })}>
-      <h2>Feature capabilities</h2>
-      <dl className="space-y-4">
-        {features.map(feature => {
-          const missing = access.requirements.filter(
-            requirement =>
-              requirement.required !== 'subscribed' &&
-              !requirement.satisfied &&
-              feature.required.some(name => name === requirement.feature)
-          );
+    <SectionCard
+      title="What you can do"
+      description="Features the app's access allows. App access doesn't make you an owner."
+    >
+      <ul className="space-y-4">
+        {FEATURES.map(({ key, needs }) => {
+          const available = access.capabilities[key];
           return (
-            <div key={feature.key} className="space-y-1">
-              <dt className="font-medium">{feature.label}</dt>
-              <dd>{access.capabilities[feature.key] ? 'Available' : 'Unavailable'}</dd>
-              {!access.capabilities[feature.key] && (
-                <dd className="text-sm text-muted-foreground">
-                  {access.suspended
-                    ? 'The installation is suspended.'
-                    : missing.length
-                      ? missing
-                          .map(
-                            item =>
-                              `${item.key} ${item.required} required (granted: ${item.granted || 'none'})`
-                          )
-                          .join('; ')
-                      : 'GitHub has not granted this capability.'}
-                </dd>
-              )}
-            </div>
+            <CapabilityRow
+              key={key}
+              label={FEATURE_LABELS[key]}
+              available={available}
+              status={available ? 'Available' : 'Not available'}
+              reason={available ? undefined : unavailableReason(access, needs)}
+            />
           );
         })}
-        <div className="space-y-1">
-          <dt className="font-medium">Your People administration access</dt>
-          <dd>
-            {administration.isPending
-              ? 'Checking current organization role…'
-              : administration.isError
-                ? 'Could not confirm your current organization role.'
-                : administration.data.can_manage
-                  ? 'Available to you as an organization Owner.'
-                  : `Unavailable: ${administration.data.reason?.replaceAll('_', ' ') ?? 'not authorized'}.`}
-          </dd>
-        </div>
-      </dl>
-      {administration.isError && (
-        <>
-          <StatusMessage role="alert" tone="error">
-            The role check failed; no Owner access is assumed.
-          </StatusMessage>
-          <Button
-            variant="outline"
-            disabled={administration.isFetching}
-            onClick={() => void administration.refetch()}
-          >
-            Check role again
-          </Button>
-        </>
-      )}
-      <p className="text-sm text-muted-foreground">
-        Missing webhook subscriptions are listed separately below. App permissions do not grant your
-        account an organization Owner role.
-      </p>
-    </section>
+        <PeopleCapability login={login} />
+      </ul>
+    </SectionCard>
   );
 }

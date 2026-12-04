@@ -1,1 +1,1 @@
-export { PresetsPanel } from './presets-panel';
+export { PresetsSheet } from './presets-sheet';

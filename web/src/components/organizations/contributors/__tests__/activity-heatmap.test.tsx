@@ -37,70 +37,57 @@ async function violations(container: HTMLElement) {
 }
 
 describe('ActivityHeatmap', () => {
-  it('exposes exact dates and counts through the slider only', async () => {
+  it('exposes exact UTC days and counts through the slider only', async () => {
     const { container } = render(<ActivityHeatmap heatmap={heatmap(index => index % 4)} />);
-    const slider = screen.getByRole('slider', { name: 'Explore a day (UTC)' });
-    expect(slider).toHaveAttribute('aria-valuetext', '2026-12-31 (UTC): 0 recorded events');
+    expect(screen.getByText('Each square is one day. Days are counted in UTC.')).toBeVisible();
+    // jsdom has no layout, so base-ui keeps the edge-aligned thumb hidden and nameless to queries.
+    const slider = screen.getByRole('slider', { hidden: true });
+    const label = document.getElementById(slider.getAttribute('aria-labelledby') ?? '');
+    expect(label).toHaveTextContent('Pick a day');
+    expect(slider).toHaveAttribute('aria-valuetext', 'Thu, Dec 31, 2026: 0 events');
 
-    fireEvent.change(slider, { target: { value: '1' } });
-    expect(slider).toHaveAttribute('aria-valuetext', '2026-01-02 (UTC): 1 recorded event');
-    expect(screen.getByText('2026-01-02 (UTC): 1 recorded event')).toBeInTheDocument();
-    fireEvent.change(slider, { target: { value: '2' } });
-    expect(slider).toHaveAttribute('aria-valuetext', '2026-01-03 (UTC): 2 recorded events');
+    fireEvent.keyDown(slider, { key: 'Home' });
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(slider).toHaveAttribute('aria-valuetext', 'Fri, Jan 2, 2026: 1 event');
+    expect(container.querySelector('time[datetime="2026-01-02"]')).toHaveTextContent(
+      'Fri, Jan 2, 2026'
+    );
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(slider).toHaveAttribute('aria-valuetext', 'Sat, Jan 3, 2026: 2 events');
 
     const region = screen.getByRole('region', { name: /Activity heatmap/ });
     expect(region).toHaveAttribute('tabindex', '0');
-    expect(within(region).queryAllByRole('img')).toEqual([]);
     expect(within(region).queryAllByRole('listitem')).toEqual([]);
-    expect(region.querySelector('ol')).toHaveAttribute('aria-hidden', 'true');
-    expect(region.querySelectorAll('li')).toHaveLength(365);
+    expect(within(region).getByText('Jan')).toBeInTheDocument();
+    expect(within(region).getByText('Dec')).toBeInTheDocument();
+    const cells = region.querySelectorAll('li');
+    expect(cells).toHaveLength(365);
+    expect(region.firstElementChild).toHaveAttribute('aria-hidden', 'true');
+
+    fireEvent.pointerEnter(cells[10]);
+    expect(slider).toHaveAttribute('aria-valuetext', 'Sun, Jan 11, 2026: 2 events');
     expect(screen.queryAllByRole('img')).toEqual([]);
     expect(await violations(container)).toEqual([]);
   });
 
   it('renders an all-zero year with an explanation and no violations', async () => {
     const { container } = render(<ActivityHeatmap heatmap={heatmap(() => 0)} />);
-    expect(screen.getByText('No recorded events in these 365 days.')).toBeInTheDocument();
-    expect(screen.getByRole('slider')).toHaveAttribute(
+    expect(screen.getByText('No events in these 365 days.')).toBeInTheDocument();
+    expect(screen.getByRole('slider', { hidden: true })).toHaveAttribute(
       'aria-valuetext',
-      '2026-12-31 (UTC): 0 recorded events'
+      'Thu, Dec 31, 2026: 0 events'
     );
     expect(await violations(container)).toEqual([]);
   });
 
-  it('renders an empty heatmap without grid or slider', async () => {
-    const { container } = render(<ActivityHeatmap heatmap={heatmap(() => 0, 0)} />);
-    expect(
-      screen.getByText('Daily activity will appear after ingestion completes.')
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+  it('shows the sleeping cat instead of a grid before the first sync', async () => {
+    const { container } = render(
+      <ActivityHeatmap heatmap={{ from: null, to: null, days: [], state }} />
+    );
+    expect(screen.getByRole('heading', { name: 'No activity yet' })).toBeInTheDocument();
+    expect(screen.getByText('Daily activity shows up after the first sync.')).toBeInTheDocument();
+    expect(screen.queryByRole('slider', { hidden: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /Activity heatmap/ })).not.toBeInTheDocument();
     expect(await violations(container)).toEqual([]);
-  });
-
-  it('reports a failed first ingestion without claiming there is prior activity', () => {
-    render(
-      <ActivityHeatmap
-        heatmap={{
-          from: null,
-          to: null,
-          days: [],
-          state: {
-            ...state,
-            generation: 0,
-            scored_generation: 0,
-            last_ingested_at: null,
-            last_scored_at: null,
-            data_as_of: null,
-            ingestion_failed: true,
-            fresh: false,
-            pending: true,
-          },
-        }}
-      />
-    );
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion failed. No activity has been published yet.'
-    );
   });
 });

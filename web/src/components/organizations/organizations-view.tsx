@@ -1,13 +1,22 @@
-import { PageShell } from '@/components/layout';
+import { PageBody, PageHeader } from '@/components/common';
+import { LinkButton } from '@/components/ui';
+import { routes } from '@/lib/routes';
 
 import { OrganizationAuthorization } from './authorization';
-import { OrganizationHeader } from './organization-header';
 
 export function OrganizationsView() {
   return (
-    <PageShell>
-      <OrganizationHeader />
+    <PageBody>
+      <PageHeader
+        title="Organizations"
+        description="Pick an organization to open its dashboard."
+        actions={
+          <LinkButton native href={routes.auth.install} variant="outline">
+            Add organization
+          </LinkButton>
+        }
+      />
       <OrganizationAuthorization />
-    </PageShell>
+    </PageBody>
   );
 }

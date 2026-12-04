@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { HomeView } from '@/components/home';
 
 export const metadata: Metadata = {
-  description: 'Activity scores for the contributors and repositories in your GitHub organization.',
+  description: 'See who moves your GitHub organization forward.',
 };
 
 export default function Home() {

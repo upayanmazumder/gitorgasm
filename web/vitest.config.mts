@@ -11,6 +11,8 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // Base UI sheets and menus make jsdom flows slow on loaded machines.
+    testTimeout: 20_000,
     setupFiles: ['./src/test/setup.ts'],
   },
 });

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
@@ -21,18 +21,31 @@ describe('AccessView read failures', () => {
   it('offers access recovery on 403', async () => {
     vi.spyOn(api, 'request').mockRejectedValue(new ApiError({ message: 'raw', status: 403 }));
     renderView();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Your access to acme changed.');
-    expect(screen.getAllByRole('link', { name: 'Refresh GitHub access' }).length).toBeGreaterThan(
-      0
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Your access to acme changed.');
+    expect(within(alert).getByRole('link', { name: 'Refresh GitHub access' })).toHaveAttribute(
+      'href',
+      '/api/v1/auth/login'
     );
   });
 
   it('keeps unknown failures generic', async () => {
     vi.spyOn(api, 'request').mockRejectedValue(new Error('internal stack'));
     renderView();
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not load organization access. Try again.'
-    );
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not load organization access. Try again.');
+    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeEnabled();
     expect(screen.queryByText(/internal stack/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the install and refresh links available', async () => {
+    vi.spyOn(api, 'request').mockRejectedValue(new Error('internal stack'));
+    renderView();
+    await screen.findByRole('alert');
+    expect(screen.getByRole('link', { name: 'Install GitHub App' })).toHaveAttribute(
+      'href',
+      '/api/v1/auth/install'
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Access' })).toBeInTheDocument();
   });
 });

@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '@/api';
 
-import { processingMessage, processingProgress } from '../processing';
+import { processingProgress } from '../processing';
+import { processingMessage } from '../processing-message';
 import { syncStatusSchema } from '../schemas';
-import { SyncDetails } from '../sync-details';
+import { SyncActivity } from '../sync-activity';
 import { useSyncStatus } from '../use-sync-status';
 import { processing, settled, syncStatus } from './fixtures';
 
@@ -65,7 +66,7 @@ describe('processing contract', () => {
       })
     );
     expect(progress?.coverage).toEqual({ completed: 40, total: 40 });
-    expect(processingMessage(progress!, { subject: 'scores', published: false })).not.toMatch(
+    expect(processingMessage(progress!, { subject: 'scores', published: false }).text).not.toMatch(
       /\d+ of/
     );
     const scoringOnly = processingProgress(
@@ -80,24 +81,38 @@ describe('processing contract', () => {
     const progress = processingProgress(
       syncStatus({ processing: processing({ ingestion: running }) })
     )!;
-    const text = processingMessage(progress, {
+    const message = processingMessage(progress, {
       subject: 'scores',
       published: true,
       previousFailure: true,
     });
-    expect(text).toBe(
-      'Contribution ingestion is running. The previous attempt failed. Showing previously published scores.'
-    );
+    expect(message).toEqual({
+      text: 'Collecting activity from GitHub. The last try failed. Showing the last ready scores.',
+    });
     const retry = processingProgress(
       syncStatus({ processing: processing({ ingestion: retrying }) })
     )!;
-    const retryText = processingMessage(retry, { subject: 'activity', published: false });
-    expect(retryText).toContain('will not start before 2026-12-03T05:00:00.000Z (UTC)');
-    expect(retryText).not.toMatch(/complete|finish|estimate/i);
+    const retryMessage = processingMessage(retry, { subject: 'activity', published: false });
+    expect(retryMessage).toEqual({
+      text: "Collecting activity hit a problem. We'll try again. No activity is ready yet.",
+      at: '2026-12-03T05:00:00.000Z',
+    });
+    expect(retryMessage.text).not.toMatch(/complete|finish|estimate|UTC/i);
+  });
+
+  it('labels provisional scores as early results', () => {
+    const progress = processingProgress(
+      syncStatus({ processing: processing({ scoring: running }) })
+    )!;
+    expect(
+      processingMessage(progress, { subject: 'scores', published: true, provisional: true }).text
+    ).toBe(
+      'Scoring is running. These are early results from the data collected so far. Final scores will replace them.'
+    );
   });
 });
 
-describe('SyncDetails with processing', () => {
+describe('SyncActivity with processing', () => {
   it('shows one live announcement with running copy winning over ingestion_failed', () => {
     const status = syncStatus({
       scoring: { ...syncStatus().scoring, ingestion_failed: true },
@@ -106,25 +121,31 @@ describe('SyncDetails with processing', () => {
         repositories: { completed: 12, total: 40 },
       }),
     });
-    render(<SyncDetails status={status} />);
+    render(<SyncActivity status={status} />);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion is running. The previous attempt failed. Showing previously published scores.'
+      'Collecting activity from GitHub. The last try failed. Showing the last ready scores.'
     );
-    expect(
-      screen.getByText(/12 of 40 tracked repositories handled, including skipped/)
-    ).toBeInTheDocument();
+    expect(screen.getByText('12 of 40')).toBeInTheDocument();
     expect(screen.queryByText(/%/)).not.toBeInTheDocument();
   });
 
-  it('keeps the legacy copy when the server sends no processing', () => {
+  it('shows the retry time as a local timestamp of the UTC instant', () => {
+    const { container } = render(
+      <SyncActivity status={syncStatus({ processing: processing({ ingestion: retrying }) })} />
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Next try');
+    expect(container.querySelector('time')).toHaveAttribute('datetime', '2026-12-03T05:00:00.000Z');
+  });
+
+  it('keeps a quiet note when the server sends no processing', () => {
     render(
-      <SyncDetails
+      <SyncActivity
         status={syncStatus({ scoring: { ...syncStatus().scoring, pending_work: true } })}
       />
     );
-    expect(screen.getByText('Contribution ingestion or scoring is pending.')).toBeInTheDocument();
+    expect(screen.getByText('Collecting activity or scoring is in progress.')).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

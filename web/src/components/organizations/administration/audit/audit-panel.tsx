@@ -1,33 +1,90 @@
 'use client';
 
-import { Button, panelVariants, StatusMessage } from '@/components/ui';
+import {
+  CopyButton,
+  DataTable,
+  KeyValueList,
+  LoadingRows,
+  SectionCard,
+  Timestamp,
+} from '@/components/common';
+import { Button } from '@/components/ui';
 
 import { ReadError } from '../../feedback';
+import type { AuditEntry } from '../data/audit-schema';
 import { useAudit } from '../data/use-audit';
-import { AuditEntry } from './audit-entry';
 
-interface Props {
-  login: string;
+function Details({ entry }: { entry: AuditEntry }) {
+  const json = JSON.stringify(entry.metadata, null, 2);
+  return (
+    <div className="space-y-3">
+      <KeyValueList items={[{ label: 'Request ID', value: entry.request_id ?? 'Not recorded' }]} />
+      <div className="flex items-start gap-2">
+        <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-muted p-3 text-sm">{json}</pre>
+        <CopyButton value={json} label="Copy event details" />
+      </div>
+    </div>
+  );
 }
 
-export function AuditPanel({ login }: Props) {
+export function AuditPanel({ login }: { login: string }) {
   const audit = useAudit(login);
   const entries = audit.data?.pages.flatMap(page => page.data) ?? [];
+
   return (
-    <section aria-labelledby="people-audit-heading" className="min-w-0 space-y-4">
-      <h2 id="people-audit-heading">Audit history</h2>
-      <p className="max-w-[60ch] text-muted-foreground">
-        Owner-only history for {login}, newest first. Events include the actor, target, and request
-        details recorded by Gitorgasm.
-      </p>
-      {audit.isPending && <StatusMessage role="status">Loading audit history…</StatusMessage>}
-      {audit.isSuccess && entries.length === 0 && <p>No audit events recorded yet.</p>}
-      {entries.length > 0 && (
-        <ul className={panelVariants({ padding: 'none', className: 'divide-y divide-border' })}>
-          {entries.map(entry => (
-            <AuditEntry key={entry.id} entry={entry} />
-          ))}
-        </ul>
+    <SectionCard
+      title="Audit history"
+      description={`Owner-only history for ${login}, newest first.`}
+      footer={
+        <>
+          {audit.hasNextPage && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={audit.isFetching}
+              onClick={() => void audit.fetchNextPage()}
+            >
+              {audit.isFetchingNextPage ? 'Loading older events…' : 'Show older events'}
+            </Button>
+          )}
+          {audit.isSuccess && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={audit.isFetching}
+              onClick={() => void audit.refetch()}
+            >
+              Refresh
+            </Button>
+          )}
+        </>
+      }
+    >
+      {audit.isPending && <LoadingRows rows={4} columns={4} />}
+      {audit.data && (
+        <DataTable
+          caption="Audit history"
+          rows={entries}
+          getKey={entry => String(entry.id)}
+          rowLabel={entry => entry.action}
+          empty={<p className="text-muted-foreground">No audit events yet.</p>}
+          rowExpansion={entry => <Details entry={entry} />}
+          columns={[
+            {
+              id: 'action',
+              header: 'Event',
+              cell: entry => <span className="font-medium">{entry.action}</span>,
+            },
+            { id: 'when', header: 'When', cell: entry => <Timestamp value={entry.occurred_at} /> },
+            {
+              id: 'actor',
+              header: 'By',
+              cell: entry =>
+                entry.actor_user_id === null ? 'Not recorded' : `User ID ${entry.actor_user_id}`,
+            },
+            { id: 'target', header: 'Target', cell: entry => entry.target ?? '—' },
+          ]}
+        />
       )}
       {audit.isError && (
         <ReadError
@@ -40,26 +97,6 @@ export function AuditPanel({ login }: Props) {
           }
         />
       )}
-      <div className="flex flex-wrap gap-3">
-        {audit.hasNextPage && (
-          <Button
-            variant="outline"
-            disabled={audit.isFetching}
-            onClick={() => void audit.fetchNextPage()}
-          >
-            {audit.isFetchingNextPage ? 'Loading older events…' : 'Show older events'}
-          </Button>
-        )}
-        {audit.isSuccess && (
-          <Button
-            variant="outline"
-            disabled={audit.isFetching}
-            onClick={() => void audit.refetch()}
-          >
-            Refresh audit history
-          </Button>
-        )}
-      </div>
-    </section>
+    </SectionCard>
   );
 }

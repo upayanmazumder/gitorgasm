@@ -1,27 +1,32 @@
+import { Badge, Switch, ToggleGroup, ToggleGroupItem } from '@/components/ui';
+
 import styles from './scope.module.css';
 
 const segments = ['All', 'Code', 'Reviews', 'Issues'];
 
+// A picture of the real filters: built from the same primitives, but inert and hidden from AT.
 export function FilterPanel() {
   return (
     <figure className={styles.figure}>
-      <div aria-hidden="true" className={styles.panel}>
+      <div aria-hidden="true" inert className={styles.panel}>
         <div className={styles.panelHeading}>
           <p className={styles.panelTitle}>Activity filters</p>
-          <span className={styles.pill}>Illustrative view</span>
+          <Badge variant="secondary" className="h-6 text-sm">
+            Example
+          </Badge>
         </div>
         <div className={styles.field}>
           <p className={styles.label}>Activity</p>
-          <div className={styles.segments}>
+          <ToggleGroup variant="outline" value={['Reviews']} className="w-full">
             {segments.map(segment => (
-              <span key={segment} data-selected={segment === 'Reviews'}>
+              <ToggleGroupItem key={segment} value={segment} className="flex-1">
                 {segment}
-              </span>
+              </ToggleGroupItem>
             ))}
-          </div>
+          </ToggleGroup>
         </div>
         <div className={styles.field}>
-          <p className={styles.label}>Time period (UTC)</p>
+          <p className={styles.label}>Period</p>
           <div className={styles.select}>
             Last 30 days
             <svg viewBox="0 0 16 16" fill="none" width="16" height="16">
@@ -36,34 +41,15 @@ export function FilterPanel() {
           </div>
         </div>
         <div className={styles.option}>
-          <svg viewBox="0 0 20 20" fill="none" width="20" height="20">
-            <rect x="1" y="1" width="18" height="18" rx="5" className={styles.checkBox} />
-            <path
-              d="m6 10.2 2.8 2.8L14 7.4"
-              stroke="var(--card)"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <Switch checked />
           Hide bots
         </div>
         <div className={styles.option}>
-          <svg viewBox="0 0 16 16" fill="none" width="20" height="20">
-            <path
-              d="M4 2.5h8v11l-4-3-4 3v-11Z"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span className={styles.label}>Saved preset</span>
+          <span className={styles.label}>Saved view</span>
           <strong>Monthly review</strong>
         </div>
       </div>
-      <figcaption className={styles.caption}>
-        Example filter settings, not a working form.
-      </figcaption>
+      <figcaption className={styles.caption}>Example filters, not a working form.</figcaption>
     </figure>
   );
 }

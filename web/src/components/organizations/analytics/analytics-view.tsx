@@ -1,14 +1,14 @@
 'use client';
 
-import { PageHeader, PageShell } from '@/components/layout';
-import { LinkButton, StatusMessage } from '@/components/ui';
+import { LoadingCards, PageBody, PageHeader, SectionCard } from '@/components/common';
+import { Skeleton } from '@/components/ui';
 
 import { isReadDenied, ReadError } from '../feedback';
-import { OrganizationNav } from '../navigation';
 import { processingProgress, usePublicationRefetch, useSyncStatus } from '../sync';
+import { ActivityChart } from './activity-chart';
+import { AnalyticsStats } from './analytics-stats';
 import { useOverview } from './data';
-import { DataStatus } from './display';
-import { OverviewSummary } from './overview-summary';
+import { DataStatus, PeriodLabel } from './display';
 import { TopContributors } from './top-contributors';
 
 interface Props {
@@ -21,20 +21,21 @@ export function AnalyticsView({ login }: Props) {
   usePublicationRefetch(sync.isError ? undefined : sync.data, overview.refetch);
   // A failed status read must not leave stale queue state on screen.
   const processing = processingProgress(sync.isError ? undefined : sync.data);
+  const data = isReadDenied(overview.error) ? undefined : overview.data;
+
   return (
-    <PageShell width="wide" className="min-w-0 wrap-anywhere">
-      <div className="min-w-0 space-y-6">
-        <PageHeader
-          lead={
-            <LinkButton href="/organizations" variant="link">
-              Organizations
-            </LinkButton>
-          }
-          title={`${login} analytics`}
-        />
-        <OrganizationNav login={login} current="analytics" />
-      </div>
-      {overview.isPending && <StatusMessage role="status">Loading analytics…</StatusMessage>}
+    <PageBody>
+      <PageHeader
+        title="Analytics"
+        description="Activity across your organization."
+        meta={data && <PeriodLabel from={data.from} to={data.to} />}
+      />
+      {overview.isPending && (
+        <>
+          <LoadingCards />
+          <Skeleton className="h-64" />
+        </>
+      )}
       {overview.isError && (
         <ReadError
           error={overview.error}
@@ -44,22 +45,31 @@ export function AnalyticsView({ login }: Props) {
           onRetry={() => void overview.refetch()}
         />
       )}
-      {overview.data && !isReadDenied(overview.error) && (
+      {data && (
         <>
           {sync.isError && (
             <ReadError
               error={sync.error}
-              subject="processing status"
+              subject="sync status"
               org={login}
               retrying={sync.isFetching}
               onRetry={() => void sync.refetch()}
             />
           )}
-          <DataStatus login={login} state={overview.data.state} processing={processing} />
-          <OverviewSummary overview={overview.data} />
-          <TopContributors login={login} overview={overview.data} />
+          <DataStatus login={login} state={data.state} processing={processing} />
+          <AnalyticsStats overview={data} />
+          <div className="grid gap-6 lg:grid-cols-3">
+            <SectionCard
+              title="Activity"
+              description="Events by type in this period. Bots are included."
+              className="lg:col-span-2"
+            >
+              <ActivityChart counts={data.counts} />
+            </SectionCard>
+            <TopContributors login={login} overview={data} />
+          </div>
         </>
       )}
-    </PageShell>
+    </PageBody>
   );
 }

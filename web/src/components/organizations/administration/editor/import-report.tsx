@@ -1,4 +1,4 @@
-import { StatusMessage } from '@/components/ui';
+import { Notice } from '@/components/common';
 
 import { people as countPeople, type ImportError, type ImportIssue } from '../draft';
 
@@ -47,34 +47,28 @@ function errorText(error: ImportError, source: ImportSource, row?: number) {
 export function ImportReport({ source, outcome, max }: Props) {
   const name = source.kind === 'file' ? source.name : 'the pasted text';
   if ('error' in outcome) {
-    return (
-      <StatusMessage role="alert" tone="error">
-        {errorText(outcome.error, source, outcome.row)}
-      </StatusMessage>
-    );
+    return <Notice tone="error">{errorText(outcome.error, source, outcome.row)}</Notice>;
   }
   const { invalid, added, duplicates, total, overflow } = outcome;
   return (
     <div className="space-y-2">
       {overflow && (
-        <StatusMessage role="alert" tone="error">
-          This would make {total} people. A request can include at most {max}. Remove people or
-          split the list. Gitorgasm added no one from {name}.
-        </StatusMessage>
+        <Notice tone="error">
+          This would make {total} people. A change can include at most {max}. Remove people or split
+          the list. Gitorgasm added no one from {name}.
+        </Notice>
       )}
       {!overflow && (added > 0 || duplicates > 0) && (
-        <StatusMessage role="status" tone="success">
+        <Notice tone="success">
           Added {countPeople(added)} from {name}.
           {duplicates > 0 && ` ${duplicates} were already in the list.`}
-        </StatusMessage>
+        </Notice>
       )}
       {invalid.length > 0 && (
-        <>
-          <StatusMessage role="alert" tone="error">
-            {invalid.length} entries in {name} are not valid GitHub usernames. Gitorgasm did not add
-            them.
-          </StatusMessage>
-          <ul className="list-disc pl-6 text-sm wrap-anywhere">
+        <Notice tone="error">
+          {invalid.length} entries in {name} aren&apos;t valid GitHub usernames. Gitorgasm
+          didn&apos;t add them.
+          <ul className="mt-2 list-disc pl-5 text-sm wrap-anywhere">
             {invalid.slice(0, SHOWN_ISSUES).map((issue, index) => (
               <li key={index}>
                 {issue.position ? `${issue.position}: ` : ''}“{shorten(issue.value)}”
@@ -84,7 +78,7 @@ export function ImportReport({ source, outcome, max }: Props) {
           {invalid.length > SHOWN_ISSUES && (
             <p className="text-sm">And {invalid.length - SHOWN_ISSUES} more.</p>
           )}
-        </>
+        </Notice>
       )}
     </div>
   );

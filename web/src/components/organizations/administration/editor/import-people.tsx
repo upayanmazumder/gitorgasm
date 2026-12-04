@@ -1,7 +1,7 @@
 import { useState, type ChangeEvent } from 'react';
 import * as z from 'zod';
 
-import { Button, Field, Input, StatusMessage, Textarea } from '@/components/ui';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { useZodForm } from '@/hooks';
 
 import {
@@ -13,6 +13,7 @@ import {
   type Person,
 } from '../draft';
 import { ImportReport, type ImportOutcome, type ImportSource } from './import-report';
+import { PasteForm, UploadField } from './import-sources';
 
 const pasteSchema = z.object({
   text: z
@@ -34,7 +35,6 @@ export function ImportPeople({ people, max, onChange }: Props) {
     null
   );
   const form = useZodForm(pasteSchema, { defaultValues: { text: '' } });
-  const error = form.formState.errors.text?.message;
 
   // Returns true when the people were added, so the caller can clear what it consumed.
   function apply(source: ImportSource, result: ImportResult) {
@@ -68,45 +68,19 @@ export function ImportPeople({ people, max, onChange }: Props) {
 
   return (
     <div className="space-y-4">
-      <h3>Paste or import usernames</h3>
-      <form onSubmit={form.handleSubmit(addPasted)} className="space-y-4">
-        <Field label="Usernames">
-          <Textarea
-            rows={5}
-            {...form.register('text')}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? 'people-paste-error' : 'people-paste-help'}
-          />
-        </Field>
-        {error && (
-          <div id="people-paste-error">
-            <StatusMessage role="alert" tone="error">
-              {error}
-            </StatusMessage>
-          </div>
-        )}
-        <p id="people-paste-help" className="text-sm text-muted-foreground">
-          Separate usernames with spaces, commas, or new lines. A leading @ is allowed.
-        </p>
-        <Button type="submit" variant="outline">
-          Add usernames
-        </Button>
-      </form>
-      <div className="space-y-2 border-t border-border pt-6">
-        <Field label="CSV or JSON file">
-          <Input
-            type="file"
-            accept=".csv,.json,text/csv,application/json"
-            aria-describedby="people-file-help"
-            onChange={event => void addFile(event)}
-          />
-        </Field>
-        <p id="people-file-help" className="text-sm text-muted-foreground">
-          Up to 64 KiB of UTF-8 text. A CSV file needs a login, username, github_username, or github
-          column, or one username per row. A JSON file needs an array of usernames, or of objects
-          with one of those fields.
-        </p>
-      </div>
+      <h4>Paste or upload usernames</h4>
+      <Tabs defaultValue="paste">
+        <TabsList>
+          <TabsTrigger value="paste">Paste</TabsTrigger>
+          <TabsTrigger value="upload">Upload</TabsTrigger>
+        </TabsList>
+        <TabsContent value="paste" className="pt-2">
+          <PasteForm form={form} onSubmit={addPasted} />
+        </TabsContent>
+        <TabsContent value="upload" className="pt-2">
+          <UploadField onChange={event => void addFile(event)} />
+        </TabsContent>
+      </Tabs>
       {report && <ImportReport source={report.source} outcome={report.outcome} max={max} />}
     </div>
   );

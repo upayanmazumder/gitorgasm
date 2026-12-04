@@ -15,12 +15,32 @@ describe('toQuery', () => {
     });
   });
 
-  it('rejects an empty or reversed custom range', () => {
+  it('sends custom ranges as UTC instants and rejects empty or reversed ones', () => {
     const custom = { ...defaultForm, period: 'custom' };
-    expect(() => toQuery({ ...custom, start: '', end: '' })).toThrow(/start time/);
+    expect(
+      toQuery({ ...custom, start: '2026-01-01T09:30:00.000Z', end: '2026-01-02T09:30:00.000Z' })
+        .period
+    ).toEqual({
+      kind: 'custom',
+      start: '2026-01-01T09:30:00.000Z',
+      end: '2026-01-02T09:30:00.000Z',
+    });
+    expect(() => toQuery({ ...custom, start: '', end: '' })).toThrow(/Pick a start/);
     expect(() =>
-      toQuery({ ...custom, start: '2026-02-01T00:00', end: '2026-01-01T00:00' })
-    ).toThrow(/start time/);
+      toQuery({ ...custom, start: '2026-02-01T00:00:00.000Z', end: '2026-01-01T00:00:00.000Z' })
+    ).toThrow(/Pick a start/);
+  });
+
+  it('normalizes offset instants from a saved query to UTC', () => {
+    const form = fromQuery({
+      period: {
+        kind: 'custom',
+        start: '2026-10-26T08:00:00+05:30',
+        end: '2026-10-27T08:00:00+05:30',
+      },
+    });
+    expect(form.start).toBe('2026-10-26T02:30:00.000Z');
+    expect(form.end).toBe('2026-10-27T02:30:00.000Z');
   });
 
   it('rejects invalid user IDs and rules', () => {
@@ -32,8 +52,8 @@ describe('toQuery', () => {
     const form = {
       ...defaultForm,
       period: 'custom',
-      start: '2026-01-01T09:30',
-      end: '2026-01-02T09:30',
+      start: '2026-01-01T09:30:00.000Z',
+      end: '2026-01-02T09:30:00.000Z',
       category: 'reviews',
       search: 'alice',
       repository: 'acme/api',
@@ -90,7 +110,7 @@ describe('errorMessage', () => {
   it('maps API error codes and statuses', () => {
     expect(
       errorMessage(new ApiError({ message: 'x', status: 409, code: 'preset_limit' }), 'f')
-    ).toMatch(/maximum number of presets/);
+    ).toMatch(/most saved views allowed/);
     expect(errorMessage(new ApiError({ message: 'x', status: 401 }), 'f')).toMatch(/Sign in/);
     expect(
       errorMessage(new ApiError({ message: 'x', status: 500, code: 'internal' }), 'fallback')

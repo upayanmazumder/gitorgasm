@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { NuqsTestingAdapter, type OnUrlUpdateFunction } from 'nuqs/adapters/testing';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
 import { api } from '@/api';
+import { TooltipProvider } from '@/components/ui';
 
 import type { Capability, Operation, TargetResult } from '../data';
 import { PeopleView } from '../people-view';
@@ -137,14 +138,30 @@ export function renderPeople({ search = '', onUrlUpdate, advanceTimers }: Option
   render(
     <NuqsTestingAdapter searchParams={search} onUrlUpdate={onUrlUpdate} hasMemory>
       <QueryClientProvider client={client}>
-        <PeopleView login="acme" />
+        <TooltipProvider>
+          <PeopleView login="acme" />
+        </TooltipProvider>
       </QueryClientProvider>
     </NuqsTestingAdapter>
   );
   return { user, client };
 }
 
+// Changes are drafted in the "New change" sheet; open it unless it is already showing.
+export async function openChange(user: UserEvent) {
+  if (screen.queryByRole('dialog')) return;
+  // The disabled variant stays focusable (aria-disabled), so wait for the enabled button itself.
+  const button = await waitFor(() => {
+    const found = screen.getByRole('button', { name: 'New change' });
+    expect(found).not.toHaveAttribute('aria-disabled', 'true');
+    return found;
+  });
+  await user.click(button);
+  await screen.findByRole('dialog');
+}
+
 export async function choose(user: UserEvent, radio: string) {
+  await openChange(user);
   await user.click(await screen.findByRole('radio', { name: radio }));
 }
 
@@ -157,4 +174,15 @@ export async function paste(user: UserEvent, usernames: string) {
 export async function review(user: UserEvent) {
   await user.click(screen.getByRole('button', { name: 'Review request' }));
   await screen.findByRole('heading', { name: 'Review request' });
+}
+
+// Base UI selects are listboxes, not native selects.
+export async function selectOption(user: UserEvent, name: string, option: string) {
+  await user.click(await screen.findByRole('combobox', { name }));
+  await user.click(await screen.findByRole('option', { name: option }));
+}
+
+export async function upload(user: UserEvent, file: File) {
+  await user.click(screen.getByRole('tab', { name: 'Upload' }));
+  await user.upload(await screen.findByLabelText('CSV or JSON file'), file);
 }

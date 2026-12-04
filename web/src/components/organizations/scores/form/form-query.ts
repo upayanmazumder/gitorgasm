@@ -1,3 +1,5 @@
+import { normalizeInstant, parseInstant, toServerInstant } from '@/utils/time';
+
 import { parseScoreQuery, type ScoreQuery } from '../data';
 import { preserveQuery } from './preserve-query';
 import type { ScoreFormValues } from './types';
@@ -15,11 +17,6 @@ export const defaultForm: ScoreFormValues = {
   rules: '',
 };
 
-function toLocalInput(iso: string): string {
-  const date = new Date(iso);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
 export function fromQuery(query: ScoreQuery): ScoreFormValues {
   const { period, filter } = query;
   return {
@@ -29,8 +26,8 @@ export function fromQuery(query: ScoreQuery): ScoreFormValues {
         : period?.kind === 'preset'
           ? (period.preset ?? 'all')
           : 'all',
-    start: period?.kind === 'custom' ? toLocalInput(period.start) : '',
-    end: period?.kind === 'custom' ? toLocalInput(period.end) : '',
+    start: period?.kind === 'custom' ? (normalizeInstant(period.start) ?? '') : '',
+    end: period?.kind === 'custom' ? (normalizeInstant(period.end) ?? '') : '',
     category: filter?.preset ?? 'all',
     search: filter?.search ?? '',
     repository: filter?.repositories?.[0] ?? '',
@@ -52,12 +49,10 @@ export function toQuery(form: ScoreFormValues): ScoreQuery {
   if (form.period === 'all') {
     period = { kind: 'all' };
   } else if (form.period === 'custom') {
-    const start = new Date(form.start);
-    const end = new Date(form.end);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end) {
-      throw new Error('Choose a start time before the end time.');
-    }
-    period = { kind: 'custom', start: start.toISOString(), end: end.toISOString() };
+    const start = parseInstant(form.start);
+    const end = parseInstant(form.end);
+    if (!start || !end || start >= end) throw new Error('Pick a start before the end.');
+    period = { kind: 'custom', start: toServerInstant(start), end: toServerInstant(end) };
   } else {
     period = { kind: 'preset', preset: form.period };
   }

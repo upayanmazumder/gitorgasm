@@ -1,18 +1,17 @@
 'use client';
 
 import { isServiceUnavailable } from '@/api';
-import { StatusMessage } from '@/components/ui';
+import { LoadingCards } from '@/components/common';
 
-import { AccountSection } from '../account';
 import { OrganizationsSection } from '../directory';
 import { SessionError } from './session-error';
 import { SignInSection } from './sign-in-section';
 import { useOrganizationAuthorization } from './use-organization-authorization';
 
 export function OrganizationAuthorization() {
-  const { session, organizations, logout, signedOut } = useOrganizationAuthorization();
+  const { session, organizations, signedOut } = useOrganizationAuthorization();
 
-  if (session.isPending) return <StatusMessage role="status">Checking your session…</StatusMessage>;
+  if (session.isPending) return <LoadingCards count={3} />;
   if (session.isError)
     return (
       <SessionError
@@ -25,22 +24,13 @@ export function OrganizationAuthorization() {
   if (!session.data) return null;
 
   return (
-    <>
-      <AccountSection
-        user={session.data}
-        isSigningOut={logout.isPending}
-        hasSignOutError={logout.isError}
-        onSignOut={() => logout.mutate()}
-      />
-      <OrganizationsSection
-        organizations={organizations.data}
-        isPending={organizations.isPending}
-        isFetching={organizations.isFetching}
-        hasError={organizations.isError}
-        isUnavailable={isServiceUnavailable(organizations.error)}
-        isRefreshDisabled={organizations.isFetching || logout.isPending}
-        onRefresh={() => void organizations.refetch()}
-      />
-    </>
+    <OrganizationsSection
+      organizations={organizations.data}
+      isPending={organizations.isPending}
+      hasError={organizations.isError}
+      isUnavailable={isServiceUnavailable(organizations.error)}
+      isRetrying={organizations.isFetching}
+      onRetry={() => void organizations.refetch()}
+    />
   );
 }

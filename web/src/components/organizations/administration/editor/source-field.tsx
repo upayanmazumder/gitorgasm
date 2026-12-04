@@ -1,10 +1,9 @@
 import { useState } from 'react';
 
-import { RadioField } from '@/components/ui';
-
 import type { Actor, Draft, Person } from '../draft';
 import { ImportPeople } from './import-people';
 import { MemberDirectory } from './member-directory';
+import { OptionGroup } from './option-group';
 import { UserSearch } from './user-search';
 
 type Source = 'members' | 'search' | 'paste';
@@ -44,21 +43,13 @@ export function SourceField({ login, kind, actor, people, max, onChange }: Props
 
   return (
     <div className="space-y-6">
-      <fieldset className="min-w-0">
-        <legend className="mb-2 text-sm font-medium">Add people from</legend>
-        <div className="grid gap-2 md:flex md:flex-wrap md:gap-x-6">
-          {allowed.map(option => (
-            <RadioField
-              key={option}
-              name="people-source"
-              value={option}
-              label={LABELS[option]}
-              checked={source === option}
-              onChange={() => setChosen(option)}
-            />
-          ))}
-        </div>
-      </fieldset>
+      <OptionGroup
+        legend="Add people from"
+        value={source}
+        onChange={setChosen}
+        columns={3}
+        options={allowed.map(option => ({ value: option, label: LABELS[option] }))}
+      />
       {source === 'members' && (
         <MemberDirectory
           login={login}

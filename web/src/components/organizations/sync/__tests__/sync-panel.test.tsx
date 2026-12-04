@@ -1,0 +1,74 @@
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { api } from '@/api';
+
+import type { SyncStatus } from '../schemas';
+import { SyncPanel } from '../sync-panel';
+import type { SyncStatusQuery } from '../use-sync-status';
+import { processing, syncStatus } from './fixtures';
+
+function queryFor(data: SyncStatus): SyncStatusQuery {
+  return {
+    data,
+    error: null,
+    isError: false,
+    isPending: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  } as unknown as SyncStatusQuery;
+}
+
+function show(status: SyncStatus, size?: 'full' | 'compact') {
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(<SyncPanel login="acme" query={queryFor(status)} size={size} />, { wrapper });
+}
+
+const collecting = syncStatus({
+  processing: processing({
+    ingestion: { state: 'running', retry_at: null },
+    repositories: { completed: 12, total: 40 },
+  }),
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('SyncPanel', () => {
+  it('shows the full card with summary, working progress, and data version', () => {
+    show(collecting);
+    expect(screen.getByRole('region', { name: 'Data sync' })).toBeInTheDocument();
+    expect(screen.getByText('Repositories')).toBeInTheDocument();
+    expect(screen.getByText('Data up to')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Collecting activity from GitHub.');
+    expect(screen.getByText('12 of 40')).toBeInTheDocument();
+    expect(screen.getByText('Data version 2')).toBeInTheDocument();
+  });
+
+  it('keeps the compact view to one status line and the summary', () => {
+    show(collecting, 'compact');
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText('Collecting activity')).toBeInTheDocument();
+    expect(screen.getByText('12 of 40 repositories done.')).toBeInTheDocument();
+    expect(screen.queryByText(/Data version/)).not.toBeInTheDocument();
+  });
+
+  it('queues a sync and confirms it in a notice', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'request').mockResolvedValue({ data: { job_id: 7, duplicate: false } });
+    show(syncStatus());
+    await user.click(screen.getByRole('button', { name: 'Sync now' }));
+    expect(await screen.findByText('Sync queued.')).toBeInTheDocument();
+  });
+
+  it('disables Sync now while a sync runs', () => {
+    show(syncStatus({ state: 'running' }));
+    expect(screen.getByRole('button', { name: 'Syncing…' })).toBeDisabled();
+  });
+});

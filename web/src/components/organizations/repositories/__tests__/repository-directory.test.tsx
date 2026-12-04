@@ -79,7 +79,7 @@ describe('RepositoryDirectory search', () => {
     await user.type(input, 'abcde');
     expect(input).toHaveValue('abcde');
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('status')).toHaveTextContent('Updating the repository list…');
+    expect(screen.getByRole('status')).toHaveTextContent('Updating');
 
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(spy).toHaveBeenCalledTimes(1);
@@ -110,7 +110,7 @@ describe('RepositoryDirectory search', () => {
     await user.type(input, 'z');
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'First page' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Reset search and pagination' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Clear search' })).toBeEnabled();
 
     await act(() => vi.advanceTimersByTimeAsync(300));
     await waitFor(() => expect(spy.mock.calls.at(-1)?.[0].params).toMatchObject({ q: 'z' }));
@@ -132,9 +132,27 @@ describe('RepositoryDirectory search', () => {
     const { user } = setup();
     await screen.findByText('acme/alpha');
     await user.type(screen.getByRole('searchbox', { name: 'Search repositories' }), 'nope');
-    expect(screen.queryByText('No repositories match this literal search.')).toBeNull();
+    expect(screen.queryByText('No repositories match')).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(300));
-    await screen.findByText('No repositories match this literal search.');
+    await screen.findByRole('heading', { name: 'No repositories match' });
+  });
+
+  it('says when a later page is empty', async () => {
+    mockRepositories(params => (params.cursor ? page([]) : page(['alpha'], 'c1')));
+    const { user } = setup();
+    await user.click(await screen.findByRole('button', { name: 'Next page' }));
+    await screen.findByRole('heading', { name: "That's the last page." });
+    expect(screen.getByRole('button', { name: 'First page' })).toBeEnabled();
+  });
+
+  it('shows repository rows with GitHub links and times', async () => {
+    mockRepositories(() => page(['alpha']));
+    setup();
+    const link = await screen.findByRole('link', { name: 'Open acme/alpha on GitHub' });
+    expect(link).toHaveAttribute('href', 'https://github.com/acme/alpha');
+    expect(screen.getByRole('columnheader', { name: 'Last push' })).toBeInTheDocument();
+    expect(screen.getByText('Not reported')).toBeInTheDocument();
+    expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-12-01T00:00:00.000Z');
   });
 
   it('resets immediately and cancels the pending commit', async () => {
@@ -143,11 +161,11 @@ describe('RepositoryDirectory search', () => {
     await screen.findByText('acme/alpha');
     const input = screen.getByRole('searchbox', { name: 'Search repositories' });
     await user.type(input, 'abc');
-    await user.click(screen.getByRole('button', { name: 'Reset search and pagination' }));
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(input).toHaveValue('');
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('button', { name: 'Reset search and pagination' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
   });
 
   it('cancels the pending commit on unmount', async () => {
@@ -167,7 +185,7 @@ describe('RepositoryDirectory search', () => {
     await screen.findByText('acme/alpha');
     rerender('other');
     expect(screen.queryByText('acme/alpha')).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Loading repositories…');
+    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     await act(async () => pending.resolve(page(['gamma'])));
     await screen.findByText('acme/gamma');
   });

@@ -1,4 +1,14 @@
-import { Button, Field, NativeSelect, StatusMessage } from '@/components/ui';
+import { LoadingRows, Notice } from '@/components/common';
+import {
+  Button,
+  Field,
+  FieldLabel,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui';
 
 import { ReadError } from '../../feedback';
 import { useTeams } from '../data';
@@ -12,10 +22,10 @@ interface Props {
 
 export function TeamField({ login, team, onChange }: Props) {
   const teams = useTeams(login);
-  const items = teams.data?.pages.flatMap(page => page.data) ?? [];
+  const loaded = teams.data?.pages.flatMap(page => page.data) ?? [];
 
-  if (teams.isPending) return <StatusMessage role="status">Loading teams…</StatusMessage>;
-  if (teams.isError && items.length === 0) {
+  if (teams.isPending) return <LoadingRows rows={1} columns={1} />;
+  if (teams.isError && loaded.length === 0) {
     return (
       <ReadError
         error={teams.error}
@@ -26,39 +36,55 @@ export function TeamField({ login, team, onChange }: Props) {
       />
     );
   }
-  if (items.length === 0) {
+  if (loaded.length === 0) {
     return (
-      <div className="space-y-4">
-        <StatusMessage role="status">
-          {login} has no teams. Create a team on GitHub, then reload the teams.
-        </StatusMessage>
-        <Button variant="outline" onClick={() => void teams.refetch()} disabled={teams.isFetching}>
-          Reload teams
-        </Button>
-      </div>
+      <Notice
+        tone="info"
+        title={`${login} has no teams.`}
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void teams.refetch()}
+            disabled={teams.isFetching}
+          >
+            Reload teams
+          </Button>
+        }
+      >
+        Create a team on GitHub, then reload the teams.
+      </Notice>
     );
   }
 
   // A retried draft names its team by slug, which can sit on a page that is not loaded yet.
-  const selectedLoaded = team === null || items.some(item => item.slug === team.slug);
+  const items = loaded.map(item => ({ value: item.slug, label: item.name }));
+  if (team && !items.some(item => item.value === team.slug)) {
+    items.unshift({ value: team.slug, label: team.name });
+  }
   return (
-    <div className="max-w-md space-y-4">
-      <Field label="Team">
-        <NativeSelect
-          value={team?.slug ?? ''}
-          onChange={event => {
-            const chosen = items.find(item => item.slug === event.target.value);
-            onChange(chosen ? { slug: chosen.slug, name: chosen.name } : null);
+    <div className="max-w-md space-y-3">
+      <Field>
+        <FieldLabel htmlFor="people-team">Team</FieldLabel>
+        <Select
+          items={items}
+          value={team?.slug ?? null}
+          onValueChange={value => {
+            const chosen = items.find(item => item.value === value);
+            onChange(chosen ? { slug: chosen.value, name: chosen.label } : null);
           }}
         >
-          <option value="">Choose a team</option>
-          {!selectedLoaded && team && <option value={team.slug}>{team.name}</option>}
-          {items.map(item => (
-            <option key={item.id} value={item.slug}>
-              {item.name}
-            </option>
-          ))}
-        </NativeSelect>
+          <SelectTrigger id="people-team" className="w-full">
+            <SelectValue placeholder="Choose a team" />
+          </SelectTrigger>
+          <SelectContent>
+            {items.map(item => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </Field>
       {teams.isError && (
         <ReadError
@@ -74,6 +100,7 @@ export function TeamField({ login, team, onChange }: Props) {
       {teams.hasNextPage && (
         <Button
           variant="outline"
+          size="sm"
           onClick={() => void teams.fetchNextPage()}
           disabled={teams.isFetchingNextPage}
         >

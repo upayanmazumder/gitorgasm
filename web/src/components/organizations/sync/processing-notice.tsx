@@ -1,17 +1,15 @@
-import { LinkButton, StatusMessage } from '@/components/ui';
+import { Notice, Timestamp, Working } from '@/components/common';
+import { LinkButton } from '@/components/ui';
+import { routes } from '@/lib/routes';
 
 import { ActiveRepositories } from './active-repositories';
-import {
-  coverageMessage,
-  processingMessage,
-  type ProcessingProgress,
-  type ProcessingSubject,
-} from './processing';
+import type { ProcessingProgress, ProcessingSubject } from './processing';
+import { processingMessage } from './processing-message';
 
 interface Props {
   progress: ProcessingProgress;
   subject: ProcessingSubject;
-  // Published data of this subject exists and stays visible.
+  // Ready data of this subject exists and stays visible.
   published: boolean;
   previousFailure?: boolean;
   provisional?: boolean;
@@ -27,23 +25,42 @@ export function ProcessingNotice({
   provisional,
   login,
 }: Props) {
+  const message = processingMessage(progress, { subject, published, previousFailure, provisional });
+
+  if (progress.terminal) {
+    return (
+      <Notice
+        tone="error"
+        action={
+          login && (
+            <LinkButton href={routes.org(login).repositories} variant="outline" size="sm">
+              Check sync status
+            </LinkButton>
+          )
+        }
+      >
+        {message.text}
+      </Notice>
+    );
+  }
+
   return (
-    <div className="space-y-2">
-      <StatusMessage role="status" tone={progress.terminal ? 'error' : 'neutral'}>
-        {processingMessage(progress, { subject, published, previousFailure, provisional })}
-      </StatusMessage>
-      {progress.coverage && (
-        <p className="text-sm text-muted-foreground">{coverageMessage(progress.coverage)}</p>
-      )}
+    <Working
+      title={message.text}
+      description={
+        message.at && (
+          <>
+            Next try <Timestamp value={message.at} />.
+          </>
+        )
+      }
+      progress={
+        progress.coverage
+          ? { done: progress.coverage.completed, total: progress.coverage.total }
+          : undefined
+      }
+    >
       <ActiveRepositories repositories={progress.activeRepositories} />
-      {progress.terminal && login && (
-        <LinkButton
-          href={`/organizations/${encodeURIComponent(login)}/repositories`}
-          variant="outline"
-        >
-          Review sync status
-        </LinkButton>
-      )}
-    </div>
+    </Working>
   );
 }

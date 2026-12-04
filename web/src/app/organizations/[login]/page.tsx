@@ -1,6 +1,17 @@
-import { ScoresView } from '@/components/organizations/scores';
+import type { Metadata } from 'next';
 
-export default async function OrganizationPage({ params }: { params: Promise<{ login: string }> }) {
+import { OverviewView } from '@/components/organizations/overview';
+
+interface Props {
+  params: Promise<{ login: string }>;
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { login } = await params;
-  return <ScoresView login={login} />;
+  return { title: `Overview · ${login}` };
+}
+
+export default async function Page({ params }: Props) {
+  const { login } = await params;
+  return <OverviewView login={login} />;
 }

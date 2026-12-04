@@ -4,7 +4,7 @@ Gitorgasm shows organization activity and scores. The website connects to the ap
 
 ## Theme
 
-One theme, named **Sunbeam**, applies to every route: `/`, `/organizations`, all organization sections and contributor profiles, `/motion`, and the unmatched 404 page.
+One theme, named **Sunbeam**, applies to every route: `/`, `/organizations`, all organization sections and contributor profiles, and the unmatched 404 page.
 `design-system.md` owns colors, type, spacing, controls, motion, and copy. Read it before you change any screen.
 Claude Opus 5.5 wrote the design direction. Claude Sonnet 5.5 wrote the frontend code.
 
@@ -36,7 +36,7 @@ The home page keeps the approved Sunbeam composition.
 
 A marigold cat waves from the top of an illustrative scoreboard, in a soft beam of light.
 Below the hero, a commit-line timeline explains three steps, and a filter picture explains scoping.
-The page introduces organization connection, contributor and repository scores, activity filters, UTC periods, saved presets, and daily refreshes.
+The page introduces organization connection, contributor and repository scores, activity filters, date periods, saved views, and daily refreshes.
 Scores describe GitHub activity, not developer productivity.
 Visible labels identify illustrative figures and settings.
 App actions lead to `/organizations`. Navigation uses page anchors and the project repository.
@@ -156,11 +156,12 @@ Session and organization data use TanStack Query. Returning to the browser tab r
 
 ## Organization sections
 
-Every organization screen has **Scores**, **People**, **Repositories**, **Analytics**, and **Access** navigation. Contributor profiles keep Analytics selected. Read access comes from the signed-in user's organization grant; the API enforces it on every request.
+Every organization screen has a sidebar with **Overview**, **Scores**, **Analytics**, **Repositories**, **People**, and **Access**. Contributor profiles keep Analytics selected. Read access comes from the signed-in user's organization grant; the API enforces it on every request.
 
 | Route under `/organizations/[login]` | Scope                                                                                |
 | ------------------------------------ | ------------------------------------------------------------------------------------ |
-| `/`                                  | Contributor, repository, and team score tables, query controls, presets, and exports |
+| `/`                                  | Overview: stat cards, activity chart, top contributors, and sync status              |
+| `/scores`                            | Contributor, repository, and team score tables, query controls, presets, and exports |
 | `/people`                            | Owner administration, member/invitation directory, receipts, and audit history       |
 | `/repositories`                      | Searchable repository directory, repository links, sync controls, and progress       |
 | `/analytics`                         | Recorded activity counts, directory totals, and top contributors                     |
@@ -187,13 +188,13 @@ The repository directory uses case-insensitive literal name search (including li
 
 Scores and Analytics show processing states alongside the last published results. During a repository pass, the status shows how many repositories the collector handled. This count does not estimate completion time. A scheduled retry time is the earliest the queue can try again.
 
-Each active repository shows its collection phase, staged event count, and last checkpoint in UTC. Staged events may not be published. The count does not estimate completion time.
+Each active repository shows its collection phase, staged event count, and last checkpoint time. Staged events may not be published. The count does not estimate completion time.
 
 The site refreshes pending status every three seconds while the page is visible. Terminal failures remain visible without continuous polling. The repository directory refreshes when the metadata success timestamp changes.
 
-Access checks live GitHub installation permissions and webhook subscriptions, showing required/granted values, capability explanations, suspension, repository selection, and the UTC check timestamp. Installation People write permission is separate from the user's current owner role. Failed live checks show errors rather than presenting cached access as a successful check. Existing install and refresh-access actions remain available.
+Access checks live GitHub installation permissions and webhook subscriptions, showing required/granted values, what the app can do, suspension, repository selection, and when it was checked. Installation People write permission is separate from the user's current owner role. Failed live checks show errors rather than presenting cached access as a successful check. Existing install and refresh-access actions remain available.
 
-Analytics shows real recorded event counts, directory totals, and top contributors. Profiles show event/line totals and cursor-paged repositories. Their CSS-grid heatmap uses 365 server-provided UTC date/count buckets, including zero days, and neutral chart colors. Each day has a date/count label; **Explore a day (UTC)** provides keyboard selection with a visible exact count. Heatmap and table overflow stay inside their own scroll regions. Loading, empty, pending/stale, denied, and retry states remain distinct.
+Analytics shows real recorded event counts, directory totals, and top contributors. Profiles show event/line totals and cursor-paged repositories. Their heatmap uses 365 server-provided UTC day buckets, including zero days. Each day has a date/count label; the **Pick a day** slider provides keyboard selection with a visible exact count. Heatmap and table overflow stay inside their own scroll regions. Loading, empty, pending/stale, denied, and retry states remain distinct.
 
 ### Service failures
 
@@ -297,3 +298,7 @@ Cross-cutting hooks and utilities expose explicit barrels in `src/hooks` and `sr
 4. Add `API_ORIGIN` in the project environment variables.
 
 See `AGENTS.md` for code conventions.
+
+## Times
+
+The API speaks RFC3339 UTC. The website shows every time in your browser's time zone on a 12-hour clock, with the exact time and offset in a tooltip. Custom score ranges are picked in your time zone and sent as UTC instants. Named periods (Today, This week, This month) and heatmap days are UTC days, because the server defines them.

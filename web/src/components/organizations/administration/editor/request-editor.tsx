@@ -69,11 +69,14 @@ export function RequestEditor({
         />
       )}
       {draft.kind === 'invitation_cancellation' && (
-        <InvitationDirectory
-          login={login}
-          selected={draft.invitation}
-          onChange={invitation => dispatch({ type: 'setInvitation', invitation })}
-        />
+        <div className="space-y-3">
+          <h4>Pending invitations</h4>
+          <InvitationDirectory
+            login={login}
+            selected={draft.invitation}
+            onChange={invitation => dispatch({ type: 'setInvitation', invitation })}
+          />
+        </div>
       )}
       {[
         'invite',
@@ -82,7 +85,7 @@ export function RequestEditor({
         'member_removal',
         'team_member_removal',
       ].includes(draft.kind) && (
-        <div className="grid gap-8 border-t border-border pt-6 lg:grid-cols-2">
+        <div className="space-y-8 border-t pt-6">
           <SourceField
             login={login}
             kind={draft.kind}
@@ -112,7 +115,9 @@ export function RequestEditor({
         }}
         register={register}
       />
-      <Button onClick={onReview}>Review request</Button>
+      <div className="flex justify-end border-t pt-4">
+        <Button onClick={onReview}>Review request</Button>
+      </div>
     </div>
   );
 }

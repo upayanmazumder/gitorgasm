@@ -1,14 +1,41 @@
+'use client';
+
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui';
+import { useNow } from '@/hooks/use-now';
+import { formatExact, formatInstantRange, parseInstant } from '@/utils/time';
+
 interface Props {
   from: string | null;
   to: string | null;
 }
 
 export function PeriodLabel({ from, to }: Props) {
-  if (!from || !to) return null;
+  const now = useNow();
+  const start = parseInstant(from);
+  const end = parseInstant(to);
+  if (!start || !end) return null;
+
   return (
-    <p className="text-sm wrap-anywhere text-muted-foreground">
-      Period: <time dateTime={from}>{new Date(from).toISOString()}</time> to{' '}
-      <time dateTime={to}>{new Date(to).toISOString()}</time> (UTC; end exclusive).
-    </p>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            className="cursor-help tabular underline decoration-muted-foreground/60 decoration-dotted underline-offset-4"
+          />
+        }
+      >
+        {/* The viewer's zone is unknown on the server, so text waits for the client. */}
+        {now ? formatInstantRange(start, end, now) : ''}
+      </TooltipTrigger>
+      <TooltipContent>
+        {now && (
+          <>
+            <span className="block">{formatExact(start)}</span>
+            <span className="block">Ends just before {formatExact(end)}</span>
+          </>
+        )}
+      </TooltipContent>
+    </Tooltip>
   );
 }

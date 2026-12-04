@@ -1,67 +1,66 @@
-import { panelVariants } from '@/components/ui';
+'use client';
 
+import { DataTable, SectionCard, StatusBadge, type Column } from '@/components/common';
+import { Badge } from '@/components/ui';
+
+import {
+  FEATURE_LABELS,
+  isEventRequirement,
+  permissionLabel,
+  type Requirement,
+} from './access-labels';
 import type { InstallationAccess } from './schemas';
 
-interface Props {
-  access: InstallationAccess;
+const columns: Column<Requirement>[] = [
+  {
+    id: 'permission',
+    header: 'Permission',
+    cell: row => <span className="font-medium">{permissionLabel(row.key)}</span>,
+  },
+  { id: 'feature', header: 'Used for', cell: row => FEATURE_LABELS[row.feature] },
+  {
+    id: 'needed',
+    header: 'Needed',
+    cell: row => <Badge variant="secondary">{row.required}</Badge>,
+  },
+  {
+    id: 'granted',
+    header: 'Granted',
+    cell: row => (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <StatusBadge tone={row.satisfied ? 'success' : 'error'}>
+          {row.satisfied ? 'Granted' : 'Missing'}
+        </StatusBadge>
+        {!row.satisfied && row.granted && (
+          <span className="text-sm text-muted-foreground">Has {row.granted}</span>
+        )}
+      </span>
+    ),
+  },
+];
+
+function grantedSummary(permissions: InstallationAccess['permissions']): string {
+  const entries = Object.entries(permissions);
+  if (!entries.length) return 'The app has no permissions.';
+  const list = entries.map(([name, level]) => `${permissionLabel(name)} (${level})`).join(', ');
+  return `All permissions the app has: ${list}.`;
 }
 
-export function AccessRequirements({ access }: Props) {
+export function AccessRequirements({ access }: { access: InstallationAccess }) {
+  const rows = access.requirements.filter(requirement => !isEventRequirement(requirement));
   return (
-    <section className={panelVariants({ className: 'space-y-6 p-6' })}>
-      <h2>Required and granted access</h2>
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">
-            GitHub App permissions and event requirements by feature
-          </caption>
-          <thead>
-            <tr className="border-b border-border">
-              <th className="p-3">Feature</th>
-              <th className="p-3">Permission or event</th>
-              <th className="p-3">Required</th>
-              <th className="p-3">Granted</th>
-              <th className="p-3">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {access.requirements.map(requirement => (
-              <tr
-                key={`${requirement.feature}:${requirement.key}`}
-                className="border-b border-border"
-              >
-                <td className="p-3">{requirement.feature.replaceAll('_', ' ')}</td>
-                <th scope="row" className="p-3 font-medium">
-                  {requirement.key}
-                </th>
-                <td className="p-3">{requirement.required}</td>
-                <td className="p-3">{requirement.granted || 'Not granted'}</td>
-                <td className="p-3">{requirement.satisfied ? 'Satisfied' : 'Missing'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="space-y-3">
-        <h3>All granted permissions</h3>
-        {Object.keys(access.permissions).length ? (
-          <ul className="space-y-2">
-            {Object.entries(access.permissions).map(([name, level]) => (
-              <li key={name}>
-                {name}: {level}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No permissions granted.</p>
-        )}
-      </div>
-      <div className="space-y-3">
-        <h3>Subscribed events</h3>
-        <p className="break-words">
-          {access.events.length ? access.events.join(', ') : 'No subscribed events.'}
-        </p>
-      </div>
-    </section>
+    <SectionCard
+      title="Permissions"
+      description="What each feature needs from the GitHub App."
+      footer={<p className="text-sm text-muted-foreground">{grantedSummary(access.permissions)}</p>}
+    >
+      <DataTable
+        caption="GitHub App permissions each feature needs"
+        columns={columns}
+        rows={rows}
+        getKey={row => `${row.feature}:${row.key}`}
+        empty={<p className="text-sm text-muted-foreground">No permissions are needed.</p>}
+      />
+    </SectionCard>
   );
 }

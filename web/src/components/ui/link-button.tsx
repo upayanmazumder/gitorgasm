@@ -2,12 +2,13 @@ import type { ComponentProps } from 'react';
 import Link from 'next/link';
 import type { VariantProps } from 'class-variance-authority';
 
-import { cn } from '@/lib';
+import { cn } from '@/lib/utils';
 
 import { buttonVariants } from './button';
 
 interface Props extends Omit<ComponentProps<'a'>, 'href'>, VariantProps<typeof buttonVariants> {
   href: string;
+  // Auth routes are API redirects; next/link would try to prefetch and client-route them.
   native?: boolean;
 }
 

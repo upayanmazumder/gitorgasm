@@ -37,9 +37,11 @@ describe('explicit server plan confirmation', () => {
     });
     const onUrlUpdate = vi.fn();
     const { user } = renderPeople({ search: `?receipt=${plan.id}`, onUrlUpdate });
-    expect(await screen.findByText(/Predicted outcome: invited/)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: /Predicted: Invitation sent/ })
+    ).toBeInTheDocument();
     expect(api.to('POST', '/operations/:id/execute')).toHaveLength(0);
-    await user.click(screen.getByRole('button', { name: /Confirm execution/ }));
+    await user.click(screen.getByRole('button', { name: /Apply changes/ }));
     await waitFor(() => expect(api.to('POST', '/operations/:id/execute')).toHaveLength(1));
     expect(api.to('POST', '/operations/:id/execute')[0].data).toBeUndefined();
     await waitFor(() =>
@@ -58,11 +60,11 @@ describe('explicit server plan confirmation', () => {
       },
     });
     const { user } = renderPeople({ search: `?receipt=${plan.id}` });
-    await user.click(await screen.findByRole('button', { name: /Confirm execution/ }));
+    await user.click(await screen.findByRole('button', { name: /Apply changes/ }));
     await screen.findByText(/The response is uncertain/);
     expect(attempts).toBe(1);
-    expect(screen.queryByRole('button', { name: /Confirm execution/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Resend the same request' }));
+    expect(screen.queryByRole('button', { name: /Apply changes/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send the same request again' }));
     await waitFor(() => expect(attempts).toBe(2));
     const [first, second] = api.to('POST', '/operations/:id/execute');
     expect(second.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key']);
@@ -78,7 +80,7 @@ describe('explicit server plan confirmation', () => {
       },
     });
     const { user } = renderPeople({ search: `?receipt=${current.id}` });
-    await user.click(await screen.findByRole('button', { name: 'Create a new plan' }));
+    await user.click(await screen.findByRole('button', { name: 'Create a new preview' }));
     await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(1));
     expect(api.to('POST', '/operations')[0].data).toMatchObject({ mode: 'plan', kind: 'invite' });
     expect(api.to('POST', '/operations/:id/execute')).toHaveLength(0);
@@ -93,11 +95,13 @@ describe('explicit server plan confirmation', () => {
       }),
     });
     const { user } = renderPeople({ search: `?receipt=${plan.id}` });
-    const confirm = await screen.findByRole('button', { name: /Confirm execution/ });
+    const confirm = await screen.findByRole('button', { name: /Apply changes/ });
     expect(confirm).toBeDisabled();
-    await user.click(screen.getByRole('checkbox', { name: /I acknowledge the selected removal/ }));
+    await user.click(
+      screen.getByRole('checkbox', { name: /I understand this removes, cancels, or deletes/ })
+    );
     expect(confirm).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: 'Cancel plan' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel preview' }));
     await waitFor(() => expect(api.to('POST', '/operations/:id/cancel')).toHaveLength(1));
     expect(api.to('POST', '/operations/:id/execute')).toHaveLength(0);
   });
@@ -117,13 +121,13 @@ describe('plan action failures', () => {
       },
     });
     const { user } = renderPeople({ search: `?receipt=${plan.id}` });
-    await user.click(await screen.findByRole('button', { name: /Confirm execution/ }));
+    await user.click(await screen.findByRole('button', { name: /Apply changes/ }));
     expect(await screen.findByText(/Your access to acme changed/)).toBeInTheDocument();
     expect(screen.queryByText(/upstream secret detail/)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: 'Resend the same request' })
+      screen.queryByRole('button', { name: 'Send the same request again' })
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Confirm execution/ }));
+    await user.click(screen.getByRole('button', { name: /Apply changes/ }));
     await waitFor(() => expect(api.to('POST', '/operations/:id/execute')).toHaveLength(2));
     const [first, second] = api.to('POST', '/operations/:id/execute');
     expect(second.headers['Idempotency-Key']).not.toBe(first.headers['Idempotency-Key']);
@@ -138,14 +142,14 @@ describe('plan action failures', () => {
       },
     });
     const { user } = renderPeople({ search: `?receipt=${plan.id}` });
-    await user.click(await screen.findByRole('button', { name: 'Cancel plan' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel preview' }));
     expect(
       await screen.findByText(
         'Cancellation was rejected. Check current progress before another action.'
       )
     ).toBeInTheDocument();
     expect(screen.queryByText(/upstream secret detail/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Resend cancellation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send the cancel again' })).not.toBeInTheDocument();
   });
 
   it('keeps uncertain cancellation resendable without claiming the plan was not executed', async () => {
@@ -157,11 +161,11 @@ describe('plan action failures', () => {
       },
     });
     const { user } = renderPeople({ search: `?receipt=${plan.id}` });
-    await user.click(await screen.findByRole('button', { name: 'Cancel plan' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel preview' }));
     expect(
       await screen.findByText('Cancellation was not confirmed. Check progress before trying again.')
     ).toBeInTheDocument();
     expect(screen.queryByText(/upstream secret detail/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Resend cancellation' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send the cancel again' })).toBeInTheDocument();
   });
 });

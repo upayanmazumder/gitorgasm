@@ -26,8 +26,8 @@ const LABELS: Record<ResultStatus, string> = {
   invited: 'Invitation sent',
   unchanged: 'Unchanged',
   failed: 'Failed',
-  unknown: 'Outcome unknown',
-  not_attempted: 'Not attempted',
+  unknown: 'Not confirmed',
+  not_attempted: 'Not tried',
   running: 'In progress',
   queued: 'Waiting',
 };
@@ -55,8 +55,8 @@ const SUMMARY_TERMS: Partial<Record<ResultStatus, string>> = {
   invited: 'invited',
   unchanged: 'unchanged',
   failed: 'failed',
-  unknown: 'unknown',
-  not_attempted: 'not attempted',
+  unknown: 'not confirmed',
+  not_attempted: 'not tried',
 };
 
 // An invitation can report succeeded or invited. Both mean the same to the user.

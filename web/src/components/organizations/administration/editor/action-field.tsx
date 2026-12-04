@@ -1,29 +1,28 @@
-import { RadioField } from '@/components/ui';
-
 import { ACTION_LABELS, type Draft } from '../draft';
+import { OptionGroup } from './option-group';
 
 const KINDS = Object.keys(ACTION_LABELS) as Draft['kind'][];
 
 function helpText(kind: Draft['kind'], org: string) {
   switch (kind) {
     case 'invite':
-      return `GitHub sends each person an invitation to join ${org} as a member.`;
+      return `GitHub invites each person to join ${org} as a member.`;
     case 'team_membership':
-      return `People join the team as team members. GitHub invites people who are not members of ${org} yet.`;
+      return `People join the team. GitHub invites anyone who isn't in ${org} yet.`;
     case 'organization_role':
-      return 'Set the organization role of current members.';
+      return 'Make current members owners, or members again.';
     case 'member_removal':
       return `Remove current members from ${org}.`;
     case 'team_member_removal':
-      return 'Remove memberships from the selected team.';
+      return 'Remove people from the team you pick.';
     case 'invitation_cancellation':
-      return 'Cancel one pending invitation by its stable invitation ID.';
+      return 'Cancel one pending invitation.';
     case 'team_create':
-      return 'Create a team with an explicit name and privacy.';
+      return 'Create a team with a name and privacy.';
     case 'team_update':
-      return 'Update only the fields you explicitly select. Other fields remain unchanged.';
+      return 'Change only the team fields you pick.';
     case 'team_delete':
-      return 'Delete the selected team and its memberships.';
+      return 'Delete the team you pick and its memberships.';
   }
 }
 
@@ -35,23 +34,15 @@ interface Props {
 
 export function ActionField({ kind, org, onChange }: Props) {
   return (
-    <fieldset aria-describedby="people-action-help" className="min-w-0 space-y-2">
-      <legend className="mb-2 text-sm font-medium">Action</legend>
-      <div className="grid gap-2 md:flex md:flex-wrap md:gap-x-6">
-        {KINDS.map(option => (
-          <RadioField
-            key={option}
-            name="people-action"
-            value={option}
-            label={ACTION_LABELS[option]}
-            checked={kind === option}
-            onChange={() => onChange(option)}
-          />
-        ))}
-      </div>
-      <p id="people-action-help" className="max-w-[60ch] text-sm text-muted-foreground">
-        {helpText(kind, org)}
-      </p>
-    </fieldset>
+    <OptionGroup
+      legend="Action"
+      value={kind}
+      onChange={onChange}
+      options={KINDS.map(option => ({
+        value: option,
+        label: ACTION_LABELS[option],
+        description: helpText(option, org),
+      }))}
+    />
   );
 }

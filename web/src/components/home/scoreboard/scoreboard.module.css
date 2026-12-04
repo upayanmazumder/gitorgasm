@@ -25,7 +25,7 @@
 
 .pill {
   padding: 4px 12px;
-  border-radius: var(--pill-radius);
+  border-radius: 999px;
   background: var(--muted);
   font-size: 0.875rem;
   line-height: 1.5;
@@ -90,7 +90,7 @@
   display: block;
   height: 6px;
   overflow: hidden;
-  border-radius: var(--pill-radius);
+  border-radius: 999px;
   background: var(--chart-track);
 }
 

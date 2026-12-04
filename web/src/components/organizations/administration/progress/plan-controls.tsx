@@ -1,11 +1,14 @@
+'use client';
+
 import { useEffect, useState } from 'react';
 
-import { Button, CheckboxField, StatusMessage } from '@/components/ui';
-import { formatDateTime } from '@/utils';
+import { Notice, Timestamp } from '@/components/common';
+import { Button } from '@/components/ui';
 
 import type { Operation } from '../data';
-import { buildRequest, confirmLabel, describedFrozen, requiredAcknowledgment } from '../draft';
+import { buildRequest, requiredAcknowledgment } from '../draft';
 import { draftFromPlan } from '../draft/retry-draft';
+import { AcknowledgeField } from './acknowledge-field';
 import { usePlanActions } from './use-plan-actions';
 
 interface Props {
@@ -15,11 +18,9 @@ interface Props {
   onCheckRecent: () => void;
 }
 
-export function PlanControls({ login, operation, onOpen, onCheckRecent }: Props) {
-  const actions = usePlanActions(login, operation, onOpen);
-  const [acknowledged, setAcknowledged] = useState(false);
+function useExpired(expiresAt: string | null, flagged: boolean) {
   const [now, setNow] = useState(() => Date.now());
-  const deadline = operation.plan_expires_at ? Date.parse(operation.plan_expires_at) : null;
+  const deadline = expiresAt ? Date.parse(expiresAt) : null;
   useEffect(() => {
     if (deadline === null) return;
     const timer = window.setTimeout(
@@ -28,7 +29,13 @@ export function PlanControls({ login, operation, onOpen, onCheckRecent }: Props)
     );
     return () => window.clearTimeout(timer);
   }, [deadline]);
-  const expired = actions.expired || (deadline !== null && deadline <= now);
+  return flagged || (deadline !== null && deadline <= now);
+}
+
+export function PlanControls({ login, operation, onOpen, onCheckRecent }: Props) {
+  const actions = usePlanActions(login, operation, onOpen);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const expired = useExpired(operation.plan_expires_at, actions.expired);
   const draft = draftFromPlan(operation);
   const frozen = draft ? buildRequest(draft) : null;
   const acknowledgment = frozen ? requiredAcknowledgment(frozen) : null;
@@ -37,90 +44,70 @@ export function PlanControls({ login, operation, onOpen, onCheckRecent }: Props)
   const cancellable =
     ['queued', 'planning', 'ready', 'running'].includes(operation.status) &&
     !operation.cancel_requested_at;
+  const uncertain = actions.uncertain || actions.cancelUncertain;
 
   return (
     <div className="space-y-4">
-      {operation.mode === 'plan' && operation.plan_expires_at && (
+      {operation.mode === 'plan' && operation.plan_expires_at && !expired && (
         <p>
-          Plan expires{' '}
-          <time dateTime={operation.plan_expires_at}>
-            {formatDateTime(operation.plan_expires_at)}
-          </time>
-          .
+          Preview expires <Timestamp value={operation.plan_expires_at} mode="relative" />.
         </p>
       )}
       {operation.cancel_requested_at && (
-        <StatusMessage role="status">
-          Cancellation requested. Any changes already applied remain applied.
-        </StatusMessage>
+        <Notice>Cancel requested. Changes already applied stay applied.</Notice>
       )}
-      {actions.message && (
-        <StatusMessage role="alert" tone="error">
-          {actions.message}
-        </StatusMessage>
-      )}
-      {actions.uncertain || actions.cancelUncertain ? (
+      {actions.message && <Notice tone="error">{actions.message}</Notice>}
+      {uncertain ? (
         <div className="flex flex-wrap gap-3">
           <Button
             onClick={actions.cancelUncertain ? actions.cancel : actions.resend}
             disabled={actions.pending}
           >
-            {actions.cancelUncertain ? 'Resend cancellation' : 'Resend the same request'}
+            {actions.cancelUncertain ? 'Send the cancel again' : 'Send the same request again'}
           </Button>
           <Button variant="outline" onClick={onCheckRecent}>
-            Check recent requests
+            Check requests
           </Button>
         </div>
       ) : (
         <>
           {ready && expired && (
-            <StatusMessage role="alert">
-              This plan has expired. Create a new plan and review its fresh predictions; execution
-              will never start automatically.
-            </StatusMessage>
+            <Notice tone="warning" live="assertive">
+              This preview expired. Create a new one and check it. Nothing is applied on its own.
+            </Notice>
           )}
           {ready && !expired && frozen && (
             <>
-              <p>
-                Review every prediction below. This plan has made no GitHub changes. Confirming
-                creates a separate execution receipt and rechecks current access.
-              </p>
+              <p>This preview changed nothing on GitHub. Applying it checks your access again.</p>
               {acknowledgment && (
-                <CheckboxField
-                  label={
-                    acknowledgment === 'owner'
-                      ? 'I acknowledge this changes complete organization Owner access.'
-                      : acknowledgment === 'destructive'
-                        ? 'I acknowledge the selected removal, cancellation, or deletion.'
-                        : 'I acknowledge GitHub may invite people who are not members.'
-                  }
+                <AcknowledgeField
+                  kind={acknowledgment}
                   checked={acknowledged}
-                  onChange={event => setAcknowledged(event.target.checked)}
+                  onChange={setAcknowledged}
                 />
               )}
               <Button
+                variant={acknowledgment === 'destructive' ? 'destructive' : 'default'}
                 onClick={actions.confirm}
                 disabled={actions.pending || (!!acknowledgment && !acknowledged)}
               >
-                Confirm execution: {confirmLabel(describedFrozen(frozen))}
+                Apply changes
               </Button>
             </>
           )}
           {ready && expired && frozen && (
             <Button onClick={actions.newPlan} disabled={actions.pending}>
-              Create a new plan
+              Create a new preview
             </Button>
           )}
           {cancellable && (
             <Button variant="outline" onClick={actions.cancel} disabled={actions.pending}>
-              Cancel {operation.mode === 'plan' ? 'plan' : 'remaining work'}
+              {operation.mode === 'plan' ? 'Cancel preview' : 'Cancel remaining work'}
             </Button>
           )}
         </>
       )}
-      {actions.pending && (
-        <StatusMessage role="status">Sending your explicit request…</StatusMessage>
-      )}
+      {actions.pending && <Notice>Sending your request…</Notice>}
     </div>
   );
 }

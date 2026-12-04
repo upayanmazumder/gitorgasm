@@ -1,7 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { choose, mockApi, operation, paste, renderPeople, review } from './people-test-helpers';
+import {
+  choose,
+  mockApi,
+  operation,
+  paste,
+  renderPeople,
+  review,
+  selectOption,
+} from './people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,7 +33,7 @@ describe('People request review', () => {
     expect(listed('Exact targets in this request')).toEqual(['alice', 'Bob']);
     expect(screen.getByText('Invite 2 people to acme as members.')).toBeInTheDocument();
     expect(api.to('POST', '/operations')).toHaveLength(0);
-    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
+    await user.click(screen.getByRole('button', { name: 'Create preview' }));
     await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(1));
     const [post] = api.to('POST', '/operations');
     expect(post.headers['Idempotency-Key']).toMatch(UUID);
@@ -48,9 +56,9 @@ describe('People request review', () => {
     await choose(user, 'Organization owner');
     await review(user);
     const ack = screen.getByRole('checkbox', {
-      name: /I understand this changes complete administrative access/,
+      name: /I understand this changes full admin access/,
     });
-    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
+    await user.click(screen.getByRole('button', { name: 'Create preview' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Select the confirmation box');
     await waitFor(() => expect(ack).toHaveFocus());
     await user.click(ack);
@@ -59,7 +67,7 @@ describe('People request review', () => {
     await review(user);
     expect(
       screen.getByRole('checkbox', {
-        name: /I understand this changes complete administrative access/,
+        name: /I understand this changes full admin access/,
       })
     ).not.toBeChecked();
     expect(api.to('POST', '/operations')).toHaveLength(0);
@@ -74,13 +82,13 @@ describe('People request review', () => {
     });
     const { user } = renderPeople();
     await choose(user, 'Add to a team');
-    await user.selectOptions(await screen.findByRole('combobox', { name: 'Team' }), 'Platform');
+    await selectOption(user, 'Team', 'Platform');
     await user.click(await screen.findByRole('checkbox', { name: 'alice' }));
     await paste(user, 'carol');
     await review(user);
     expect(listed('Exact targets in this request')).toEqual(['alice', 'carol']);
     expect(screen.getByText(/GitHub may invite carol to acme/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
+    await user.click(screen.getByRole('button', { name: 'Create preview' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Select the confirmation box');
     expect(api.to('POST', '/operations')).toHaveLength(0);
   });

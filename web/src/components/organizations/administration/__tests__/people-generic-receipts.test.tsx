@@ -107,7 +107,7 @@ describe('generic receipt reads', () => {
       search: `?receipt=${receiptId(1)}`,
       advanceTimers: vi.advanceTimersByTime,
     });
-    expect(await screen.findByText('Platform team')).toBeInTheDocument();
+    expect((await screen.findAllByText('Platform team')).length).toBeGreaterThan(0);
 
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 

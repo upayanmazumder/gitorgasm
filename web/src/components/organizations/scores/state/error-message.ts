@@ -6,19 +6,19 @@ export function errorMessage(error: unknown, fallback: string): string {
   if (scoreMessage) return scoreMessage;
   switch (error.code) {
     case 'invalid_query':
-      return 'The scoring options are not valid. Check the dates, filters, and rules.';
+      return "The filters aren't valid. Check the dates, filters, and scoring rules.";
     case 'invalid_name':
-      return 'Preset names need 1 to 80 printable characters.';
+      return 'View names need 1 to 80 printable characters.';
     case 'preset_limit':
-      return 'This organization has the maximum number of presets. Remove one first.';
+      return 'This organization has the most saved views allowed. Delete one first.';
     case 'preset_active':
-      return 'Activate another preset before removing the active preset.';
+      return 'Make another view active before deleting this one.';
     case 'preset_not_found':
-      return 'This preset no longer exists. Reload the saved presets.';
+      return 'This view no longer exists. Reload the saved views.';
     case 'not_owner':
-      return 'Only current organization owners can change saved presets.';
+      return 'Only organization owners can change saved views.';
     case 'organization_not_found':
-      return 'You do not have access to this organization.';
+      return "You don't have access to this organization.";
   }
   if (error.status === 401) return 'Your session ended. Sign in again.';
   if (isServiceUnavailable(error))

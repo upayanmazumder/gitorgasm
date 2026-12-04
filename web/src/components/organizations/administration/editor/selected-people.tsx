@@ -32,37 +32,44 @@ export function SelectedPeople({
   }
 
   return (
-    <div className="space-y-4">
-      <h3 tabIndex={-1} ref={register('selected')}>
-        Selected people
-      </h3>
-      <p role="status" className="tabular-nums">
-        {people.length} of {max} selected
-      </p>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 tabIndex={-1} ref={register('selected')}>
+          Selected people
+        </h4>
+        <p role="status" className="text-sm text-muted-foreground tabular">
+          {people.length} of {max} selected
+        </p>
+      </div>
       {people.length === 0 ? (
         <p className="text-muted-foreground">No one selected yet.</p>
       ) : (
-        <ul aria-label="Selected people" className="divide-y divide-border border-y border-border">
+        <ul aria-label="Selected people" className="divide-y rounded-lg border">
           {people.map((person, index) => {
             const blocked = blockedReason(person, kind, actor);
             const note = blocked ? blockedNote(blocked, org) : personNote(person, kind, org);
             return (
               <li
                 key={person.key}
-                className="flex flex-col gap-2 py-3 md:flex-row md:items-center md:justify-between"
+                className="flex flex-col gap-2 px-4 py-2.5 md:flex-row md:items-center md:justify-between"
               >
                 <div>
                   <span className="font-semibold wrap-anywhere">{person.login}</span>
                   {note && (
                     <span
-                      className={blocked ? 'block text-sm' : 'block text-sm text-muted-foreground'}
+                      className={
+                        blocked
+                          ? 'block text-sm text-destructive'
+                          : 'block text-sm text-muted-foreground'
+                      }
                     >
                       {note}
                     </span>
                   )}
                 </div>
                 <Button
-                  variant="outline"
+                  variant="ghost"
+                  size="sm"
                   aria-label={`Remove ${person.login}`}
                   ref={register(`remove:${person.key}`)}
                   onClick={() => remove(index)}
@@ -77,6 +84,7 @@ export function SelectedPeople({
       {people.length > 0 && (
         <Button
           variant="outline"
+          size="sm"
           onClick={() => {
             onChange([]);
             focus('selected');

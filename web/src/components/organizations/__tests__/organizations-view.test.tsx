@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +7,12 @@ import { api, ApiError } from '@/api';
 import { organization, setup, user } from './organizations-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
+
+function serve(organizations: readonly object[] = [organization]) {
+  return vi.spyOn(api, 'request').mockImplementation(async config => ({
+    data: config.url === '/v1/me' ? user : { data: organizations },
+  }));
+}
 
 describe('organization authorization', () => {
   it('offers sign-in without fetching organizations for a signed-out visitor', async () => {
@@ -18,31 +24,33 @@ describe('organization authorization', () => {
       'href',
       '/api/v1/auth/login'
     );
+    expect(screen.getByRole('heading', { name: 'Sign in to get started' })).toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('link', { name: 'Install GitHub App' })).not.toBeInTheDocument();
   });
 
   it('keeps API failures distinct from being signed out and allows retry', async () => {
-    vi.spyOn(api, 'request')
-      .mockRejectedValueOnce(new ApiError({ message: 'Unavailable', status: 503 }))
-      .mockResolvedValue({ data: user });
+    vi.spyOn(api, 'request').mockRejectedValueOnce(
+      new ApiError({ message: 'Unavailable', status: 503 })
+    );
     setup();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not check your session');
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check your session");
     expect(screen.queryByRole('link', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
+    serve();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('@alice')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'acme' })).toBeInTheDocument();
   });
 
   it('hides cached organizations when the session expires during a list refresh', async () => {
-    const request = vi.spyOn(api, 'request').mockImplementation(async config => ({
-      data: config.url === '/v1/me' ? user : { data: [organization] },
-    }));
-    setup();
-    await screen.findByRole('link', { name: /acme/ });
+    const request = serve();
+    const client = setup();
+    await screen.findByRole('link', { name: 'acme' });
     request.mockRejectedValue(new ApiError({ message: 'Unauthorized', status: 401 }));
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Check organizations' }));
+    await act(() =>
+      client.refetchQueries({ predicate: query => query.queryKey[0] === 'organizations' })
+    );
     expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /acme/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'acme' })).not.toBeInTheDocument();
   });
 
   it('reports an unreachable service on the session check and recovers on an explicit retry', async () => {
@@ -66,33 +74,75 @@ describe('organization authorization', () => {
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
     // A refetch of a query that never had data returns to pending, so the alert and button leave.
-    expect(await screen.findByText('Checking your session…')).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Loading' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
 
     retried.resolve({ data: user });
-    expect(await screen.findByText('@alice')).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: /acme/ })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'acme' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('keeps the identity visible when the organization list is unreachable and recovers on Check organizations', async () => {
+  it('reports an unreachable organization list and recovers on Try again', async () => {
     const request = vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url === '/v1/me') return { data: user };
       throw new ApiError({ message: 'Network Error', code: 'ERR_NETWORK' });
     });
     setup();
-    expect(await screen.findByText('@alice')).toBeInTheDocument();
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      /organizations\. The service may be temporarily unavailable/
-    );
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("Couldn't load your organizations");
+    expect(alert).toHaveTextContent(/temporarily unavailable/);
     expect(screen.queryByRole('link', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
 
     request.mockImplementation(async config => ({
       data: config.url === '/v1/me' ? user : { data: [organization] },
     }));
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Check organizations' }));
-    expect(await screen.findByRole('link', { name: /acme/ })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('link', { name: 'acme' })).toBeInTheDocument();
+  });
+});
+
+describe('organization grid', () => {
+  it('links each organization to its overview and shows its sync state', async () => {
+    serve([
+      organization,
+      { login: 'beta', repository_count: 1, suspended: true, last_synced_at: null },
+      {
+        login: 'gamma',
+        repository_count: 1200,
+        suspended: false,
+        last_synced_at: '2026-12-04T09:00:00Z',
+      },
+    ]);
+    setup();
+    expect(await screen.findByRole('link', { name: 'acme' })).toHaveAttribute(
+      'href',
+      '/organizations/acme'
+    );
+    const cards = screen.getAllByRole('listitem');
+    expect(cards[0]).toHaveTextContent('2 repositories');
+    expect(cards[0]).toHaveTextContent('First sync pending');
+    expect(cards[1]).toHaveTextContent('1 repository');
+    expect(cards[1]).toHaveTextContent('Suspended');
+    expect(cards[2]).toHaveTextContent('1,200 repositories');
+    expect(cards[2]).toHaveTextContent('Synced');
+    expect(cards[2].querySelector('time')).toHaveAttribute('datetime', '2026-12-04T09:00:00.000Z');
+    expect(screen.getByRole('link', { name: 'Add organization' })).toHaveAttribute(
+      'href',
+      '/api/v1/auth/install'
+    );
+  });
+
+  it('offers the GitHub App install when no organization is connected', async () => {
+    serve([]);
+    setup();
+    expect(
+      await screen.findByRole('heading', { name: 'No organizations yet' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Install GitHub App' })).toHaveAttribute(
+      'href',
+      '/api/v1/auth/install'
+    );
   });
 });

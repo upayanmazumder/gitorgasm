@@ -1,8 +1,9 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { syncStatusSchema, type SyncStatus } from '../schemas';
-import { SyncDetails } from '../sync-details';
+import { SyncActivity } from '../sync-activity';
+import { SyncSummary } from '../sync-summary';
 import { peopleSyncPending, syncStatusPending } from '../use-sync-status';
 
 const complete: SyncStatus = {
@@ -68,11 +69,11 @@ describe('independent organization sync state', () => {
   });
 
   it.each([
-    [0, 'Contribution ingestion failed. No scores have been published yet.'],
-    [2, 'Contribution ingestion failed. Previously published scores remain available.'],
-  ])('reports whether a failed ingestion has published scores (%i)', (generation, message) => {
-    const { getByRole } = render(
-      <SyncDetails
+    [0, 'Collecting activity failed. No scores are ready yet.'],
+    [2, 'Collecting activity failed. The last ready scores are still shown.'],
+  ])('reports whether a failed collection has ready scores (%i)', (generation, message) => {
+    render(
+      <SyncActivity
         status={{
           ...complete,
           scoring: {
@@ -87,12 +88,32 @@ describe('independent organization sync state', () => {
         }}
       />
     );
-    expect(getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
   });
 
-  it('converts database offsets to UTC across metadata, directory, and scoring status', () => {
+  it('explains a repository sync failure in plain words', () => {
+    render(
+      <SyncActivity status={{ ...complete, state: 'failed', error: 'github_rate_limited' }} />
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Repository sync failed');
+    expect(alert).toHaveTextContent(
+      'GitHub rate limit reached. The last synced data is still shown.'
+    );
+  });
+
+  it('asks for patience while activity inputs are still incomplete', () => {
+    render(
+      <SyncActivity status={{ ...complete, scoring: { ...complete.scoring, input_version: 1 } }} />
+    );
+    expect(
+      screen.getByText("Activity is still being collected. Scores appear once it's done.")
+    ).toBeInTheDocument();
+  });
+
+  it('marks up database offsets as UTC instants across repositories, people, and scores', () => {
     const { container } = render(
-      <SyncDetails
+      <SyncSummary
         status={{
           ...complete,
           succeeded_at: '2026-12-01T05:30:02+05:30',
@@ -102,6 +123,7 @@ describe('independent organization sync state', () => {
           },
           scoring: {
             ...complete.scoring,
+            last_scored_at: null,
             data_as_of: '2026-12-03T05:30:02+05:30',
           },
         }}
@@ -109,8 +131,16 @@ describe('independent organization sync state', () => {
     );
 
     expect(container).not.toHaveTextContent('+05:30');
-    expect(container).toHaveTextContent('2026-12-01T00:00:02.000Z');
-    expect(container).toHaveTextContent('2026-12-02T00:00:02.000Z');
-    expect(container).toHaveTextContent('2026-12-03T00:00:02.000Z');
+    expect(container).not.toHaveTextContent('UTC');
+    const instants = [...container.querySelectorAll('time')].map(time =>
+      time.getAttribute('datetime')
+    );
+    expect(instants).toEqual([
+      '2026-12-01T00:00:02.000Z',
+      '2026-12-02T00:00:02.000Z',
+      '2026-12-03T00:00:02.000Z',
+    ]);
+    expect(screen.getByText('Not ready yet')).toBeInTheDocument();
+    expect(screen.getByText('Synced')).toBeInTheDocument();
   });
 });

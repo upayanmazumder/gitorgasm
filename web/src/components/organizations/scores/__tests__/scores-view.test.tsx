@@ -94,12 +94,16 @@ describe('ScoresView', () => {
       return { data: daily };
     });
     renderScores();
-    const retry = await screen.findByRole('button', { name: 'Retry presets' });
-    expect(screen.getByRole('alert')).toHaveTextContent('Could not load saved presets. Try again.');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Saved views' }));
+    const retry = await screen.findByRole('button', { name: 'Try loading views again' });
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load saved views. Try again.');
     expect(screen.queryByText(/leaked/)).not.toBeInTheDocument();
-    await userEvent.setup().click(retry);
+    await user.click(retry);
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Retry presets' })).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Try loading views again' })
+      ).not.toBeInTheDocument()
     );
     expect(presetCalls).toBe(2);
   });
@@ -113,13 +117,14 @@ describe('ScoresView', () => {
     renderScores();
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('Complete scoring rules in JSON'), 'nope');
+    await user.click(screen.getByRole('button', { name: 'More filters' }));
+    await user.type(screen.getByLabelText('Scoring rules (JSON)'), 'nope');
     await user.click(screen.getByRole('button', { name: 'Show scores' }));
     expect(await screen.findByText('Scoring rules must be valid JSON.')).toBeInTheDocument();
-    await user.clear(screen.getByLabelText('Complete scoring rules in JSON'));
+    await user.clear(screen.getByLabelText('Scoring rules (JSON)'));
     await user.click(screen.getByRole('button', { name: 'Show scores' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not calculate scores. Choose Show scores to retry.'
+      "Couldn't calculate scores. Choose Show scores to try again."
     );
     expect(screen.queryByText(/socket hang up/)).not.toBeInTheDocument();
   });
@@ -133,15 +138,19 @@ describe('ScoresView', () => {
       'href',
       '/organizations/acme/contributors/9'
     );
-    expect(screen.getByRole('link', { name: 'Scores' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.queryByRole('button', { name: 'Save preset' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Export scoring options' })).toBeEnabled();
-    await userEvent.setup().selectOptions(screen.getByLabelText('Score table'), 'teams');
+    expect(screen.getByRole('heading', { level: 1, name: 'Scores' })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Show details for alice' }));
+    expect(screen.getByText('Penalties')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Teams' }));
     expect(screen.getByText('Empty team')).toBeInTheDocument();
     expect(screen.getByText('0 members')).toBeInTheDocument();
-    expect(screen.getByText('12')).toBeInTheDocument();
-    await userEvent.setup().selectOptions(screen.getByLabelText('Score table'), 'repositories');
+    expect(screen.getByText('+12')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Repositories' }));
     expect(screen.getByText('acme/api')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Saved views' }));
+    expect(await screen.findByRole('button', { name: 'Export JSON' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Save current filters' })).not.toBeInTheDocument();
   });
 
   it('keeps a custom result during another calculation and after it fails', async () => {
@@ -182,8 +191,9 @@ describe('ScoresView', () => {
     renderScores();
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('Repository (full name)'), 'acme/frontend');
-    await user.selectOptions(screen.getByLabelText('Score table'), 'teams');
+    await user.click(screen.getByRole('button', { name: 'More filters' }));
+    await user.type(screen.getByLabelText('Repository'), 'acme/frontend');
+    await user.click(screen.getByRole('tab', { name: 'Teams' }));
     await user.click(screen.getByRole('button', { name: 'Export CSV' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Scoring is busy/);
     expect(spy).toHaveBeenCalledWith(

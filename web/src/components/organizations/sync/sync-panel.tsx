@@ -1,37 +1,41 @@
 'use client';
 
-import { Button, panelVariants, StatusMessage } from '@/components/ui';
+import { LoadingRows, Notice, SectionCard } from '@/components/common';
+import { Button } from '@/components/ui';
 
 import { ReadError } from '../feedback';
-import { SyncDetails } from './sync-details';
+import { SyncActivity } from './sync-activity';
+import { SyncCompactProgress } from './sync-compact-progress';
+import { SyncNowButton } from './sync-now-button';
+import { SyncSummary } from './sync-summary';
 import { useSyncNow } from './use-sync-now';
 import { syncStatusPending, type SyncStatusQuery } from './use-sync-status';
 
 interface Props {
   login: string;
   query: SyncStatusQuery;
+  size?: 'full' | 'compact';
 }
 
-export function SyncPanel({ login, query }: Props) {
+export function SyncPanel({ login, query, size = 'full' }: Props) {
   const sync = useSyncNow(login);
-  const status = query.data;
-  const pending = status?.state === 'queued' || status?.state === 'running';
-  return (
-    <section className={panelVariants({ className: 'space-y-6 p-6' })}>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2>Sync and scoring status</h2>
-        <Button
-          disabled={sync.isPending || pending || !status || query.isError}
-          onClick={() => sync.mutate()}
-        >
-          {sync.isPending ? 'Requesting sync…' : pending ? 'Sync pending' : 'Sync now'}
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Metadata, the People directory, and contribution scores update independently. Pending work
-        refreshes every 3 seconds only while this page is visible.
-      </p>
-      {query.isPending && <StatusMessage role="status">Loading sync status…</StatusMessage>}
+  const status = query.isError ? undefined : query.data;
+  const compact = size === 'compact';
+  const running = status?.state === 'queued' || status?.state === 'running';
+
+  const syncNow = (
+    <SyncNowButton
+      compact={compact}
+      requesting={sync.isPending}
+      running={running}
+      disabled={!status}
+      onClick={() => sync.mutate()}
+    />
+  );
+
+  const body = (
+    <div className="space-y-4">
+      {query.isPending && <LoadingRows rows={4} columns={2} />}
       {query.isError && (
         <ReadError
           error={query.error}
@@ -41,7 +45,9 @@ export function SyncPanel({ login, query }: Props) {
           onRetry={() => void query.refetch()}
         />
       )}
-      {status && !query.isError && <SyncDetails status={status} />}
+      {status && compact && <SyncCompactProgress status={status} />}
+      {status && <SyncSummary status={status} columns={compact ? 1 : 2} />}
+      {status && !compact && <SyncActivity status={status} />}
       {sync.isError && (
         <ReadError
           error={sync.error}
@@ -52,16 +58,48 @@ export function SyncPanel({ login, query }: Props) {
         />
       )}
       {sync.isSuccess && (
-        <StatusMessage role="status" tone="success">
-          {sync.data.duplicate ? 'A pending sync already exists.' : 'Sync queued.'} Job{' '}
-          {sync.data.job_id}.
-        </StatusMessage>
+        <Notice tone="success">
+          {sync.data.duplicate ? 'A sync is already queued.' : 'Sync queued.'}
+        </Notice>
       )}
-      {status && !syncStatusPending(status) && !query.isError && (
-        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          Check status again
-        </Button>
-      )}
-    </section>
+    </div>
+  );
+
+  if (compact) {
+    return (
+      <div className="space-y-4">
+        {body}
+        {syncNow}
+      </div>
+    );
+  }
+
+  return (
+    <SectionCard
+      title="Data sync"
+      description="Repositories, people, and scores update on their own. This refreshes while the page is open."
+      actions={syncNow}
+      footer={
+        status && (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground tabular">
+              Data version {status.scoring.input_version}
+            </p>
+            {!syncStatusPending(status) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                Check again
+              </Button>
+            )}
+          </div>
+        )
+      }
+    >
+      {body}
+    </SectionCard>
   );
 }

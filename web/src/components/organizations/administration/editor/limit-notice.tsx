@@ -1,9 +1,9 @@
-import { StatusMessage } from '@/components/ui';
+import { Notice } from '@/components/common';
 
 export function LimitNotice({ max }: { max: number }) {
   return (
-    <StatusMessage role="status">
-      You selected {max} people. A request can include at most {max}.
-    </StatusMessage>
+    <Notice tone="info">
+      You picked {max} people. One change can include at most {max}.
+    </Notice>
   );
 }

@@ -52,7 +52,10 @@ describe('People access gate', () => {
     renderPeople();
 
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Review request' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New change' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
   });
 
   it('shows an outage as retryable and never as a signed-out page', async () => {
@@ -63,19 +66,6 @@ describe('People access gate', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
     expect(screen.queryByRole('link', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
     expect(screen.queryByText(/SECRET/)).not.toBeInTheDocument();
-  });
-
-  it('marks the People link as the current section', async () => {
-    mockApi();
-    renderPeople();
-
-    expect(await screen.findByRole('heading', { name: 'New request' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'People' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Scores' })).not.toHaveAttribute('aria-current');
-    expect(screen.getByRole('link', { name: 'Scores' })).toHaveAttribute(
-      'href',
-      '/organizations/acme'
-    );
   });
 
   it('shows verified Owners a read-only role directory and nullable invitations without Members write', async () => {
@@ -102,12 +92,13 @@ describe('People access gate', () => {
       }),
     });
     renderPeople();
-    expect(
-      await screen.findByRole('heading', { name: 'Organization member directory' })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Members' })).toBeInTheDocument();
     expect(await screen.findByText('Unresolved invitee · invitation 80')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Audit history' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Review request' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Audit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New change' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   });
 
@@ -120,8 +111,11 @@ describe('People access gate', () => {
     });
     renderPeople();
     await screen.findByRole('heading', { name: 'The GitHub App needs member access' });
-    expect(screen.queryByRole('heading', { name: 'Audit history' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Review request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Audit' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New change' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
     expect(api.to('POST', '/operations')).toHaveLength(0);
   });
 });

@@ -7,7 +7,7 @@ export interface FormFieldsProps {
 
 export function textField(
   { form, set }: FormFieldsProps,
-  key: 'start' | 'end' | 'search' | 'repository' | 'userId' | 'kinds'
+  key: 'search' | 'repository' | 'userId' | 'kinds'
 ) {
   return {
     value: form[key],

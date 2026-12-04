@@ -1,87 +1,33 @@
-import { panelVariants } from '@/components/ui';
-
-import { AuditPanel } from '../audit';
 import type { Capability } from '../data';
-import { RequestEditor } from '../editor';
 import { RecentRequests } from '../history';
-import { OperationProgress } from '../progress';
-import { RequestReview } from '../review';
-import { PeopleDirectory } from './people-directory';
+import { ChangeSheet } from './change-sheet';
+import { PeopleTabs } from './people-tabs';
 import { usePeopleWorkspace } from './use-people-workspace';
 
 interface Props {
   login: string;
   capability: Capability;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
-export function PeopleWorkspace({ login, capability }: Props) {
-  const workspace = usePeopleWorkspace(login, capability);
-  const { state, receipt, operation, register, focus, dispatch } = workspace;
-  const { phase, draft } = state;
-  // Review again replaces the whole draft, so it needs an empty editor.
-  const reviewAgainHelp =
-    phase.name !== 'editing'
-      ? 'Finish or edit the current request first.'
-      : draft.people.length > 0
-        ? 'Clear the selected people first.'
-        : null;
-
+export function PeopleWorkspace({ login, capability, open, onOpenChange }: Props) {
+  const workspace = usePeopleWorkspace(login, capability, { open, onOpenChange });
   return (
     <>
-      {receipt !== null && (
-        <OperationProgress
-          key={receipt}
-          login={login}
-          receipt={receipt}
-          query={operation}
-          reviewAgainHelp={reviewAgainHelp}
-          onReviewAgain={workspace.reviewAgain}
-          onClose={workspace.closeProgress}
-          register={register}
-          onOpen={workspace.openReceipt}
-          onCheckRecent={workspace.checkRecent}
-        />
-      )}
-      <section
-        aria-labelledby="people-request-heading"
-        className={panelVariants({ className: 'space-y-6' })}
-      >
-        <h2 id="people-request-heading" tabIndex={-1} ref={register('request')}>
-          {phase.name === 'editing' ? 'New request' : 'Review request'}
-        </h2>
-        {phase.name === 'editing' ? (
-          <RequestEditor
-            login={login}
-            capability={capability}
-            draft={draft}
-            errors={phase.errors}
-            dispatch={dispatch}
-            onReview={workspace.review}
-            focus={focus}
-            register={register}
-          />
-        ) : (
-          <RequestReview
-            org={login}
-            phase={phase}
-            register={register}
-            onAcknowledge={value => dispatch({ type: 'acknowledge', value })}
-            onConfirm={workspace.confirm}
-            onEdit={workspace.backToEditor}
-            onResend={workspace.resend}
-            onCheckRecent={workspace.checkRecent}
-          />
-        )}
-      </section>
-      <RecentRequests
+      <PeopleTabs
         login={login}
-        receipt={receipt}
-        active={operation.data}
-        onOpen={workspace.openReceipt}
-        register={register}
+        requests={
+          <RecentRequests
+            login={login}
+            receipt={workspace.receipt}
+            active={workspace.operation.data}
+            onOpen={workspace.openReceipt}
+            register={workspace.register}
+          />
+        }
       />
-      <PeopleDirectory login={login} />
-      <AuditPanel login={login} />
+      <ChangeSheet login={login} capability={capability} workspace={workspace} />
     </>
   );
 }

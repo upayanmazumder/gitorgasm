@@ -13,7 +13,7 @@ const state: AnalyticsState = {
 };
 
 function show(overrides: Partial<AnalyticsState>, status = syncStatus()) {
-  render(
+  return render(
     <DataStatus
       login="acme"
       state={{ ...state, ...overrides }}
@@ -22,17 +22,22 @@ function show(overrides: Partial<AnalyticsState>, status = syncStatus()) {
   );
 }
 
+function expectUpdatedTime(container: HTMLElement) {
+  expect(screen.getByText(/^Updated/)).toBeInTheDocument();
+  expect(container.querySelector('time[datetime="2026-12-01T00:00:00.000Z"]')).toBeInTheDocument();
+}
+
 describe('Analytics DataStatus with queue progress', () => {
-  it('keeps legacy copy and publication time without processing', () => {
-    show({ pending: true });
+  it('shows the stored state and the update time without processing', () => {
+    const { container } = show({ pending: true });
     expect(screen.getByRole('status')).toHaveTextContent(
-      'An update is pending. Showing previously published activity.'
+      'An update is on the way. Showing the last ready activity.'
     );
-    expect(screen.getByText(/Data as of 2026-12-01T00:00:00.000Z \(UTC\)/)).toBeInTheDocument();
+    expectUpdatedTime(container);
   });
 
-  it('lets running ingestion win over a historical failure and keeps the data boundary', () => {
-    show(
+  it('lets running collection win over a historical failure and keeps the update time', () => {
+    const { container } = show(
       { ingestion_failed: true, pending: true },
       syncStatus({
         processing: processing({
@@ -43,27 +48,28 @@ describe('Analytics DataStatus with queue progress', () => {
     );
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion is running. The previous attempt failed. Showing previously published activity.'
+      'Collecting activity from GitHub. The last try failed. Showing the last ready activity.'
     );
-    expect(screen.getByText(/2 of 9 tracked repositories handled/)).toBeInTheDocument();
-    expect(screen.getByText(/Data as of 2026-12-01T00:00:00.000Z/)).toBeInTheDocument();
+    expect(screen.queryByText(/collection failed/)).not.toBeInTheDocument();
+    expect(screen.getByText('2 of 9')).toBeInTheDocument();
+    expectUpdatedTime(container);
   });
 
-  it('keeps a scoped publication visible while full collection runs', () => {
-    show(
+  it('keeps scoped ready activity visible while full collection runs', () => {
+    const { container } = show(
       { last_ingested_at: null, fresh: false, pending: true },
       syncStatus({
         processing: processing({ ingestion: { state: 'running', retry_at: null } }),
       })
     );
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion is running. Showing previously published activity.'
+      'Collecting activity from GitHub. Showing the last ready activity.'
     );
-    expect(screen.getByText(/Data as of 2026-12-01T00:00:00.000Z/)).toBeInTheDocument();
+    expectUpdatedTime(container);
   });
 
-  it('lists the long-running repository beside the running message and keeps the data boundary', () => {
-    show(
+  it('lists the long-running repository beside the running message', () => {
+    const { container } = show(
       { pending: true },
       syncStatus({
         processing: processing({
@@ -73,32 +79,38 @@ describe('Analytics DataStatus with queue progress', () => {
       })
     );
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    const item = screen.getByRole('listitem');
-    expect(item).toHaveTextContent('acme/monolith');
-    expect(item).toHaveTextContent('Issues');
-    expect(screen.getByText(/Data as of 2026-12-01T00:00:00.000Z/)).toBeInTheDocument();
+    expect(screen.getByText('acme/monolith')).toBeInTheDocument();
+    expect(screen.getByText('Issues')).toBeInTheDocument();
+    expectUpdatedTime(container);
   });
 
-  it('does not claim full coverage after a scoped publication', () => {
+  it('does not claim full coverage after a scoped collection', () => {
     show({ last_ingested_at: null, fresh: false });
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Showing published activity. Full organization coverage is not confirmed.'
+      'Showing ready activity. Some repositories may not be collected yet.'
     );
   });
 
-  it('does not claim activity exists before the first ingestion and links stopped work to its sync status', () => {
-    show(
+  it('says activity is up to date when fresh', () => {
+    show({});
+    expect(screen.getByRole('status')).toHaveTextContent('Activity is up to date.');
+  });
+
+  it('does not claim activity exists before the first collection and links stopped work to sync status', () => {
+    const { container } = show(
       { last_ingested_at: null, data_as_of: null },
       syncStatus({
         processing: processing({ ingestion: { state: 'failed', retry_at: null } }),
       })
     );
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion stopped after a failure. No activity has been published yet.'
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Collecting activity stopped after an error. No activity is ready yet.'
     );
-    expect(screen.getByRole('link', { name: 'Review sync status' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Check sync status' })).toHaveAttribute(
       'href',
       '/organizations/acme/repositories'
     );
+    expect(screen.queryByText(/^Updated/)).not.toBeInTheDocument();
+    expect(container.querySelector('time')).not.toBeInTheDocument();
   });
 });

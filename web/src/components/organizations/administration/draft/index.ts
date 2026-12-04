@@ -15,7 +15,6 @@ export { readImportFile } from './read-import-file';
 export {
   ACTION_LABELS,
   buildRequest,
-  confirmLabel,
   describedFrozen,
   describeRequest,
   people,

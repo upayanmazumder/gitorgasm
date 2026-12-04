@@ -1,73 +1,74 @@
-import { panelVariants } from '@/components/ui';
+import type { ReactNode } from 'react';
+import { ExternalLink } from 'lucide-react';
 
-import { eventTotal } from '../analytics/display';
+import { DataTable, SectionCard, type Column } from '@/components/common';
+import { formatCount } from '@/utils/number';
+
+import { eventTotal } from '../analytics';
 import type { Repository } from './data';
 
 interface Props {
   repositories: Repository[];
-  ingested: boolean;
+  collected: boolean;
+  footer?: ReactNode;
 }
 
-export function ProfileRepositories({ repositories, ingested }: Props) {
+function githubUrl(fullName: string) {
+  return `https://github.com/${fullName.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+const columns: Column<Repository>[] = [
+  {
+    id: 'repository',
+    header: 'Repository',
+    className: 'max-w-64 wrap-anywhere',
+    cell: repository => (
+      <a
+        href={githubUrl(repository.full_name)}
+        aria-label={`Open ${repository.full_name} on GitHub`}
+        className="inline-flex items-center gap-1.5 underline-offset-4 hover:underline"
+      >
+        {repository.full_name}
+        <ExternalLink aria-hidden="true" className="size-3.5 text-muted-foreground" />
+      </a>
+    ),
+  },
+  {
+    id: 'events',
+    header: 'Events',
+    align: 'end',
+    cell: repository => formatCount(eventTotal(repository.counts)),
+  },
+  {
+    id: 'additions',
+    header: 'Lines added',
+    align: 'end',
+    cell: repository => formatCount(repository.additions),
+  },
+  {
+    id: 'deletions',
+    header: 'Lines removed',
+    align: 'end',
+    cell: repository => formatCount(repository.deletions),
+  },
+];
+
+export function ProfileRepositories({ repositories, collected, footer }: Props) {
   return (
-    <section
-      aria-labelledby="profile-repositories-heading"
-      className={panelVariants({ className: 'min-w-0 space-y-4' })}
-    >
-      <h2 id="profile-repositories-heading">Repository activity</h2>
-      {repositories.length ? (
-        <div
-          className="max-w-full overflow-x-auto"
-          role="region"
-          aria-label="Contributor repository activity"
-          tabIndex={0}
-        >
-          <table className="w-full min-w-[34rem] text-left">
-            <caption className="sr-only">
-              Recorded events and line totals by repository in the contributor period
-            </caption>
-            <thead>
-              <tr className="border-b border-border">
-                <th scope="col" className="p-3">
-                  Repository
-                </th>
-                <th scope="col" className="p-3 text-right">
-                  Events
-                </th>
-                <th scope="col" className="p-3 text-right">
-                  Lines added
-                </th>
-                <th scope="col" className="p-3 text-right">
-                  Lines deleted
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {repositories.map(repository => (
-                <tr key={repository.repository_id} className="border-b border-border last:border-0">
-                  <th scope="row" className="max-w-64 p-3 font-normal wrap-anywhere">
-                    <a
-                      className="underline underline-offset-4"
-                      href={`https://github.com/${repository.full_name.split('/').map(encodeURIComponent).join('/')}`}
-                    >
-                      {repository.full_name}
-                    </a>
-                  </th>
-                  <td className="p-3 text-right tabular-nums">{eventTotal(repository.counts)}</td>
-                  <td className="p-3 text-right tabular-nums">{repository.additions}</td>
-                  <td className="p-3 text-right tabular-nums">{repository.deletions}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p className="text-muted-foreground">
-          {ingested
-            ? 'No repository activity in this period.'
-            : 'Repository activity has not been ingested yet.'}
-        </p>
-      )}
-    </section>
+    <SectionCard title="Repositories" footer={footer}>
+      <DataTable
+        caption="Events and line changes by repository in this period"
+        columns={columns}
+        rows={repositories}
+        getKey={repository => String(repository.repository_id)}
+        empty={
+          <p className="text-muted-foreground">
+            {collected
+              ? 'No repository activity in this period.'
+              : 'Repository activity shows up after the first sync.'}
+          </p>
+        }
+      />
+    </SectionCard>
   );
 }

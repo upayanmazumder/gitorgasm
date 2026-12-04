@@ -1,3 +1,6 @@
+import { KeyValueList } from '@/components/common';
+import { formatCount } from '@/utils/number';
+
 import type { ScoreTotals } from '../data';
 
 const categories = [
@@ -9,24 +12,26 @@ const categories = [
   ['comments', 'Comments'],
 ] as const;
 
+const points = (value: number) => `${Number(value.toFixed(2))} points`;
+
 export function ScoreDetails({ row }: { row: ScoreTotals }) {
   return (
-    <details>
-      <summary className="cursor-pointer">Counts and points</summary>
-      <dl className="mt-3 space-y-2 text-sm">
-        {categories.map(([key, label]) => (
-          <div key={key}>
-            <dt>{label}</dt>
-            <dd className="tabular-nums">
-              {row.counts[key]} activities, {Number(row.breakdown[key].toFixed(2))} points
-            </dd>
-          </div>
-        ))}
-        <div>
-          <dt>Penalties</dt>
-          <dd className="tabular-nums">{Number(row.breakdown.penalties.toFixed(2))} points</dd>
-        </div>
-      </dl>
-    </details>
+    <KeyValueList
+      columns={3}
+      items={[
+        ...categories.map(([key, label]) => ({
+          label,
+          value: (
+            <span className="tabular">
+              {formatCount(row.counts[key])} events, {points(row.breakdown[key])}
+            </span>
+          ),
+        })),
+        {
+          label: 'Penalties',
+          value: <span className="tabular">{points(row.breakdown.penalties)}</span>,
+        },
+      ]}
+    />
   );
 }

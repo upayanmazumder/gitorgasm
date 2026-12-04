@@ -1,29 +1,34 @@
-import { Button, StatusMessage } from '@/components/ui';
+import { LoadingRows, Notice } from '@/components/common';
+import { Button } from '@/components/ui';
 
 import { useOwnerAccess } from '../../authorization';
-import { AuditPanel } from '../audit';
-import { PeopleDirectory } from '../workspace/people-directory';
+import { PeopleTabs } from '../workspace';
 
 export function ReadOnlyOwner({ login }: { login: string }) {
   const owner = useOwnerAccess(login);
-  if (owner.isPending)
-    return <StatusMessage role="status">Checking read-only directory access…</StatusMessage>;
+  if (owner.isPending) return <LoadingRows rows={3} />;
   if (owner.isError)
     return (
-      <div className="space-y-3">
-        <StatusMessage role="alert" tone="error">
-          Could not verify read-only Owner access.
-        </StatusMessage>
-        <Button variant="outline" disabled={owner.isFetching} onClick={() => void owner.refetch()}>
-          Check directory access
-        </Button>
-      </div>
+      <Notice
+        tone="error"
+        title="Could not check whether you're an owner."
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={owner.isFetching}
+            onClick={() => void owner.refetch()}
+          >
+            Check again
+          </Button>
+        }
+      />
     );
   if (owner.data !== true) return null;
   return (
     <>
-      <PeopleDirectory login={login} />
-      <AuditPanel login={login} />
+      <Notice tone="info">You can view people but not change them.</Notice>
+      <PeopleTabs login={login} />
     </>
   );
 }

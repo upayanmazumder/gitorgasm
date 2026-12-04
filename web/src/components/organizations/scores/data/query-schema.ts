@@ -54,7 +54,7 @@ export const scoreQuerySchema = z.strictObject({
         .strictObject({ kind: z.literal('custom'), start: instant, end: instant })
         .refine(
           value => new Date(value.start) < new Date(value.end),
-          'Choose a start time before the end time.'
+          'Pick a start before the end.'
         ),
       z.strictObject({
         kind: z.literal('preset'),

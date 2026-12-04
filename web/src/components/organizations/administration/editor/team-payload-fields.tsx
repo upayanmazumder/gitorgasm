@@ -1,6 +1,8 @@
-import { CheckboxField, Field, Input, NativeSelect, Textarea } from '@/components/ui';
+import { Field, FieldDescription, FieldLabel, Input, Textarea } from '@/components/ui';
 
 import type { TeamPayload } from '../data/request-schema';
+import { CheckField } from './check-field';
+import { PrivacySelect } from './privacy-select';
 
 interface Props {
   create: boolean;
@@ -18,35 +20,39 @@ export function TeamPayloadFields({ create, payload, onChange }: Props) {
   }
   return (
     <div className="max-w-2xl space-y-4">
-      <p className="text-sm text-muted-foreground">
+      <FieldDescription>
         {create
           ? 'Name and privacy are required. Description is optional.'
-          : 'Only checked fields change. Unchecked fields stay unchanged. An empty checked description intentionally clears it.'}
-      </p>
+          : 'Only checked fields change. An empty checked description clears it.'}
+      </FieldDescription>
       {!create && (
-        <CheckboxField
+        <CheckField
           label="Change team name"
           checked={payload.name !== undefined}
-          onChange={event => select('name', event.target.checked)}
+          onChange={checked => select('name', checked)}
         />
       )}
       {(create || payload.name !== undefined) && (
-        <Field label="Team name">
+        <Field>
+          <FieldLabel htmlFor="people-team-name">Team name</FieldLabel>
           <Input
+            id="people-team-name"
             maxLength={100}
             value={payload.name ?? ''}
             onChange={event => onChange({ ...payload, name: event.target.value })}
           />
         </Field>
       )}
-      <CheckboxField
+      <CheckField
         label={create ? 'Include description' : 'Change description (empty clears it)'}
         checked={payload.description !== undefined}
-        onChange={event => select('description', event.target.checked)}
+        onChange={checked => select('description', checked)}
       />
       {payload.description !== undefined && (
-        <Field label="Team description">
+        <Field>
+          <FieldLabel htmlFor="people-team-description">Team description</FieldLabel>
           <Textarea
+            id="people-team-description"
             maxLength={1024}
             value={payload.description}
             onChange={event => onChange({ ...payload, description: event.target.value })}
@@ -54,30 +60,17 @@ export function TeamPayloadFields({ create, payload, onChange }: Props) {
         </Field>
       )}
       {!create && (
-        <CheckboxField
+        <CheckField
           label="Change privacy"
           checked={payload.privacy !== undefined}
-          onChange={event => select('privacy', event.target.checked)}
+          onChange={checked => select('privacy', checked)}
         />
       )}
       {(create || payload.privacy !== undefined) && (
-        <Field label="Team privacy">
-          <NativeSelect
-            value={payload.privacy ?? ''}
-            onChange={event =>
-              onChange({
-                ...payload,
-                privacy: event.target.value === 'secret' ? 'secret' : 'closed',
-              })
-            }
-          >
-            <option value="" disabled>
-              Choose privacy
-            </option>
-            <option value="closed">Closed</option>
-            <option value="secret">Secret</option>
-          </NativeSelect>
-        </Field>
+        <PrivacySelect
+          value={payload.privacy ?? null}
+          onChange={privacy => onChange({ ...payload, privacy })}
+        />
       )}
     </div>
   );

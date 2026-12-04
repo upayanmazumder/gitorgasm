@@ -1,5 +1,6 @@
 import { BrandLink } from '@/components/brand';
 import { LinkButton } from '@/components/ui';
+import { routes } from '@/lib/routes';
 
 import homeStyles from '../home.module.css';
 import styles from './footer.module.css';
@@ -16,7 +17,7 @@ export function HomeFooter() {
           <LinkButton href="#how-it-works" variant="link">
             How it works
           </LinkButton>
-          <LinkButton href="/organizations" variant="link">
+          <LinkButton href={routes.organizations} variant="link">
             Organizations
           </LinkButton>
           <LinkButton href="https://github.com/upayanmazumder/gitorgasm" variant="link">

@@ -1,18 +1,24 @@
-import { BrandLink } from '@/components/brand';
-import { PageHeader, PageShell } from '@/components/layout';
+import { MascotScene } from '@/components/mascot';
 import { LinkButton } from '@/components/ui';
+import { routes } from '@/lib/routes';
 
 export function NotFoundView() {
   return (
-    <PageShell>
-      <PageHeader
-        lead={<BrandLink size={28} />}
-        title="Page not found"
-        description="No page exists at this address. Check the link, or go to your organizations."
-      />
-      <div>
-        <LinkButton href="/organizations">Go to your organizations</LinkButton>
+    <main
+      id="main"
+      className="mx-auto flex min-h-svh max-w-xl flex-col items-center justify-center gap-6 p-6 text-center"
+    >
+      <MascotScene pose="search" size={160} />
+      <div className="space-y-2">
+        <h1>We can’t find that page</h1>
+        <p className="text-muted-foreground">It may have moved or never existed.</p>
       </div>
-    </PageShell>
+      <div className="flex flex-wrap justify-center gap-3">
+        <LinkButton href={routes.organizations}>Go to dashboard</LinkButton>
+        <LinkButton href={routes.home} variant="outline">
+          Home
+        </LinkButton>
+      </div>
+    </main>
   );
 }

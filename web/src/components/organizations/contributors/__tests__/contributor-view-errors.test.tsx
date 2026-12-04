@@ -24,7 +24,7 @@ describe('ContributorView read failures', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Your session ended. Sign in again.'
     );
-    expect(screen.getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
       'href',
       '/api/v1/auth/login'
     );
@@ -34,9 +34,9 @@ describe('ContributorView read failures', () => {
     vi.spyOn(api, 'request').mockRejectedValue(new ApiError({ message: 'raw', status: 404 }));
     renderView();
     expect(await screen.findByRole('alert')).toHaveTextContent('Your access to acme changed.');
-    expect(screen.getByRole('link', { name: 'Your organizations' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Refresh GitHub access' })).toHaveAttribute(
       'href',
-      '/organizations'
+      '/api/v1/auth/login'
     );
   });
 
@@ -49,5 +49,6 @@ describe('ContributorView read failures', () => {
       'Could not load contributor activity. The service may be temporarily unavailable. Try again in a moment.'
     );
     expect(screen.queryByText(/proxy detail/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
   });
 });

@@ -13,7 +13,7 @@ export function ContributionScoreboard() {
         </div>
         <div className={styles.heading}>
           <h2>Contributor scores</h2>
-          <p>Last 30 days, UTC</p>
+          <p>Last 30 days</p>
         </div>
         <ContributorRanking />
         <RepositorySignal />

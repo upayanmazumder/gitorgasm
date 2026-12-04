@@ -1,9 +1,7 @@
 'use client';
 
-import { PageHeader, PageShell } from '@/components/layout';
-import { LinkButton } from '@/components/ui';
+import { PageBody, PageHeader } from '@/components/common';
 
-import { OrganizationNav } from '../navigation';
 import { SyncPanel, useSyncStatus } from '../sync';
 import { RepositoryDirectory } from './repository-directory';
 
@@ -14,25 +12,17 @@ interface Props {
 export function RepositoriesView({ login }: Props) {
   const sync = useSyncStatus(login);
   return (
-    <PageShell width="wide">
-      <div className="space-y-6">
-        <PageHeader
-          lead={
-            <LinkButton href="/organizations" variant="link">
-              Organizations
-            </LinkButton>
-          }
-          title={`${login} repositories`}
-          description="Browse synced repository metadata and inspect independent directory, ingestion, and scoring progress."
-        />
-        <OrganizationNav login={login} current="repositories" />
-      </div>
-      <SyncPanel login={login} query={sync} />
+    <PageBody>
+      <PageHeader
+        title="Repositories"
+        description="Repositories Gitorgasm tracks in this organization."
+      />
+      <SyncPanel login={login} query={sync} size="full" />
       <RepositoryDirectory
         key={login}
         login={login}
         status={sync.isError ? undefined : sync.data}
       />
-    </PageShell>
+    </PageBody>
   );
 }

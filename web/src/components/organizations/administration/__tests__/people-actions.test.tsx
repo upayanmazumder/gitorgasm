@@ -2,7 +2,15 @@ import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ACTION_LABELS } from '../draft';
-import { choose, mockApi, operation, paste, renderPeople, review } from './people-test-helpers';
+import {
+  choose,
+  mockApi,
+  operation,
+  paste,
+  renderPeople,
+  review,
+  selectOption,
+} from './people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -67,11 +75,11 @@ describe('typed new administration actions', () => {
     await choose(user, ACTION_LABELS[kind]);
     if (kind === 'member_removal' || kind === 'team_member_removal') await paste(user, 'alice');
     if (kind === 'team_member_removal' || kind === 'team_update' || kind === 'team_delete') {
-      await user.selectOptions(await screen.findByRole('combobox', { name: 'Team' }), 'Platform');
+      await selectOption(user, 'Team', 'Platform');
     }
     if (kind === 'team_create') {
       await user.type(screen.getByRole('textbox', { name: 'Team name' }), 'New team');
-      await user.selectOptions(screen.getByRole('combobox', { name: 'Team privacy' }), 'Secret');
+      await selectOption(user, 'Team privacy', 'Secret');
     }
     if (kind === 'team_update')
       await user.click(
@@ -90,7 +98,7 @@ describe('typed new administration actions', () => {
     ) {
       await user.click(screen.getByRole('checkbox', { name: /I understand this removes access/ }));
     }
-    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
+    await user.click(screen.getByRole('button', { name: 'Create preview' }));
     await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(1));
     expect(api.to('POST', '/operations')[0].data).toMatchObject({ kind, mode: 'plan' });
     if (kind === 'team_update')

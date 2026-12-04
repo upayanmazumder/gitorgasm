@@ -1,6 +1,8 @@
-import { Button, CheckboxField, StatusMessage } from '@/components/ui';
+import { Notice } from '@/components/common';
+import { Button } from '@/components/ui';
 
 import { people, requiredAcknowledgment, type Frozen, type Phase } from '../draft';
+import { CheckField } from '../editor/check-field';
 import { RejectedAlert, UncertainAlert } from './enqueue-alert';
 import { ReviewDetails } from './review-details';
 
@@ -10,9 +12,9 @@ function acknowledgmentLabel(request: Frozen, org: string) {
   const count = request.body.targets.length;
   const acknowledgment = requiredAcknowledgment(request);
   if (acknowledgment === 'destructive')
-    return 'I understand this removes access or deletes the selected resource.';
+    return 'I understand this removes access or deletes what I picked.';
   if (acknowledgment === 'owner')
-    return `I understand this changes complete administrative access to ${org} for ${people(count)}.`;
+    return `I understand this changes full admin access to ${org} for ${people(count)}.`;
   return `I understand that GitHub may invite ${people(request.unconfirmed.length)} to ${org}.`;
 }
 
@@ -45,17 +47,13 @@ export function RequestReview({
       <ReviewDetails org={org} request={request} />
       {phase.name === 'reviewing' && requiredAcknowledgment(request) && (
         <div className="space-y-2">
-          <CheckboxField
+          <CheckField
             label={acknowledgmentLabel(request, org)}
             checked={phase.acknowledged}
             ref={register('ack')}
-            onChange={event => onAcknowledge(event.target.checked)}
+            onChange={onAcknowledge}
           />
-          {phase.ackError && (
-            <StatusMessage role="alert" tone="error">
-              Select the confirmation box to continue.
-            </StatusMessage>
-          )}
+          {phase.ackError && <Notice tone="error">Select the confirmation box to continue.</Notice>}
         </div>
       )}
       {phase.name === 'reviewing' && phase.rejection && (
@@ -70,22 +68,14 @@ export function RequestReview({
           onDiscard={onEdit}
         />
       )}
-      {submitting && (
-        <StatusMessage role="status">
-          Creating the server plan. No GitHub changes are being made…
-        </StatusMessage>
-      )}
+      {submitting && <Notice tone="info">Creating the preview. Nothing changes on GitHub.</Notice>}
       {phase.name !== 'uncertain' && (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            className="h-auto min-h-11 max-w-full py-2 text-left wrap-anywhere whitespace-normal"
-            onClick={onConfirm}
-            disabled={submitting}
-          >
-            Create server plan
-          </Button>
+        <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
           <Button variant="outline" onClick={onEdit} disabled={submitting}>
             Edit request
+          </Button>
+          <Button onClick={onConfirm} disabled={submitting}>
+            Create preview
           </Button>
         </div>
       )}

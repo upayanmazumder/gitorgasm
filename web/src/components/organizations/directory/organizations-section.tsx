@@ -1,49 +1,44 @@
-import { Button, StatusMessage } from '@/components/ui';
+import { ErrorState, LoadingCards } from '@/components/common';
+import { Button } from '@/components/ui';
 
 import type { Organization } from '../model';
 import { EmptyOrganizations } from './empty-organizations';
-import { OrganizationList } from './organization-list';
+import { OrganizationGrid } from './organization-grid';
 
 interface OrganizationsSectionProps {
   organizations: readonly Organization[] | undefined;
   isPending: boolean;
-  isFetching: boolean;
   hasError: boolean;
   isUnavailable: boolean;
-  isRefreshDisabled: boolean;
-  onRefresh: () => void;
+  isRetrying: boolean;
+  onRetry: () => void;
 }
 
 export function OrganizationsSection({
   organizations,
   isPending,
-  isFetching,
   hasError,
   isUnavailable,
-  isRefreshDisabled,
-  onRefresh,
+  isRetrying,
+  onRetry,
 }: OrganizationsSectionProps) {
-  return (
-    <section aria-labelledby="organizations-heading" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="organizations-heading">Connected organizations</h2>
-        <Button variant="outline" onClick={onRefresh} disabled={isRefreshDisabled}>
-          {isFetching ? 'Checking…' : 'Check organizations'}
-        </Button>
-      </div>
-      {isPending ? (
-        <StatusMessage role="status">Loading organizations…</StatusMessage>
-      ) : hasError ? (
-        <StatusMessage role="alert" tone="error">
-          {isUnavailable
-            ? 'Could not load your organizations. The service may be temporarily unavailable. Choose Check organizations to try again.'
-            : 'Could not load your organizations. Choose Check organizations to try again.'}
-        </StatusMessage>
-      ) : organizations?.length === 0 ? (
-        <EmptyOrganizations />
-      ) : (
-        <OrganizationList organizations={organizations} />
-      )}
-    </section>
-  );
+  if (isPending) return <LoadingCards count={3} />;
+  if (hasError)
+    return (
+      <ErrorState
+        title="Couldn't load your organizations"
+        description={
+          isUnavailable
+            ? 'The service may be temporarily unavailable. Try again in a moment.'
+            : undefined
+        }
+        action={
+          <Button variant="outline" onClick={onRetry} disabled={isRetrying}>
+            {isRetrying ? 'Trying again…' : 'Try again'}
+          </Button>
+        }
+      />
+    );
+  if (!organizations?.length) return <EmptyOrganizations />;
+  return <OrganizationGrid organizations={organizations} />;
 }

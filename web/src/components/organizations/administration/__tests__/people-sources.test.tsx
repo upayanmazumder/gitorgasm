@@ -4,7 +4,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
 
-import { actor, choose, mockApi, renderPeople, type Call } from './people-test-helpers';
+import {
+  actor,
+  choose,
+  mockApi,
+  openChange,
+  renderPeople,
+  selectOption,
+  upload as uploadFile,
+  type Call,
+} from './people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -44,7 +53,7 @@ describe('current member directory', () => {
     expect(api.to('GET', '/members')[1].params.cursor).toBe('c2');
     expect(screen.getByText('2 of 50 selected')).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Show' }), 'Owners');
+    await selectOption(user, 'Show', 'Owners');
     await screen.findByRole('checkbox', { name: 'zed' });
 
     expect(api.to('GET', '/members')[2].params.role).toBe('admin');
@@ -58,7 +67,7 @@ describe('current member directory', () => {
     await choose(user, 'Change organization role');
 
     const self = await screen.findByRole('checkbox', { name: 'Owner (you)' });
-    expect(self).toBeDisabled();
+    expect(self).toHaveAttribute('aria-disabled', 'true');
     expect(self).toHaveAccessibleDescription('You cannot change your own role or remove yourself.');
     expect(screen.getByRole('checkbox', { name: 'alice' })).toBeEnabled();
   });
@@ -66,6 +75,7 @@ describe('current member directory', () => {
 
 describe('public search', () => {
   async function search(user: UserEvent, query: string) {
+    await openChange(user);
     await user.type(await screen.findByRole('textbox', { name: 'Username or name' }), query);
     await user.click(screen.getByRole('button', { name: 'Search' }));
   }
@@ -79,6 +89,7 @@ describe('public search', () => {
       }),
     });
     const { user } = renderPeople();
+    await openChange(user);
     await user.type(await screen.findByRole('textbox', { name: 'Username or name' }), 'octo');
 
     expect(api.to('GET', '/users')).toHaveLength(0);
@@ -130,7 +141,7 @@ describe('imports', () => {
   async function upload(user: UserEvent, text: string, name: string) {
     await choose(user, 'Paste or import');
     const type = name.endsWith('.json') ? 'application/json' : 'text/csv';
-    await user.upload(screen.getByLabelText('CSV or JSON file'), new File([text], name, { type }));
+    await uploadFile(user, new File([text], name, { type }));
   }
 
   it('adds valid CSV rows, lists the invalid ones, and dedupes by case', async () => {
@@ -142,7 +153,7 @@ describe('imports', () => {
       await screen.findByText('Added 2 people from people.csv. 1 were already in the list.')
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/1 entries in people\.csv are not valid GitHub usernames/)
+      screen.getByText(/1 entries in people\.csv aren't valid GitHub usernames/)
     ).toBeInTheDocument();
     expect(screen.getByText('Row 3: “bad/name”')).toBeInTheDocument();
     expect(selected()).toEqual(['aliceRemove', 'BOBRemove']);
@@ -155,7 +166,7 @@ describe('imports', () => {
     await upload(user, `login\n${rows}`, 'big.csv');
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'This would make 51 people. A request can include at most 50.'
+      'This would make 51 people. A change can include at most 50.'
     );
     expect(screen.getByText('0 of 50 selected')).toBeInTheDocument();
   });
@@ -166,6 +177,7 @@ describe('imports', () => {
     await upload(user, JSON.stringify([{ login: 'carol' }, 'dave']), 'people.json');
     await screen.findByText('Added 2 people from people.json.');
 
+    await user.click(screen.getByRole('tab', { name: 'Paste' }));
     const box = screen.getByRole('textbox', { name: 'Usernames' });
     await user.type(box, 'erin not/valid');
     await user.click(screen.getByRole('button', { name: 'Add usernames' }));

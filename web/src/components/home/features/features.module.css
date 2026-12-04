@@ -18,57 +18,12 @@
   font-size: 1.125rem;
 }
 
-.steps {
+.cards {
   display: grid;
-  gap: 32px;
+  gap: 16px;
   margin-top: 48px;
   padding: 0;
   list-style: none;
-}
-
-.step {
-  position: relative;
-  padding-left: 64px;
-}
-
-.step h3 {
-  font-size: 1.25rem;
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-}
-
-.step p {
-  max-width: 60ch;
-  margin-top: 8px;
-  color: var(--muted-foreground);
-}
-
-.node {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 2px solid var(--border-strong);
-  border-radius: var(--pill-radius);
-  background: var(--card);
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1;
-}
-
-.step:not(:last-child)::before {
-  position: absolute;
-  top: 16px;
-  bottom: -32px;
-  left: 15px;
-  width: 2px;
-  background: var(--border-strong);
-  content: '';
 }
 
 @media (min-width: 768px) {
@@ -78,21 +33,8 @@
 }
 
 @media (min-width: 1024px) {
-  .steps {
+  .cards {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 48px;
-  }
-
-  .step {
-    padding: 48px 0 0;
-  }
-
-  .step:not(:last-child)::before {
-    top: 15px;
-    right: -48px;
-    bottom: auto;
-    left: 16px;
-    width: auto;
-    height: 2px;
+    gap: 24px;
   }
 }

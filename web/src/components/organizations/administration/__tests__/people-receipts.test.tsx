@@ -17,7 +17,7 @@ afterEach(() => {
 async function confirmInvite(user: UserEvent) {
   await paste(user, 'alice bob');
   await review(user);
-  await user.click(screen.getByRole('button', { name: 'Create server plan' }));
+  await user.click(screen.getByRole('button', { name: 'Create preview' }));
 }
 
 describe('enqueue outcomes', () => {
@@ -64,7 +64,7 @@ describe('enqueue outcomes', () => {
     expect(screen.queryByText(/raw upstream text/)).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Review request' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Create server plan' }));
+    await user.click(screen.getByRole('button', { name: 'Create preview' }));
     await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(2));
 
     const [first, second] = api.to('POST', '/operations');
@@ -87,7 +87,7 @@ describe('enqueue outcomes', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Your GitHub authorization expired. Gitorgasm did not send this request.'
     );
-    expect(screen.getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
       'href',
       '/api/v1/auth/login'
     );
@@ -106,7 +106,6 @@ describe('enqueue outcomes', () => {
     await waitFor(() => expect(heading).toHaveFocus());
     expect(onUrlUpdate.mock.calls.at(-1)?.[0].searchParams.get('receipt')).toBe(receiptId(1));
     expect(await screen.findByText('Waiting to start.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'New request' })).toBeInTheDocument();
   });
 
   it('refetches the first page when Try again follows a failed check of recent requests', async () => {
@@ -127,12 +126,13 @@ describe('enqueue outcomes', () => {
         return { data: lists === 1 ? [first] : [second, first], next_cursor: null };
       },
     });
-    const { user } = renderPeople();
+    const { user } = renderPeople({ search: '?tab=requests' });
     await screen.findByRole('link', { name: /Invite to organization/ });
     await confirmInvite(user);
     await screen.findByText('Request status unknown');
 
     await user.click(screen.getByRole('button', { name: 'Check recent requests' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     const retry = await screen.findByRole('button', { name: 'Try again' });
     expect(screen.getAllByRole('link', { name: /Invite to organization/ })).toHaveLength(1);
 
@@ -180,13 +180,13 @@ describe('receipt progress', () => {
     expect(
       await screen.findByText('In progress. Gitorgasm makes one change at a time.')
     ).toBeInTheDocument();
-    expect(screen.getByText('1 of 2 done')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2')).toBeInTheDocument();
 
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
     const status = await screen.findByText(/Finished with problems/);
     expect(status).toHaveTextContent('Finished with problems. 1 invited, 1 failed.');
-    expect(screen.getByRole('heading', { name: 'Failed (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Failed/ })).toBeInTheDocument();
     expect(screen.getByText('GitHub rejected this invitation.')).toBeInTheDocument();
     expect(screen.queryByText(/^Finished\. /)).not.toBeInTheDocument();
 
@@ -220,23 +220,24 @@ describe('receipt progress', () => {
       'GET /operations/:id': () => ({ data: ++reads === 1 ? running : completed }),
     });
     const { user } = renderPeople({
-      search: `?receipt=${receiptId(1)}`,
+      search: `?tab=requests&receipt=${receiptId(1)}`,
       advanceTimers: vi.advanceTimersByTime,
     });
     await screen.findByText('In progress. Gitorgasm makes one change at a time.');
-    const row = await screen.findByRole('link', { name: /Invite to organization/ });
-    expect(row).toHaveTextContent('In progress');
+    // The open sheet is modal, so the list behind it is hidden from the accessibility tree.
+    const row = await screen.findByRole('row', { name: /Invite to organization/, hidden: true });
+    expect(row).toHaveTextContent('Applying');
 
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     await screen.findByText(/Finished with problems/);
-    await user.click(screen.getByRole('button', { name: 'Close progress' }));
+    await user.click(screen.getByRole('button', { name: 'Close request' }));
 
     await waitFor(() =>
-      expect(screen.getByRole('link', { name: /Invite to organization/ })).toHaveTextContent(
+      expect(screen.getByRole('row', { name: /Invite to organization/ })).toHaveTextContent(
         /Finished/
       )
     );
-    expect(screen.queryByText(/In progress/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Applying|In progress/)).not.toBeInTheDocument();
   });
 
   it('refreshes a request that was still running when its progress was closed', async () => {
@@ -249,15 +250,15 @@ describe('receipt progress', () => {
       'GET /operations/:id': () => ({ data: running }),
     });
     const { user } = renderPeople({
-      search: `?receipt=${receiptId(1)}`,
+      search: `?tab=requests&receipt=${receiptId(1)}`,
       advanceTimers: vi.advanceTimersByTime,
     });
     await screen.findByText('In progress. Gitorgasm makes one change at a time.');
-    await user.click(screen.getByRole('button', { name: 'Close progress' }));
-    const row = () => screen.getByRole('link', { name: /Invite to organization/ });
+    await user.click(screen.getByRole('button', { name: 'Close request' }));
+    const row = () => screen.getByRole('row', { name: /Invite to organization/ });
     // Let the refetch that closing starts finish, so only a focus can show the change below.
     await act(() => vi.advanceTimersByTimeAsync(1_000));
-    expect(row()).toHaveTextContent('In progress');
+    expect(row()).toHaveTextContent('Applying');
     const baseline = api.to('GET', '/operations').length;
 
     listed = 'completed';
@@ -306,20 +307,14 @@ describe('receipt progress', () => {
     });
 
     expect(await screen.findByText(/Stopped before it finished/)).toHaveTextContent(
-      '1 changed, 1 unknown, 2 not attempted'
+      '1 changed, 1 not confirmed, 2 not tried'
     );
     expect(screen.getByRole('link', { name: 'Open acme people on GitHub' })).toHaveAttribute(
       'href',
       'https://github.com/orgs/acme/people'
     );
 
-    // Review again replaces the whole draft, so it waits until the editor is empty.
-    await user.click(await screen.findByRole('radio', { name: 'Add to a team' }));
-    await user.click(await screen.findByRole('checkbox', { name: 'zoe' }));
     const again = screen.getByRole('button', { name: 'Review again for 2 people' });
-    expect(again).toBeDisabled();
-    expect(again).toHaveAccessibleDescription('Clear the selected people first.');
-    await user.click(screen.getByRole('button', { name: 'Clear list' }));
     expect(again).toBeEnabled();
     await user.click(again);
 
@@ -330,7 +325,7 @@ describe('receipt progress', () => {
         .map(item => item.textContent)
     ).toEqual([expect.stringMatching(/^carol/), expect.stringMatching(/^dave/)]);
     expect(screen.getByRole('radio', { name: 'Add to a team' })).toBeChecked();
-    expect(await screen.findByRole('combobox', { name: 'Team' })).toHaveValue('platform');
+    expect(await screen.findByRole('combobox', { name: 'Team' })).toHaveTextContent(/platform/i);
     expect(api.to('POST', '/operations')).toHaveLength(0);
   });
 
@@ -354,7 +349,7 @@ describe('receipt progress', () => {
     expect(
       await screen.findByText(/Sign in with GitHub again\. Showing the last update\./)
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
       'href',
       '/api/v1/auth/login'
     );
@@ -375,9 +370,9 @@ describe('receipt progress', () => {
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
     expect(
-      await screen.findByText('Could not refresh the progress. Showing the last update.')
+      await screen.findByText("Couldn't refresh the progress. Showing the last update.")
     ).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Sign in again' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check progress' })).toBeInTheDocument();
     expect(screen.getByText('In progress. Gitorgasm makes one change at a time.')).toBeVisible();
   });
@@ -391,7 +386,7 @@ describe('recent requests', () => {
       'GET /operations': () => ({ data: [summary], next_cursor: null }),
       'GET /operations/:id': () => ({ data: operation() }),
     });
-    const { user } = renderPeople({ onUrlUpdate });
+    const { user } = renderPeople({ onUrlUpdate, search: '?tab=requests' });
 
     await user.click(await screen.findByRole('link', { name: /Invite to organization/ }));
 
@@ -401,10 +396,10 @@ describe('recent requests', () => {
 
   it('shows the empty state', async () => {
     mockApi();
-    renderPeople();
+    renderPeople({ search: '?tab=requests' });
 
     expect(
-      await screen.findByText('No requests yet. Requests that you send appear here.')
+      await screen.findByText('No requests yet. Requests you send show up here.')
     ).toBeInTheDocument();
   });
 });

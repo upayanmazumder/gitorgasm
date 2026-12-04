@@ -1,10 +1,10 @@
 'use client';
 
-import { PageHeader, PageShell } from '@/components/layout';
-import { LinkButton } from '@/components/ui';
+import { useState } from 'react';
 
-import { OrganizationNav } from '../navigation';
-import { AccessGate } from './access';
+import { PageBody, PageHeader } from '@/components/common';
+
+import { AccessGate, NewChangeButton } from './access';
 import { PeopleWorkspace } from './workspace';
 
 interface Props {
@@ -12,23 +12,24 @@ interface Props {
 }
 
 export function PeopleView({ login }: Props) {
+  const [open, setOpen] = useState(false);
   return (
-    <PageShell width="wide">
-      <div className="space-y-6">
-        <PageHeader
-          lead={
-            <LinkButton href="/organizations" variant="link">
-              Organizations
-            </LinkButton>
-          }
-          title={`${login} people`}
-          description="Review organization, team, and invitation changes in a no-write server plan, then explicitly confirm execution."
-        />
-        <OrganizationNav login={login} current="people" />
-      </div>
+    <PageBody>
+      <PageHeader
+        title="People"
+        description="Invite people, change roles, and manage teams. You'll see a preview before anything changes."
+        actions={<NewChangeButton login={login} onClick={() => setOpen(true)} />}
+      />
       <AccessGate login={login}>
-        {capability => <PeopleWorkspace login={login} capability={capability} />}
+        {capability => (
+          <PeopleWorkspace
+            login={login}
+            capability={capability}
+            open={open}
+            onOpenChange={setOpen}
+          />
+        )}
       </AccessGate>
-    </PageShell>
+    </PageBody>
   );
 }

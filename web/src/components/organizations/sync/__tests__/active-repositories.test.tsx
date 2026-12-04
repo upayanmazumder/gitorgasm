@@ -9,7 +9,7 @@ import {
   type ActiveRepository,
   type Processing,
 } from '../schemas';
-import { SyncDetails } from '../sync-details';
+import { SyncActivity } from '../sync-activity';
 import { checkpoint, processing, settled, syncStatus } from './fixtures';
 
 const running = { state: 'running', retry_at: null } as const;
@@ -90,7 +90,7 @@ describe('ProcessingNotice with active repositories', () => {
     );
   }
 
-  it('lists repository, phase, localized count, and the UTC checkpoint outside the live message', () => {
+  it('lists repository, phase, count, and the checkpoint instant outside the live message', () => {
     show([
       checkpoint(),
       checkpoint({
@@ -101,29 +101,27 @@ describe('ProcessingNotice with active repositories', () => {
       }),
     ]);
     const group = screen.getByRole('group', { name: 'Repositories being collected now' });
-    const [first, second] = within(group).getAllByRole('listitem');
+    const [, first, second] = within(group).getAllByRole('row');
     expect(first).toHaveTextContent('acme/monolith');
     expect(first).toHaveTextContent('Commits');
-    expect(first).toHaveTextContent(`${(35_214).toLocaleString()} events collected`);
-    expect(first).toHaveTextContent('Last checkpoint (UTC): 2026-12-03T05:00:00.000Z');
-    expect(within(first!).getByText('2026-12-03T05:00:00.000Z')).toHaveAttribute(
-      'datetime',
-      '2026-12-03T05:00:00.000Z'
-    );
+    expect(first).toHaveTextContent('35,214');
+    expect(first!.querySelector('time')).toHaveAttribute('datetime', '2026-12-03T05:00:00.000Z');
     expect(second).toHaveTextContent('Review comments');
-    expect(second).toHaveTextContent('1 event collected');
+    expect(second!.querySelector('time')).toHaveAttribute('datetime', '2026-12-03T06:15:00.000Z');
     expect(screen.getByRole('status')).not.toContainElement(group);
     expect(group.closest('[aria-live]')).toBeNull();
-    expect(group).toHaveTextContent(/not necessarily published/);
-    expect(group).toHaveTextContent(/not a percentage or a time estimate/);
-    expect(group.textContent).not.toMatch(/ETA|remaining|%/);
+    expect(group).toHaveTextContent(
+      'Events found so far. They show up in scores after processing.'
+    );
+    expect(group.textContent).not.toMatch(/ETA|remaining|%|UTC/);
   });
 
   it('shows a null checkpoint count without inventing a time', () => {
     show([checkpoint({ checkpoint_at: null, events_collected: 0 })]);
-    const item = screen.getByRole('listitem');
-    expect(item).toHaveTextContent('0 events collected. No checkpoint time was recorded.');
-    expect(item.querySelector('time')).toBeNull();
+    const [, row] = screen.getAllByRole('row');
+    expect(row).toHaveTextContent('0');
+    expect(row).toHaveTextContent('Not recorded');
+    expect(row!.querySelector('time')).toBeNull();
   });
 
   it('renders no group without entries', () => {
@@ -132,10 +130,45 @@ describe('ProcessingNotice with active repositories', () => {
   });
 });
 
-describe('Repositories sync details with active repositories', () => {
+describe('ProcessingNotice states', () => {
+  it('shows working progress with coverage for running collection', () => {
+    render(
+      <ProcessingNotice
+        progress={progressFor({ ingestion: running, repositories: { completed: 3, total: 9 } })}
+        subject="activity"
+        published={false}
+      />
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Collecting activity from GitHub. No activity is ready yet.'
+    );
+    expect(screen.getByText('3 of 9')).toBeInTheDocument();
+  });
+
+  it('turns stopped work into an error with a link to sync status', () => {
+    render(
+      <ProcessingNotice
+        progress={progressFor({ ingestion: { state: 'failed', retry_at: null } })}
+        subject="scores"
+        published
+        login="acme"
+      />
+    );
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Collecting activity stopped after an error. Showing the last ready scores.'
+    );
+    expect(screen.getByRole('link', { name: 'Check sync status' })).toHaveAttribute(
+      'href',
+      '/organizations/acme/repositories'
+    );
+  });
+});
+
+describe('Repositories sync activity with active repositories', () => {
   it('shows the current checkpoint after an interrupted retry', () => {
     render(
-      <SyncDetails
+      <SyncActivity
         status={syncStatus({
           processing: processing({
             ingestion: { state: 'recovering', retry_at: null },
@@ -146,11 +179,10 @@ describe('Repositories sync details with active repositories', () => {
     );
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion is recovering from an interruption.'
+      'Collecting activity is resuming after an interruption.'
     );
-    expect(screen.getByRole('listitem')).toHaveTextContent('Pull requests');
-    expect(screen.getByRole('listitem')).toHaveTextContent(
-      `${(12_000).toLocaleString()} events collected`
-    );
+    const [, row] = screen.getAllByRole('row');
+    expect(row).toHaveTextContent('Pull requests');
+    expect(row).toHaveTextContent('12,000');
   });
 });

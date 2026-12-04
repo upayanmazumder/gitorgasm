@@ -1,3 +1,4 @@
+import { HomeCats } from './cats';
 import { SunbeamField } from './effects';
 import { HomeFeatures } from './features';
 import { HomeFooter } from './footer';
@@ -18,6 +19,7 @@ export function HomeView() {
         <HomeHero />
         <HomeFeatures />
         <HomeScope />
+        <HomeCats />
       </main>
       <HomeFooter />
     </div>

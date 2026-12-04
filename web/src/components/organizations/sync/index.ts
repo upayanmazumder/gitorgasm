@@ -1,9 +1,11 @@
 export { useSyncStatus, syncKeys, syncStatusPending, peopleSyncPending } from './use-sync-status';
 export { processingSchema, scoringStateSchema, syncStatusSchema } from './schemas';
 export type { ActiveRepository, Processing, ScoringState, SyncStatus } from './schemas';
-export { processingProgress, provisionalScores } from './processing';
+export { contributionWorkPending, processingActive, processingProgress } from './processing';
+export type { ProcessingProgress, ProcessingSubject } from './processing';
+export { coverageMessage, processingMessage, provisionalScores } from './processing-message';
+export type { ProcessingMessage } from './processing-message';
 export { ActiveRepositories } from './active-repositories';
-export type { ProcessingProgress } from './processing';
 export { ProcessingNotice } from './processing-notice';
 export { usePublicationRefetch } from './use-publication-refetch';
 export { SyncPanel } from './sync-panel';

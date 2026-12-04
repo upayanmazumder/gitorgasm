@@ -1,14 +1,18 @@
-import { panelVariants } from '@/components/ui';
+import { EmptyState } from '@/components/common';
+import { LinkButton } from '@/components/ui';
+import { routes } from '@/lib/routes';
 
 export function EmptyOrganizations() {
   return (
-    <div className={panelVariants({ tone: 'dashed', className: 'space-y-2' })}>
-      <h3>No organizations available yet</h3>
-      <p className="text-sm text-muted-foreground">
-        Install the GitHub App for an organization, then complete the GitHub sign-in when you
-        return. If installation needs approval, ask an organization owner to approve it and refresh
-        GitHub access afterward.
-      </p>
-    </div>
+    <EmptyState
+      pose="search"
+      title="No organizations yet"
+      description="Install the GitHub App on an organization to see it here."
+      action={
+        <LinkButton native href={routes.auth.install}>
+          Install GitHub App
+        </LinkButton>
+      }
+    />
   );
 }

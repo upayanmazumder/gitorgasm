@@ -1,3 +1,4 @@
+import { KeyValueList } from '@/components/common';
 import { Button } from '@/components/ui';
 
 import type { Operation } from '../data';
@@ -10,42 +11,35 @@ interface Props {
 
 export function ReceiptDetails({ operation, onOpen }: Props) {
   const sourcePlan = operation.plan_of;
+  const items = [
+    { label: 'Request', value: operation.id },
+    {
+      label: 'Type',
+      value: operation.mode === 'plan' ? 'Preview — changes nothing on GitHub' : 'Applied change',
+    },
+    ...(operation.team_slug ? [{ label: 'Team', value: operation.team_slug }] : []),
+    ...(operation.kind === 'organization_role' && operation.role
+      ? [{ label: 'New role', value: ROLE_LABELS[operation.role] }]
+      : []),
+    ...Object.entries(operation.payload).map(([field, value]) => ({
+      label: `Team ${field}`,
+      value: (
+        <span className="whitespace-pre-wrap">
+          {value === '' ? '(empty — clears the description)' : value}
+        </span>
+      ),
+    })),
+  ];
+
   return (
     <div className="space-y-3">
-      <dl className="grid gap-x-6 gap-y-2 md:grid-cols-[max-content_1fr]">
-        <dt className="text-sm font-medium text-muted-foreground">Receipt</dt>
-        <dd className="wrap-anywhere">{operation.id}</dd>
-        <dt className="text-sm font-medium text-muted-foreground">Mode</dt>
-        <dd>{operation.mode === 'plan' ? 'Plan only — no GitHub writes' : 'Execution'}</dd>
-        {operation.team_slug && (
-          <>
-            <dt className="text-sm font-medium text-muted-foreground">Team slug</dt>
-            <dd className="wrap-anywhere">{operation.team_slug}</dd>
-          </>
-        )}
-        {operation.kind === 'organization_role' && operation.role && (
-          <>
-            <dt className="text-sm font-medium text-muted-foreground">Requested role</dt>
-            <dd>{ROLE_LABELS[operation.role]}</dd>
-          </>
-        )}
-        {Object.entries(operation.payload).map(([field, value]) => (
-          <div key={field} className="contents">
-            <dt className="text-sm font-medium text-muted-foreground">Team {field}</dt>
-            <dd className="wrap-anywhere whitespace-pre-wrap">
-              {value === '' ? '(empty — clears description)' : value}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <KeyValueList items={items} columns={2} />
       {operation.kind === 'team_update' && (
-        <p className="text-sm text-muted-foreground">
-          Only the team fields listed above change. All omitted fields remain unchanged.
-        </p>
+        <p className="text-sm text-muted-foreground">Only the team fields listed above change.</p>
       )}
       {sourcePlan && (
-        <Button variant="outline" onClick={() => onOpen(sourcePlan)}>
-          View source plan
+        <Button variant="outline" size="sm" onClick={() => onOpen(sourcePlan)}>
+          Open the preview
         </Button>
       )}
     </div>

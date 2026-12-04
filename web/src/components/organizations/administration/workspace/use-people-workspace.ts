@@ -22,17 +22,27 @@ import {
   workspaceReducer,
   type Frozen,
 } from '../draft';
+import { usePeopleTab } from './people-tab';
 import { usePendingFocus } from './use-pending-focus';
 
 const receiptParser = parseAsString.withOptions({ history: 'replace' });
 
-export function usePeopleWorkspace(login: string, capability: Capability) {
+// The sheet's own open state, set by the New change button. An open request keeps it open too.
+interface SheetState {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export type PeopleWorkspaceState = ReturnType<typeof usePeopleWorkspace>;
+
+export function usePeopleWorkspace(login: string, capability: Capability, sheet: SheetState) {
   const client = useQueryClient();
   const [state, dispatch] = useReducer(workspaceReducer, initialWorkspace);
   const [receipt, setReceipt] = useQueryState('receipt', receiptParser);
   const operation = useOperation(login, receipt);
   const enqueue = useEnqueueOperation(login);
   const { focus, register } = usePendingFocus();
+  const [, setTab] = usePeopleTab();
 
   function send(request: Frozen, idempotencyKey: string) {
     enqueue.mutate(
@@ -94,8 +104,12 @@ export function usePeopleWorkspace(login: string, capability: Capability) {
     focus('request');
   }
 
+  // The list sits behind the sheet, so the sheet closes. An uncertain draft stays in the reducer.
   function checkRecent() {
     void client.invalidateQueries({ queryKey: operationKeys.list({ login }) });
+    void setReceipt(null);
+    sheet.onOpenChange(false);
+    void setTab('requests');
     focus('history');
   }
 
@@ -117,10 +131,19 @@ export function usePeopleWorkspace(login: string, capability: Capability) {
     const draft = retryDraft(source);
     if (draft === null) return;
     dispatch({ type: 'loadRetry', draft });
+    void setReceipt(null);
+    sheet.onOpenChange(true);
     focus('request');
   }
 
+  function setOpen(open: boolean) {
+    if (!open && receipt !== null) closeProgress();
+    sheet.onOpenChange(open);
+  }
+
   return {
+    open: sheet.open || receipt !== null,
+    setOpen,
     state,
     dispatch,
     receipt,

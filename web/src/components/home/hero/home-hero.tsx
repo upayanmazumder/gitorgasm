@@ -1,6 +1,7 @@
+import { WavingMascot } from '@/components/mascot';
 import { LinkButton } from '@/components/ui';
+import { routes } from '@/lib/routes';
 
-import { WavingMascot } from '../mascot';
 import { ContributionScoreboard } from '../scoreboard';
 import styles from './hero.module.css';
 
@@ -8,14 +9,13 @@ export function HomeHero() {
   return (
     <section aria-labelledby="home-heading" className={styles.hero}>
       <div className={styles.copy}>
-        <h1 id="home-heading">Your GitHub organization’s activity, scored daily.</h1>
+        <h1 id="home-heading">See who moves your GitHub organization forward.</h1>
         <p className={styles.lead}>
-          Connect an organization to see activity scores for its contributors and repositories.
-          Choose which activity counts, pick a UTC date period, and save the views you check often.
+          Gitorgasm scores contributors, repositories, and teams from real GitHub activity.
         </p>
         <div className={styles.actions}>
-          <LinkButton href="/organizations" size="lg">
-            Connect an organization
+          <LinkButton href={routes.organizations} size="lg">
+            Open dashboard
           </LinkButton>
           <LinkButton href="#how-it-works" variant="outline" size="lg">
             How it works

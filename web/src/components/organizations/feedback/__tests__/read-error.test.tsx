@@ -32,28 +32,26 @@ describe('ReadError', () => {
       new ApiError({ message: 'raw', code: 'github_reauthentication_required', status: 403 }),
       'Your GitHub authorization expired. Sign in with GitHub again.',
     ],
-  ])('offers a native sign-in link for %s', (_name, error, message) => {
+  ])('offers only a native sign-in link for %s', (_name, error, message) => {
     renderError(error);
     expect(screen.getByRole('alert')).toHaveTextContent(message);
-    expect(screen.getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
       'href',
       '/api/v1/auth/login'
     );
-    expect(screen.queryByRole('link', { name: 'Your organizations' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Refresh GitHub access' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it.each([403, 404])('offers access recovery for a %i', status => {
     renderError(new ApiError({ message: 'raw', status }));
     expect(screen.getByRole('alert')).toHaveTextContent('Your access to acme changed.');
-    expect(screen.getByRole('link', { name: 'Your organizations' })).toHaveAttribute(
-      'href',
-      '/organizations'
-    );
     expect(screen.getByRole('link', { name: 'Refresh GitHub access' })).toHaveAttribute(
       'href',
       '/api/v1/auth/login'
     );
-    expect(screen.queryByRole('link', { name: 'Sign in with GitHub' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Sign in again' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('shows the supplied rate-limit copy and no recovery links', () => {
@@ -87,7 +85,7 @@ describe('ReadError', () => {
 
   it('keeps the retry button mounted but disabled while retrying', async () => {
     const onRetry = renderError(new Error('x'), { retrying: true });
-    const retry = screen.getByRole('button', { name: 'Try again' });
+    const retry = screen.getByRole('button', { name: 'Trying again…' });
     expect(retry).toBeDisabled();
     await userEvent.setup().click(retry);
     expect(onRetry).not.toHaveBeenCalled();

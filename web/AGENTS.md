@@ -45,30 +45,35 @@ src/
     globals.css         # Imports only — theme modules live in src/styles
     page.tsx            # Home page
     not-found.tsx       # Custom 404. Replaces the Next.js default, which injects unlayered body styles
-    organizations/      # Directory; [login] scores, people, repositories, analytics, access
+    error.tsx           # Root error boundary (fallen cat, never shows error.message)
+    organizations/      # layout.tsx wraps every org route in AppShell (sidebar cookie read here)
+                        # error.tsx is the in-shell error boundary
+                        # [login] Overview; scores, analytics, repositories, people, access
                         # [login]/contributors/[userID] uses stable GitHub user IDs
-    motion/             # /motion demo route
   styles/               # The single Sunbeam theme (one :root and .dark for every route)
-    tokens.css          # Raw color tokens, radii, panel shadow, mascot colors
-    theme.css           # Tailwind bridge: @custom-variant dark and @theme inline
-    typography.css      # Typeface stacks and base heading, body, and code roles
+    tokens.css          # Raw color, chart, sidebar, status tokens; --radius, --shadow-card, mascot colors
+    theme.css           # Tailwind bridge: @custom-variant dark, @theme inline, radius scale
+    typography.css      # Typeface stacks, base heading/body/code roles, `tabular` utility
     motion.css          # Motion tokens, reduced-motion override, transition-control
     base.css            # Page colors, focus ring, native control rules
     fonts.ts            # The only next/font load
     index.ts            # Barrel — exports fontVariables
   components/
     brand/              # BrandMark, BrandLink, and shared geometry (also drives the app icons)
-    home/               # Home screen components (hero, mascot, scoreboard, …). Homepage-only CSS modules
+    home/               # Home screen components (hero, scoreboard, cats, …). Homepage-only CSS modules
+    mascot/             # Cat poses (MascotFigure, MascotScene), WavingMascot, BrandCat, celebrate()
+    shell/              # AppShell: sidebar, org switcher, account menu, top bar, crumbs, sync indicator
+    common/             # Composites: PageHeader, PageBody, SectionCard, StatCard, Notice, StatusBadge,
+                        # EmptyState, ErrorState, Working, DataTable, Timestamp, UserAvatar, …
     organizations/      # Organization screen components and barrel
       model/            # Shared identity and organization schemas
-      account/          # Identity, installation, and access actions
       authorization/    # Session state and authorization views
       directory/        # Organization list and empty states
-      navigation/       # Scores, People, Repositories, Analytics, Access
-      repositories/     # Literal search, cursor pages, repository links
+      overview/         # Landing page: stats, activity chart, top contributors, sync
+      repositories/     # Search, cursor pages, repository links
       sync/             # Shared metadata/people/scoring status and pending polling
-      access/           # Live installation permissions, subscriptions, capabilities
-      analytics/        # Overview counts, top contributors, status display
+      access/           # Live installation permissions, subscriptions, capabilities, access links
+      analytics/        # Counts, activity chart, top contributors, status display
       feedback/         # Shared ReadError panel (session, access, retry) and isReadDenied
       contributors/     # Stable-ID profile, repository pages, UTC daily heatmap
       administration/   # Nine-action People workspace at /organizations/[login]/people
@@ -80,52 +85,46 @@ src/
         progress/       # Predictions, explicit execution/cancel, itemized receipts
         history/        # Actor's recent receipts
         audit/          # Owner-only cursor-paged audit history
-        workspace/      # Composition, directory, receipt URL state, focus requests
+        workspace/      # Tabs, change Sheet + stepper, directory, receipt URL state, focus requests
       scores/
         data/           # Typed boards, ScoreQuery validation, query hooks, Blob downloads
         form/
-          fields/       # Date and filter controls
-        presets/        # Active owner-managed presets and full query JSON transfer
+          fields/       # Date range picker, 12h time select, filter controls
+        presets/        # Saved views Sheet, owner-managed presets, full query JSON transfer
         results/        # Contributor/repository/team tables, details, selected-table CSV
         state/          # Form controller and error messages
-    layout/             # PageShell and PageHeader for application pages
-    not-found/          # NotFoundView for src/app/not-found.tsx (unmatched routes)
+    not-found/          # NotFoundView (unmatched routes) and ErrorView (error boundaries)
     providers/          # Client-side React context providers
       query-provider.tsx
       theme-provider.tsx
       index.ts          # Barrel export
-    motion/             # Framer Motion wrapper components
-      demo/             # Motion demo components and barrel
-      index.ts
-    ui/                 # Shared primitives. Barrel exports Button, LinkButton, Input, Textarea,
-                        # NativeSelect, Field, CheckboxField, RadioField, StatusMessage, panelVariants, Toaster
-      button.tsx        # cva variants (default, outline, link) and sizes (default, lg)
+    motion/             # MotionProvider (LazyMotion + reducedMotion="user")
+    ui/                 # shadcn primitives (base-luma on @base-ui/react), named-export barrel
       link-button.tsx   # Link styled as a button. `native` renders <a> for /api/v1/auth/*
-      control.ts        # controlClassName shared by Input, Textarea, NativeSelect
-      input.tsx, textarea.tsx, native-select.tsx, field.tsx, checkbox-field.tsx, radio-field.tsx
-      status-message.tsx, status-icon.tsx  # Icon + text messages, tone neutral|success|error
-      panel.ts          # panelVariants: raised or dashed surface
-      sonner.tsx        # Themed <Toaster>
+      sonner.tsx        # Themed <Toaster> with lucide icons
   api/                  # HTTP layer; import public exports from @/api
     transport/          # Axios client, createApiClient(), schema-validated request()
     errors/             # ApiError, normalization, service-availability classification
     index.ts            # Barrel export
   lib/                  # Cross-cutting utilities (no side effects, tree-shakeable)
     utils.ts            # cn() — clsx + tailwind-merge
-    motion.ts           # Shared animation variants and constants
+    routes.ts           # routes.org(login).*, routes.auth.* — the only source of app hrefs
     query.ts            # makeQueryClient(), getQueryClient(), createQueryKeys()
   hooks/                # Cross-cutting use* hooks (≥3 consumers or truly shared)
     use-mounted.ts
+    use-now.ts          # Shared 30s clock for relative times (null on the server)
+    use-became.ts       # Fires once on a false → true transition
+    use-mobile.ts       # useIsMobile (generated by shadcn)
     use-zod-form.ts     # useZodForm(schema, options) — RHF + zodResolver
   stores/               # Zustand stores
     create-selectors.ts # createSelectors(store) — auto-generates use.* hooks
-    ui-store.ts         # useUiStore — sidebar state example (persist)
     index.ts
   schemas/              # Shared Zod schemas
     common.ts           # emailSchema, paginationSchema, paginatedResponseSchema, …
     index.ts
   utils/                # Pure utility functions
-    date.ts             # formatDate, formatDateTime, formatRelativeDate, timeAgo
+    time/               # parseInstant, toServerInstant, formatters, UTC days, local picker parts
+    number.ts           # formatCount, formatCompact
     id.ts               # nanoid re-export
     index.ts
   constants/            # App-wide constants (no logic)
@@ -212,8 +211,8 @@ Blank lines between each group are auto-inserted — do not add them by hand.
 - Use `cn()` for conditional or merged class strings.
 - Use `cva()` for components with variant axes.
 - Raw design tokens live in `src/styles/tokens.css`. Do not inline raw colours, and do not define tokens in routes, layouts, or components.
-- Use mapped utilities (`bg-card`, `text-muted-foreground`, `border-input`, `rounded-control`, `rounded-panel`, `shadow-panel`). Use only breakpoints `md:` and `lg:`.
-- Never use `text-primary` or `text-xs`. Text below 14px is not allowed. Marigold is a fill only.
+- Use mapped utilities (`bg-card`, `text-muted-foreground`, `border-input`, `bg-chart-1`, `text-info`, `rounded-2xl`, `shadow-card`, `tabular`). Breakpoints are `sm md lg xl`.
+- Never use `text-primary`. `text-xs` (12px) only for badges, chart ticks, and sidebar group labels. Marigold is a fill only.
 
 ### Components
 
@@ -245,15 +244,15 @@ Blank lines between each group are auto-inserted — do not add them by hand.
 
 ### Organization workflows
 
-- Navigation has Scores, People, Repositories, Analytics, and Access. Profiles at `contributors/[userID]` use stable IDs and keep Analytics selected.
+- Navigation has Overview, Scores, Analytics (Insights) and Repositories, People, Access (Organization). Overview is `/organizations/[login]`; Scores is `/organizations/[login]/scores`. Profiles at `contributors/[userID]` use stable IDs and keep Analytics selected.
 - Scores validate contributor, repository, and team rows with counts, point breakdowns, and line totals. Retain prior results while pending; distinguish stale, failed, and unavailable results.
 - Full `ScoreQuery` JSON transfers are bounded to 16 KiB. Preserve imported options not exposed by basic fields. Import applies to the editor only; CSV uses the current form query and selected table.
 - Preset inspection/application/JSON transfer are read-access features; saving, activating, and deleting require live owner verification. Active presets supply global rules only, not global dates/filters.
 - `useOwnerAccess(login)` reads the owner-gated v1 members endpoint with `limit=1`, independent of Members write permission. Capability denial does not prove Owner status. A verified read-only owner can see the People directory and audit; nonowners get no owner controls.
 - People supports invite, team membership, organization role, member removal, team-member removal, invitation cancellation, and team create/update/delete through typed draft → exact review → read-only server plan → predictions → explicit confirm → execution receipt. Require destructive/role acknowledgments; expired plans need an explicit new plan.
 - Recover receipts through `?receipt=` and recent requests. Validate SSE snapshots before caching; reconnect gets the current receipt. Retain visible-tab three-second polling when the stream fails or is unavailable; stop live updates for ready/terminal receipts. Never automatically replay uncertain writes.
-- Repository search resets its cursor; directory, no-match, and not-ingested states stay distinct. Shared sync status polls every three seconds only while pending and visible, with separate metadata, People, and scoring progress. Optional `processing.active_repositories` (max 8: repository, phase, staged `events_collected`, nullable UTC `checkpoint_at`) renders in the shared `ProcessingNotice` outside its live region, only while ingestion is working; counts are collected, not necessarily published, and never an estimate.
-- Access shows live required/granted permissions, subscriptions, capability reasons, and UTC check time, not stale success on a failed check. Analytics/profile counts and all 365 heatmap buckets come from the API; expose UTC date/count labels and keyboard day exploration. Contain horizontal overflow within tables and heatmaps.
+- Repository search resets its cursor; directory, no-match, and not-ingested states stay distinct. Shared sync status polls every three seconds only while pending and visible, with separate metadata, People, and scoring progress. Optional `processing.active_repositories` (max 8: repository, phase, staged `events_collected`, nullable `checkpoint_at`) renders in the shared `ProcessingNotice` outside its live region, only while activity is being collected; counts are collected, not necessarily published, and never an estimate.
+- Access shows live required/granted permissions, subscriptions, capability reasons, and the check time, not stale success on a failed check. Analytics/profile counts and all 365 heatmap buckets come from the API; heatmap days are UTC and say so; expose date/count labels and keyboard day exploration. Contain horizontal overflow within tables and heatmaps.
 
 ### State Management (Zustand)
 
@@ -299,15 +298,15 @@ Dark mode is class-based (`@custom-variant dark (&:is(.dark *))`). `next-themes`
 
 - One theme applies to every route. `src/app/globals.css` contains imports only. Tokens, the Tailwind mapping, type, motion, and base rules live in `src/styles`.
 - Fonts load once in `src/styles/fonts.ts`. `RootLayout` applies `fontVariables` to `<html>`. Do not add another `next/font` load.
-- CSS modules use raw tokens (`var(--card)`, `var(--motion-hover)`). Tailwind code uses mapped utilities. Names such as `--home-*` and `.home` do not exist.
-- Application screens use `PageShell` and `PageHeader` from `@/components/layout`, and the primitives in `@/components/ui`.
-  Never style a raw `button`, `input`, `select`, or `textarea` with theme classes. Never apply `buttonVariants` outside `src/components/ui`.
-- Use `LinkButton` for button-like links. Pass `native` for `/api/v1/auth/*`.
-- Use `StatusMessage` with an explicit `role` for status text. The tone adds the icon and color, never the role.
-- Use `panelVariants()` on the semantic element for panels. Do not add a `Panel` wrapper.
-- The cat, the beam, and decorative motion appear only on `/`. `/motion` keeps its Framer Motion examples only.
-- Controls are 44px high with a 3:1 border (`border-input`). The focus ring is one `:focus-visible` rule in `base.css`. Do not add `outline-none` or `focus-visible:ring-*`.
-- Ask the design owner before you add a color, a font, an animation, a variant, or a copy change.
+- CSS modules use raw tokens (`var(--card)`, `var(--radius)`). Tailwind code uses mapped utilities.
+- Organization screens render inside `AppShell` (from `src/app/organizations/layout.tsx`). Compose `PageBody` + `PageHeader` + composites from `@/components/common`; never re-style primitives per screen and never render a second nav or `<main>`.
+- Use `SectionCard`/`Card` for panels, `Notice` for messages (it sets the live role from its tone), `StatusBadge` for states, `EmptyState`/`ErrorState`/`Working` for empty, failed, and busy states, and `DataTable` for tables.
+- Show every instant with `Timestamp` (local zone, 12-hour, exact time in a tooltip). Send only `toServerInstant` output to the API. Server day buckets use `UtcDay`. Never write "(UTC)" labels.
+- Build hrefs with `routes` from `@/lib/routes`. Use `LinkButton` for button-like links; pass `native` for `/api/v1/auth/*`.
+- Never style a raw `button`, `input`, `select`, or `textarea` with theme classes. Never apply `buttonVariants` outside `src/components/ui`.
+- The cat appears in the sidebar, empty/loading/syncing states, success toasts (`celebrate`), and the 404/error pages. Motion stays subtle and fully static under reduced motion (see `design-system.md`).
+- Buttons are 36px; coarse pointers get 44px targets. Focus uses `ring-ring/80` in primitives plus the global `:focus-visible` rule.
+- Follow the copy glossary in `design-system.md`. Ask the design owner before you add a color, a font, an animation, or a variant.
 
 ---
 
@@ -315,7 +314,7 @@ Dark mode is class-based (`@custom-variant dark (&:is(.dark *))`). `next-themes`
 
 All animation components use `LazyMotion + domAnimation` (tree-shaken, ~16 kB). Use the `m.*` namespace; never import from `motion/*` directly in components.
 
-Shared variants and transition presets live in `src/lib/motion.ts` — add new ones there, not inline in components.
+Page entrances are CSS (`PageBody`). Add shared Framer variants to a `src/lib/motion.ts` module only when a component needs JS-driven motion.
 
 ---
 

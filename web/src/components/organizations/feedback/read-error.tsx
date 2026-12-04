@@ -1,5 +1,7 @@
 import { isApiError, readFailure } from '@/api';
-import { Button, LinkButton, StatusMessage } from '@/components/ui';
+import { ErrorState } from '@/components/common';
+import { Button, LinkButton } from '@/components/ui';
+import { routes } from '@/lib/routes';
 
 interface Props {
   error: unknown;
@@ -28,31 +30,29 @@ export function ReadError({
   rateLimited,
 }: Props) {
   const failure = readFailure(error, subject, org, rateLimited);
-  return (
-    <div className="space-y-4">
-      <StatusMessage role="alert" tone="error">
-        {failure.message}
-      </StatusMessage>
-      <div className="flex flex-wrap gap-3">
-        {failure.signIn && (
-          <LinkButton native href="/api/v1/auth/login">
-            Sign in with GitHub
+
+  if (failure.signIn || failure.denied) {
+    return (
+      <ErrorState
+        pose="shrug"
+        title={failure.message}
+        action={
+          <LinkButton native href={routes.auth.login}>
+            {failure.signIn ? 'Sign in again' : 'Refresh GitHub access'}
           </LinkButton>
-        )}
-        {failure.denied && (
-          <>
-            <LinkButton href="/organizations" variant="outline">
-              Your organizations
-            </LinkButton>
-            <LinkButton native href="/api/v1/auth/login" variant="outline">
-              Refresh GitHub access
-            </LinkButton>
-          </>
-        )}
+        }
+      />
+    );
+  }
+
+  return (
+    <ErrorState
+      title={failure.message}
+      action={
         <Button variant="outline" disabled={retrying} onClick={onRetry}>
-          {retryLabel}
+          {retrying ? 'Trying again…' : retryLabel}
         </Button>
-      </div>
-    </div>
+      }
+    />
   );
 }

@@ -77,17 +77,17 @@ export function blockedReason(person: Person, kind: Kind, actor: Actor): Blocked
 
 export function blockedNote(reason: BlockedReason, org: string) {
   return reason === 'member'
-    ? `Cannot invite: already a member of ${org}.`
-    : 'Cannot include: this is you. You cannot change your own role or remove yourself.';
+    ? `Can't invite: already a member of ${org}.`
+    : "Can't include you. You can't change your own role or remove yourself.";
 }
 
 export function personNote(person: Person, kind: Kind, org: string): string | null {
   if (person.member) return 'Current member';
   if (kind === 'team_membership') {
-    return `Not confirmed as a member. GitHub may invite this person to ${org}.`;
+    return `Not a confirmed member. GitHub may invite them to ${org}.`;
   }
   if (kind === 'organization_role') {
-    return 'Membership not checked. Gitorgasm changes roles for active members only.';
+    return 'Membership not checked. Roles change only for active members.';
   }
   return null;
 }

@@ -6,12 +6,13 @@ import './globals.css';
 import { MotionProvider } from '@/components/motion';
 import { QueryProvider, ThemeProvider } from '@/components/providers';
 import { Toaster } from '@/components/ui';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib';
 import { fontVariables } from '@/styles';
 
 export const metadata: Metadata = {
-  title: 'Gitorgasm',
-  description: 'Gitorgasm web app',
+  title: { default: 'Gitorgasm', template: '%s · Gitorgasm' },
+  description: 'See who moves your GitHub organization forward.',
 };
 
 export default function RootLayout({
@@ -22,7 +23,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className={cn('h-full', 'antialiased', fontVariables)}>
       {/* Browser extensions add attributes to body before hydration. The suppression covers only body's own attributes. */}
-      <body suppressHydrationWarning className="flex min-h-full flex-col">
+      <body suppressHydrationWarning className="min-h-svh bg-background">
         <ThemeProvider
           attribute="class"
           defaultTheme="system"
@@ -31,7 +32,9 @@ export default function RootLayout({
         >
           <QueryProvider>
             <NuqsAdapter>
-              <MotionProvider>{children}</MotionProvider>
+              <MotionProvider>
+                <TooltipProvider delay={300}>{children}</TooltipProvider>
+              </MotionProvider>
             </NuqsAdapter>
           </QueryProvider>
           <Toaster />

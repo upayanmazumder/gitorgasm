@@ -2,6 +2,7 @@ import type { ScoreQuery } from '../data';
 
 export interface ScoreFormValues {
   period: string;
+  // RFC3339 UTC instants ('' when unset); the date range field converts local picks.
   start: string;
   end: string;
   category: string;

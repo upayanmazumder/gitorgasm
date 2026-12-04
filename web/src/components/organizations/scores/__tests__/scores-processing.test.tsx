@@ -52,6 +52,14 @@ function renderScores() {
   );
 }
 
+const COLD = 'Collecting activity from GitHub. No scores are ready yet.';
+
+// The loading skeleton is also a status region, so wait for the processing one.
+async function coldStatus() {
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(COLD));
+  return screen.getByRole('status');
+}
+
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
@@ -93,13 +101,10 @@ describe('Scores with queue progress', () => {
     });
     renderScores();
 
-    const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent(
-      'Contribution ingestion is running. No scores have been published yet.'
-    );
+    await coldStatus();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('raw upstream')).not.toBeInTheDocument();
-    expect(screen.getByText(/3 of 10 tracked repositories handled/)).toBeInTheDocument();
+    expect(screen.getAllByText(/\b3 of 10\b/).length).toBeGreaterThan(0);
     expect(
       screen.queryByText('Scores are not ready yet. Check again after the next update.')
     ).not.toBeInTheDocument();
@@ -108,16 +113,17 @@ describe('Scores with queue progress', () => {
 
     const before = calls.scores;
     await tick(3_000);
-    expect(screen.getByText(/6 of 10 tracked repositories handled/)).toBeInTheDocument();
+    expect(screen.getAllByText(/\b6 of 10\b/).length).toBeGreaterThan(0);
     expect(calls.scores).toBe(before);
 
     await tick(3_000);
     expect(await screen.findByText('alice')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Scores are current.');
-    expect(screen.queryByText(/tracked repositories handled/)).not.toBeInTheDocument();
+    expect(screen.getByText('Up to date')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText(/\bof 10\b/)).not.toBeInTheDocument();
   });
 
-  it('keeps prior results visible while retrying and shows the not-before time', async () => {
+  it('keeps prior results visible while retrying and shows the next try time', async () => {
     serve({
       scores: () => ({ ...daily, fresh: false, state: { ...daily.state, ingestion_failed: true } }),
       sync: () =>
@@ -130,13 +136,14 @@ describe('Scores with queue progress', () => {
     renderScores();
     expect(await screen.findByText('alice')).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(1));
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion hit a temporary problem and will retry. The previous attempt failed. The next attempt will not start before 2026-12-03T05:00:00.000Z (UTC). Showing previously published scores.'
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent(
+      "Collecting activity hit a problem. We'll try again. The last try failed. Showing the last ready scores."
     );
-    expect(
-      screen.queryByText('The last update failed. These scores may be old.')
-    ).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Review sync status' })).not.toBeInTheDocument();
+    expect(status).toHaveTextContent('Next try');
+    expect(status.querySelector('time')).toHaveAttribute('datetime', '2026-12-03T05:00:00.000Z');
+    expect(screen.queryByText(/The last update failed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Check sync status' })).not.toBeInTheDocument();
   });
 
   it.each([1, 2])('only dates scores from the current generation (published %i)', async scored => {
@@ -153,10 +160,11 @@ describe('Scores with queue progress', () => {
     renderScores();
     expect(await screen.findByText('alice')).toBeInTheDocument();
     if (current) {
-      expect(screen.getByText('Data through Tue, 01 Dec 2026 00:00:00 GMT')).toBeInTheDocument();
+      const asOf = screen.getByText(/Data up to/);
+      expect(asOf.querySelector('time')).toHaveAttribute('datetime', '2026-12-01T00:00:00.000Z');
     } else {
-      expect(screen.queryByText(/Data through/)).not.toBeInTheDocument();
-      expect(screen.getByRole('status')).toHaveTextContent('Showing previously published scores.');
+      expect(screen.queryByText(/Data up to/)).not.toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('Showing the last ready scores.');
     }
   });
 
@@ -167,12 +175,12 @@ describe('Scores with queue progress', () => {
         syncStatus({ processing: processing({ scoring: { state: 'failed', retry_at: null } }) }),
     });
     renderScores();
-    expect(await screen.findByRole('link', { name: 'Review sync status' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Check sync status' })).toHaveAttribute(
       'href',
       '/organizations/acme/repositories'
     );
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Scoring stopped after a failure. Showing previously published scores.'
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Scoring stopped after an error. Showing the last ready scores.'
     );
     expect(screen.getByText('alice')).toBeInTheDocument();
     const settledCalls = calls.sync;
@@ -220,29 +228,24 @@ describe('Scores with queue progress', () => {
     });
     renderScores();
 
-    const status = await screen.findByRole('status');
+    const status = await coldStatus();
     const group = screen.getByRole('group', { name: 'Repositories being collected now' });
     expect(group).toHaveTextContent('acme/monolith');
     expect(group).toHaveTextContent('Commits');
-    expect(group).toHaveTextContent(`${(35_214).toLocaleString()} events collected`);
-    expect(group).toHaveTextContent('Last checkpoint (UTC): 2026-12-03T05:00:00.000Z');
+    expect(group).toHaveTextContent('35,214');
+    expect(group.querySelector('time')).toHaveAttribute('datetime', '2026-12-03T05:00:00.000Z');
     expect(status).not.toContainElement(group);
-    expect(status).toHaveTextContent(
-      'Contribution ingestion is running. No scores have been published yet.'
-    );
 
     await tick(3_000);
     await waitFor(() =>
       expect(
         screen.getByRole('group', { name: 'Repositories being collected now' })
-      ).toHaveTextContent(`${(36_214).toLocaleString()} events collected`)
+      ).toHaveTextContent('36,214')
     );
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion is running. No scores have been published yet.'
-    );
+    expect(screen.getByRole('status')).toHaveTextContent(COLD);
   });
 
-  it('labels partial scores, keeps their rows and checkpoints, then lets final scores replace them', async () => {
+  it('labels early results, keeps their rows and checkpoints, then lets final scores replace them', async () => {
     let final = false;
     serve({
       scores: () =>
@@ -265,26 +268,24 @@ describe('Scores with queue progress', () => {
     expect(await screen.findByText('alice')).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(1));
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Contribution ingestion is running. Showing provisional scores built from the data collected so far. Final scores will replace them.'
+      'Collecting activity from GitHub. These are early results from the data collected so far. Final scores will replace them.'
     );
-    expect(screen.getByText('Provisional')).toBeInTheDocument();
+    expect(screen.getByText('Early results')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Show scores' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
-    expect(screen.getByRole('status')).not.toHaveTextContent('Showing previously published');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Showing the last ready');
     expect(
       screen.getByRole('group', { name: 'Repositories being collected now' })
     ).toHaveTextContent('acme/monolith');
 
     final = true;
     await tick(3_000);
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Scores are current.')
-    );
+    await waitFor(() => expect(screen.getByText('Up to date')).toBeInTheDocument());
     expect(screen.getByText('alice')).toBeInTheDocument();
-    expect(screen.queryByText('Provisional')).not.toBeInTheDocument();
+    expect(screen.queryByText('Early results')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Show scores' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
-    expect(screen.queryByText(/provisional scores/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/early results/)).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Repositories being collected now' })).toBeNull();
   });
 
@@ -296,6 +297,6 @@ describe('Scores with queue progress', () => {
     renderScores();
     expect(await screen.findByRole('alert')).toHaveTextContent('Your access to acme changed.');
     expect(screen.getByRole('link', { name: 'Refresh GitHub access' })).toBeInTheDocument();
-    expect(screen.queryByText(/Contribution ingestion is running/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Collecting activity/)).not.toBeInTheDocument();
   });
 });

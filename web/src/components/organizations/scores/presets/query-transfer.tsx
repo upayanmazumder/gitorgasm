@@ -1,4 +1,9 @@
-import { Button, Field, Input } from '@/components/ui';
+'use client';
+
+import { useRef } from 'react';
+import { Download, Upload } from 'lucide-react';
+
+import { Button } from '@/components/ui';
 
 import { MAX_QUERY_BYTES } from '../data';
 
@@ -9,34 +14,44 @@ interface Props {
 }
 
 export function QueryTransfer({ onImport, onExport, onError }: Props) {
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="space-y-4 border-t border-border pt-4">
-      <p className="text-muted-foreground">
-        Import or export complete scoring options, including dates, filters, and custom rules. JSON
-        only, up to 16 KiB. No scores or credentials are included.
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Move filters and scoring rules as a JSON file, up to 16 KiB. No scores or credentials are
+        included.
       </p>
-      <Field label="Import scoring options (JSON)">
-        <Input
-          type="file"
-          accept=".json,application/json"
-          onChange={event => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (!file) return;
-            if (file.size > MAX_QUERY_BYTES) {
-              onError('Scoring options must be no larger than 16 KiB.');
-              return;
-            }
-            void file
-              .text()
-              .then(onImport)
-              .catch(() => onError('Could not read the scoring options file.'));
-          }}
-        />
-      </Field>
-      <Button type="button" variant="outline" onClick={onExport}>
-        Export scoring options
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" onClick={() => input.current?.click()}>
+          <Upload aria-hidden="true" />
+          Import JSON
+        </Button>
+        <Button type="button" variant="outline" onClick={onExport}>
+          <Download aria-hidden="true" />
+          Export JSON
+        </Button>
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept=".json,application/json"
+        aria-label="JSON file to import"
+        tabIndex={-1}
+        className="sr-only"
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (!file) return;
+          if (file.size > MAX_QUERY_BYTES) {
+            onError('The file must be 16 KiB or smaller.');
+            return;
+          }
+          void file
+            .text()
+            .then(onImport)
+            .catch(() => onError("We couldn't read that file."));
+        }}
+      />
     </div>
   );
 }

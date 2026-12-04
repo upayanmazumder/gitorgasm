@@ -1,11 +1,14 @@
 import { useState } from 'react';
 
-import { Button, CheckboxField, Field, NativeSelect, StatusMessage } from '@/components/ui';
+import { LoadingRows } from '@/components/common';
+import { Badge, Button, ScrollArea } from '@/components/ui';
 
 import { ReadError } from '../../feedback';
 import { useMemberDirectory, type Kind, type MemberRole } from '../data';
 import { blockedReason, togglePerson, type Actor, type Person } from '../draft';
 import { LimitNotice } from './limit-notice';
+import { PersonCheckRow } from './person-check-row';
+import { RoleFilter } from './role-filter';
 
 interface Props {
   login: string;
@@ -16,12 +19,6 @@ interface Props {
   onChange: (people: Person[]) => void;
 }
 
-const FILTERS: ReadonlyArray<{ value: MemberRole; label: string }> = [
-  { value: 'all', label: 'All members' },
-  { value: 'member', label: 'Members' },
-  { value: 'admin', label: 'Owners' },
-];
-
 export function MemberDirectory({ login, kind, actor, people, max, onChange }: Props) {
   const [role, setRole] = useState<MemberRole>('all');
   const members = useMemberDirectory(login, role);
@@ -30,53 +27,41 @@ export function MemberDirectory({ login, kind, actor, people, max, onChange }: P
 
   return (
     <div className="space-y-4">
-      <h3>Current members</h3>
-      <Field label="Show" className="max-w-xs">
-        <NativeSelect value={role} onChange={event => setRole(event.target.value as MemberRole)}>
-          {FILTERS.map(filter => (
-            <option key={filter.value} value={filter.value}>
-              {filter.label}
-            </option>
-          ))}
-        </NativeSelect>
-      </Field>
-      {members.isPending && <StatusMessage role="status">Loading members…</StatusMessage>}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h4>Current members</h4>
+        <RoleFilter label="Show" value={role} onChange={setRole} />
+      </div>
+      {members.isPending && <LoadingRows rows={3} columns={2} />}
       {!members.isPending && rows.length === 0 && !members.isError && (
         <p className="text-muted-foreground">
           {role === 'all' ? 'No members to show.' : 'No people match this filter.'}
         </p>
       )}
       {rows.length > 0 && (
-        <ul aria-label="Current members" className="divide-y divide-border border-y border-border">
-          {rows.map(row => {
-            const incoming = { login: row.login, id: row.id, member: true };
-            const key = row.login.toLowerCase();
-            const checked = people.some(person => person.key === key);
-            const isSelf = blockedReason({ ...incoming, key }, kind, actor) === 'self';
-            const helpId = `people-member-${row.id}-help`;
-            return (
-              <li key={row.id} className="py-1">
-                <CheckboxField
+        <ScrollArea className="max-h-80 rounded-lg border">
+          <ul aria-label="Current members" className="divide-y">
+            {rows.map(row => {
+              const incoming = { login: row.login, id: row.id, member: true };
+              const key = row.login.toLowerCase();
+              const isSelf = blockedReason({ ...incoming, key }, kind, actor) === 'self';
+              const checked = people.some(person => person.key === key);
+              return (
+                <PersonCheckRow
+                  key={row.id}
+                  login={row.login}
                   label={row.id === actor.github_id ? `${row.login} (you)` : row.login}
                   checked={checked}
                   disabled={isSelf || (!checked && full)}
-                  aria-describedby={isSelf ? helpId : undefined}
-                  onChange={event =>
-                    onChange(togglePerson(people, incoming, event.target.checked, max))
+                  help={isSelf ? 'You cannot change your own role or remove yourself.' : undefined}
+                  meta={
+                    <Badge variant="outline">{row.role === 'admin' ? 'Owner' : 'Member'}</Badge>
                   }
+                  onCheckedChange={next => onChange(togglePerson(people, incoming, next, max))}
                 />
-                <p className="pl-8 text-sm text-muted-foreground">
-                  {row.role === 'admin' ? 'Owner' : 'Member'}
-                </p>
-                {isSelf && (
-                  <p id={helpId} className="pl-8 text-sm text-muted-foreground">
-                    You cannot change your own role or remove yourself.
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+              );
+            })}
+          </ul>
+        </ScrollArea>
       )}
       {members.isError && (
         <ReadError
@@ -92,6 +77,7 @@ export function MemberDirectory({ login, kind, actor, people, max, onChange }: P
       {members.hasNextPage && (
         <Button
           variant="outline"
+          size="sm"
           onClick={() => void members.fetchNextPage()}
           disabled={members.isFetchingNextPage}
         >

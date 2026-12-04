@@ -25,7 +25,7 @@
   left: 24px;
   z-index: 100;
   padding: 12px 16px;
-  border-radius: var(--control-radius);
+  border-radius: var(--radius);
   background: var(--foreground);
   color: var(--background);
   font-size: 1rem;

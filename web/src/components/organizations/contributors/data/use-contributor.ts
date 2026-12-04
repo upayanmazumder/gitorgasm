@@ -1,9 +1,21 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useQuery,
+  type InfiniteData,
+  type UseInfiniteQueryResult,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 
 import { request } from '@/api';
 import { createQueryKeys } from '@/lib';
 
-import { contributorIDSchema, contributorSchema, heatmapSchema } from './schemas';
+import {
+  contributorIDSchema,
+  contributorSchema,
+  heatmapSchema,
+  type Contributor,
+  type Heatmap,
+} from './schemas';
 
 const contributorKeys = createQueryKeys('contributor');
 const heatmapKeys = createQueryKeys('contributor-heatmap');
@@ -14,7 +26,16 @@ interface PageParam {
   to?: string;
 }
 
-export function useContributor(login: string, userID: string) {
+export type ProfileQuery = UseInfiniteQueryResult<InfiniteData<Contributor>>;
+export type HeatmapQuery = UseQueryResult<Heatmap>;
+
+interface ContributorQueries {
+  profile: ProfileQuery;
+  heatmap: HeatmapQuery;
+  validID: boolean;
+}
+
+export function useContributor(login: string, userID: string): ContributorQueries {
   const enabled = contributorIDSchema.safeParse(userID).success;
   const url = `/v1/organizations/${encodeURIComponent(login)}/contributors/${encodeURIComponent(userID)}`;
   const profile = useInfiniteQuery({

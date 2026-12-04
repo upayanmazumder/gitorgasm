@@ -1,4 +1,4 @@
-import { StatusMessage } from '@/components/ui';
+import { Notice, Timestamp } from '@/components/common';
 
 import { ProcessingNotice, type ProcessingProgress } from '../../sync';
 import type { AnalyticsState } from '../data';
@@ -10,21 +10,35 @@ interface Props {
   processing?: ProcessingProgress | null;
 }
 
+type Tone = 'info' | 'success' | 'warning' | 'error';
+
+function storedStatus(state: AnalyticsState, ready: boolean): { tone: Tone; text: string } {
+  if (state.ingestion_failed) {
+    return ready
+      ? {
+          tone: 'warning',
+          text: 'The last activity collection failed. Showing the last ready activity.',
+        }
+      : { tone: 'error', text: 'Collecting activity failed. No activity is ready yet.' };
+  }
+  if (!ready)
+    return { tone: 'info', text: 'No activity is ready yet. It shows up after the first sync.' };
+  if (state.pending)
+    return { tone: 'info', text: 'An update is on the way. Showing the last ready activity.' };
+  if (!state.last_ingested_at) {
+    return {
+      tone: 'info',
+      text: 'Showing ready activity. Some repositories may not be collected yet.',
+    };
+  }
+  return state.fresh
+    ? { tone: 'success', text: 'Activity is up to date.' }
+    : { tone: 'warning', text: 'Activity may be out of date. Showing the last ready activity.' };
+}
+
 export function DataStatus({ login, state, processing }: Props) {
-  const published = state.data_as_of !== null || state.last_ingested_at !== null;
-  const message = state.ingestion_failed
-    ? published
-      ? 'The last ingestion failed. Previously published activity remains visible.'
-      : 'Contribution ingestion failed. No activity has been published yet.'
-    : !published
-      ? 'Activity has not been ingested yet. Counts will appear after the first completed ingestion.'
-      : state.pending
-        ? 'An update is pending. Showing previously published activity.'
-        : !state.last_ingested_at
-          ? 'Showing published activity. Full organization coverage is not confirmed.'
-          : state.fresh
-            ? 'Activity is up to date.'
-            : 'Activity may be out of date. Showing the last published activity.';
+  const ready = state.data_as_of !== null || state.last_ingested_at !== null;
+  const stored = storedStatus(state, ready);
 
   return (
     <div className="space-y-2">
@@ -32,18 +46,19 @@ export function DataStatus({ login, state, processing }: Props) {
         <ProcessingNotice
           progress={processing}
           subject="activity"
-          published={published}
+          published={ready}
           previousFailure={state.ingestion_failed}
           login={login}
         />
       ) : (
-        <StatusMessage role="status" tone={state.ingestion_failed ? 'error' : 'neutral'}>
-          {message}
-        </StatusMessage>
+        // A stored state is not a new event, so even failures announce politely.
+        <Notice tone={stored.tone} live="polite">
+          {stored.text}
+        </Notice>
       )}
       {state.data_as_of && (
         <p className="text-sm text-muted-foreground">
-          Data as of {new Date(state.data_as_of).toISOString()} (UTC).
+          Updated <Timestamp value={state.data_as_of} />
         </p>
       )}
     </div>

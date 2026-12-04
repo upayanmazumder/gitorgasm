@@ -1,4 +1,5 @@
-import { Button, StatusMessage } from '@/components/ui';
+import { ErrorState } from '@/components/common';
+import { Button } from '@/components/ui';
 
 interface SessionErrorProps {
   unavailable: boolean;
@@ -8,15 +9,18 @@ interface SessionErrorProps {
 
 export function SessionError({ unavailable, isRetrying, onRetry }: SessionErrorProps) {
   return (
-    <section className="space-y-4">
-      <StatusMessage role="alert" tone="error">
-        {unavailable
-          ? 'Could not check your session. The service may be temporarily unavailable. Try again in a moment.'
-          : 'Could not check your session. Try again.'}
-      </StatusMessage>
-      <Button variant="outline" onClick={onRetry} disabled={isRetrying}>
-        Try again
-      </Button>
-    </section>
+    <ErrorState
+      title="Couldn't check your session"
+      description={
+        unavailable
+          ? 'The service may be temporarily unavailable. Try again in a moment.'
+          : undefined
+      }
+      action={
+        <Button variant="outline" onClick={onRetry} disabled={isRetrying}>
+          {isRetrying ? 'Trying again…' : 'Try again'}
+        </Button>
+      }
+    />
   );
 }

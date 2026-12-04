@@ -8,6 +8,8 @@ import { exportScoreQuery, exportScores } from '../data/download';
 import { defaultForm, fromQuery, toQuery } from '../form';
 import { errorMessage } from './error-message';
 
+export type ScoreControls = ReturnType<typeof useScoreControls>;
+
 export function useScoreControls(login: string) {
   const scores = useScores(login);
   const owner = useOwnerAccess(login);
@@ -30,13 +32,13 @@ export function useScoreControls(login: string) {
       action();
     } catch (error) {
       // Only first-party validation errors from toQuery reach here: they carry safe copy.
-      setMessage(error instanceof Error ? error.message : 'Check the scoring options.');
+      setMessage(error instanceof Error ? error.message : 'Check the filters.');
     }
   }
   function load(preset: Preset) {
     setPresetName(preset.name);
     setForm(fromQuery(preset.query));
-    setMessage('Preset applied to the form. Choose Show scores to calculate this view.');
+    setMessage('View loaded into the filters. Choose Show scores to see it.');
   }
   const submit = () => run(() => calculate.mutate(toQuery(form), { onSuccess: setCustom }));
   const save = () =>
@@ -44,32 +46,30 @@ export function useScoreControls(login: string) {
       savePreset.mutate(
         { name: presetName.trim(), query: toQuery(form) },
         {
-          onSuccess: () => setMessage('Preset saved.'),
-          onError: error => presetFailure(error, 'Could not save the preset.'),
+          onSuccess: () => setMessage('View saved.'),
+          onError: error => presetFailure(error, "Couldn't save the view."),
         }
       )
     );
-  const remove = () =>
-    removePreset.mutate(presetName.trim(), {
+  const remove = (name: string) =>
+    removePreset.mutate(name, {
       onSuccess: () => {
-        setPresetName('');
-        setMessage('Preset removed.');
+        if (presetName.trim() === name) setPresetName('');
+        setMessage('View deleted.');
       },
-      onError: error => presetFailure(error, 'Could not remove the preset.'),
+      onError: error => presetFailure(error, "Couldn't delete the view."),
     });
-  const activate = () =>
-    activatePreset.mutate(presetName.trim(), {
+  const activate = (name: string) =>
+    activatePreset.mutate(name, {
       onSuccess: () =>
-        setMessage(
-          'Preset activated. Existing scores remain visible while the new rules are scored.'
-        ),
-      onError: error => presetFailure(error, 'Could not activate the preset.'),
+        setMessage('View is now active. Current scores stay visible while the new rules run.'),
+      onError: error => presetFailure(error, "Couldn't make the view active."),
     });
   const importQuery = (text: string) =>
     run(() => {
       setForm(fromQuery(parseScoreQuery(text)));
       setPresetName('');
-      setMessage('Scoring options imported. Choose Show scores to calculate this view.');
+      setMessage('Filters imported. Choose Show scores to see them.');
     });
   const exportQuery = () => run(() => exportScoreQuery(toQuery(form)));
   async function exportCsv(view: ScoreView) {
@@ -79,7 +79,7 @@ export function useScoreControls(login: string) {
     try {
       await exportScores(login, view, toQuery(form));
     } catch (error) {
-      setExportError(errorMessage(error, 'Could not export scores. Try again.'));
+      setExportError(errorMessage(error, "Couldn't export scores. Try again."));
     } finally {
       setExporting(false);
     }

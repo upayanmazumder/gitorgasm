@@ -1,4 +1,6 @@
-import { Button, LinkButton, StatusMessage } from '@/components/ui';
+import { Notice } from '@/components/common';
+import { Button, LinkButton } from '@/components/ui';
+import { routes } from '@/lib/routes';
 
 import type { Rejection } from '../data';
 import { rejectionMessage } from '../data/rejection-copy';
@@ -14,15 +16,19 @@ interface RejectedProps {
 export function RejectedAlert({ rejection, org, register }: RejectedProps) {
   const signIn = rejection === 'signed_out' || rejection === 'reauthenticate';
   return (
-    <div tabIndex={-1} ref={register('enqueue-alert')} className="space-y-4">
-      <StatusMessage role="alert" tone="error">
+    <div tabIndex={-1} ref={register('enqueue-alert')} className="outline-none">
+      <Notice
+        tone="error"
+        action={
+          signIn && (
+            <LinkButton href={routes.auth.login} native size="sm">
+              Sign in again
+            </LinkButton>
+          )
+        }
+      >
         {rejectionMessage(rejection, org)}
-      </StatusMessage>
-      {signIn && (
-        <LinkButton href="/api/v1/auth/login" native>
-          Sign in with GitHub
-        </LinkButton>
-      )}
+      </Notice>
     </div>
   );
 }
@@ -43,30 +49,29 @@ export function UncertainAlert({
   onDiscard,
 }: UncertainProps) {
   return (
-    <div role="alert" tabIndex={-1} ref={register('enqueue-alert')} className="space-y-4">
-      <h3>Request status unknown</h3>
-      <p>
-        Gitorgasm did not confirm that it received this server plan request. The plan may exist, but
-        planning makes no GitHub changes.
-      </p>
-      <p>
-        Explicitly resend the same request with the same key to recover that plan without creating a
-        second one.
-      </p>
-      {rateLimited && <p>GitHub limited requests. Wait a few minutes before you send it again.</p>}
-      <p>
-        Check recent requests before discarding. A new plan still requires a separate explicit
-        confirmation before any execution.
-      </p>
-      <div className="flex flex-wrap gap-3">
-        <Button onClick={onResend}>Send the same request again</Button>
-        <Button variant="outline" onClick={onCheckRecent}>
-          Check recent requests
-        </Button>
-        <Button variant="outline" onClick={onDiscard}>
-          Discard and edit
-        </Button>
-      </div>
+    <div role="alert" tabIndex={-1} ref={register('enqueue-alert')} className="outline-none">
+      <Notice tone="warning" title="Request status unknown" live="off">
+        <div className="space-y-2">
+          <p>
+            We didn&apos;t hear back after sending this. The preview may exist, but a preview
+            changes nothing on GitHub.
+          </p>
+          <p>Send the same request again. It won&apos;t create a duplicate.</p>
+          {rateLimited && <p>GitHub is limiting requests. Wait a few minutes first.</p>}
+          <p>Check your requests before you discard this.</p>
+          <div className="flex flex-wrap gap-2 pt-2">
+            <Button size="sm" onClick={onResend}>
+              Send the same request again
+            </Button>
+            <Button size="sm" variant="outline" onClick={onCheckRecent}>
+              Check recent requests
+            </Button>
+            <Button size="sm" variant="outline" onClick={onDiscard}>
+              Discard and edit
+            </Button>
+          </div>
+        </div>
+      </Notice>
     </div>
   );
 }

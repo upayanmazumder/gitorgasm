@@ -66,7 +66,7 @@ describe('owner audit history', () => {
   it('shows a distinct empty audit history', async () => {
     mockApi({ 'GET /audit': () => ({ data: [], next_cursor: null }) });
     renderAudit();
-    expect(await screen.findByText('No audit events recorded yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No audit events yet.')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -79,7 +79,7 @@ describe('owner audit history', () => {
     renderAudit();
     expect(await screen.findByRole('alert')).toHaveTextContent('Your access to acme changed.');
     expect(screen.queryByText(/not an Owner/i)).not.toBeInTheDocument();
-    expect(screen.queryByText('No audit events recorded yet.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No audit events yet.')).not.toBeInTheDocument();
   });
 
   it('rejects malformed audit responses before rendering entries', async () => {
