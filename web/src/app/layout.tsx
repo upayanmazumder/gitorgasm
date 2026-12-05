@@ -3,7 +3,7 @@ import { NuqsAdapter } from 'nuqs/adapters/next/app';
 
 import './globals.css';
 
-import { QueryProvider, ThemeProvider } from '@/components/providers';
+import { QueryProvider, SignInProvider, ThemeProvider } from '@/components/providers';
 import { Toaster } from '@/components/ui';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib';
@@ -31,7 +31,9 @@ export default function RootLayout({
         >
           <QueryProvider>
             <NuqsAdapter>
-              <TooltipProvider delay={300}>{children}</TooltipProvider>
+              <SignInProvider>
+                <TooltipProvider delay={300}>{children}</TooltipProvider>
+              </SignInProvider>
             </NuqsAdapter>
           </QueryProvider>
           <Toaster />

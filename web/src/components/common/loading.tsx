@@ -1,4 +1,4 @@
-import { Card } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
 import { StatGrid } from './stat-grid';
@@ -22,9 +22,11 @@ export function LoadingCards({ count = 4 }: { count?: number }) {
     <div role="status" aria-label="Loading">
       <StatGrid>
         {Array.from({ length: count }, (_, index) => (
-          <Card key={index} size="sm" className="px-4">
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-8 w-16" />
+          <Card key={index} size="sm">
+            <CardContent className="flex flex-col gap-(--card-spacing)">
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="h-8 w-16" />
+            </CardContent>
           </Card>
         ))}
       </StatGrid>

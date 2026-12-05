@@ -66,7 +66,8 @@ Contrast on navy: foreground 13.98, muted 7.74, marigold 8.69.
 ### Radius and elevation
 
 - `--radius: 0.75rem`. Scale: `rounded-sm` 0.6×, `rounded-md` 0.8×, `rounded-lg` 1×, `rounded-xl` 1.4×, `rounded-2xl` 1.8× (cards and homepage panels), `rounded-3xl` 2.2×, `rounded-4xl` 2.6×.
-- Controls (buttons, inputs, select triggers, input groups, tabs list) use `rounded-lg`; toggles, tab triggers, and badges use `rounded-md`. Dialogs, popovers, and cards keep the surface radius.
+- Surfaces (cards, dialogs, popovers, menus, select popups, homepage panels) use `rounded-2xl`. Controls (buttons, inputs, textareas, select triggers, input groups, tabs list) and menu and select rows, sidebar rows, and tooltips use `rounded-lg`; toggles, tab triggers, and badges use `rounded-md`.
+- A card that is a link sets `interactive` on `Card` and stretches a `CardLink` over it. Links to other sites use `ExternalLink` or `LinkButton external`, and open in a new tab.
 - `--shadow-card` (`shadow-card`): a soft two-layer shadow in light, one deep layer in dark. Cards use it; nothing else casts a shadow except popovers and sheets.
 - Mascot colors: `--mascot-fur`, `--mascot-shade`, `--mascot-light`, `--mascot-ink`, `--mascot-paper` (`bg-mascot-*`).
 
@@ -86,7 +87,7 @@ Contrast on navy: foreground 13.98, muted 7.74, marigold 8.69.
 
 ## 4. Layout and shell
 
-- `src/app/organizations/layout.tsx` wraps every organization route in `AppShell` (`src/components/shell`).
+- `src/app/organizations/(directory)/layout.tsx` and `src/app/organizations/[login]/layout.tsx` wrap every organization route in `AppShell` (`src/components/shell`). The `[login]` layout passes `mode`: `public` when the visitor cannot read the organization privately. Public mode shows only Overview, Scores and Repositories, a "Public data" badge, and no sync indicator.
 - Sidebar: shadcn `Sidebar collapsible="icon"`. It collapses to an icon rail with tooltips and opens as a Sheet below `md`. The `sidebar_state` cookie keeps the state across reloads.
   - Header: `BrandCat` + wordmark, then `OrgSwitcher`.
   - Content: **Insights** (Overview, Scores, Analytics) and **Organization** (Repositories, People, Access). Without an organization it lists the user's organizations.

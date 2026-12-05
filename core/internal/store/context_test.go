@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -208,6 +209,49 @@ func TestContextPoolReuseAndRoleEscalation(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCount(t, tx, "SELECT count(*) FROM repositories", 0)
+}
+
+var errPublicRolledBack = errors.New("public transaction rolled back")
+
+func TestPublicBindExposesOnlyPublicRepositoryData(t *testing.T) {
+	owner := testdb.New(t)
+	seedIsolation(t, owner)
+	if _, err := owner.Exec(context.Background(), `
+INSERT INTO repositories(github_id,installation_id,owner_id,name,full_name,private,fork,archived,synced_at)
+VALUES(102,10,100,'secret','alpha/secret',true,false,false,now());
+INSERT INTO contribution_events(installation_id,repository_id,event_id,user_id,user_login,kind,occurred_at,is_bot)
+VALUES(10,102,'p',1,'alice','commit',now(),false);
+INSERT INTO score_snapshots(installation_id,generation,query_key,result) VALUES(10,0,'public','{}'),(20,0,'public','{}');`); err != nil {
+		t.Fatal(err)
+	}
+	api := testdb.API(t, owner)
+	ctx := context.Background()
+	if err := store.WithPublic(ctx, api, 0, time.Second, func(pgx.Tx) error { return nil }); err == nil {
+		t.Fatal("expected rejection of a non-positive installation")
+	}
+	err := store.WithPublic(ctx, api, 10, 5*time.Second, func(tx pgx.Tx) error {
+		assertCount(t, tx, "SELECT count(*) FROM repositories", 1)
+		assertCount(t, tx, "SELECT count(*) FROM repositories WHERE github_id=102", 0)
+		assertCount(t, tx, "SELECT count(*) FROM contribution_events", 1)
+		assertCount(t, tx, "SELECT count(*) FROM contribution_events WHERE repository_id=102", 0)
+		assertCount(t, tx, "SELECT count(*) FROM organization_members", 0)
+		assertCount(t, tx, "SELECT count(*) FROM teams", 0)
+		assertCount(t, tx, "SELECT count(*) FROM score_snapshots", 1)
+		assertCount(t, tx, "SELECT count(*) FROM score_snapshots WHERE query_key='public' AND installation_id=10", 1)
+		assertCount(t, tx, "SELECT count(*) FROM scoring_state", 1)
+		assertCount(t, tx, "SELECT count(*) FROM installations", 1)
+		assertCount(t, tx, "SELECT count(*) FROM accounts", 1)
+		// The failed statement aborts the transaction; roll it back via the sentinel.
+		if _, err := tx.Exec(ctx, "UPDATE scoring_state SET generation = generation + 1 WHERE installation_id=10"); err == nil {
+			return errors.New("public transaction updated scoring_state")
+		}
+		return errPublicRolledBack
+	})
+	if !errors.Is(err, errPublicRolledBack) {
+		t.Fatal(err)
+	}
+	// The binding does not outlive the transaction on a pooled connection.
+	assertCount(t, api, "SELECT count(*) FROM repositories", 0)
 }
 
 func assertCount(t *testing.T, q store.DBTX, query string, want int) {

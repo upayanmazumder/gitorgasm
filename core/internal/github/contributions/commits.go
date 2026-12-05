@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
@@ -44,7 +43,7 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 	if compare != nil {
 		pages = p.comparePages
 	}
-	err := pages(ctx, p.client, p.installationID, path, operation, saved, savedNext, func(commits []models.ContributionCommit, next string) (bool, error) {
+	err := pages(ctx, p.api, path, operation, saved, savedNext, func(commits []models.ContributionCommit, next string) (bool, error) {
 		p.cursor.Next = pagePath
 		p.state.Parent = &parentPage{Commits: commits, Next: next}
 		start, err := resumeIndex(commits, p.cursor, func(c models.ContributionCommit) string { return c.SHA })
@@ -89,7 +88,7 @@ func (p *contributionPass) comparePath(page int) string {
 }
 
 // comparePages pages a compare response by page number; a short page is the last one.
-func (p *contributionPass) comparePages(ctx context.Context, c *github.Client, installationID int64, path, operation string, saved []models.ContributionCommit, savedNext string, visit func([]models.ContributionCommit, string) (bool, error)) error {
+func (p *contributionPass) comparePages(ctx context.Context, api API, path, operation string, saved []models.ContributionCommit, savedNext string, visit func([]models.ContributionCommit, string) (bool, error)) error {
 	if saved != nil {
 		stop, err := visit(saved, savedNext)
 		if err != nil || stop {
@@ -109,7 +108,7 @@ func (p *contributionPass) comparePages(ctx context.Context, c *github.Client, i
 		var body struct {
 			Commits []models.ContributionCommit `json:"commits"`
 		}
-		if _, err := c.GetInstallationPage(ctx, installationID, path, operation, &body); err != nil {
+		if _, err := api.GetPage(ctx, path, operation, &body); err != nil {
 			return err
 		}
 		if body.Commits == nil {
@@ -199,7 +198,7 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 				detail = fact.Detail
 			} else {
 				var response models.ContributionCommit
-				if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+"/commits/"+url.PathEscape(commit.SHA), "repos/get-commit", &response); err != nil {
+				if _, err := p.api.GetPage(ctx, p.base+"/commits/"+url.PathEscape(commit.SHA), "repos/get-commit", &response); err != nil {
 					return err
 				}
 				if response.SHA != commit.SHA || response.Stats == nil || response.Stats.Additions == nil || response.Stats.Deletions == nil {
@@ -235,7 +234,7 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 	if p.cursor.NestedStep != "commit_associations" || p.state.Detail == nil || p.cursor.NestedURL == "" {
 		return fmt.Errorf("github commits: incomplete association checkpoint")
 	}
-	return contributionPages(ctx, p.client, p.installationID, p.cursor.NestedURL, "repos/list-pull-requests-associated-with-commit", func(pulls []models.ContributionPull, next string) (bool, error) {
+	return contributionPages(ctx, p.api, p.cursor.NestedURL, "repos/list-pull-requests-associated-with-commit", func(pulls []models.ContributionPull, next string) (bool, error) {
 		for _, pull := range pulls {
 			if pull.ID <= 0 || pull.Number <= 0 {
 				return false, fmt.Errorf("github commit associations: missing pull identity")

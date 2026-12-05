@@ -5,6 +5,7 @@ import { HomeFooter } from './footer';
 import { HomeHero } from './hero';
 import { HomeNavigation } from './home-navigation';
 import styles from './home.module.css';
+import { HomeReport } from './report';
 import { HomeScope } from './scope';
 
 export function HomeView() {
@@ -17,6 +18,7 @@ export function HomeView() {
       <HomeNavigation />
       <main id="home-content" tabIndex={-1} className={styles.container}>
         <HomeHero />
+        <HomeReport />
         <HomeFeatures />
         <HomeScope />
         <HomeCats />

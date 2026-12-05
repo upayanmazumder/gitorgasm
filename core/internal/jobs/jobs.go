@@ -16,6 +16,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/ingest"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/maintenance"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/people"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/publicreport"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
@@ -37,6 +38,8 @@ type WorkerOptions struct {
 	TokenRefreshSkew time.Duration
 	Deliveries       *storewebhooks.System
 	Maintenance      *storemaintenance.System
+	// PublicToken is the read-only public GitHub token; empty makes public report jobs fail as disabled.
+	PublicToken string
 	// SoftStopTimeout lets running jobs finish before their contexts are cancelled.
 	SoftStopTimeout time.Duration
 }
@@ -51,6 +54,7 @@ func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) 
 	river.AddWorker(workers, &people.Worker{Pool: pool, GitHub: gh, Now: time.Now})
 	river.AddWorker(workers, &scoring.Worker{Pool: pool, Scorer: opts.Scorer})
 	river.AddWorker(workers, &scoring.ProvisionalWorker{Pool: pool, Scorer: opts.Scorer})
+	river.AddWorker(workers, &publicreport.Worker{Pool: pool, GitHub: gh, Token: opts.PublicToken, Scorer: opts.Scorer, Now: time.Now})
 	river.AddWorker(workers, &adminjobs.Worker{Pool: pool, GitHub: gh, Keyring: opts.Keyring, TokenRefreshSkew: opts.TokenRefreshSkew, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &webhook.Worker{Pool: pool, Deliveries: opts.Deliveries, GitHub: gh})
 	river.AddWorker(workers, &maintenance.ReconcileWorker{Pool: pool, Maintenance: opts.Maintenance})
@@ -71,6 +75,7 @@ func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) 
 			queue.RepositoryIngestion: {MaxWorkers: repositoryWorkers},
 			queue.Scoring:             {MaxWorkers: 1},
 			queue.Administration:      {MaxWorkers: 1},
+			queue.Public:              {MaxWorkers: 1},
 		},
 		PeriodicJobs: []*river.PeriodicJob{
 			river.NewPeriodicJob(river.PeriodicInterval(opts.ReconcileEvery),

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -14,12 +15,17 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 )
 
-// Login starts browser-bound sign-in with PKCE and ignores untrusted setup parameters.
+// Login starts browser-bound sign-in with PKCE. GitHub setup parameters are still ignored;
+// only a validated same-origin return_to path is read.
 func (s *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	state, verifier := secure.RandomToken(), secure.RandomToken()
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-	s.setCookie(w, oauthCookie, state+"."+verifier, 10*time.Minute)
+	returnTo := r.URL.Query().Get("return_to")
+	if _, ok := validReturnPath(returnTo); !ok {
+		returnTo = ""
+	}
+	s.setCookie(w, oauthCookie, state+"."+verifier+"."+base64.RawURLEncoding.EncodeToString([]byte(returnTo)), 10*time.Minute)
 	http.Redirect(w, r, s.GitHub.AuthorizeURL(state, challenge), http.StatusFound)
 }
 
@@ -36,7 +42,17 @@ func (s *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, r, http.StatusBadRequest, "oauth_state_missing", "login session expired; start again")
 		return
 	}
-	state, verifier, ok := strings.Cut(c.Value, ".")
+	parts := strings.SplitN(c.Value, ".", 3)
+	var state, verifier, returnTo string
+	ok := len(parts) >= 2
+	if ok {
+		state, verifier = parts[0], parts[1]
+	}
+	if len(parts) == 3 {
+		if b, err := base64.RawURLEncoding.DecodeString(parts[2]); err == nil {
+			returnTo = string(b)
+		}
+	}
 	got := r.URL.Query().Get("state")
 	if !ok || state == "" || verifier == "" || got == "" || subtle.ConstantTimeCompare([]byte(state), []byte(got)) != 1 {
 		response.Error(w, r, http.StatusBadRequest, "oauth_state_mismatch", "login state mismatch")
@@ -74,5 +90,9 @@ func (s *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, sessionCookie, sessionID, s.Cfg.SessionTTL)
-	http.Redirect(w, r, s.Cfg.AppOrigin.JoinPath("organizations").String(), http.StatusFound)
+	dest := s.Cfg.AppOrigin.JoinPath("organizations")
+	if p, ok := validReturnPath(returnTo); ok {
+		dest = s.Cfg.AppOrigin.ResolveReference(&url.URL{Path: p.Path, RawQuery: p.RawQuery})
+	}
+	http.Redirect(w, r, dest.String(), http.StatusFound)
 }

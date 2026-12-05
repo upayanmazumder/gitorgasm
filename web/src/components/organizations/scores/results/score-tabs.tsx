@@ -1,13 +1,19 @@
 'use client';
 
-import { Pagination, type PerPage } from '@/components/common';
+import {
+  Pagination,
+  SearchField,
+  TableToolbar,
+  useSearchParam,
+  type PerPage,
+  type TableSort,
+} from '@/components/common';
 import { Badge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { formatCount } from '@/utils/number';
 
 import { canonical, type ScoreQuery, type ScoreResult, type ScoreView } from '../data';
 import { BoardEmpty } from './board-empty';
 import { ScoreBoard } from './score-board';
-import { TableSearch } from './table-search';
 import { useTopScore } from './use-top-score';
 
 const VIEWS: { value: ScoreView; label: string }[] = [
@@ -19,9 +25,9 @@ const VIEWS: { value: ScoreView; label: string }[] = [
 export interface BoardControls {
   view: ScoreView;
   q: string;
+  sort: TableSort;
   applied: ScoreQuery | null;
   onViewChange: (view: ScoreView) => void;
-  onQChange: (q: string) => void;
   onPageChange: (page: number) => void;
   onPerPageChange: (perPage: PerPage) => void;
   onShowLastYear: () => void;
@@ -34,8 +40,9 @@ interface Props {
 }
 
 export function ScoreTabs({ login, result, controls }: Props) {
-  const { view, q, applied } = controls;
-  const scope = [view, q, applied ? canonical(applied) : ''].join('|');
+  const { view, q, sort, applied } = controls;
+  const search = useSearchParam();
+  const scope = [view, q, sort.key, sort.order, applied ? canonical(applied) : ''].join('|');
   const topScore = useTopScore(scope, result.page.page, result.data);
   return (
     <Tabs
@@ -55,12 +62,22 @@ export function ScoreTabs({ login, result, controls }: Props) {
         ))}
       </TabsList>
       <TabsContent value={view} className="space-y-3 pt-2">
-        <TableSearch value={q} onChange={controls.onQChange} />
+        <TableToolbar>
+          <SearchField
+            label="Find in table"
+            value={search.text}
+            updating={search.pending}
+            onChange={search.setText}
+            onClear={search.clear}
+          />
+        </TableToolbar>
         <ScoreBoard
           login={login}
           view={view}
           rows={result.data}
           topScore={topScore}
+          sort={sort}
+          mode="private"
           empty={
             <BoardEmpty
               login={login}
@@ -70,11 +87,13 @@ export function ScoreTabs({ login, result, controls }: Props) {
             />
           }
         />
-        <Pagination
-          info={result.page}
-          onPageChange={controls.onPageChange}
-          onPerPageChange={controls.onPerPageChange}
-        />
+        {result.page.total_pages > 0 && (
+          <Pagination
+            info={result.page}
+            onPageChange={controls.onPageChange}
+            onPerPageChange={controls.onPerPageChange}
+          />
+        )}
       </TabsContent>
     </Tabs>
   );

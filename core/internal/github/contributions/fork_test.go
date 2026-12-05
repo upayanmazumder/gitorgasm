@@ -28,7 +28,7 @@ func TestForkFloor(t *testing.T) {
 	window := testWindow(t)
 	window.HistoryFloor = mustTime(t, "2026-10-26T10:00:00Z")
 	var got []models.Contribution
-	err := Collect(t.Context(), c, 42, 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
+	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
 		got = append(got, page.Events...)
 		return nil
 	})
@@ -70,7 +70,7 @@ func TestForkCompareCommits(t *testing.T) {
 	window := testWindow(t)
 	window.ForkCompare = &models.ForkCompare{Base: "up:main", Head: "org:dev"}
 	commits := 0
-	err := Collect(t.Context(), c, 42, 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
+	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
 		for _, event := range page.Events {
 			if event.Kind == "commit" {
 				commits++
@@ -97,7 +97,7 @@ func TestForkCompareMissingParentRecordsNoCommits(t *testing.T) {
 	})
 	window := testWindow(t)
 	window.ForkCompare = &models.ForkCompare{Base: "up:main", Head: "org:dev"}
-	err := Collect(t.Context(), c, 42, 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(models.ContributionPage) error { return nil })
+	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(models.ContributionPage) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

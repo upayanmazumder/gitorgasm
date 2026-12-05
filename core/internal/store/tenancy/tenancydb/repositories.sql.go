@@ -66,6 +66,90 @@ func (q *Queries) ListForksWithoutParent(ctx context.Context, db DBTX, arg ListF
 	return items, nil
 }
 
+const listPublicRepositories = `-- name: ListPublicRepositories :many
+SELECT r.github_id, r.name, r.full_name, r.description, r.fork, r.archived, r.language, r.stargazers, r.pushed_at,
+	count(*) OVER () AS total
+FROM repositories r
+JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
+WHERE r.installation_id = $1::bigint AND r.deleted_at IS NULL AND NOT r.private
+AND ($2::text = '' OR lower(r.full_name) LIKE $2::text ESCAPE '\')
+AND ($3::text = 'all'
+	OR ($3::text = 'source' AND NOT r.fork AND NOT r.archived)
+	OR ($3::text = 'fork' AND r.fork)
+	OR ($3::text = 'archived' AND r.archived))
+ORDER BY
+	CASE WHEN $4::text = 'name' AND NOT $5::boolean THEN lower(r.name) END ASC,
+	CASE WHEN $4::text = 'name' AND $5::boolean THEN lower(r.name) END DESC,
+	CASE WHEN $4::text = 'pushed' AND NOT $5::boolean THEN r.pushed_at END ASC NULLS LAST,
+	CASE WHEN $4::text = 'pushed' AND $5::boolean THEN r.pushed_at END DESC NULLS LAST,
+	CASE WHEN $4::text = 'stars' AND NOT $5::boolean THEN r.stargazers END ASC,
+	CASE WHEN $4::text = 'stars' AND $5::boolean THEN r.stargazers END DESC,
+	r.github_id
+LIMIT $7::bigint OFFSET $6::bigint
+`
+
+type ListPublicRepositoriesParams struct {
+	InstallationID int64
+	SearchPattern  string
+	Kind           string
+	Sort           string
+	Descending     bool
+	PageOffset     int64
+	PageLimit      int64
+}
+
+type ListPublicRepositoriesRow struct {
+	GithubID    int64
+	Name        string
+	FullName    string
+	Description *string
+	Fork        bool
+	Archived    bool
+	Language    *string
+	Stargazers  int32
+	PushedAt    *time.Time
+	Total       int64
+}
+
+func (q *Queries) ListPublicRepositories(ctx context.Context, db DBTX, arg ListPublicRepositoriesParams) ([]ListPublicRepositoriesRow, error) {
+	rows, err := db.Query(ctx, listPublicRepositories,
+		arg.InstallationID,
+		arg.SearchPattern,
+		arg.Kind,
+		arg.Sort,
+		arg.Descending,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPublicRepositoriesRow{}
+	for rows.Next() {
+		var i ListPublicRepositoriesRow
+		if err := rows.Scan(
+			&i.GithubID,
+			&i.Name,
+			&i.FullName,
+			&i.Description,
+			&i.Fork,
+			&i.Archived,
+			&i.Language,
+			&i.Stargazers,
+			&i.PushedAt,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserRepositories = `-- name: ListUserRepositories :many
 SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.archived, r.visibility,
 	r.default_branch, r.language, r.stargazers, r.pushed_at, r.synced_at, count(*) OVER () AS total
@@ -74,14 +158,30 @@ JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
 WHERE r.installation_id = $2::bigint AND r.deleted_at IS NULL
 AND ($3::text = '' OR lower(r.full_name) LIKE $3::text ESCAPE '\')
-ORDER BY lower(r.name), r.github_id
-LIMIT $5::bigint OFFSET $4::bigint
+AND ($4::text = 'all' OR ($4::text = 'public') = NOT r.private)
+AND ($5::text = 'all'
+	OR ($5::text = 'source' AND NOT r.fork AND NOT r.archived)
+	OR ($5::text = 'fork' AND r.fork)
+	OR ($5::text = 'archived' AND r.archived))
+ORDER BY
+	CASE WHEN $6::text = 'name' AND NOT $7::boolean THEN lower(r.name) END ASC,
+	CASE WHEN $6::text = 'name' AND $7::boolean THEN lower(r.name) END DESC,
+	CASE WHEN $6::text = 'pushed' AND NOT $7::boolean THEN r.pushed_at END ASC NULLS LAST,
+	CASE WHEN $6::text = 'pushed' AND $7::boolean THEN r.pushed_at END DESC NULLS LAST,
+	CASE WHEN $6::text = 'stars' AND NOT $7::boolean THEN r.stargazers END ASC,
+	CASE WHEN $6::text = 'stars' AND $7::boolean THEN r.stargazers END DESC,
+	r.github_id
+LIMIT $9::bigint OFFSET $8::bigint
 `
 
 type ListUserRepositoriesParams struct {
 	UserID         int64
 	InstallationID int64
 	SearchPattern  string
+	Visibility     string
+	Kind           string
+	Sort           string
+	Descending     bool
 	PageOffset     int64
 	PageLimit      int64
 }
@@ -108,6 +208,10 @@ func (q *Queries) ListUserRepositories(ctx context.Context, db DBTX, arg ListUse
 		arg.UserID,
 		arg.InstallationID,
 		arg.SearchPattern,
+		arg.Visibility,
+		arg.Kind,
+		arg.Sort,
+		arg.Descending,
 		arg.PageOffset,
 		arg.PageLimit,
 	)

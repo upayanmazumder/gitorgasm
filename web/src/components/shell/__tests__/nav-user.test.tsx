@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
+import { SignInProvider } from '@/components/auth';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -11,7 +12,11 @@ import { NavUser } from '../nav-user';
 
 const push = vi.fn();
 const toastError = vi.fn();
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push }),
+  usePathname: () => '/organizations/acme',
+  useSearchParams: () => new URLSearchParams('view=teams'),
+}));
 vi.mock('sonner', () => ({ toast: { error: (message: string) => toastError(message) } }));
 
 const user = { github_id: 7, login: 'alice', name: 'Alice', avatar_url: null };
@@ -42,11 +47,13 @@ function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <TooltipProvider>
-        <SidebarProvider>
-          <NavUser />
-        </SidebarProvider>
-      </TooltipProvider>
+      <SignInProvider>
+        <TooltipProvider>
+          <SidebarProvider>
+            <NavUser />
+          </SidebarProvider>
+        </TooltipProvider>
+      </SignInProvider>
     </QueryClientProvider>
   );
   return client;
@@ -76,15 +83,15 @@ describe('NavUser sign-out', () => {
     );
     expect(screen.getByRole('menuitem', { name: 'Refresh GitHub access' })).toHaveAttribute(
       'href',
-      '/api/v1/auth/login'
+      '/api/v1/auth/login?return_to=%2Forganizations%2Facme%3Fview%3Dteams'
     );
     client.setQueryData(['scores', 'acme'], { private: true });
     await events.click(screen.getByRole('menuitem', { name: 'Sign out' }));
 
-    expect(await screen.findByRole('link', { name: 'Sign in' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/login'
-    );
+    await events.click(await screen.findByRole('button', { name: 'Sign in' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('link', { name: 'Sign in with GitHub' })
+    ).toHaveAttribute('href', expect.stringMatching(/^\/api\/v1\/auth\/login\?return_to=/));
     expect(push).toHaveBeenCalledWith('/organizations');
     expect(client.getQueryData(['scores', 'acme'])).toBeUndefined();
   });

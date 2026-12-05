@@ -96,10 +96,10 @@ describe('enqueue outcomes', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Your GitHub authorization expired. Gitorgasm did not send this request.'
     );
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/login'
-    );
+    await user.click(screen.getByRole('button', { name: 'Sign in again' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('link', { name: 'Sign in with GitHub' })
+    ).toHaveAttribute('href', expect.stringMatching(/^\/api\/v1\/auth\/login\?return_to=/));
   });
 
   it('puts the accepted receipt in the URL and moves focus to its progress', async () => {
@@ -318,10 +318,12 @@ describe('receipt progress', () => {
     expect(await screen.findByText(/Stopped before it finished/)).toHaveTextContent(
       '1 changed, 1 not confirmed, 2 not tried'
     );
-    expect(screen.getByRole('link', { name: 'Open acme people on GitHub' })).toHaveAttribute(
-      'href',
-      'https://github.com/orgs/acme/people'
-    );
+    const github = screen.getByRole('link', {
+      name: /^Open acme people on GitHub\s*\(opens in a new tab\)$/,
+    });
+    expect(github).toHaveAttribute('href', 'https://github.com/orgs/acme/people');
+    expect(github).toHaveAttribute('target', '_blank');
+    expect(github).toHaveAttribute('rel', 'noopener noreferrer');
 
     const again = screen.getByRole('button', { name: 'Review again for 2 people' });
     expect(again).toBeEnabled();
@@ -350,7 +352,10 @@ describe('receipt progress', () => {
         });
       },
     });
-    renderPeople({ search: `?receipt=${receiptId(1)}`, advanceTimers: vi.advanceTimersByTime });
+    const { user } = renderPeople({
+      search: `?receipt=${receiptId(1)}`,
+      advanceTimers: vi.advanceTimersByTime,
+    });
     await screen.findByText('In progress. Gitorgasm makes one change at a time.');
 
     await act(() => vi.advanceTimersByTimeAsync(3_000));
@@ -358,11 +363,11 @@ describe('receipt progress', () => {
     expect(
       await screen.findByText(/Sign in with GitHub again\. Showing the last update\./)
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/login'
-    );
     expect(screen.getByText('In progress. Gitorgasm makes one change at a time.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Sign in again' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('link', { name: 'Sign in with GitHub' })
+    ).toHaveAttribute('href', expect.stringMatching(/^\/api\/v1\/auth\/login\?return_to=/));
   });
 
   it('keeps the last update and offers no sign-in when a progress refresh fails for another reason', async () => {

@@ -11,7 +11,7 @@ export function OrganizationsView() {
         title="Organizations"
         description="Pick an organization to open its dashboard."
         actions={
-          <LinkButton native href={routes.auth.install} variant="outline">
+          <LinkButton external href={routes.auth.install} variant="outline">
             Add organization
           </LinkButton>
         }

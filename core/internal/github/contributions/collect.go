@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
@@ -19,8 +18,8 @@ type Options struct {
 }
 
 // Collect emits facts and resumable progress after every parent or nested page.
-func Collect(ctx context.Context, client *github.Client, installationID, repoID int64, owner, repo string, w models.ContributionWindow, from models.ContributionCursor, options Options, emit func(models.ContributionPage) error) error {
-	p, err := newPass(client, installationID, repoID, owner, repo, w, from, options, emit)
+func Collect(ctx context.Context, api API, repoID int64, owner, repo string, w models.ContributionWindow, from models.ContributionCursor, options Options, emit func(models.ContributionPage) error) error {
+	p, err := newPass(api, repoID, owner, repo, w, from, options, emit)
 	if err != nil {
 		return err
 	}
@@ -49,11 +48,11 @@ func Collect(ctx context.Context, client *github.Client, installationID, repoID 
 
 // CollectSource refreshes a complete source; classified missing-object errors are
 // returned unchanged so the worker can verify repository access before deletion.
-func CollectSource(ctx context.Context, client *github.Client, installationID, repoID int64, owner, repo string, w models.ContributionWindow, from models.ContributionCursor, sourceScope string, options Options, emit func(models.ContributionPage) error) error {
+func CollectSource(ctx context.Context, api API, repoID int64, owner, repo string, w models.ContributionWindow, from models.ContributionCursor, sourceScope string, options Options, emit func(models.ContributionPage) error) error {
 	if sourceScope != "commits" {
 		w.ActivitySince, w.CommitsSince = historyFloor(w), historyFloor(w)
 	}
-	p, err := newPass(client, installationID, repoID, owner, repo, w, from, options, emit)
+	p, err := newPass(api, repoID, owner, repo, w, from, options, emit)
 	if err != nil {
 		return err
 	}
@@ -115,11 +114,11 @@ func CollectSource(ctx context.Context, client *github.Client, installationID, r
 	return p.advance(models.PhaseDone)
 }
 
-func newPass(client *github.Client, installationID, repoID int64, owner, repo string, w models.ContributionWindow, from models.ContributionCursor, options Options, emit func(models.ContributionPage) error) (*contributionPass, error) {
-	if client == nil || installationID <= 0 || repoID <= 0 || owner == "" || repo == "" || emit == nil || w.CommitsSince.IsZero() || w.ActivitySince.IsZero() || !w.CommitsSince.Before(w.Until) || !w.ActivitySince.Before(w.Until) {
+func newPass(api API, repoID int64, owner, repo string, w models.ContributionWindow, from models.ContributionCursor, options Options, emit func(models.ContributionPage) error) (*contributionPass, error) {
+	if api == nil || repoID <= 0 || owner == "" || repo == "" || emit == nil || w.CommitsSince.IsZero() || w.ActivitySince.IsZero() || !w.CommitsSince.Before(w.Until) || !w.ActivitySince.Before(w.Until) {
 		return nil, fmt.Errorf("github contributions: invalid repository, window, or emitter")
 	}
-	p := &contributionPass{client: client, installationID: installationID, repoID: repoID, owner: owner, repo: repo,
+	p := &contributionPass{api: api, repoID: repoID, owner: owner, repo: repo,
 		base: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo), window: w,
 		from: from, cursor: from, options: options, emit: emit, cache: make(map[string]models.ContributionCommitDetail)}
 	if p.cursor.Phase == "" {

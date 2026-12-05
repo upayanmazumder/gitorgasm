@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
+import { SignInProvider } from '@/components/auth';
 
 import { ContributorView } from '../contributor-view';
 
@@ -14,7 +16,9 @@ function renderView() {
   render(
     <NuqsTestingAdapter>
       <QueryClientProvider client={client}>
-        <ContributorView login="acme" userID="9" />
+        <SignInProvider>
+          <ContributorView login="acme" userID="9" />
+        </SignInProvider>
       </QueryClientProvider>
     </NuqsTestingAdapter>
   );
@@ -27,10 +31,10 @@ describe('ContributorView read failures', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Your session ended. Sign in again.'
     );
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/login'
-    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Sign in again' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('link', { name: 'Sign in with GitHub' })
+    ).toHaveAttribute('href', expect.stringMatching(/^\/api\/v1\/auth\/login\?return_to=/));
   });
 
   it('offers access recovery when the organization is no longer visible', async () => {

@@ -25,7 +25,7 @@ func (p *contributionPass) listPulls(ctx context.Context) error {
 	if p.state.Parent != nil {
 		saved, savedNext = p.state.Parent.Pulls, p.state.Parent.Next
 	}
-	return contributionParentPages(ctx, p.client, p.installationID, path, "pulls/list", saved, savedNext, func(pulls []models.ContributionPull, next string) (bool, error) {
+	return contributionParentPages(ctx, p.api, path, "pulls/list", saved, savedNext, func(pulls []models.ContributionPull, next string) (bool, error) {
 		p.cursor.Next = pagePath
 		p.state.Parent = &parentPage{Pulls: pulls, Next: next}
 		start, err := resumeIndex(pulls, p.cursor, func(v models.ContributionPull) string { return number(v.Number) })
@@ -67,7 +67,7 @@ func (p *contributionPass) listPulls(ctx context.Context) error {
 func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 	if p.cursor.NestedStep == "" || p.cursor.NestedStep == "detail" {
 		var pull models.ContributionPull
-		if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+"/pulls/"+number(id), "pulls/get", &pull); err != nil {
+		if _, err := p.api.GetPage(ctx, p.base+"/pulls/"+number(id), "pulls/get", &pull); err != nil {
 			return err
 		}
 		if pull.ID <= 0 || pull.Number != id || pull.CreatedAt.IsZero() || pull.UpdatedAt.IsZero() || (pull.State != "open" && pull.State != "closed") {
@@ -94,7 +94,7 @@ func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 		if p.cursor.NestedURL == "" {
 			return fmt.Errorf("github pulls: missing review checkpoint")
 		}
-		if err := contributionPages(ctx, p.client, p.installationID, p.cursor.NestedURL, "pulls/list-reviews", func(reviews []models.ContributionReview, next string) (bool, error) {
+		if err := contributionPages(ctx, p.api, p.cursor.NestedURL, "pulls/list-reviews", func(reviews []models.ContributionReview, next string) (bool, error) {
 			var events []models.Contribution
 			for _, review := range reviews {
 				state := strings.ToLower(review.State)

@@ -64,13 +64,14 @@ func Load(mode Mode) (*Config, error) {
 		WorkerCount:        workers,
 		ReconcileEvery:     dur("RECONCILE_INTERVAL", "6h"),
 		ShutdownTimeout:    dur("SHUTDOWN_TIMEOUT", "25s"),
+		GitHubPublicToken:  get("GITHUB_PUBLIC_TOKEN", ""),
 	}
 	if mode == ModeMigrate {
 		return c, errors.Join(errs...)
 	}
 	c.SystemDatabaseURL = req("SYSTEM_DATABASE_URL")
 	if mode == ModeWorker && workers > 0 && int(c.DBMaxConns) < minWorkerConns(workers) {
-		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be at least %d for WORKER_CONCURRENCY=%d (default and GitHub queues, 1 scoring job, 2 administration connections, and %d for River)",
+		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be at least %d for WORKER_CONCURRENCY=%d (default and GitHub queues, 1 scoring job, 1 public report job, 2 administration connections, and %d for River)",
 			minWorkerConns(workers), workers, riverConns))
 	}
 	c.ScoringBin = get("SCORING_BIN", "/gitorgasm-score")
@@ -105,4 +106,4 @@ func Load(mode Mode) (*Config, error) {
 const riverConns = 4
 
 // minWorkerConns reserves a slot for metadata and one for repository collection even at concurrency one.
-func minWorkerConns(workers int) int { return workers + max(2, workers) + 3 + riverConns }
+func minWorkerConns(workers int) int { return workers + max(2, workers) + 4 + riverConns }

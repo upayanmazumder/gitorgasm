@@ -6,6 +6,8 @@ const pages = {
   overview: '/organizations/acme',
   people: '/organizations/acme/people',
   repositories: '/organizations/acme/repositories',
+  publicOverview: '/organizations/globex',
+  publicScores: '/organizations/globex/scores',
 };
 
 for (const [name, path] of Object.entries(pages)) {

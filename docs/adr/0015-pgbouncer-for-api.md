@@ -6,7 +6,7 @@
 
 ## Context
 
-PostgreSQL runs as one pod with `max_connections=80` (ADR 0004). During a rolling update two api pods each open up to `DB_MAX_CONNS=8` connections, and the worker holds 15 plus a system pool of 2 per process. Every api connection is a PostgreSQL backend with its own memory, and memory is the binding constraint on the node.
+PostgreSQL runs as one pod with `max_connections=80` (ADR 0004). During a rolling update two api pods each open up to `DB_MAX_CONNS=8` connections, and the worker holds 16 plus a system pool of 2 per process. Every api connection is a PostgreSQL backend with its own memory, and memory is the binding constraint on the node.
 
 The api pool needs only transaction-scoped state:
 

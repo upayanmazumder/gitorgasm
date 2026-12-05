@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
@@ -32,14 +32,14 @@ describe('People access gate', () => {
     expect(screen.queryByRole('heading', { name: 'New request' })).not.toBeInTheDocument();
   });
 
-  it('sends a reauthorization through the full-page sign-in route', async () => {
+  it('sends a reauthorization through the sign-in dialog', async () => {
     mockApi({ 'GET /': fail(401, 'github_reauthentication_required') });
-    renderPeople();
+    const { user } = renderPeople();
 
-    expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/login'
-    );
+    await user.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('link', { name: 'Sign in with GitHub' })
+    ).toHaveAttribute('href', expect.stringMatching(/^\/api\/v1\/auth\/login\?return_to=/));
   });
 
   it.each([

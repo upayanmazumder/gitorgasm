@@ -43,7 +43,7 @@ func TestCollectSourceReopenDismissalAndEditedComments(t *testing.T) {
 		t.Helper()
 		events := map[string]models.Contribution{}
 		completed := false
-		err := CollectSource(t.Context(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, scope, Options{}, func(page models.ContributionPage) error {
+		err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, scope, Options{}, func(page models.ContributionPage) error {
 			for _, event := range page.Events {
 				events[event.EventID] = event
 			}
@@ -123,7 +123,7 @@ func TestCollectSeparatesImmutableStatsFromMutableAssociations(t *testing.T) {
 			merged.Store(pass.merged)
 			before := commitMetricSnapshot(t)
 			var event models.Contribution
-			err := CollectSource(t.Context(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "commits", options, func(page models.ContributionPage) error {
+			err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "commits", options, func(page models.ContributionPage) error {
 				for _, detail := range page.CommitDetails {
 					cache[detail.SHA] = detail
 				}
@@ -205,7 +205,7 @@ func TestCollectFullCommitSourceMarksReplacement(t *testing.T) {
 	window := testWindow(t)
 	window.CommitsSince = models.HistoryStart
 	complete := false
-	err := CollectSource(t.Context(), c, 42, 99, "org", "repo", window, models.ContributionCursor{}, "commits", Options{}, func(page models.ContributionPage) error {
+	err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", window, models.ContributionCursor{}, "commits", Options{}, func(page models.ContributionPage) error {
 		for _, scope := range page.CompletedScopes {
 			complete = complete || scope == "commits"
 		}

@@ -5,6 +5,7 @@ import { ChevronsUpDown, Download, LogOut, Palette, RefreshCw } from 'lucide-rea
 import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
 
+import { SignInButton, useCurrentPath } from '@/components/auth';
 import { UserAvatar } from '@/components/common';
 import { useOrganizationAuthorization } from '@/components/organizations/authorization';
 import {
@@ -21,7 +22,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { LinkButton } from '@/components/ui/link-button';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { routes } from '@/lib/routes';
 
@@ -30,16 +30,11 @@ export function NavUser() {
   const { theme, setTheme } = useTheme();
   const { session, logout, signedOut } = useOrganizationAuthorization();
   const user = session.data;
+  const currentPath = useCurrentPath();
 
   if (signedOut) {
     return (
-      <LinkButton
-        native
-        href={routes.auth.login}
-        className="w-full group-data-[collapsible=icon]:hidden"
-      >
-        Sign in
-      </LinkButton>
+      <SignInButton className="w-full group-data-[collapsible=icon]:hidden">Sign in</SignInButton>
     );
   }
   if (!user) return null;
@@ -80,13 +75,15 @@ export function NavUser() {
               </DropdownMenuSubContent>
             </DropdownMenuSub>
             <DropdownMenuSeparator />
-            {/* eslint-disable-next-line jsx-a11y/anchor-has-content -- the menu item renders the children */}
-            <DropdownMenuItem render={<a href={routes.auth.install} />}>
+            <DropdownMenuItem
+              // eslint-disable-next-line jsx-a11y/anchor-has-content -- the menu item renders the children
+              render={<a href={routes.auth.install} target="_blank" rel="noopener noreferrer" />}
+            >
               <Download aria-hidden="true" />
               Install GitHub App
             </DropdownMenuItem>
             {/* eslint-disable-next-line jsx-a11y/anchor-has-content -- the menu item renders the children */}
-            <DropdownMenuItem render={<a href={routes.auth.login} />}>
+            <DropdownMenuItem render={<a href={routes.auth.login(currentPath)} />}>
               <RefreshCw aria-hidden="true" />
               Refresh GitHub access
             </DropdownMenuItem>

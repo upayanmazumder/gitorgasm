@@ -52,3 +52,68 @@ func TestDefaultSnapshotLast30Days(t *testing.T) {
 		t.Fatalf("default snapshot is not the last 30 days: %s", result)
 	}
 }
+
+func TestPublicSnapshotExcludesPrivateRepositories(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	asOf := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := owner.Exec(ctx, `UPDATE repositories SET private = true WHERE github_id = 102`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, data_as_of, input_version) VALUES (11, 1, $1, $2)`,
+		asOf, contributions.InputVersion); err != nil {
+		t.Fatal(err)
+	}
+	at := asOf.AddDate(0, 0, -5)
+	if _, err := owner.Exec(ctx, `INSERT INTO contribution_events
+		(installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, source_scope)
+		VALUES (11, 101, 'pub', 500, 'actor', 'commit', $1, false, 'commits'),
+		       (11, 102, 'priv-a', 500, 'actor', 'commit', $1, false, 'commits'),
+		       (11, 102, 'priv-b', 600, 'secret', 'commit', $1, false, 'commits')`, at); err != nil {
+		t.Fatal(err)
+	}
+	w := scoring.Worker{Pool: worker, Scorer: scorer.New(os.Getenv("SCORING_BIN"), 1, time.Minute)}
+	if err := w.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: installationID, Generation: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	load := func(key string) json.RawMessage {
+		t.Helper()
+		var result json.RawMessage
+		if err := owner.QueryRow(ctx, `SELECT result FROM score_snapshots
+			WHERE installation_id=11 AND generation=1 AND query_key=$1`, key).Scan(&result); err != nil {
+			t.Fatalf("%s snapshot: %v", key, err)
+		}
+		return result
+	}
+	type board struct {
+		Contributors []struct {
+			UserLogin string `json:"userLogin"`
+			Counts    struct {
+				Commits uint32 `json:"commits"`
+			} `json:"counts"`
+		} `json:"contributors"`
+		Repositories []struct {
+			RepoName string `json:"repoName"`
+		} `json:"repositories"`
+		Teams []json.RawMessage `json:"teams"`
+	}
+	var public, full board
+	if err := json.Unmarshal(load("public"), &public); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(load("default"), &full); err != nil {
+		t.Fatal(err)
+	}
+	if len(public.Repositories) != 1 || public.Repositories[0].RepoName != "acme/first" {
+		t.Fatalf("public repositories = %+v", public.Repositories)
+	}
+	if len(public.Contributors) != 1 || public.Contributors[0].UserLogin != "actor" || public.Contributors[0].Counts.Commits != 1 {
+		t.Fatalf("public contributors = %+v", public.Contributors)
+	}
+	if public.Teams == nil || len(public.Teams) != 0 {
+		t.Fatalf("public teams = %v, want empty array", public.Teams)
+	}
+	if len(full.Contributors) != 2 {
+		t.Fatalf("default snapshot lost private activity: %+v", full.Contributors)
+	}
+}

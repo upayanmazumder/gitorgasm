@@ -48,7 +48,7 @@ func TestScoreQueriesRespectTenantPeriodsAndGeneration(t *testing.T) {
 		t.Fatalf("reordered query = %d %s", rec.Code, rec.Body)
 	}
 	var snapshots int
-	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM score_snapshots WHERE installation_id = 10 AND query_key <> 'default'`).Scan(&snapshots); err != nil || snapshots != 1 {
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM score_snapshots WHERE installation_id = 10 AND query_key NOT IN ('default', 'public')`).Scan(&snapshots); err != nil || snapshots != 1 {
 		t.Fatalf("custom snapshots = %d, %v; want 1", snapshots, err)
 	}
 }

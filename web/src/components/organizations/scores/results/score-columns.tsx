@@ -1,6 +1,8 @@
 import Link from 'next/link';
 
-import { UserAvatar, type Column } from '@/components/common';
+import { ExternalLink, UserAvatar, type Column } from '@/components/common';
+import type { OrgMode } from '@/components/shell/org-mode';
+import { githubUserUrl } from '@/lib/github';
 import { routes } from '@/lib/routes';
 import { formatCount, formatScore } from '@/utils/number';
 import { displayLogin } from '@/utils/text';
@@ -20,17 +22,21 @@ export function rowName(row: ScoreRow): string {
   return 'repoName' in row ? row.repoName : row.teamName || row.teamSlug;
 }
 
-function Name({ login, row }: { login: string; row: ScoreRow }) {
+function Name({ login, row, mode }: { login: string; row: ScoreRow; mode: OrgMode }) {
   if ('userId' in row) {
     return (
       <span className="flex items-center gap-2">
         <UserAvatar login={rowName(row)} githubId={row.userId} size="sm" />
-        <Link
-          className="underline underline-offset-4"
-          href={routes.org(login).contributor(row.userId)}
-        >
-          {rowName(row)}
-        </Link>
+        {mode === 'public' ? (
+          <ExternalLink href={githubUserUrl(row.userLogin)}>{rowName(row)}</ExternalLink>
+        ) : (
+          <Link
+            className="underline underline-offset-4"
+            href={routes.org(login).contributor(row.userId)}
+          >
+            {rowName(row)}
+          </Link>
+        )}
       </span>
     );
   }
@@ -55,31 +61,57 @@ function Score({ score, max }: { score: number; max: number }) {
   );
 }
 
-const count = (id: string, header: string, pick: (row: ScoreRow) => number): Column<ScoreRow> => ({
+const count = (
+  id: string,
+  header: string,
+  sortKey: string,
+  pick: (row: ScoreRow) => number
+): Column<ScoreRow> => ({
   id,
   header,
   align: 'end',
+  sortKey,
+  sortFirst: 'desc',
   cell: row => formatCount(pick(row)),
 });
 
-export function scoreColumns(login: string, view: ScoreView, max: number): Column<ScoreRow>[] {
+export function scoreColumns(
+  login: string,
+  view: ScoreView,
+  max: number,
+  mode: OrgMode
+): Column<ScoreRow>[] {
   return [
-    { id: 'rank', header: 'Rank', cell: row => <span className="tabular">{row.rank}</span> },
-    { id: 'name', header: NAME_HEADER[view], cell: row => <Name login={login} row={row} /> },
+    {
+      id: 'rank',
+      header: 'Rank',
+      sortKey: 'rank',
+      cell: row => <span className="tabular">{row.rank}</span>,
+    },
+    {
+      id: 'name',
+      header: NAME_HEADER[view],
+      sortKey: 'name',
+      cell: row => <Name login={login} row={row} mode={mode} />,
+    },
     {
       id: 'score',
       header: 'Score',
       align: 'end',
+      // Rank follows score, so this column shares the rank key and starts at the best score.
+      sortKey: 'rank',
       cell: row => <Score score={row.score} max={max} />,
     },
-    count('commits', 'Commits', row => row.counts.commits),
-    count('prs', 'PRs', row => row.counts.pullRequests),
-    count('reviews', 'Reviews', row => row.counts.reviews),
-    count('issues', 'Issues', row => row.counts.issues),
+    count('commits', 'Commits', 'commits', row => row.counts.commits),
+    count('prs', 'PRs', 'pull_requests', row => row.counts.pullRequests),
+    count('reviews', 'Reviews', 'reviews', row => row.counts.reviews),
+    count('issues', 'Issues', 'issues', row => row.counts.issues),
     {
       id: 'lines',
       header: 'Lines +/−',
       align: 'end',
+      sortKey: 'lines',
+      sortFirst: 'desc',
       cell: row => (
         <span className="whitespace-nowrap">
           <span className="text-success">+{formatCount(row.additions)}</span>{' '}

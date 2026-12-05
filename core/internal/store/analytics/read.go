@@ -123,3 +123,44 @@ func eventBound(t time.Time) time.Time {
 	}
 	return rounded
 }
+
+// PublicOverview is the public-repository slice of an installed organization's activity.
+type PublicOverview struct {
+	RepositoryCount    int64
+	ActiveContributors int64
+	Counts             Counts
+	TopContributors    []TopContributor
+}
+
+// ReadPublicOverview counts only public, live repositories and never touches membership.
+// A nil from or to returns the repository count with zero activity.
+func ReadPublicOverview(ctx context.Context, q store.DBTX, installationID int64, from, to *time.Time) (PublicOverview, error) {
+	out := PublicOverview{Counts: EmptyCounts(), TopContributors: []TopContributor{}}
+	var err error
+	if out.RepositoryCount, err = queries.PublicRepositoryCount(ctx, q, installationID); err != nil {
+		return out, err
+	}
+	if from == nil || to == nil {
+		return out, nil
+	}
+	fromAt, toAt := eventBound(*from), eventBound(*to)
+	rows, err := queries.ReadPublicTotals(ctx, q, analyticsdb.ReadPublicTotalsParams{InstallationID: installationID, FromAt: fromAt, ToAt: toAt})
+	if err != nil {
+		return out, err
+	}
+	for _, row := range rows {
+		out.Counts[row.Kind] = row.EventCount
+	}
+	if out.ActiveContributors, err = queries.CountPublicActiveContributors(ctx, q,
+		analyticsdb.CountPublicActiveContributorsParams{InstallationID: installationID, FromAt: fromAt, ToAt: toAt}); err != nil {
+		return out, err
+	}
+	top, err := queries.PublicTopContributors(ctx, q, analyticsdb.PublicTopContributorsParams{InstallationID: installationID, FromAt: fromAt, ToAt: toAt})
+	if err != nil {
+		return out, err
+	}
+	for _, row := range top {
+		out.TopContributors = append(out.TopContributors, TopContributor(row))
+	}
+	return out, nil
+}

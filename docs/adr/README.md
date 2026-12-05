@@ -20,3 +20,4 @@ Format: ADR 0001. Status date: 2026-10-26.
 | [0014](0014-graphql-commit-facts.md)                 | GraphQL batches for commit statistics and associations                              | Accepted           |
 | [0015](0015-pgbouncer-for-api.md)                    | PgBouncer in front of the api pool                                                  | Accepted           |
 | [0016](0016-in-place-v1-pagination.md)               | In-place `/v1` pagination and score board pages                                     | Accepted           |
+| [0017](0017-public-organization-data.md)             | Public organization data, reports and anonymous reads                               | Accepted           |

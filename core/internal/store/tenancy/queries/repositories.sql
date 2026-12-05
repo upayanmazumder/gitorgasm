@@ -6,7 +6,40 @@ JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
 WHERE r.installation_id = sqlc.arg(installation_id)::bigint AND r.deleted_at IS NULL
 AND (sqlc.arg(search_pattern)::text = '' OR lower(r.full_name) LIKE sqlc.arg(search_pattern)::text ESCAPE '\')
-ORDER BY lower(r.name), r.github_id
+AND (sqlc.arg(visibility)::text = 'all' OR (sqlc.arg(visibility)::text = 'public') = NOT r.private)
+AND (sqlc.arg(kind)::text = 'all'
+	OR (sqlc.arg(kind)::text = 'source' AND NOT r.fork AND NOT r.archived)
+	OR (sqlc.arg(kind)::text = 'fork' AND r.fork)
+	OR (sqlc.arg(kind)::text = 'archived' AND r.archived))
+ORDER BY
+	CASE WHEN sqlc.arg(sort)::text = 'name' AND NOT sqlc.arg(descending)::boolean THEN lower(r.name) END ASC,
+	CASE WHEN sqlc.arg(sort)::text = 'name' AND sqlc.arg(descending)::boolean THEN lower(r.name) END DESC,
+	CASE WHEN sqlc.arg(sort)::text = 'pushed' AND NOT sqlc.arg(descending)::boolean THEN r.pushed_at END ASC NULLS LAST,
+	CASE WHEN sqlc.arg(sort)::text = 'pushed' AND sqlc.arg(descending)::boolean THEN r.pushed_at END DESC NULLS LAST,
+	CASE WHEN sqlc.arg(sort)::text = 'stars' AND NOT sqlc.arg(descending)::boolean THEN r.stargazers END ASC,
+	CASE WHEN sqlc.arg(sort)::text = 'stars' AND sqlc.arg(descending)::boolean THEN r.stargazers END DESC,
+	r.github_id
+LIMIT sqlc.arg(page_limit)::bigint OFFSET sqlc.arg(page_offset)::bigint;
+
+-- name: ListPublicRepositories :many
+SELECT r.github_id, r.name, r.full_name, r.description, r.fork, r.archived, r.language, r.stargazers, r.pushed_at,
+	count(*) OVER () AS total
+FROM repositories r
+JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
+WHERE r.installation_id = sqlc.arg(installation_id)::bigint AND r.deleted_at IS NULL AND NOT r.private
+AND (sqlc.arg(search_pattern)::text = '' OR lower(r.full_name) LIKE sqlc.arg(search_pattern)::text ESCAPE '\')
+AND (sqlc.arg(kind)::text = 'all'
+	OR (sqlc.arg(kind)::text = 'source' AND NOT r.fork AND NOT r.archived)
+	OR (sqlc.arg(kind)::text = 'fork' AND r.fork)
+	OR (sqlc.arg(kind)::text = 'archived' AND r.archived))
+ORDER BY
+	CASE WHEN sqlc.arg(sort)::text = 'name' AND NOT sqlc.arg(descending)::boolean THEN lower(r.name) END ASC,
+	CASE WHEN sqlc.arg(sort)::text = 'name' AND sqlc.arg(descending)::boolean THEN lower(r.name) END DESC,
+	CASE WHEN sqlc.arg(sort)::text = 'pushed' AND NOT sqlc.arg(descending)::boolean THEN r.pushed_at END ASC NULLS LAST,
+	CASE WHEN sqlc.arg(sort)::text = 'pushed' AND sqlc.arg(descending)::boolean THEN r.pushed_at END DESC NULLS LAST,
+	CASE WHEN sqlc.arg(sort)::text = 'stars' AND NOT sqlc.arg(descending)::boolean THEN r.stargazers END ASC,
+	CASE WHEN sqlc.arg(sort)::text = 'stars' AND sqlc.arg(descending)::boolean THEN r.stargazers END DESC,
+	r.github_id
 LIMIT sqlc.arg(page_limit)::bigint OFFSET sqlc.arg(page_offset)::bigint;
 
 -- name: ListForksWithoutParent :many

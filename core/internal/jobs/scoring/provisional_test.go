@@ -115,7 +115,7 @@ func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
 				return err
 			}
 			_, _, _, provisional, found, err := scores.LoadSnapshotPage(ctx, tx, installationID, generation, userID,
-				"default", scores.ViewContributors, "", 0, 1)
+				"default", scores.ViewContributors, "", "rank", false, 0, 1)
 			if err == nil && found && provisional != wantProvisional {
 				return errors.New("snapshot publication label was incorrect")
 			}

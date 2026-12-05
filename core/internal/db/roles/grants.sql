@@ -23,6 +23,7 @@ GRANT INSERT, UPDATE ON public.sync_state, public.administration_operations,
     public.administration_targets TO gitorgasm_api;
 GRANT SELECT, INSERT ON public.audit_events TO gitorgasm_api;
 GRANT USAGE ON SEQUENCE public.audit_events_id_seq TO gitorgasm_api;
+GRANT SELECT, INSERT, UPDATE ON public.public_reports TO gitorgasm_api;
 
 GRANT SELECT ON public.users, public.sessions, public.accounts, public.installations,
     public.user_installations TO gitorgasm_worker;
@@ -40,6 +41,7 @@ GRANT SELECT, UPDATE ON public.administration_operations, public.administration_
 GRANT INSERT ON public.audit_events TO gitorgasm_worker;
 GRANT USAGE ON SEQUENCE public.contribution_runs_id_seq, public.people_sync_runs_id_seq,
     public.audit_events_id_seq TO gitorgasm_worker;
+GRANT SELECT, UPDATE ON public.public_reports TO gitorgasm_worker;
 
 GRANT SELECT, INSERT, UPDATE ON public.users, public.accounts, public.installations,
     public.scoring_presets, public.sync_state TO gitorgasm_system;

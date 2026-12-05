@@ -95,6 +95,25 @@ func (q *Queries) GetOrganizationSyncSummary(ctx context.Context, db DBTX, arg G
 	return i, err
 }
 
+const getPublicInstallation = `-- name: GetPublicInstallation :one
+SELECT i.github_id, a.login FROM accounts a JOIN installations i ON i.account_id = a.github_id
+WHERE lower(a.login) = lower($1::text) AND a.type = 'Organization'
+	AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+ORDER BY i.github_id DESC LIMIT 1
+`
+
+type GetPublicInstallationRow struct {
+	GithubID int64
+	Login    string
+}
+
+func (q *Queries) GetPublicInstallation(ctx context.Context, db DBTX, login string) (GetPublicInstallationRow, error) {
+	row := db.QueryRow(ctx, getPublicInstallation, login)
+	var i GetPublicInstallationRow
+	err := row.Scan(&i.GithubID, &i.Login)
+	return i, err
+}
+
 const getWorkerInstallationLogin = `-- name: GetWorkerInstallationLogin :one
 SELECT a.login FROM installations i
 JOIN accounts a ON a.github_id = i.account_id

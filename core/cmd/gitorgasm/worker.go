@@ -71,7 +71,7 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 		Scorer:  scorer.New(cfg.ScoringBin, 1, time.Minute),
 		Keyring: keyring, TokenRefreshSkew: cfg.TokenRefreshSkew,
 		Deliveries: webhooks.NewSystem(systemPool), Maintenance: maintenanceStore,
-		SoftStopTimeout: softStop,
+		SoftStopTimeout: softStop, PublicToken: cfg.GitHubPublicToken,
 	})
 	if err != nil {
 		return err

@@ -112,3 +112,36 @@ WHERE e.installation_id = sqlc.arg(installation_id)
 	AND (sqlc.arg(contributor_id)::bigint = 0 OR e.user_id = sqlc.arg(contributor_id))
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 GROUP BY e.kind;
+
+-- name: PublicRepositoryCount :one
+SELECT count(*)::bigint FROM repositories r
+JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
+WHERE r.installation_id = sqlc.arg(installation_id) AND r.deleted_at IS NULL AND NOT r.private;
+
+-- name: CountPublicActiveContributors :one
+SELECT count(DISTINCT e.user_id)::bigint
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+WHERE e.installation_id = sqlc.arg(installation_id)
+	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz;
+
+-- name: PublicTopContributors :many
+SELECT e.user_id,
+	(array_agg(e.user_login ORDER BY e.occurred_at DESC, e.repository_id DESC, e.event_id DESC))[1]::text AS user_login,
+	count(*)::bigint AS event_count
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+WHERE e.installation_id = sqlc.arg(installation_id)
+	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
+GROUP BY e.user_id ORDER BY count(*) DESC, e.user_id LIMIT 10;
+
+-- name: ReadPublicTotals :many
+SELECT e.kind, count(*)::bigint AS event_count
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+WHERE e.installation_id = sqlc.arg(installation_id)
+	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
+GROUP BY e.kind;

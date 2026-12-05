@@ -16,7 +16,7 @@ export function RepositoryEmpty({ login, searching, status }: Props) {
       <EmptyState
         pose="search"
         title="No repositories match"
-        description="Try a shorter or different name."
+        description="Try a different name or filter."
         headingLevel={3}
       />
     );

@@ -5,6 +5,7 @@ import { NuqsTestingAdapter, type OnUrlUpdateFunction } from 'nuqs/adapters/test
 import { expect, vi } from 'vitest';
 
 import { api } from '@/api';
+import { SignInProvider } from '@/components/auth';
 import { TooltipProvider } from '@/components/ui';
 
 import type { Capability, Operation, TargetResult } from '../data';
@@ -155,9 +156,11 @@ export function renderPeople({ search = '', onUrlUpdate, advanceTimers }: Option
   render(
     <NuqsTestingAdapter searchParams={search} onUrlUpdate={onUrlUpdate} hasMemory>
       <QueryClientProvider client={client}>
-        <TooltipProvider>
-          <PeopleView login="acme" />
-        </TooltipProvider>
+        <SignInProvider>
+          <TooltipProvider>
+            <PeopleView login="acme" />
+          </TooltipProvider>
+        </SignInProvider>
       </QueryClientProvider>
     </NuqsTestingAdapter>
   );

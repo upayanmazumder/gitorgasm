@@ -90,7 +90,7 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 		Repository map[string]*graphQLCommit `json:"repository"`
 	}
 	// A missing object fails only its own alias; that commit falls back to REST below.
-	if err := p.client.QueryInstallationPartial(ctx, p.installationID, commitFactsOperation, commitFactsQuery(len(shas)), variables, &data, missingCommitAlias); err != nil {
+	if err := p.api.QueryPartial(ctx, commitFactsOperation, commitFactsQuery(len(shas)), variables, &data, missingCommitAlias); err != nil {
 		return err
 	}
 	if data.Repository == nil {

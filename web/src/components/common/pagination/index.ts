@@ -4,3 +4,4 @@ export { Pagination } from './pagination';
 export { pageInfoSchema } from './schema';
 export { usePageParams } from './use-page-params';
 export { useSearchParam } from './use-search-param';
+export { useSortParam } from './use-sort-param';

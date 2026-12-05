@@ -1,6 +1,6 @@
+import { SignInButton } from '@/components/auth';
 import { Notice } from '@/components/common';
-import { Button, LinkButton } from '@/components/ui';
-import { routes } from '@/lib/routes';
+import { Button } from '@/components/ui';
 
 import type { Rejection } from '../data';
 import { rejectionMessage } from '../data/rejection-copy';
@@ -17,16 +17,7 @@ export function RejectedAlert({ rejection, org, register }: RejectedProps) {
   const signIn = rejection === 'signed_out' || rejection === 'reauthenticate';
   return (
     <div tabIndex={-1} ref={register('enqueue-alert')} className="outline-none">
-      <Notice
-        tone="error"
-        action={
-          signIn && (
-            <LinkButton href={routes.auth.login} native size="sm">
-              Sign in again
-            </LinkButton>
-          )
-        }
-      >
+      <Notice tone="error" action={signIn && <SignInButton size="sm">Sign in again</SignInButton>}>
         {rejectionMessage(rejection, org)}
       </Notice>
     </div>

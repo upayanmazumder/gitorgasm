@@ -61,14 +61,19 @@ FROM audit_events e
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 WHERE e.installation_id = $2 AND ($3::text = '' OR e.action = $3::text)
-ORDER BY e.occurred_at DESC, e.id DESC
-OFFSET $4::bigint LIMIT $5::bigint
+ORDER BY
+	CASE WHEN $4::boolean THEN e.occurred_at END DESC,
+	CASE WHEN NOT $4::boolean THEN e.occurred_at END ASC,
+	CASE WHEN $4::boolean THEN e.id END DESC,
+	CASE WHEN NOT $4::boolean THEN e.id END ASC
+OFFSET $5::bigint LIMIT $6::bigint
 `
 
 type ListAuditEntriesParams struct {
 	ActorUserID    int64
 	InstallationID *int64
 	Action         string
+	Descending     bool
 	PageOffset     int64
 	PageLimit      int64
 }
@@ -89,6 +94,7 @@ func (q *Queries) ListAuditEntries(ctx context.Context, db DBTX, arg ListAuditEn
 		arg.ActorUserID,
 		arg.InstallationID,
 		arg.Action,
+		arg.Descending,
 		arg.PageOffset,
 		arg.PageLimit,
 	)

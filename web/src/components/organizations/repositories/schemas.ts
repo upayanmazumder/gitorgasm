@@ -26,5 +26,3 @@ export const repositoriesSchema = z.object({
   data: components['schemas']['Repository'][];
   page: components['schemas']['PageInfo'];
 }>;
-
-export type Repository = z.infer<typeof repositoriesSchema>['data'][number];

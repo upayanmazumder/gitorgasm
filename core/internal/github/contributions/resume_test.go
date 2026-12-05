@@ -100,7 +100,7 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 			if step == "commit_associations" {
 				before = commitMetricSnapshot(t)
 			}
-			err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), cursor, Options{}, stage)
+			err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), cursor, Options{}, stage)
 			var apiErr *github.APIError
 			if !errors.As(err, &apiErr) || apiErr.Kind != github.KindRateLimited {
 				t.Fatalf("failure=%v", err)
@@ -126,7 +126,7 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 			mu.Lock()
 			fail = false
 			mu.Unlock()
-			if err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), cursor, retryOptions, stage); err != nil {
+			if err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), cursor, retryOptions, stage); err != nil {
 				t.Fatal(err)
 			}
 			if cursor.Phase != models.PhaseDone {

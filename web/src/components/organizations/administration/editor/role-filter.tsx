@@ -1,14 +1,4 @@
-import { useId } from 'react';
-
-import {
-  Field,
-  FieldLabel,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui';
+import { FilterSelect } from '@/components/common';
 
 import type { MemberRole } from '../data';
 
@@ -25,22 +15,5 @@ interface Props {
 }
 
 export function RoleFilter({ label, value, onChange }: Props) {
-  const id = useId();
-  return (
-    <Field className="w-auto">
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Select items={ITEMS} value={value} onValueChange={next => onChange(next as MemberRole)}>
-        <SelectTrigger id={id} className="min-w-36">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {ITEMS.map(item => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </Field>
-  );
+  return <FilterSelect label={label} value={value} options={ITEMS} onChange={onChange} />;
 }

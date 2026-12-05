@@ -9,7 +9,7 @@ export function EmptyOrganizations() {
       title="No organizations yet"
       description="Install the GitHub App on an organization to see it here."
       action={
-        <LinkButton native href={routes.auth.install}>
+        <LinkButton external href={routes.auth.install}>
           Install GitHub App
         </LinkButton>
       }

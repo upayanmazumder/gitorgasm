@@ -17,6 +17,9 @@ servers:
   - url: /
 security:
   - session: []
+tags:
+  - name: Public
+    description: Anonymous read-only data of organizations, limited to public GitHub data.
 paths:
   /healthz:
     get:
@@ -49,7 +52,12 @@ paths:
       description: |
         Browser navigation endpoint, also used as the GitHub App Setup URL after installation.
         Always starts fresh OAuth state and PKCE. Incoming installation_id, setup_action,
-        state, and redirect targets are ignored; they never grant access.
+        state, and redirect targets are ignored; they never grant access. The only
+        accepted return target is `return_to`, a same-origin absolute path (at most 512
+        bytes, outside `/api/`); anything else is dropped and the callback redirects to
+        `/organizations`.
+      parameters:
+        - { name: return_to, in: query, required: false, schema: { type: string, maxLength: 512 } }
       security: []
       responses:
         '302': { description: Redirect to GitHub }
@@ -128,16 +136,20 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
   /v1/organizations/{login}/repositories:
     get:
-      summary: Repositories of an organization, ordered by name
+      summary: Repositories of an organization, sortable and filterable
       description: |
         Optional q is a trimmed case-insensitive literal substring of name/full_name,
         at most 100 Unicode characters without controls. Percent and underscore are
-        literal, not wildcards. Ordering is lower(name), GitHub ID.
+        literal, not wildcards. Ordering follows sort and order, then GitHub ID.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
         - { $ref: '#/components/parameters/Page' }
         - { $ref: '#/components/parameters/PerPage' }
         - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: sort, in: query, schema: { type: string, enum: [name, pushed, stars], default: name }, description: 'Other values return 400 invalid_sort.' }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc] }, description: 'Defaults to asc for name, desc otherwise. Other values return 400 invalid_sort.' }
+        - { name: visibility, in: query, schema: { type: string, enum: [all, public, private], default: all }, description: 'Other values return 400 invalid_filter.' }
+        - { name: kind, in: query, schema: { type: string, enum: [all, source, fork, archived], default: all }, description: 'source excludes forks and archived repositories. Other values return 400 invalid_filter.' }
       responses:
         default: { $ref: '#/components/responses/Error' }
         '200':
@@ -233,6 +245,8 @@ paths:
         - { $ref: '#/components/parameters/Page' }
         - { $ref: '#/components/parameters/PerPage' }
         - { $ref: '#/components/parameters/ScoreSearch' }
+        - { $ref: '#/components/parameters/ScoreSort' }
+        - { $ref: '#/components/parameters/SortOrder' }
       responses:
         default: { $ref: '#/components/responses/Error' }
         '200':
@@ -264,6 +278,8 @@ paths:
         - { $ref: '#/components/parameters/Page' }
         - { $ref: '#/components/parameters/PerPage' }
         - { $ref: '#/components/parameters/ScoreSearch' }
+        - { $ref: '#/components/parameters/ScoreSort' }
+        - { $ref: '#/components/parameters/SortOrder' }
       requestBody:
         required: true
         content:
@@ -560,13 +576,15 @@ paths:
       - { $ref: '#/components/parameters/AdministrationOrganization' }
     get:
       operationId: listAdministrationMembers
-      summary: List a page of mirrored organization members and their roles, ordered by login
+      summary: List a page of mirrored organization members and their roles, sortable by login or role
       description: |
         Requires a live organization Owner, but not App Members write. Roles come from the last completely published
         directory; admin means organization Owner. State exposes directory freshness.
         Optional q is a case-insensitive literal substring of the login.
       parameters:
         - { name: role, in: query, schema: { type: string, enum: [all, member, admin], default: all } }
+        - { name: sort, in: query, schema: { type: string, enum: [login, role], default: login }, description: 'Other values return 400 invalid_sort.' }
+        - { $ref: '#/components/parameters/SortOrder' }
         - { name: q, in: query, schema: { type: string, maxLength: 100 } }
         - { $ref: '#/components/parameters/Page' }
         - { $ref: '#/components/parameters/PerPage' }
@@ -824,6 +842,7 @@ paths:
         - { name: action, in: query, schema: { type: string, minLength: 1, maxLength: 100, pattern: '^[a-z][a-z_]*(\.[a-z][a-z_]*)+$' }, description: 'Exact action, not a wildcard or prefix.' }
         - { $ref: '#/components/parameters/Page' }
         - { $ref: '#/components/parameters/PerPage' }
+        - { name: order, in: query, schema: { type: string, enum: [asc, desc], default: desc }, description: 'Order by occurrence time. Other values return 400 invalid_sort.' }
       responses:
         '200':
           description: Tenant-scoped audit page
@@ -869,8 +888,146 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /v1/public/organizations/{login}:
+    get:
+      tags: [Public]
+      summary: Where the public data of an organization comes from
+      description: |
+        Anonymous. `installation` means Gitorgasm is installed and public repositories are served from
+        installed data; `report` means a report built from public GitHub data exists; `none` means neither.
+        Looking an organization up reveals whether the app is installed on it. Invalid logins return 400 `invalid_login`.
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/PublicLogin' }
+      responses:
+        default: { $ref: '#/components/responses/Error' }
+        '200':
+          description: Source and report progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicOrganization' }
+        '304': { description: Not modified }
+        '400': { $ref: '#/components/responses/Error' }
+  /v1/public/organizations/{login}/report:
+    post:
+      tags: [Public]
+      summary: Request a report built from public GitHub data
+      description: |
+        Anonymous. Covers up to 20 recently active public repositories of the last 30 days.
+        Returns 202 with the queued or collecting report, 200 when a report finished within 24 hours,
+        409 `organization_installed` when Gitorgasm is installed (use the public data routes),
+        503 `public_reports_disabled` when the server has no public GitHub token, and
+        429 `public_report_rate_limited` with `Retry-After` when the server-wide request limit is reached.
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/PublicLogin' }
+      responses:
+        default: { $ref: '#/components/responses/Error' }
+        '200':
+          description: A recent report is already ready
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicReportStatus' }
+        '202':
+          description: Report queued or already being collected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicReportStatus' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/public/organizations/{login}/overview:
+    get:
+      tags: [Public]
+      summary: Activity of the last 30 days over public repositories
+      description: |
+        Anonymous. 404 `public_data_not_found` when the organization has neither installed data nor a finished report.
+        For installed organizations, `repositories_scanned` and `member_count` are null.
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/PublicLogin' }
+      responses:
+        default: { $ref: '#/components/responses/Error' }
+        '200':
+          description: Public overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicOverview' }
+        '304': { description: Not modified }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/public/organizations/{login}/scores:
+    get:
+      tags: [Public]
+      summary: One page of the public contributor or repository scores
+      description: |
+        Anonymous. There is no team board: view=teams returns 400 `invalid_view`. `q` is a case-insensitive literal
+        substring of the login or repository name. 404 `public_data_not_found` without data; 503 `scores_pending`
+        while an installed organization has no public snapshot yet.
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/PublicLogin' }
+        - { name: view, in: query, schema: { type: string, enum: [contributors, repositories], default: contributors }, description: 'Other values return 400 invalid_view.' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
+        - { $ref: '#/components/parameters/ScoreSearch' }
+        - { $ref: '#/components/parameters/ScoreSort' }
+        - { $ref: '#/components/parameters/SortOrder' }
+      responses:
+        default: { $ref: '#/components/responses/Error' }
+        '200':
+          description: Public scores
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicScores' }
+        '304': { description: Not modified }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/public/organizations/{login}/repositories:
+    get:
+      tags: [Public]
+      summary: Public repositories of an organization, sortable and filterable
+      description: |
+        Anonymous. Optional q is a trimmed case-insensitive literal substring of full_name, at most 100 Unicode
+        characters without controls. Ordering follows sort and order, then GitHub ID. 404 `public_data_not_found`
+        without data.
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/PublicLogin' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PerPage' }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: sort, in: query, schema: { type: string, enum: [name, pushed, stars], default: name }, description: 'Other values return 400 invalid_sort.' }
+        - { $ref: '#/components/parameters/SortOrder' }
+        - { name: kind, in: query, schema: { type: string, enum: [all, source, fork, archived], default: all }, description: 'source excludes forks and archived repositories. Other values return 400 invalid_filter.' }
+      responses:
+        default: { $ref: '#/components/responses/Error' }
+        '200':
+          description: One page of public repositories
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, page]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PublicRepository' }
+                  page: { $ref: '#/components/schemas/PageInfo' }
+        '304': { description: Not modified }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
 components:
   parameters:
+    PublicLogin:
+      name: login
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 39 }
+      description: GitHub organization login, matched case-insensitively. Invalid names return 400 invalid_login.
     AdministrationOrganization:
       name: login
       in: path
@@ -902,6 +1059,16 @@ components:
       in: query
       schema: { type: string, maxLength: 100 }
       description: Case-insensitive literal substring of the row's login, repository name or team name/slug.
+    SortOrder:
+      name: order
+      in: query
+      schema: { type: string, enum: [asc, desc] }
+      description: Sort direction. The default depends on the endpoint and sort key. Other values return 400 invalid_sort.
+    ScoreSort:
+      name: sort
+      in: query
+      schema: { type: string, enum: [rank, name, commits, pull_requests, reviews, issues, lines], default: rank }
+      description: Board column to sort by; `name` sorts by login, repository name or team name. `order` defaults to asc for rank and name, desc otherwise. Other values return 400 invalid_sort.
     AdministrationOperationID:
       name: id
       in: path
@@ -1407,7 +1574,7 @@ components:
       properties:
         data:
           type: array
-          description: One page of the board selected by `view`, in rank order, after `q`.
+          description: One page of the board selected by `view`, in the requested sort order, after `q`.
           items: { $ref: '#/components/schemas/ScoreRow' }
         page: { $ref: '#/components/schemas/PageInfo' }
         totals: { $ref: '#/components/schemas/ScoreTotals' }
@@ -1575,6 +1742,102 @@ components:
         comment: { type: integer, format: int64, minimum: 0 }
         issue_open: { type: integer, format: int64, minimum: 0 }
         issue_close: { type: integer, format: int64, minimum: 0 }
+    TopContributor:
+      type: object
+      additionalProperties: false
+      required: [user_id, user_login, event_count]
+      properties:
+        user_id: { type: integer, format: int64 }
+        user_login: { type: string }
+        event_count: { type: integer, format: int64, minimum: 0 }
+    PublicSource:
+      type: string
+      enum: [installation, report, none]
+      description: installation = installed data limited to public repositories; report = built from public GitHub data; none = nothing yet.
+    PublicReportStatus:
+      type: object
+      additionalProperties: false
+      required: [status, error_code, requested_at, finished_at, data_as_of]
+      properties:
+        status: { type: string, enum: [queued, collecting, ready, failed] }
+        error_code: { type: string, nullable: true, description: 'Fixed code of the last failed run, for example organization_not_found, collection_failed or public_reports_disabled.' }
+        requested_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        data_as_of: { type: string, format: date-time, nullable: true, description: 'End of the window of the last successful run; data survives later failed runs.' }
+    PublicOrganization:
+      type: object
+      additionalProperties: false
+      required: [login, source, reports_enabled, data_as_of, report]
+      properties:
+        login: { type: string }
+        source: { $ref: '#/components/schemas/PublicSource' }
+        reports_enabled: { type: boolean, description: 'Whether this server can build reports from public GitHub data.' }
+        data_as_of: { type: string, format: date-time, nullable: true }
+        report:
+          allOf: [{ $ref: '#/components/schemas/PublicReportStatus' }]
+          nullable: true
+    PublicOverview:
+      type: object
+      additionalProperties: false
+      required: [login, source, data_as_of, from, to, repository_count, repositories_scanned, member_count, member_count_capped, active_contributors, counts, top_contributors]
+      properties:
+        login: { type: string }
+        source: { type: string, enum: [installation, report] }
+        data_as_of: { type: string, format: date-time, nullable: true }
+        from: { type: string, format: date-time, nullable: true }
+        to: { type: string, format: date-time, nullable: true }
+        repository_count: { type: integer, format: int64, minimum: 0, description: 'Public repositories of the organization.' }
+        repositories_scanned: { type: integer, format: int64, minimum: 0, nullable: true, description: 'Repositories a report collected activity from; null for installed data.' }
+        member_count: { type: integer, format: int64, minimum: 0, nullable: true, description: 'Public members only; null for installed data.' }
+        member_count_capped: { type: boolean, description: 'The public member listing stopped at its page limit; member_count is a lower bound.' }
+        active_contributors: { type: integer, format: int64, minimum: 0 }
+        counts: { $ref: '#/components/schemas/ContributionKindCounts' }
+        top_contributors:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/TopContributor' }
+    PublicScoreTotals:
+      type: object
+      additionalProperties: false
+      required: [contributors, repositories]
+      properties:
+        contributors: { type: integer, format: int64, minimum: 0 }
+        repositories: { type: integer, format: int64, minimum: 0 }
+    PublicScores:
+      type: object
+      additionalProperties: false
+      required: [login, source, data, page, totals, period, data_as_of]
+      properties:
+        login: { type: string }
+        source: { type: string, enum: [installation, report] }
+        data:
+          type: array
+          description: One page of the board selected by `view`, in the requested sort order, after `q`.
+          items: { $ref: '#/components/schemas/ScoreRow' }
+        page: { $ref: '#/components/schemas/PageInfo' }
+        totals: { $ref: '#/components/schemas/PublicScoreTotals' }
+        period:
+          type: object
+          additionalProperties: false
+          required: [start, end]
+          properties:
+            start: { type: string, format: date-time, nullable: true }
+            end: { type: string, format: date-time, nullable: true }
+        data_as_of: { type: string, format: date-time, nullable: true }
+    PublicRepository:
+      type: object
+      additionalProperties: false
+      required: [github_id, name, full_name, description, fork, archived, language, stargazers, pushed_at]
+      properties:
+        github_id: { type: integer, format: int64 }
+        name: { type: string }
+        full_name: { type: string }
+        description: { type: string, nullable: true }
+        fork: { type: boolean }
+        archived: { type: boolean }
+        language: { type: string, nullable: true }
+        stargazers: { type: integer, minimum: 0 }
+        pushed_at: { type: string, format: date-time, nullable: true }
     AnalyticsOverview:
       type: object
       additionalProperties: false
@@ -1591,14 +1854,7 @@ components:
         top_contributors:
           type: array
           maxItems: 10
-          items:
-            type: object
-            additionalProperties: false
-            required: [user_id, user_login, event_count]
-            properties:
-              user_id: { type: integer, format: int64 }
-              user_login: { type: string }
-              event_count: { type: integer, format: int64, minimum: 0 }
+          items: { $ref: '#/components/schemas/TopContributor' }
         last_activity_at:
           type: string
           format: date-time

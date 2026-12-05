@@ -46,6 +46,7 @@ type harness struct {
 	system *pgxpool.Pool
 	srv    http.Handler
 	router routers.Router
+	server *httpapi.Server
 }
 
 func newHarness(t *testing.T) *harness {
@@ -93,7 +94,7 @@ func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, pool: pool, api: apiPool, worker: workerPool, system: systemPool, srv: s.Handler(), router: router}
+	return &harness{t: t, pool: pool, api: apiPool, worker: workerPool, system: systemPool, srv: s.Handler(), router: router, server: s}
 }
 
 // testScorer runs the binary that `make test` builds and exports as SCORING_BIN.

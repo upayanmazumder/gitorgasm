@@ -19,6 +19,8 @@ export interface ScoreRequest {
   page: number;
   per_page: 10 | 25 | 50 | 100;
   q: string;
+  sort?: QueryParams<'/v1/organizations/{login}/scores'>['sort'];
+  order?: 'asc' | 'desc';
   // A validated custom query; null reads the default board.
   applied?: ScoreQuery | null;
 }
@@ -35,8 +37,16 @@ function fetchScores(
   signal: AbortSignal,
   client?: AxiosInstance
 ) {
-  const { view, page, per_page, q, applied = null } = req;
-  const params = { view, page, per_page, q: q || undefined };
+  const { view, page, per_page, q, sort = 'rank', order = 'asc', applied = null } = req;
+  // Defaults are left off the wire so the default board keeps one cache and ETag.
+  const params = {
+    view,
+    page,
+    per_page,
+    q: q || undefined,
+    sort: sort === 'rank' && order === 'asc' ? undefined : sort,
+    order: sort === 'rank' && order === 'asc' ? undefined : order,
+  };
   const schema = scoreResultSchemaFor(view);
   if (!applied) {
     return request({
@@ -60,7 +70,7 @@ function fetchScores(
 }
 
 export function scoresQueryOptions(login: string, req: ScoreRequest, client?: AxiosInstance) {
-  const { view, page, per_page, q, applied = null } = req;
+  const { view, page, per_page, q, sort = 'rank', order = 'asc', applied = null } = req;
   // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the key holds every request input; client only picks the origin
   return queryOptions({
     queryKey: scoresKeys.list({
@@ -70,6 +80,8 @@ export function scoresQueryOptions(login: string, req: ScoreRequest, client?: Ax
       page,
       per_page,
       q,
+      sort,
+      order,
     }),
     queryFn: ({ signal }) => fetchScores(login, req, signal, client),
     placeholderData: keepPreviousData,

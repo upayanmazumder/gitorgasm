@@ -94,6 +94,13 @@ func WorkerContributionRows(ctx context.Context, q store.DBTX, installationID in
 		ORDER BY e.occurred_at, e.repository_id, e.event_id`, installationID)
 }
 
+// WorkerPublicContributionRows is WorkerContributionRows limited to public repositories.
+func WorkerPublicContributionRows(ctx context.Context, q store.DBTX, installationID int64) (pgx.Rows, error) {
+	// sqlc cannot express: the scorer streams pgx.Rows, while generated :many methods buffer a slice.
+	return q.Query(ctx, contributionColumns+` WHERE e.installation_id = $1 AND r.deleted_at IS NULL AND NOT r.private
+		ORDER BY e.occurred_at, e.repository_id, e.event_id`, installationID)
+}
+
 const contributionColumns = `SELECT e.user_id, e.user_login, e.kind, r.full_name, e.occurred_at,
 	e.metadata || jsonb_build_object('isBot', e.is_bot)
 	FROM contribution_events e JOIN repositories r ON r.github_id = e.repository_id AND r.installation_id = e.installation_id`

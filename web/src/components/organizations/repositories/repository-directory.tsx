@@ -3,7 +3,9 @@
 import {
   LoadingRows,
   Pagination,
+  SearchField,
   SectionCard,
+  TableToolbar,
   usePageParams,
   useSearchParam,
 } from '@/components/common';
@@ -11,9 +13,10 @@ import {
 import { ReadError } from '../feedback';
 import type { SyncStatus } from '../sync';
 import { RepositoryEmpty } from './repository-empty';
-import { RepositorySearch } from './repository-search';
+import { RepositoryFilters } from './repository-filters';
 import { RepositoryTable } from './repository-table';
 import { useRepositories } from './use-repositories';
+import { useRepositoryFilters } from './use-repository-filters';
 
 interface Props {
   login: string;
@@ -23,23 +26,41 @@ interface Props {
 export function RepositoryDirectory({ login, status }: Props) {
   const { page, perPage, setPage, setPerPage } = usePageParams();
   const search = useSearchParam();
+  const filters = useRepositoryFilters();
+  const { sort, order } = filters.sort;
   const repositories = useRepositories(
     login,
-    { page, per_page: perPage, ...(search.q ? { q: search.q } : {}) },
+    {
+      page,
+      per_page: perPage,
+      ...(search.q ? { q: search.q } : {}),
+      ...(sort !== 'name' || order !== 'asc' ? { sort, order } : {}),
+      ...(filters.visibility !== 'all' ? { visibility: filters.visibility } : {}),
+      ...(filters.kind !== 'all' ? { kind: filters.kind } : {}),
+    },
     status ? status.succeeded_at : undefined
   );
   const data = !repositories.isError ? repositories.data : undefined;
   const updating = search.pending || repositories.isFetching || repositories.isPlaceholderData;
 
   return (
-    <SectionCard title="Repository list" description="Sorted by name.">
+    <SectionCard title="Repository list">
       <div className="space-y-6">
-        <RepositorySearch
-          value={search.text}
-          updating={updating && !repositories.isPending}
-          onChange={search.setText}
-          onClear={search.clear}
-        />
+        <TableToolbar>
+          <SearchField
+            label="Search repositories"
+            value={search.text}
+            updating={updating && !repositories.isPending}
+            onChange={search.setText}
+            onClear={search.clear}
+          />
+          <RepositoryFilters
+            visibility={filters.visibility}
+            kind={filters.kind}
+            onVisibilityChange={filters.setVisibility}
+            onKindChange={filters.setKind}
+          />
+        </TableToolbar>
         {repositories.isPending && <LoadingRows columns={3} />}
         {repositories.isError && (
           <ReadError
@@ -53,6 +74,8 @@ export function RepositoryDirectory({ login, status }: Props) {
         {data?.data.length ? (
           <RepositoryTable
             repositories={data.data}
+            mode="private"
+            sort={{ key: sort, order, onSortChange: filters.sort.setSort }}
             info={data.page}
             onPageChange={setPage}
             onPerPageChange={setPerPage}
@@ -63,7 +86,13 @@ export function RepositoryDirectory({ login, status }: Props) {
         ) : (
           data &&
           !repositories.isPlaceholderData && (
-            <RepositoryEmpty login={login} searching={search.q.trim().length > 0} status={status} />
+            <RepositoryEmpty
+              login={login}
+              searching={
+                search.q.trim().length > 0 || filters.visibility !== 'all' || filters.kind !== 'all'
+              }
+              status={status}
+            />
           )
         )}
       </div>

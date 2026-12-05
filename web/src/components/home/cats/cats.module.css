@@ -26,12 +26,18 @@
   display: grid;
   justify-items: center;
   gap: 12px;
-  padding: 24px 16px;
+  padding: 24px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.8);
   background: var(--card);
   box-shadow: var(--shadow-card);
   font-weight: 600;
+}
+
+@media (max-width: 639px) {
+  .item {
+    padding: 16px;
+  }
 }
 
 @media (min-width: 768px) {

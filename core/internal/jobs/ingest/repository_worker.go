@@ -82,7 +82,7 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 			return detail, found, err
 		},
 	}
-	err = githubcontributions.Collect(ctx, w.GitHub, key.InstallationID, key.RepositoryID, owner, repo,
+	err = githubcontributions.Collect(ctx, w.GitHub.Installation(key.InstallationID), key.RepositoryID, owner, repo,
 		progress.Window, progress.Cursor, options, func(page models.ContributionPage) error {
 			if err := withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
 				return contributions.StageContributionPage(ctx, tx, key.RunID, key.RepositoryID, page)

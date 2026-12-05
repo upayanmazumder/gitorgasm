@@ -28,13 +28,17 @@ type Repository struct {
 }
 
 // UserListRepositories lists one page of accessible repositories matching a literal
-// case-insensitive substring, with the total matching count.
+// case-insensitive substring, with the total matching count. sort is name, pushed or stars;
+// visibility is all, public or private; kind is all, source, fork or archived.
 // GitHub full_name is owner/name, so this also covers name substrings without an unindexed OR.
-func UserListRepositories(ctx context.Context, q store.DBTX, userID, installationID int64, search string, offset, limit int) ([]Repository, int64, error) {
+func UserListRepositories(ctx context.Context, q store.DBTX, userID, installationID int64, search, sort string, descending bool,
+	visibility, kind string, offset, limit int,
+) ([]Repository, int64, error) {
 	pattern := store.LikePattern(search)
 	return store.FetchPage(offset, limit, func(pageOffset, pageLimit int64) ([]Repository, int64, error) {
 		rows, err := queries.ListUserRepositories(ctx, q, tenancydb.ListUserRepositoriesParams{
 			UserID: userID, InstallationID: installationID, SearchPattern: pattern,
+			Sort: sort, Descending: descending, Visibility: visibility, Kind: kind,
 			PageOffset: pageOffset, PageLimit: pageLimit,
 		})
 		if err != nil {
@@ -142,5 +146,46 @@ func SyncStarted(ctx context.Context, q store.DBTX, installationID int64, at tim
 func SyncFinished(ctx context.Context, q store.DBTX, installationID int64, seen int, code string) error {
 	return queries.FinishSync(ctx, q, tenancydb.FinishSyncParams{
 		InstallationID: installationID, Seen: int32(min(seen, math.MaxInt32)), Code: code, //nolint:gosec // clamped
+	})
+}
+
+// PublicRepository is one entry of the public repository list.
+type PublicRepository struct {
+	GitHubID    int64      `json:"github_id"`
+	Name        string     `json:"name"`
+	FullName    string     `json:"full_name"`
+	Description *string    `json:"description"`
+	Fork        bool       `json:"fork"`
+	Archived    bool       `json:"archived"`
+	Language    *string    `json:"language"`
+	Stargazers  int        `json:"stargazers"`
+	PushedAt    *time.Time `json:"pushed_at"`
+}
+
+// ListPublicRepositories lists one page of an installation's public repositories, with the
+// ordering and filters of UserListRepositories except visibility, without any user grant.
+func ListPublicRepositories(ctx context.Context, q store.DBTX, installationID int64, search, sort string, descending bool,
+	kind string, offset, limit int,
+) ([]PublicRepository, int64, error) {
+	pattern := store.LikePattern(search)
+	return store.FetchPage(offset, limit, func(pageOffset, pageLimit int64) ([]PublicRepository, int64, error) {
+		rows, err := queries.ListPublicRepositories(ctx, q, tenancydb.ListPublicRepositoriesParams{
+			InstallationID: installationID, SearchPattern: pattern, Sort: sort, Descending: descending, Kind: kind,
+			PageOffset: pageOffset, PageLimit: pageLimit,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		page := make([]PublicRepository, len(rows))
+		var total int64
+		for i, row := range rows {
+			page[i] = PublicRepository{
+				GitHubID: row.GithubID, Name: row.Name, FullName: row.FullName, Description: row.Description,
+				Fork: row.Fork, Archived: row.Archived, Language: row.Language, Stargazers: int(row.Stargazers),
+				PushedAt: row.PushedAt,
+			}
+			total = row.Total
+		}
+		return page, total, nil
 	})
 }

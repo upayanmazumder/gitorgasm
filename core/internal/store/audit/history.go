@@ -23,9 +23,9 @@ type Entry struct {
 	RequestID   *string         `json:"request_id"`
 }
 
-// List returns one newest-first page of entries for a currently granted installation,
-// with the total matching count.
-func List(ctx context.Context, q store.DBTX, actorUserID, installationID int64, action string, offset, limit int) ([]Entry, int64, error) {
+// List returns one page of entries ordered by occurrence time (newest first when descending)
+// for a currently granted installation, with the total matching count.
+func List(ctx context.Context, q store.DBTX, actorUserID, installationID int64, action string, descending bool, offset, limit int) ([]Entry, int64, error) {
 	_, err := queries.HasAuditAccess(ctx, q, auditdb.HasAuditAccessParams{ActorUserID: actorUserID, InstallationID: installationID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, store.ErrNotFound
@@ -37,7 +37,7 @@ func List(ctx context.Context, q store.DBTX, actorUserID, installationID int64, 
 		return nil, 0, store.ErrInvalidPage
 	}
 	params := auditdb.ListAuditEntriesParams{
-		ActorUserID: actorUserID, InstallationID: &installationID, Action: action,
+		ActorUserID: actorUserID, InstallationID: &installationID, Action: action, Descending: descending,
 		PageOffset: int64(offset), PageLimit: int64(limit),
 	}
 	rows, err := queries.ListAuditEntries(ctx, q, params)

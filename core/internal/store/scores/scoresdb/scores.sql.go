@@ -114,6 +114,22 @@ func (q *Queries) DeleteScoringPreset(ctx context.Context, db DBTX, arg DeleteSc
 	return err
 }
 
+const getPublicScoringState = `-- name: GetPublicScoringState :one
+SELECT scored_generation, data_as_of FROM scoring_state WHERE installation_id = $1::bigint
+`
+
+type GetPublicScoringStateRow struct {
+	ScoredGeneration int64
+	DataAsOf         *time.Time
+}
+
+func (q *Queries) GetPublicScoringState(ctx context.Context, db DBTX, installationID int64) (GetPublicScoringStateRow, error) {
+	row := db.QueryRow(ctx, getPublicScoringState, installationID)
+	var i GetPublicScoringStateRow
+	err := row.Scan(&i.ScoredGeneration, &i.DataAsOf)
+	return i, err
+}
+
 const getScoringPreset = `-- name: GetScoringPreset :one
 SELECT name, query, is_active FROM scoring_presets WHERE installation_id = $1 AND name = $2
 `
@@ -326,6 +342,81 @@ func (q *Queries) ListScoringPresets(ctx context.Context, db DBTX, arg ListScori
 	return items, nil
 }
 
+const loadPublicSnapshotPage = `-- name: LoadPublicSnapshotPage :one
+WITH snap AS (
+	SELECT ss.result FROM score_snapshots ss
+	WHERE ss.installation_id = $3 AND ss.generation = $4 AND ss.query_key = 'public'
+), matched AS (
+	SELECT a.value, a.ord, count(*) OVER () AS total,
+		CASE $5::text
+			WHEN 'commits' THEN (a.value->'counts'->>'commits')::numeric
+			WHEN 'pull_requests' THEN (a.value->'counts'->>'pullRequests')::numeric
+			WHEN 'reviews' THEN (a.value->'counts'->>'reviews')::numeric
+			WHEN 'issues' THEN (a.value->'counts'->>'issues')::numeric
+			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
+		END AS sort_num,
+		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName')) AS sort_text
+	FROM snap, jsonb_array_elements(snap.result -> $6::text) WITH ORDINALITY AS a(value, ord)
+	WHERE $7::text = '' OR CASE $6::text
+		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $7 ESCAPE '\'
+		ELSE a.value->>'repoName' ILIKE $7 ESCAPE '\' END
+), ordered AS (
+	SELECT m.value, m.total, row_number() OVER (ORDER BY
+		CASE WHEN $8::boolean THEN m.sort_num END DESC NULLS LAST,
+		CASE WHEN NOT $8::boolean THEN m.sort_num END ASC NULLS LAST,
+		CASE WHEN $5::text = 'name' AND $8::boolean THEN m.sort_text END DESC,
+		CASE WHEN $5::text = 'name' AND NOT $8::boolean THEN m.sort_text END ASC,
+		CASE WHEN $5::text = 'rank' AND $8::boolean THEN m.ord END DESC,
+		m.ord) AS pos
+	FROM matched m
+)
+SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
+	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
+	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
+	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories
+FROM snap
+`
+
+type LoadPublicSnapshotPageParams struct {
+	PageOffset     int64
+	PageLimit      int64
+	InstallationID int64
+	Generation     int64
+	Sort           string
+	View           string
+	Search         string
+	Descending     bool
+}
+
+type LoadPublicSnapshotPageRow struct {
+	BoardRows    json.RawMessage
+	Total        int64
+	Contributors int64
+	Repositories int64
+}
+
+func (q *Queries) LoadPublicSnapshotPage(ctx context.Context, db DBTX, arg LoadPublicSnapshotPageParams) (LoadPublicSnapshotPageRow, error) {
+	row := db.QueryRow(ctx, loadPublicSnapshotPage,
+		arg.PageOffset,
+		arg.PageLimit,
+		arg.InstallationID,
+		arg.Generation,
+		arg.Sort,
+		arg.View,
+		arg.Search,
+		arg.Descending,
+	)
+	var i LoadPublicSnapshotPageRow
+	err := row.Scan(
+		&i.BoardRows,
+		&i.Total,
+		&i.Contributors,
+		&i.Repositories,
+	)
+	return i, err
+}
+
 const loadSnapshot = `-- name: LoadSnapshot :one
 SELECT ss.result FROM score_snapshots ss
 JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
@@ -357,15 +448,32 @@ WITH snap AS (
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
 	WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
 ), matched AS (
-	SELECT a.value, a.ord, count(*) OVER () AS total
-	FROM snap, jsonb_array_elements(snap.result -> $7::text) WITH ORDINALITY AS a(value, ord)
-	WHERE $8::text = '' OR CASE $7::text
-		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $8 ESCAPE '\'
-		WHEN 'repositories' THEN a.value->>'repoName' ILIKE $8 ESCAPE '\'
-		ELSE a.value->>'teamName' ILIKE $8 ESCAPE '\' OR a.value->>'teamSlug' ILIKE $8 ESCAPE '\' END
+	SELECT a.value, a.ord, count(*) OVER () AS total,
+		CASE $7::text
+			WHEN 'commits' THEN (a.value->'counts'->>'commits')::numeric
+			WHEN 'pull_requests' THEN (a.value->'counts'->>'pullRequests')::numeric
+			WHEN 'reviews' THEN (a.value->'counts'->>'reviews')::numeric
+			WHEN 'issues' THEN (a.value->'counts'->>'issues')::numeric
+			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
+		END AS sort_num,
+		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
+	FROM snap, jsonb_array_elements(snap.result -> $8::text) WITH ORDINALITY AS a(value, ord)
+	WHERE $9::text = '' OR CASE $8::text
+		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $9 ESCAPE '\'
+		WHEN 'repositories' THEN a.value->>'repoName' ILIKE $9 ESCAPE '\'
+		ELSE a.value->>'teamName' ILIKE $9 ESCAPE '\' OR a.value->>'teamSlug' ILIKE $9 ESCAPE '\' END
+), ordered AS (
+	SELECT m.value, m.total, row_number() OVER (ORDER BY
+		CASE WHEN $10::boolean THEN m.sort_num END DESC NULLS LAST,
+		CASE WHEN NOT $10::boolean THEN m.sort_num END ASC NULLS LAST,
+		CASE WHEN $7::text = 'name' AND $10::boolean THEN m.sort_text END DESC,
+		CASE WHEN $7::text = 'name' AND NOT $10::boolean THEN m.sort_text END ASC,
+		CASE WHEN $7::text = 'rank' AND $10::boolean THEN m.ord END DESC,
+		m.ord) AS pos
+	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.ord)
-		FROM (SELECT value, ord FROM matched ORDER BY ord OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
+SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
 	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
 	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
 	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
@@ -381,8 +489,10 @@ type LoadSnapshotPageParams struct {
 	InstallationID int64
 	Generation     int64
 	QueryKey       string
+	Sort           string
 	View           string
 	Search         string
+	Descending     bool
 }
 
 type LoadSnapshotPageRow struct {
@@ -402,8 +512,10 @@ func (q *Queries) LoadSnapshotPage(ctx context.Context, db DBTX, arg LoadSnapsho
 		arg.InstallationID,
 		arg.Generation,
 		arg.QueryKey,
+		arg.Sort,
 		arg.View,
 		arg.Search,
+		arg.Descending,
 	)
 	var i LoadSnapshotPageRow
 	err := row.Scan(
@@ -522,8 +634,8 @@ func (q *Queries) SnapshotExists(ctx context.Context, db DBTX, arg SnapshotExist
 
 const trimQuerySnapshots = `-- name: TrimQuerySnapshots :exec
 DELETE FROM score_snapshots AS ss WHERE ss.installation_id = $1 AND ss.generation = $2::bigint
-	AND ss.query_key <> 'default' AND ss.query_key NOT IN (
-	  SELECT k.query_key FROM score_snapshots k WHERE k.installation_id = $1 AND k.generation = $2::bigint AND k.query_key <> 'default'
+	AND ss.query_key NOT IN ('default', 'public') AND ss.query_key NOT IN (
+	  SELECT k.query_key FROM score_snapshots k WHERE k.installation_id = $1 AND k.generation = $2::bigint AND k.query_key NOT IN ('default', 'public')
 	   ORDER BY k.created_at DESC LIMIT $3::bigint)
 `
 

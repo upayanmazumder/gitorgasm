@@ -61,8 +61,10 @@ export function OrgSwitcher({ login }: { login: string | null }) {
               <LayoutGrid aria-hidden="true" />
               All organizations
             </DropdownMenuItem>
-            {/* eslint-disable-next-line jsx-a11y/anchor-has-content -- the menu item renders the children */}
-            <DropdownMenuItem render={<a href={routes.auth.install} />}>
+            <DropdownMenuItem
+              // eslint-disable-next-line jsx-a11y/anchor-has-content -- the menu item renders the children
+              render={<a href={routes.auth.install} target="_blank" rel="noopener noreferrer" />}
+            >
               <Plus aria-hidden="true" />
               Add organization
             </DropdownMenuItem>

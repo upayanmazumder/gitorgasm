@@ -19,6 +19,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// The next-page prefetch also hits the API, so assert on every request, not just the last one.
+function sentParams(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls.map(([config]) => (config as { params?: unknown }).params);
+}
+
 function serve(board: unknown = daily) {
   return vi.spyOn(api, 'request').mockImplementation(async config => {
     if (config.url?.endsWith('/presets')) return { data: { data: [] } };
@@ -100,6 +105,52 @@ describe('Scores board', () => {
     expect(spy.mock.calls.some(([c]) => (c.params as { q?: string } | undefined)?.q === 'a')).toBe(
       false
     );
+  });
+
+  it('sorts by a column, starts numeric columns descending, and resets to page one', async () => {
+    const spy = serve({
+      ...daily,
+      page: { page: 1, per_page: 25, total_items: 60, total_pages: 3 },
+    });
+    renderScores();
+    await screen.findByRole('link', { name: 'alice' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Commits' }));
+    await waitFor(() =>
+      expect(sentParams(spy)).toContainEqual(
+        expect.objectContaining({
+          sort: 'commits',
+          order: 'desc',
+          page: 1,
+        })
+      )
+    );
+    expect(screen.getByRole('columnheader', { name: 'Commits' })).toHaveAttribute(
+      'aria-sort',
+      'descending'
+    );
+    await user.click(screen.getByRole('button', { name: 'Commits' }));
+    await waitFor(() =>
+      expect(sentParams(spy)).toContainEqual(
+        expect.objectContaining({ sort: 'commits', order: 'asc' })
+      )
+    );
+    expect(screen.getByRole('columnheader', { name: 'Reviews' })).toHaveAttribute(
+      'aria-sort',
+      'none'
+    );
+  });
+
+  it('omits the pager when there are no pages', async () => {
+    serve({
+      ...daily,
+      data: [],
+      page: { page: 1, per_page: 25, total_items: 0, total_pages: 0 },
+      totals: { contributors: 0, repositories: 0, teams: 0 },
+    });
+    renderScores();
+    await screen.findByText(/^No activity between /);
+    expect(screen.queryByRole('navigation', { name: 'Pagination' })).toBeNull();
   });
 
   it('shows tab counts from the totals', async () => {

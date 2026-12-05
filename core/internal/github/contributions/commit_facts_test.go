@@ -113,7 +113,7 @@ type commitRecorder struct {
 
 func (r *commitRecorder) collect(t *testing.T, c *github.Client, options Options) error {
 	t.Helper()
-	return Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), r.cursor, options, func(page models.ContributionPage) error {
+	return Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), r.cursor, options, func(page models.ContributionPage) error {
 		if r.events == nil {
 			r.events = map[string]models.Contribution{}
 		}

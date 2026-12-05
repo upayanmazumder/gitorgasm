@@ -36,3 +36,10 @@ type Installation struct {
 	Events              []string          `json:"events"`
 	SuspendedAt         *time.Time        `json:"suspended_at"`
 }
+
+// PublicOrganization is the subset of GET /orgs/{org} (organization-full) used by public reports.
+type PublicOrganization struct {
+	ID          int64  `json:"id"`
+	Login       string `json:"login"`
+	PublicRepos int    `json:"public_repos"`
+}

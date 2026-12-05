@@ -33,7 +33,7 @@ export function Pagination({ info, onPageChange, onPerPageChange }: Props) {
   }, [page, totalPages, onPageChange]);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
       <p className="text-sm text-muted-foreground tabular" aria-live="polite">
         Showing {formatCount(from)}–{formatCount(to)} of {formatCount(total)}
       </p>

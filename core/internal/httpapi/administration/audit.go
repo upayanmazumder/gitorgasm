@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/ordering"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
@@ -17,7 +18,7 @@ import (
 var auditActionPattern = regexp.MustCompile(`^[a-z][a-z_]*(\.[a-z][a-z_]*)+$`)
 
 func (h *Handler) Audit(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
-	if !validateQuery(w, r, "action", "page", "per_page") {
+	if !validateQuery(w, r, "action", "page", "per_page", "order") {
 		return
 	}
 	query := r.URL.Query()
@@ -31,6 +32,10 @@ func (h *Handler) Audit(w http.ResponseWriter, r *http.Request, u *identity.Sess
 		paging.WriteError(w, r)
 		return
 	}
+	order, ok := ordering.ParseSort(w, r, query, []string{"occurred"}, "occurred", func(string) bool { return false })
+	if !ok {
+		return
+	}
 	access := h.readOwner(w, r, u)
 	if access == nil {
 		return
@@ -39,7 +44,7 @@ func (h *Handler) Audit(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	var total int64
 	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
 		var err error
-		entries, total, err = audit.List(r.Context(), tx, u.UserID, access.InstallationID, action, page.Offset(), page.PerPage)
+		entries, total, err = audit.List(r.Context(), tx, u.UserID, access.InstallationID, action, order.Descending, page.Offset(), page.PerPage)
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {

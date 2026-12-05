@@ -3,10 +3,12 @@
 import {
   CopyButton,
   DataTable,
+  FilterSelect,
   KeyValueList,
   LoadingRows,
   Pagination,
   SectionCard,
+  TableToolbar,
   Timestamp,
   usePageParams,
 } from '@/components/common';
@@ -15,6 +17,8 @@ import { Button } from '@/components/ui';
 import { ReadError } from '../../feedback';
 import type { AuditEntry } from '../data/audit-schema';
 import { useAudit } from '../data/use-audit';
+import { ACTION_OPTIONS } from './audit-actions';
+import { useAuditFilters } from './use-audit-filters';
 
 function Details({ entry }: { entry: AuditEntry }) {
   const json = JSON.stringify(entry.metadata, null, 2);
@@ -22,7 +26,7 @@ function Details({ entry }: { entry: AuditEntry }) {
     <div className="space-y-3">
       <KeyValueList items={[{ label: 'Request ID', value: entry.request_id ?? 'Not recorded' }]} />
       <div className="flex items-start gap-2">
-        <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-muted p-3 text-sm">{json}</pre>
+        <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-muted p-4 text-sm">{json}</pre>
         <CopyButton value={json} label="Copy event details" />
       </div>
     </div>
@@ -31,13 +35,20 @@ function Details({ entry }: { entry: AuditEntry }) {
 
 export function AuditPanel({ login }: { login: string }) {
   const { page, perPage, setPage, setPerPage } = usePageParams();
-  const audit = useAudit(login, { page, per_page: perPage });
+  const filters = useAuditFilters();
+  const { action, order } = filters;
+  const audit = useAudit(login, {
+    page,
+    per_page: perPage,
+    ...(action !== 'all' ? { action } : {}),
+    ...(order !== 'desc' ? { order } : {}),
+  });
   const data = audit.data;
 
   return (
     <SectionCard
       title="Audit history"
-      description={`Owner-only history for ${login}, newest first.`}
+      description={`Owner-only history for ${login}.`}
       footer={
         audit.isSuccess && (
           <Button
@@ -51,6 +62,16 @@ export function AuditPanel({ login }: { login: string }) {
         )
       }
     >
+      <div className="pb-4">
+        <TableToolbar>
+          <FilterSelect
+            label="Action"
+            value={action}
+            options={ACTION_OPTIONS}
+            onChange={filters.setAction}
+          />
+        </TableToolbar>
+      </div>
       {audit.isPending && <LoadingRows rows={4} columns={4} />}
       {data && (
         <DataTable
@@ -58,7 +79,12 @@ export function AuditPanel({ login }: { login: string }) {
           rows={data.data}
           getKey={entry => String(entry.id)}
           rowLabel={entry => entry.action}
-          empty={<p className="text-muted-foreground">No audit events yet.</p>}
+          sort={{ key: 'occurred', order, onSortChange: filters.setSort }}
+          empty={
+            <p className="text-muted-foreground">
+              {action === 'all' ? 'No audit events yet.' : 'No audit events match this action.'}
+            </p>
+          }
           rowExpansion={entry => <Details entry={entry} />}
           columns={[
             {
@@ -66,7 +92,13 @@ export function AuditPanel({ login }: { login: string }) {
               header: 'Event',
               cell: entry => <span className="font-medium">{entry.action}</span>,
             },
-            { id: 'when', header: 'When', cell: entry => <Timestamp value={entry.occurred_at} /> },
+            {
+              id: 'when',
+              header: 'Occurred',
+              sortKey: 'occurred',
+              sortFirst: 'desc',
+              cell: entry => <Timestamp value={entry.occurred_at} />,
+            },
             {
               id: 'actor',
               header: 'By',

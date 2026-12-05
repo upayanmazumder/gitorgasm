@@ -15,7 +15,7 @@ const dataTables = [
   'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
   'contribution_events', 'contribution_run_repositories', 'contribution_runs',
   'installation_graphql_budgets', 'installation_request_budgets', 'installations', 'organization_invitations', 'organization_members',
-  'people_sync_pages', 'people_sync_runs', 'people_sync_state',
+  'people_sync_pages', 'people_sync_runs', 'people_sync_state', 'public_reports',
   'repositories', 'repository_ingest_state', 'river_job', 'river_leader',
   'river_notification', 'river_queue', 'score_snapshots', 'scoring_presets', 'scoring_state',
   'sessions', 'staged_contributions', 'sync_state', 'team_memberships', 'team_repositories', 'teams',
@@ -116,6 +116,7 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
       INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
         VALUES (401, 301, 201, 'fixture', 'reset-org/fixture', false, false, false, now());
       INSERT INTO sync_state (installation_id) VALUES (301);
+      INSERT INTO public_reports (login_key, login, status) VALUES ('reset-org', 'reset-org', 'queued');
       INSERT INTO webhook_deliveries (delivery_id, event, payload) VALUES ('fixture-delivery', 'push', decode('ab','hex'));
       INSERT INTO audit_events (actor_user_id, action) VALUES (1, 'reset.fixture');
       INSERT INTO contribution_runs (installation_id, window_end) VALUES (301, now());
@@ -237,7 +238,7 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
     await databaseBoundary('refuses public helper execution',
       'GRANT EXECUTE ON FUNCTION public.app_tenant_allowed() TO PUBLIC;',
       'REVOKE ALL ON FUNCTION public.app_tenant_allowed() FROM PUBLIC;');
-    const repositoryPolicy = psql("SELECT pg_get_expr(polqual,polrelid) FROM pg_policy WHERE polrelid='public.repositories'::regclass;");
+    const repositoryPolicy = psql("SELECT pg_get_expr(polqual,polrelid) FROM pg_policy WHERE polrelid='public.repositories'::regclass AND polname='tenant_scope';");
     await databaseBoundary('refuses broadened tenant USING policies',
       'ALTER POLICY tenant_scope ON public.repositories USING(true);',
       `ALTER POLICY tenant_scope ON public.repositories USING(${repositoryPolicy});`);

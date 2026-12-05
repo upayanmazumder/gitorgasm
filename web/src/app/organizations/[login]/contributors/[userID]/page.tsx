@@ -5,7 +5,9 @@ import { serverClient } from '@/api/server';
 import { DEFAULT_PER_PAGE } from '@/components/common';
 import { ContributorView } from '@/components/organizations/contributors';
 import { contributorQueryOptions } from '@/components/organizations/contributors/data/contributor-query';
+import { PublicSectionLocked } from '@/components/organizations/public';
 import { getQueryClient } from '@/lib';
+import { getOrgAccess } from '@/lib/org-access';
 
 interface Props {
   params: Promise<{ login: string; userID: string }>;
@@ -18,6 +20,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function Page({ params }: Props) {
   const { login, userID } = await params;
+  if ((await getOrgAccess(login)).mode === 'public') {
+    return <PublicSectionLocked section="Contributor profile" />;
+  }
   const qc = getQueryClient();
   await qc.prefetchQuery({
     ...contributorQueryOptions(

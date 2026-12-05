@@ -3,10 +3,8 @@
 import { useId } from 'react';
 import { Search, X } from 'lucide-react';
 
-import { StatusLabel } from '@/components/common';
 import {
   Field,
-  FieldDescription,
   FieldLabel,
   InputGroup,
   InputGroupAddon,
@@ -14,24 +12,24 @@ import {
   InputGroupInput,
 } from '@/components/ui';
 
+import { StatusLabel } from './status-label';
+
 interface Props {
+  label: string;
   value: string;
-  updating: boolean;
+  updating?: boolean;
   onChange(value: string): void;
   onClear(): void;
 }
 
-export function RepositorySearch({ value, updating, onChange, onClear }: Props) {
+export function SearchField({ label, value, updating = false, onChange, onClear }: Props) {
   const inputId = useId();
-  const hintId = useId();
   const statusId = useId();
   return (
-    <Field>
-      <FieldLabel htmlFor={inputId} className="sr-only">
-        Search repositories
-      </FieldLabel>
+    <Field className="w-auto min-w-64 flex-1 sm:max-w-md">
+      <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
       <div className="flex flex-wrap items-center gap-3">
-        <InputGroup className="max-w-md flex-1">
+        <InputGroup className="min-w-0 flex-1">
           <InputGroupAddon>
             <Search aria-hidden="true" />
           </InputGroupAddon>
@@ -40,7 +38,7 @@ export function RepositorySearch({ value, updating, onChange, onClear }: Props) 
             type="search"
             maxLength={100}
             value={value}
-            aria-describedby={updating ? `${hintId} ${statusId}` : hintId}
+            aria-describedby={updating ? statusId : undefined}
             onChange={event => onChange(event.target.value)}
             className="[&::-webkit-search-cancel-button]:appearance-none"
           />
@@ -58,7 +56,6 @@ export function RepositorySearch({ value, updating, onChange, onClear }: Props) 
           </div>
         )}
       </div>
-      <FieldDescription id={hintId}>Search by repository name.</FieldDescription>
     </Field>
   );
 }

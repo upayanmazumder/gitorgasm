@@ -168,11 +168,12 @@ const (
 	ViewTeams        = "teams"
 )
 
-// LoadSnapshotPage returns one page of a snapshot board in rank order, filtered by a
-// literal case-insensitive substring of its identity, without decoding the snapshot in Go.
+// LoadSnapshotPage returns one page of a snapshot board ordered by sort (rank, name, commits,
+// pull_requests, reviews, issues or lines) and direction, filtered by a literal
+// case-insensitive substring of its identity, without decoding the snapshot in Go.
 // found is false when the authorized snapshot does not exist.
-func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey, view, search string,
-	offset, limit int,
+func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey, view, search, sort string,
+	descending bool, offset, limit int,
 ) (rows json.RawMessage, total int64, counts BoardCounts, provisional bool, found bool, err error) {
 	if view != ViewContributors && view != ViewRepositories && view != ViewTeams {
 		return nil, 0, BoardCounts{}, false, false, errors.New("invalid score board view")
@@ -182,7 +183,8 @@ func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generat
 	}
 	row, err := queries.LoadSnapshotPage(ctx, q, scoresdb.LoadSnapshotPageParams{
 		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey,
-		View: view, Search: store.LikePattern(search), PageOffset: int64(offset), PageLimit: int64(limit)})
+		View: view, Search: store.LikePattern(search), Sort: sort, Descending: descending,
+		PageOffset: int64(offset), PageLimit: int64(limit)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, BoardCounts{}, false, false, nil
 	}
@@ -191,4 +193,48 @@ func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generat
 	}
 	counts = BoardCounts{Contributors: row.Contributors, Repositories: row.Repositories, Teams: row.Teams}
 	return row.BoardRows, row.Total, counts, row.Provisional, true, nil
+}
+
+// PublicScoringState is what anonymous readers may see of an installation's scoring progress.
+type PublicScoringState struct {
+	ScoredGeneration int64
+	DataAsOf         *time.Time
+}
+
+// GetPublicScoringState reads one installation inside a public-bound transaction.
+func GetPublicScoringState(ctx context.Context, q store.DBTX, installationID int64) (PublicScoringState, error) {
+	row, err := queries.GetPublicScoringState(ctx, q, installationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PublicScoringState{}, store.ErrNotFound
+	}
+	return PublicScoringState{ScoredGeneration: row.ScoredGeneration, DataAsOf: row.DataAsOf}, err
+}
+
+// PublicBoardCounts holds the row count of each public board; there is no team board.
+type PublicBoardCounts struct {
+	Contributors int64 `json:"contributors"`
+	Repositories int64 `json:"repositories"`
+}
+
+// LoadPublicSnapshotPage is LoadSnapshotPage over the generation's 'public' snapshot, which
+// was scored from public repositories only. found is false when that snapshot does not exist.
+func LoadPublicSnapshotPage(ctx context.Context, q store.DBTX, installationID, generation int64, view, search, sort string,
+	descending bool, offset, limit int,
+) (rows json.RawMessage, total int64, counts PublicBoardCounts, found bool, err error) {
+	if view != ViewContributors && view != ViewRepositories {
+		return nil, 0, PublicBoardCounts{}, false, errors.New("invalid public score board view")
+	}
+	if offset < 0 || limit < 1 || limit > store.MaxPageLimit {
+		return nil, 0, PublicBoardCounts{}, false, store.ErrInvalidPage
+	}
+	row, err := queries.LoadPublicSnapshotPage(ctx, q, scoresdb.LoadPublicSnapshotPageParams{
+		InstallationID: installationID, Generation: generation, View: view, Search: store.LikePattern(search),
+		Sort: sort, Descending: descending, PageOffset: int64(offset), PageLimit: int64(limit)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, PublicBoardCounts{}, false, nil
+	}
+	if err != nil {
+		return nil, 0, PublicBoardCounts{}, false, err
+	}
+	return row.BoardRows, row.Total, PublicBoardCounts{Contributors: row.Contributors, Repositories: row.Repositories}, true, nil
 }

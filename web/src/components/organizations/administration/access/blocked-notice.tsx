@@ -1,4 +1,5 @@
-import { ErrorState, SIGN_IN_WITH_GITHUB } from '@/components/common';
+import { SignInButton } from '@/components/auth';
+import { ErrorState } from '@/components/common';
 import { Button, LinkButton } from '@/components/ui';
 import { routes } from '@/lib/routes';
 
@@ -16,11 +17,7 @@ function Action({ kind, login, checking, onCheck }: Omit<Props, 'actorLogin'>) {
   switch (kind) {
     case 'signed_out':
     case 'reauthorize':
-      return (
-        <LinkButton href={routes.auth.login} native>
-          {SIGN_IN_WITH_GITHUB}
-        </LinkButton>
-      );
+      return <SignInButton />;
     case 'no_access':
       return <LinkButton href={routes.organizations}>Go to your organizations</LinkButton>;
     case 'not_owner':

@@ -15,14 +15,17 @@ import {
 import { routes } from '@/lib/routes';
 
 import { activeSection, isContributorPath, SECTION_LABELS } from './nav-items';
+import { useOrgMode, type OrgMode } from './org-mode';
 
 interface Crumb {
   label: string;
   href: string;
 }
 
-function trail(pathname: string, login: string | null): Crumb[] {
-  const items: Crumb[] = [{ label: 'Organizations', href: routes.organizations }];
+function trail(pathname: string, login: string | null, mode: OrgMode): Crumb[] {
+  // A public visitor has no organization list to go back to.
+  const items: Crumb[] =
+    mode === 'public' ? [] : [{ label: 'Organizations', href: routes.organizations }];
   if (!login) return items;
   const links = routes.org(login);
   const section = activeSection(pathname, login);
@@ -34,7 +37,7 @@ function trail(pathname: string, login: string | null): Crumb[] {
 
 export function Crumbs({ login }: { login: string | null }) {
   const pathname = usePathname();
-  const items = trail(pathname, login);
+  const items = trail(pathname, login, useOrgMode());
 
   return (
     <Breadcrumb className="min-w-0">

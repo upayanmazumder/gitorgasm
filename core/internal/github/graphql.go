@@ -52,16 +52,7 @@ func (c *Client) QueryInstallationPartial(ctx context.Context, installationID in
 		req.Header.Set("Content-Type", "application/json")
 		response = graphQLResponse{}
 		_, err = c.doInstallation(ctx, installationID, ResourceGraphQL, operation, req, &response, func(hdr http.Header) error {
-			errs := response.Errors
-			if ignore != nil && len(response.Data) != 0 && !bytes.Equal(response.Data, []byte("null")) {
-				errs = errs[:0:0]
-				for _, e := range response.Errors {
-					if !ignore(e.Type, e.Path) {
-						errs = append(errs, e)
-					}
-				}
-			}
-			return graphQLFailure(operation, hdr, errs, c.now())
+			return response.failure(operation, hdr, ignore, c.now())
 		})
 		if attempt == 0 && IsKind(err, KindUnauthorized) {
 			c.forgetToken(installationID, token)
@@ -72,6 +63,26 @@ func (c *Client) QueryInstallationPartial(ctx context.Context, installationID in
 		}
 		break
 	}
+	return decodeGraphQLData(operation, response, data)
+}
+
+// failure classifies the errors of a decoded response, first dropping those that ignore accepts
+// when GitHub also returned data.
+func (r *graphQLResponse) failure(operation string, hdr http.Header, ignore func(errType string, path []any) bool, now time.Time) error {
+	errs := r.Errors
+	if ignore != nil && len(r.Data) != 0 && !bytes.Equal(r.Data, []byte("null")) {
+		errs = errs[:0:0]
+		for _, e := range r.Errors {
+			if !ignore(e.Type, e.Path) {
+				errs = append(errs, e)
+			}
+		}
+	}
+	return graphQLFailure(operation, hdr, errs, now)
+}
+
+// decodeGraphQLData unwraps a successful envelope into data.
+func decodeGraphQLData(operation string, response graphQLResponse, data any) error {
 	if len(response.Data) == 0 || bytes.Equal(response.Data, []byte("null")) {
 		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "graphql response missing data"}
 	}

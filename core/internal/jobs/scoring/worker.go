@@ -36,6 +36,8 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	id, generation := job.Args.InstallationID, job.Args.Generation
 	var result json.RawMessage
 	var input *scorer.Input
+	var login string
+	var query json.RawMessage
 	defer func() {
 		if input != nil {
 			_ = input.Close()
@@ -55,7 +57,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		if state.DataAsOf == nil {
 			return errAlreadyScored
 		}
-		input, err = prepareDefaultInput(ctx, tx, w.Scorer, id, *state.DataAsOf)
+		login, query, err = defaultQuery(ctx, tx, id, *state.DataAsOf)
+		if err != nil {
+			return err
+		}
+		input, err = w.Scorer.PrepareWorkerInput(ctx, tx, id, login, query)
 		return err
 	})
 	if errors.Is(err, errAlreadyScored) {
@@ -74,7 +80,19 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	if err != nil {
 		return err
 	}
+	public, err := w.publicBoard(ctx, id, generation, login, query)
+	if errors.Is(err, scores.ErrStaleGeneration) {
+		return w.ensureCurrent(ctx, id)
+	}
+	if err != nil {
+		return err
+	}
+	// A scored generation always has a public snapshot: it is stored first, and only
+	// the default snapshot marks the generation scored.
 	err = store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
+		if err := scores.StoreWorkerSnapshot(ctx, tx, id, generation, "public", public, false); err != nil {
+			return err
+		}
 		return scores.StoreWorkerSnapshot(ctx, tx, id, generation, "default", result, true)
 	})
 	if errors.Is(err, scores.ErrStaleGeneration) {
@@ -84,13 +102,21 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 }
 
 func prepareDefaultInput(ctx context.Context, tx pgx.Tx, runner *scorer.Runner, id int64, asOf time.Time) (*scorer.Input, error) {
-	login, err := tenancy.WorkerInstallationLogin(ctx, tx, id)
+	login, query, err := defaultQuery(ctx, tx, id, asOf)
 	if err != nil {
 		return nil, err
 	}
+	return runner.PrepareWorkerInput(ctx, tx, id, login, query)
+}
+
+func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (string, json.RawMessage, error) {
+	login, err := tenancy.WorkerInstallationLogin(ctx, tx, id)
+	if err != nil {
+		return "", nil, err
+	}
 	rules, err := scores.WorkerActiveRules(ctx, tx, id)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	type period struct {
 		Kind   string `json:"kind"`
@@ -102,9 +128,35 @@ func prepareDefaultInput(ctx context.Context, tx pgx.Tx, runner *scorer.Runner, 
 		Rules  json.RawMessage `json:"rules,omitempty"`
 	}{period{Kind: "preset", Preset: "last30_days", AsOf: asOf.UTC().Format(time.RFC3339)}, rules})
 	if err != nil {
+		return "", nil, err
+	}
+	return login, query, nil
+}
+
+// publicBoard scores the same query over public repositories only. It runs after
+// the default calculation because the worker scorer has one slot.
+func (w *Worker) publicBoard(ctx context.Context, id, generation int64, login string, query json.RawMessage) (json.RawMessage, error) {
+	var input *scorer.Input
+	defer func() {
+		if input != nil {
+			_ = input.Close()
+		}
+	}()
+	err := scorer.ReadOnlyWorker(ctx, w.Pool, id, scoreJobStatementTimeout, func(tx pgx.Tx) error {
+		state, err := scores.WorkerScoringState(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if state.Generation != generation {
+			return scores.ErrStaleGeneration
+		}
+		input, err = w.Scorer.PrepareWorkerPublicInput(ctx, tx, id, login, query)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
-	return runner.PrepareWorkerInput(ctx, tx, id, login, query)
+	return w.Scorer.Calculate(ctx, input)
 }
 
 func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {

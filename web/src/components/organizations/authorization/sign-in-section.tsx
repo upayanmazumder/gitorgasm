@@ -1,18 +1,22 @@
-import { EmptyState, SIGN_IN_WITH_GITHUB } from '@/components/common';
-import { LinkButton } from '@/components/ui';
+'use client';
+
+import { useEffect } from 'react';
+
+import { SignInButton, useSignIn } from '@/components/auth';
+import { EmptyState } from '@/components/common';
 import { routes } from '@/lib/routes';
 
 export function SignInSection() {
+  const { openSignIn } = useSignIn();
+  // Opens once when the signed-out visitor lands here; the button reopens it after a dismissal.
+  useEffect(() => openSignIn(routes.organizations), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <EmptyState
       pose="wave"
       title="Sign in to get started"
       description="Use your GitHub account. We only read what the app is allowed to see."
-      action={
-        <LinkButton native href={routes.auth.login}>
-          {SIGN_IN_WITH_GITHUB}
-        </LinkButton>
-      }
+      action={<SignInButton returnTo={routes.organizations} />}
     />
   );
 }

@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,11 +20,15 @@ describe('organization authorization', () => {
       .spyOn(api, 'request')
       .mockRejectedValue(new ApiError({ message: 'Unauthorized', status: 401 }));
     setup();
-    expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
+    const dialog = await screen.findByRole('dialog', { name: 'Sign in to Gitorgasm' });
+    expect(within(dialog).getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
       'href',
-      '/api/v1/auth/login'
+      '/api/v1/auth/login?return_to=%2Forganizations'
     );
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('heading', { name: 'Sign in to get started' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('link', { name: 'Install GitHub App' })).not.toBeInTheDocument();
   });
@@ -137,10 +141,10 @@ describe('organization grid', () => {
     expect(cards[2]).toHaveTextContent('1,200 repositories');
     expect(cards[2]).toHaveTextContent('Synced');
     expect(cards[2].querySelector('time')).toHaveAttribute('datetime', '2026-12-04T09:00:00.000Z');
-    expect(screen.getByRole('link', { name: 'Add organization' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/install'
-    );
+    const add = screen.getByRole('link', { name: /^Add organization\s*\(opens in a new tab\)$/ });
+    expect(add).toHaveAttribute('href', '/api/v1/auth/install');
+    expect(add).toHaveAttribute('target', '_blank');
+    expect(add).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
   it('offers the GitHub App install when no organization is connected', async () => {
@@ -149,9 +153,10 @@ describe('organization grid', () => {
     expect(
       await screen.findByRole('heading', { name: 'No organizations yet' })
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Install GitHub App' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/install'
-    );
+    const install = screen.getByRole('link', {
+      name: /^Install GitHub App\s*\(opens in a new tab\)$/,
+    });
+    expect(install).toHaveAttribute('href', '/api/v1/auth/install');
+    expect(install).toHaveAttribute('target', '_blank');
   });
 });

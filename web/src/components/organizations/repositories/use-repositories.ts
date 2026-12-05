@@ -33,15 +33,23 @@ export function useRepositories(
     refetchOnWindowFocus: true,
   });
 
-  const { page = 1, per_page: perPage, q } = params;
+  const { page = 1, per_page: perPage, q, sort, order, visibility, kind } = params;
   const totalPages = query.data?.page.total_pages ?? 0;
   const settled = query.isSuccess && !query.isPlaceholderData;
   useEffect(() => {
     if (!settled || page >= totalPages) return;
     void client.prefetchQuery(
-      repositoriesQueryOptions(login, { page: page + 1, per_page: perPage, q })
+      repositoriesQueryOptions(login, {
+        page: page + 1,
+        per_page: perPage,
+        q,
+        sort,
+        order,
+        visibility,
+        kind,
+      })
     );
-  }, [client, login, page, perPage, q, settled, totalPages]);
+  }, [client, login, page, perPage, q, sort, order, visibility, kind, settled, totalPages]);
 
   const lastSynced = useRef(syncedAt);
   useEffect(() => {

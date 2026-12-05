@@ -83,7 +83,7 @@ export function PresetRow({ preset, canManage, busy, onLoad, onActivate, onDelet
           />
         </CollapsibleTrigger>
         <CollapsibleContent className="relative mt-2">
-          <pre className="overflow-x-auto rounded-lg bg-muted p-3 pr-10 font-mono text-sm break-all whitespace-pre-wrap">
+          <pre className="overflow-x-auto rounded-lg bg-muted p-4 pr-10 font-mono text-sm break-all whitespace-pre-wrap">
             {json}
           </pre>
           <div className="absolute top-1 right-1">

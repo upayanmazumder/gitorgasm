@@ -42,10 +42,11 @@ describe('AccessView read failures', () => {
     vi.spyOn(api, 'request').mockRejectedValue(new Error('internal stack'));
     renderView();
     await screen.findByRole('alert');
-    expect(screen.getByRole('link', { name: 'Install GitHub App' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/install'
-    );
+    const install = screen.getByRole('link', {
+      name: /^Install GitHub App\s*\(opens in a new tab\)$/,
+    });
+    expect(install).toHaveAttribute('href', '/api/v1/auth/install');
+    expect(install).toHaveAttribute('target', '_blank');
     expect(screen.getByRole('heading', { level: 1, name: 'Access' })).toBeInTheDocument();
   });
 });

@@ -1,0 +1,94 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { PublicOverviewView } from '../overview/public-overview-view';
+import {
+  missing,
+  mockPublicApi,
+  noReport,
+  overview,
+  renderPublic,
+  reportOrganization,
+} from './public-test-helpers';
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('PublicOverviewView', () => {
+  it('says a report is partial and shows the scanned repositories', async () => {
+    mockPublicApi({ '': reportOrganization, '/overview': overview });
+    renderPublic(<PublicOverviewView login="globex" />);
+
+    expect(await screen.findByText('Partial data')).toBeInTheDocument();
+    expect(screen.getByText('12+')).toBeInTheDocument();
+    expect(screen.getByText('Repositories scanned')).toBeInTheDocument();
+    expect(screen.getByText('of 30 public')).toBeInTheDocument();
+    expect(screen.getByText('ada')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Install GitHub App/ })).toHaveAttribute(
+      'target',
+      '_blank'
+    );
+  });
+
+  it('limits installed data to public repositories and hides unknown counts', async () => {
+    mockPublicApi({
+      '': { ...reportOrganization, source: 'installation', report: null },
+      '/overview': {
+        ...overview,
+        source: 'installation',
+        repositories_scanned: null,
+        member_count: null,
+        member_count_capped: false,
+      },
+    });
+    renderPublic(<PublicOverviewView login="globex" />);
+
+    expect(await screen.findByText('Public repositories only')).toBeInTheDocument();
+    expect(screen.getByText('Hidden')).toBeInTheDocument();
+    expect(screen.queryByText('Repositories scanned')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refresh report' })).not.toBeInTheDocument();
+  });
+
+  it('offers a report when the organization has none and requests it', async () => {
+    const spy = mockPublicApi({
+      '': noReport,
+      '/overview': missing,
+      '/report': {
+        status: 'queued',
+        error_code: null,
+        requested_at: '2026-12-04T00:00:00Z',
+        finished_at: null,
+        data_as_of: null,
+      },
+    });
+    const user = userEvent.setup();
+    renderPublic(<PublicOverviewView login="initech" />);
+
+    await user.click(await screen.findByRole('button', { name: 'Build a report' }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'POST', url: '/v1/public/organizations/initech/report' })
+      )
+    );
+  });
+
+  it('shows progress while a report is being collected', async () => {
+    mockPublicApi({
+      '': {
+        ...noReport,
+        source: 'report',
+        report: {
+          status: 'collecting',
+          error_code: null,
+          requested_at: '2026-12-04T00:00:00Z',
+          finished_at: null,
+          data_as_of: null,
+        },
+      },
+      '/overview': missing,
+    });
+    renderPublic(<PublicOverviewView login="initech" />);
+
+    expect(await screen.findByText('Collecting public activity…')).toBeInTheDocument();
+  });
+});

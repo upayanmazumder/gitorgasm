@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
 
-import { mockApi, pageOf } from '../__tests__/people-test-helpers';
+import { mockApi, pageOf, selectOption } from '../__tests__/people-test-helpers';
 import { AuditPanel } from './audit-panel';
 
 const entry = {
@@ -19,10 +19,10 @@ const entry = {
   request_id: 'request-4',
 };
 
-function renderAudit() {
+function renderAudit(search = '') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <NuqsTestingAdapter hasMemory>
+    <NuqsTestingAdapter searchParams={search} hasMemory>
       <QueryClientProvider client={client}>
         <AuditPanel login="acme" />
       </QueryClientProvider>
@@ -67,6 +67,41 @@ describe('owner audit history', () => {
       { page: 2, per_page: 25 },
       { page: 2, per_page: 25 },
     ]);
+  });
+
+  it('filters by action and sorts by occurrence time from page one', async () => {
+    const api = mockApi({
+      'GET /audit': ({ params }) => ({
+        data: [entry],
+        page: { page: Number(params.page ?? 1), per_page: 25, total_items: 60, total_pages: 3 },
+      }),
+    });
+    const user = renderAudit('?page=2');
+    await screen.findByText(entry.action);
+    expect(api.to('GET', '/audit')[0]?.params).toEqual({ page: 2, per_page: 25 });
+
+    await selectOption(user, 'Action', 'Administration planned');
+    await waitFor(() =>
+      expect(api.to('GET', '/audit').at(-1)?.params).toEqual({
+        page: 1,
+        per_page: 25,
+        action: 'organization.administration_planned',
+      })
+    );
+
+    expect(screen.getByRole('columnheader', { name: 'Occurred' })).toHaveAttribute(
+      'aria-sort',
+      'descending'
+    );
+    await user.click(screen.getByRole('button', { name: 'Occurred' }));
+    await waitFor(() =>
+      expect(api.to('GET', '/audit').at(-1)?.params).toEqual({
+        page: 1,
+        per_page: 25,
+        action: 'organization.administration_planned',
+        order: 'asc',
+      })
+    );
   });
 
   it('shows a distinct empty audit history', async () => {

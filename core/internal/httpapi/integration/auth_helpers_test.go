@@ -32,8 +32,12 @@ func startOAuth(t *testing.T, h *harness, session string) (*http.Cookie, string,
 		t.Fatalf("login = %d %s", rec.Code, rec.Body)
 	}
 	cookie := responseCookie(t, rec, oauthCookieName)
-	state, verifier, ok := strings.Cut(cookie.Value, ".")
-	if !ok || state == "" || verifier == "" || !cookie.HttpOnly || !cookie.Secure || cookie.Path != "/" || cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge != 600 {
+	parts := strings.SplitN(cookie.Value, ".", 3)
+	if len(parts) != 3 {
+		t.Fatalf("OAuth cookie = %q, want state.verifier.return", cookie.Value)
+	}
+	state, verifier := parts[0], parts[1]
+	if state == "" || verifier == "" || !cookie.HttpOnly || !cookie.Secure || cookie.Path != "/" || cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge != 600 {
 		t.Fatalf("invalid OAuth cookie attributes: %+v", cookie)
 	}
 	location, err := url.Parse(rec.Header().Get("Location"))

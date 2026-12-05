@@ -3,6 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -63,6 +66,26 @@ func WithInstallation(ctx context.Context, pool *pgxpool.Pool, userID, installat
 // WithWorker runs fn as the authenticated worker, scoped to one installation.
 func WithWorker(ctx context.Context, pool *pgxpool.Pool, installationID int64, fn func(pgx.Tx) error) error {
 	return withContext(ctx, pool, func(tx pgx.Tx) error { return BindWorker(ctx, tx, installationID) }, fn)
+}
+
+// WithPublic runs fn in a read-only transaction bound to one installation's
+// public data. The public_read policies, honored only for the api login, expose
+// that installation's non-private repositories and their events, the 'public'
+// snapshot and scoring state. Read-only mode stops a FOR ALL policy from
+// authorizing DELETE; the policies' WITH CHECK (false) blocks the rest.
+func WithPublic(ctx context.Context, pool *pgxpool.Pool, installationID int64, statementTimeout time.Duration, fn func(pgx.Tx) error) error {
+	if installationID <= 0 {
+		return errors.New("database public context requires a positive installation ID")
+	}
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT
+			set_config('app.public_installation_id', $1::text, true),
+			set_config('statement_timeout', $2, true)`,
+			strconv.FormatInt(installationID, 10), fmt.Sprintf("%dms", statementTimeout.Milliseconds())); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
 }
 
 func withContext(ctx context.Context, pool *pgxpool.Pool, bindTx func(pgx.Tx) error, fn func(pgx.Tx) error) error {

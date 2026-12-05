@@ -1,8 +1,10 @@
+import { cookies } from 'next/headers';
 import { dehydrate, HydrationBoundary } from '@tanstack/react-query';
 
-import { serverClient } from '@/api/server';
 import { syncStatusQueryOptions } from '@/components/organizations/sync/sync-query';
+import { AppShell } from '@/components/shell';
 import { getQueryClient } from '@/lib';
+import { getOrgAccess } from '@/lib/org-access';
 
 interface Props {
   children: React.ReactNode;
@@ -12,7 +14,14 @@ interface Props {
 // The shell and the page both read sync status; seeding it keeps the first client render equal to the server's.
 export default async function Layout({ children, params }: Props) {
   const { login } = await params;
+  // The generated sidebar persists its state in this cookie; reading it avoids a collapsed flash.
+  const open = (await cookies()).get('sidebar_state')?.value !== 'false';
+  const { mode, sync } = await getOrgAccess(login);
   const qc = getQueryClient();
-  await qc.prefetchQuery(syncStatusQueryOptions(login, await serverClient()));
-  return <HydrationBoundary state={dehydrate(qc)}>{children}</HydrationBoundary>;
+  if (sync) qc.setQueryData(syncStatusQueryOptions(login).queryKey, sync);
+  return (
+    <AppShell defaultOpen={open} mode={mode}>
+      <HydrationBoundary state={dehydrate(qc)}>{children}</HydrationBoundary>
+    </AppShell>
+  );
 }

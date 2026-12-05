@@ -12,7 +12,8 @@ import {
 } from '@/components/ui/table';
 
 import { DataTableRow } from './data-table-row';
-import type { Column } from './data-table-types';
+import type { Column, TableSort } from './data-table-types';
+import { SortHeader } from './sort-header';
 
 interface Props<T> {
   caption: string;
@@ -22,6 +23,7 @@ interface Props<T> {
   empty?: ReactNode;
   rowExpansion?: (row: T) => ReactNode;
   rowLabel?: (row: T) => string;
+  sort?: TableSort;
 }
 
 export function DataTable<T>({
@@ -32,6 +34,7 @@ export function DataTable<T>({
   empty,
   rowExpansion,
   rowLabel,
+  sort,
 }: Props<T>) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   if (rows.length === 0 && empty) return <>{empty}</>;
@@ -54,8 +57,21 @@ export function DataTable<T>({
             </TableHead>
           )}
           {columns.map(column => (
-            <TableHead key={column.id} className={column.align === 'end' ? 'text-right' : ''}>
-              {column.header}
+            <TableHead
+              key={column.id}
+              className={column.align === 'end' ? 'text-right' : ''}
+              aria-sort={sortState(column, sort)}
+            >
+              {sort && column.sortKey ? (
+                <SortHeader
+                  label={column.header}
+                  active={sort.key === column.sortKey}
+                  order={sort.order}
+                  onClick={() => select(column, sort)}
+                />
+              ) : (
+                column.header
+              )}
             </TableHead>
           ))}
         </TableRow>
@@ -80,4 +96,21 @@ export function DataTable<T>({
       </TableBody>
     </Table>
   );
+}
+
+type SortColumn = Pick<Column<unknown>, 'sortKey' | 'sortFirst'>;
+
+function sortState(column: SortColumn, sort: TableSort | undefined) {
+  if (!sort || !column.sortKey) return undefined;
+  if (sort.key !== column.sortKey) return 'none';
+  return sort.order === 'asc' ? 'ascending' : 'descending';
+}
+
+function select(column: SortColumn, sort: TableSort) {
+  if (!column.sortKey) return;
+  if (sort.key === column.sortKey) {
+    sort.onSortChange(column.sortKey, sort.order === 'asc' ? 'desc' : 'asc');
+  } else {
+    sort.onSortChange(column.sortKey, column.sortFirst ?? 'asc');
+  }
 }

@@ -13,5 +13,9 @@ FROM audit_events e
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(actor_user_id)
 WHERE e.installation_id = sqlc.arg(installation_id) AND (sqlc.arg(action)::text = '' OR e.action = sqlc.arg(action)::text)
-ORDER BY e.occurred_at DESC, e.id DESC
+ORDER BY
+	CASE WHEN sqlc.arg(descending)::boolean THEN e.occurred_at END DESC,
+	CASE WHEN NOT sqlc.arg(descending)::boolean THEN e.occurred_at END ASC,
+	CASE WHEN sqlc.arg(descending)::boolean THEN e.id END DESC,
+	CASE WHEN NOT sqlc.arg(descending)::boolean THEN e.id END ASC
 OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint;

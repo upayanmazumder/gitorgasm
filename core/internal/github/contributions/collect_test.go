@@ -57,7 +57,7 @@ func collect(t *testing.T, c *github.Client, from models.ContributionCursor) ([]
 	t.Helper()
 	events := map[string]models.Contribution{}
 	var cursors []models.ContributionCursor
-	err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), from, Options{}, func(page models.ContributionPage) error {
+	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), from, Options{}, func(page models.ContributionPage) error {
 		for _, event := range page.Events {
 			events[event.EventID] = event
 		}
@@ -145,7 +145,7 @@ func TestCollectAllKindsMetadataAndCompleteHistory(t *testing.T) {
 		_, _ = fmt.Fprint(w, body)
 	})
 	got := map[string]models.Contribution{}
-	err := Collect(context.Background(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
+	err := Collect(context.Background(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
 		for _, event := range page.Events {
 			got[event.EventID] = event
 		}

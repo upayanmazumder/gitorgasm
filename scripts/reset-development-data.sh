@@ -64,14 +64,14 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DO $reset$
 DECLARE
-  -- App migrations 1..19; River v0.51.1 main migrations 1..8.
+  -- App migrations 1..20; River v0.51.1 main migrations 1..8.
   -- River migration 7 dropped river_client / river_client_queue.
   data_tables constant text[] := ARRAY[
     'accounts', 'administration_operations', 'administration_targets', 'audit_events',
     'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
     'contribution_events', 'contribution_run_repositories', 'contribution_runs',
     'installation_graphql_budgets', 'installation_request_budgets', 'installations', 'organization_invitations', 'organization_members',
-    'people_sync_pages', 'people_sync_runs', 'people_sync_state',
+    'people_sync_pages', 'people_sync_runs', 'people_sync_state', 'public_reports',
     'repositories', 'repository_ingest_state',
     'river_job', 'river_leader', 'river_notification', 'river_queue',
     'score_snapshots', 'scoring_presets', 'scoring_state', 'sessions',
@@ -83,7 +83,7 @@ DECLARE
     'audit_events_id_seq', 'contribution_runs_id_seq', 'goose_db_version_id_seq',
     'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'
   ];
-  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16"}';
+  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3"}';
   trigger_hashes constant jsonb := '{
     "staged_contributions.count_staged_checkpoint_events":"fa9c0d0a8a7f156449eedac9ca1fbe1e",
     "score_snapshots.require_provisional_snapshot":"0d54a577e59596576aa12878698750ad",
@@ -216,6 +216,62 @@ DECLARE
     "polname": "user_scope",
     "check_hash": "1cc6f4fb43fff19eb500e048a7fd6ed2",
     "using_hash": "1cc6f4fb43fff19eb500e048a7fd6ed2"
+  },
+  {
+    "tables": [
+      "accounts"
+    ],
+    "polname": "public_read",
+    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "using_hash": "c575470f07e12fd09381ffd6b6fd0b83"
+  },
+  {
+    "tables": [
+      "contribution_events"
+    ],
+    "polname": "public_read",
+    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "using_hash": "86ad1ac4fdd88213ed007b8bbc6d2f2a"
+  },
+  {
+    "tables": [
+      "installations"
+    ],
+    "polname": "public_read",
+    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "using_hash": "59b7ac383cfbb242a84d8f99d18bbd25"
+  },
+  {
+    "tables": [
+      "repositories"
+    ],
+    "polname": "public_read",
+    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "using_hash": "7223f2ad31e16492d39946e8ec0a7368"
+  },
+  {
+    "tables": [
+      "score_snapshots"
+    ],
+    "polname": "public_read",
+    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "using_hash": "790deddc812ab567072be4e16f9269f9"
+  },
+  {
+    "tables": [
+      "scoring_state"
+    ],
+    "polname": "public_read",
+    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "using_hash": "55480cd310eec360cf0004cd841c8412"
+  },
+  {
+    "tables": [
+      "public_reports"
+    ],
+    "polname": "public_report_scope",
+    "check_hash": "b326b5062b2f0e69046810717534cb09",
+    "using_hash": "b326b5062b2f0e69046810717534cb09"
   }
 ]';
   all_tables text[] := data_tables || metadata_tables;
@@ -285,7 +341,8 @@ BEGIN
                     to_regprocedure('public.app_installation_allowed(bigint)'),
                     to_regprocedure('public.app_tenant_allowed()'),
                     to_regprocedure('public.app_account_allowed(bigint)'),
-                    to_regprocedure('public.app_administration_has_capacity(bigint,bigint,text)')])
+                    to_regprocedure('public.app_administration_has_capacity(bigint,bigint,text)'),
+                    to_regprocedure('public.app_public_installation_allowed(bigint)')])
                 AND md5(p.prosrc) = helper_hashes->>p.proname
                 AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'gitorgasm')
                 AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'sql')
@@ -312,7 +369,8 @@ BEGIN
         to_regprocedure('public.app_installation_allowed(bigint)'),
         to_regprocedure('public.app_tenant_allowed()'),
         to_regprocedure('public.app_account_allowed(bigint)'),
-        to_regprocedure('public.app_administration_has_capacity(bigint,bigint,text)')])) <> 4 THEN
+        to_regprocedure('public.app_administration_has_capacity(bigint,bigint,text)'),
+                    to_regprocedure('public.app_public_installation_allowed(bigint)')])) <> 5 THEN
     RAISE EXCEPTION 'Reset refused: missing tenant isolation helper';
   END IF;
   IF EXISTS (
@@ -343,7 +401,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Reset refused: missing, modified, or unexpected tenant isolation policy';
   END IF;
-  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]::bigint[]
+  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]::bigint[]
      OR EXISTS (SELECT FROM public.goose_db_version WHERE NOT is_applied)
      OR (SELECT array_agg(version ORDER BY version) FROM public.river_migration WHERE line = 'main') IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8]::bigint[]
      OR EXISTS (SELECT FROM public.river_migration WHERE line <> 'main') THEN

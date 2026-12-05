@@ -134,6 +134,183 @@ const repositories = Array.from({ length: 60 }, (_, i) => ({
 const requests = [];
 const org = '/v1/organizations/acme';
 
+// A route answers with a bare payload (200) or a Reply carrying another status.
+// Matches the API error envelope that the client normalizes into ApiError.
+function apiError(status, code, message) {
+  return new Reply(status, { error: { code, message, request_id: 'fixture' } });
+}
+
+class Reply {
+  constructor(status, body) {
+    this.status = status;
+    this.body = body;
+  }
+}
+
+// Public data: globex has a finished report, initech has none until one is requested.
+const GLOBEX_PERIOD = { start: '2026-11-04T00:00:00Z', end: DATA_AS_OF };
+const SORTERS = {
+  rank: row => row.rank,
+  name: row => (row.userLogin ?? row.repoName).toLowerCase(),
+  commits: row => row.counts.commits,
+  pull_requests: row => row.counts.pullRequests,
+  reviews: row => row.counts.reviews,
+  issues: row => row.counts.issues,
+  lines: row => row.additions + row.deletions,
+};
+const publicBoards = {
+  contributors: Array.from({ length: 30 }, (_, i) => ({
+    ...totals(i),
+    counts: { ...counts, commits: (i * 5) % 7 },
+    userId: i + 1,
+    userLogin: `dev-${String(i + 1).padStart(2, '0')}`,
+  })),
+  repositories: Array.from({ length: 5 }, (_, i) => ({
+    ...totals(i),
+    repoName: `globex/repo-${i + 1}`,
+  })),
+};
+const publicRepositories = Array.from({ length: 40 }, (_, i) => ({
+  github_id: i + 1,
+  name: `public-${i + 1}`,
+  full_name: `globex/public-${i + 1}`,
+  description: 'A public repository',
+  fork: i % 5 === 0,
+  archived: i % 7 === 0,
+  language: 'Go',
+  stargazers: (i * 3) % 11,
+  pushed_at: DATA_AS_OF,
+}));
+const REPOSITORY_SORTERS = {
+  name: row => row.name,
+  pushed: row => row.pushed_at,
+  stars: row => row.stargazers,
+};
+const KIND_FILTERS = {
+  all: () => true,
+  source: row => !row.fork && !row.archived,
+  fork: row => row.fork,
+  archived: row => row.archived,
+};
+const readyReport = {
+  status: 'ready',
+  error_code: null,
+  requested_at: DATA_AS_OF,
+  finished_at: DATA_AS_OF,
+  data_as_of: DATA_AS_OF,
+};
+// Becomes a collecting report once the home form requests it.
+let initechReport = null;
+
+function sorted(list, sorters, url, fallback) {
+  const key = url.searchParams.get('sort') ?? fallback.key;
+  const order = url.searchParams.get('order') ?? fallback.order;
+  const pick = sorters[key];
+  const direction = order === 'desc' ? -1 : 1;
+  const compare = (a, b) => (pick(a) < pick(b) ? -1 : pick(a) > pick(b) ? 1 : 0);
+  return [...list].sort((a, b) => compare(a, b) * direction);
+}
+
+function publicPage(list, url) {
+  const perPage = Number(url.searchParams.get('per_page') ?? 25);
+  const page = Number(url.searchParams.get('page') ?? 1);
+  return {
+    data: list.slice((page - 1) * perPage, page * perPage),
+    page: {
+      page,
+      per_page: perPage,
+      total_items: list.length,
+      total_pages: Math.ceil(list.length / perPage),
+    },
+  };
+}
+
+const publicOverview = {
+  login: 'globex',
+  source: 'report',
+  data_as_of: DATA_AS_OF,
+  from: GLOBEX_PERIOD.start,
+  to: DATA_AS_OF,
+  repository_count: 40,
+  repositories_scanned: 20,
+  member_count: 12,
+  member_count_capped: false,
+  active_contributors: 30,
+  counts: { ...kinds, commit: 120, pr_merge: 14, review: 31 },
+  top_contributors: publicBoards.contributors.slice(0, 5).map(row => ({
+    user_id: row.userId,
+    user_login: row.userLogin,
+    event_count: 40 - row.userId,
+  })),
+};
+
+function publicRoute(req, login, rest, url) {
+  if (login !== 'globex' && login !== 'initech') {
+    return rest === ''
+      ? { login, source: 'none', reports_enabled: true, data_as_of: null, report: null }
+      : apiError(404, 'public_data_not_found', 'no public data');
+  }
+  if (rest === '') {
+    if (login === 'globex') {
+      return {
+        login,
+        source: 'report',
+        reports_enabled: true,
+        data_as_of: DATA_AS_OF,
+        report: readyReport,
+      };
+    }
+    return {
+      login,
+      source: initechReport ? 'report' : 'none',
+      reports_enabled: true,
+      data_as_of: null,
+      report: initechReport,
+    };
+  }
+  if (rest === '/report' && req.method === 'POST') {
+    if (login === 'globex') return readyReport;
+    initechReport ??= {
+      status: 'collecting',
+      error_code: null,
+      requested_at: DATA_AS_OF,
+      finished_at: null,
+      data_as_of: null,
+    };
+    return new Reply(202, initechReport);
+  }
+  if (login === 'initech') {
+    return apiError(404, 'public_data_not_found', 'no public data');
+  }
+  if (rest === '/overview') return publicOverview;
+  if (rest === '/scores') {
+    const view = url.searchParams.get('view') ?? 'contributors';
+    const q = (url.searchParams.get('q') ?? '').toLowerCase();
+    const key = view === 'repositories' ? 'repoName' : 'userLogin';
+    const matched = publicBoards[view].filter(row => row[key].toLowerCase().includes(q));
+    return {
+      login,
+      source: 'report',
+      ...publicPage(sorted(matched, SORTERS, url, { key: 'rank', order: 'asc' }), url),
+      totals: {
+        contributors: publicBoards.contributors.length,
+        repositories: publicBoards.repositories.length,
+      },
+      period: GLOBEX_PERIOD,
+      data_as_of: DATA_AS_OF,
+    };
+  }
+  if (rest === '/repositories') {
+    const q = (url.searchParams.get('q') ?? '').toLowerCase();
+    const kind = KIND_FILTERS[url.searchParams.get('kind') ?? 'all'] ?? KIND_FILTERS.all;
+    const matched = publicRepositories.filter(
+      row => kind(row) && row.full_name.toLowerCase().includes(q)
+    );
+    return publicPage(sorted(matched, REPOSITORY_SORTERS, url, { key: 'name', order: 'asc' }), url);
+  }
+  return undefined;
+}
+
 function route(req, url, body) {
   const { pathname } = url;
   if (pathname === '/v1/me') {
@@ -158,6 +335,12 @@ function route(req, url, body) {
       ],
     };
   }
+  // These organizations exist only publicly, so the private API does not know them.
+  if (/^\/v1\/organizations\/(globex|initech)(\/|$)/.test(pathname)) {
+    return apiError(404, 'organization_not_found', 'organization not found');
+  }
+  const publicMatch = /^\/v1\/public\/organizations\/([^/]+)(\/.*)?$/.exec(pathname);
+  if (publicMatch) return publicRoute(req, publicMatch[1], publicMatch[2] ?? '', url);
   if (!pathname.startsWith(`${org}/`)) return undefined;
   const rest = pathname.slice(org.length);
   if (rest === '/sync') {
@@ -250,6 +433,7 @@ createServer((req, res) => {
     });
     const payload = route(req, url, body);
     if (payload === undefined) return send(404, { code: 'not_found', message: 'not found' });
+    if (payload instanceof Reply) return send(payload.status, payload.body);
     send(200, payload);
   });
 }).listen(PORT, '127.0.0.1', () => console.log(`fixture API on ${PORT}`));

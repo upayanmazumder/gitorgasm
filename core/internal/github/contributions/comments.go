@@ -19,7 +19,7 @@ func (p *contributionPass) listComments(ctx context.Context, review bool) error 
 	if path == "" {
 		path = p.base + endpoint + "?per_page=100"
 	}
-	return contributionPages(ctx, p.client, p.installationID, path, operation, func(comments []models.ContributionComment, next string) (bool, error) {
+	return contributionPages(ctx, p.api, path, operation, func(comments []models.ContributionComment, next string) (bool, error) {
 		var events []models.Contribution
 		for _, comment := range comments {
 			if err := p.commentEvent(&events, comment, kind); err != nil {
@@ -46,7 +46,7 @@ func (p *contributionPass) getComment(ctx context.Context, id int64, review bool
 		endpoint, operation, kind = "/pulls/comments/", "pulls/get-review-comment", "review_comment"
 	}
 	var comment models.ContributionComment
-	if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+endpoint+number(id), operation, &comment); err != nil {
+	if _, err := p.api.GetPage(ctx, p.base+endpoint+number(id), operation, &comment); err != nil {
 		return err
 	}
 	if comment.ID != id {

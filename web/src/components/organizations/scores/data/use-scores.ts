@@ -18,14 +18,14 @@ export function useScores(login: string, req: ScoreRequest) {
       void refetch();
     }
   }, [revision, refetch]);
-  const { page, per_page, view, q, applied } = req;
+  const { page, per_page, view, q, sort, order, applied } = req;
   const totalPages = board.data?.page.total_pages ?? 0;
   useEffect(() => {
     if (page < totalPages) {
       void client.prefetchQuery(
-        scoresQueryOptions(login, { view, page: page + 1, per_page, q, applied })
+        scoresQueryOptions(login, { view, page: page + 1, per_page, q, sort, order, applied })
       );
     }
-  }, [client, login, view, page, per_page, q, applied, totalPages]);
+  }, [client, login, view, page, per_page, q, sort, order, applied, totalPages]);
   return { board, sync, ...usePresets(login) };
 }

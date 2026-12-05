@@ -16,7 +16,8 @@ import {
 } from '@/components/ui/sidebar';
 import { routes } from '@/lib/routes';
 
-import { activeSection, NAV_GROUPS } from './nav-items';
+import { activeSection, NAV_GROUPS, PUBLIC_SECTIONS } from './nav-items';
+import { useOrgMode } from './org-mode';
 
 const ACTIVE =
   'relative data-active:bg-sidebar-accent data-active:font-semibold data-active:before:absolute data-active:before:inset-y-1.5 data-active:before:left-0 data-active:before:w-[3px] data-active:before:rounded-full data-active:before:bg-sidebar-primary';
@@ -25,8 +26,13 @@ export function OrgNav({ login }: { login: string }) {
   const pathname = usePathname();
   const current = activeSection(pathname, login);
   const links = routes.org(login);
+  const mode = useOrgMode();
+  const groups = NAV_GROUPS.map(group => ({
+    ...group,
+    items: group.items.filter(item => mode === 'private' || PUBLIC_SECTIONS.includes(item.id)),
+  })).filter(group => group.items.length > 0);
 
-  return NAV_GROUPS.map(group => (
+  return groups.map(group => (
     <SidebarGroup key={group.label}>
       <SidebarGroupLabel className="text-sidebar-muted-foreground">{group.label}</SidebarGroupLabel>
       <SidebarGroupContent>

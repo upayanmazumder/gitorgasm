@@ -56,7 +56,7 @@ func TestCollectRejectsMalformedPageAndCallbackFailure(t *testing.T) {
 		}
 	})
 	failure := errors.New("storage failed")
-	err := Collect(context.Background(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{}, func(models.ContributionPage) error { return failure })
+	err := Collect(context.Background(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{}, func(models.ContributionPage) error { return failure })
 	if !errors.Is(err, failure) {
 		t.Fatalf("callback failure swallowed: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestCollectRejectsUnknownCommitStatistics(t *testing.T) {
 				}
 			})
 			var events, facts int
-			err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
+			err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
 				events += len(page.Events)
 				facts += len(page.CommitDetails)
 				return nil
@@ -120,7 +120,7 @@ func TestCollectSourceKeepsMissingObjectOperation(t *testing.T) {
 				_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
 			})
 			emitted := false
-			err := CollectSource(t.Context(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, tc.scope, Options{}, func(models.ContributionPage) error { emitted = true; return nil })
+			err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, tc.scope, Options{}, func(models.ContributionPage) error { emitted = true; return nil })
 			var apiErr *github.APIError
 			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound || apiErr.Operation != tc.operation || emitted {
 				t.Fatalf("source error not preserved: err=%v emitted=%v", err, emitted)
@@ -141,7 +141,7 @@ func TestCollectPreservesCacheFailure(t *testing.T) {
 		}
 	})
 	failure := errors.New("cache unavailable")
-	err := Collect(t.Context(), c, 42, 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{CommitDetail: func(context.Context, string) (models.ContributionCommitDetail, bool, error) {
+	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{CommitDetail: func(context.Context, string) (models.ContributionCommitDetail, bool, error) {
 		return models.ContributionCommitDetail{}, false, failure
 	}}, func(models.ContributionPage) error { t.Error("staged failed fact"); return nil })
 	if !errors.Is(err, failure) {

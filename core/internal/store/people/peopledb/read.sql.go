@@ -108,7 +108,13 @@ ON ui.installation_id = m.installation_id AND ui.user_id = $1::bigint
 JOIN installations i ON i.github_id = m.installation_id AND i.deleted_at IS NULL
 WHERE m.installation_id = $2::bigint AND ($3::text = '' OR m.role = $3::text)
 AND ($4::text = '' OR m.login ILIKE $4::text ESCAPE '\')
-ORDER BY lower(m.login), m.github_user_id LIMIT $6::bigint OFFSET $5::bigint
+ORDER BY
+	CASE WHEN $5::text = 'login' AND NOT $6::boolean THEN lower(m.login) END ASC,
+	CASE WHEN $5::text = 'login' AND $6::boolean THEN lower(m.login) END DESC,
+	CASE WHEN $5::text = 'role' AND NOT $6::boolean THEN m.role END ASC,
+	CASE WHEN $5::text = 'role' AND $6::boolean THEN m.role END DESC,
+	lower(m.login), m.github_user_id
+LIMIT $8::bigint OFFSET $7::bigint
 `
 
 type ListMembersParams struct {
@@ -116,6 +122,8 @@ type ListMembersParams struct {
 	InstallationID int64
 	Role           string
 	SearchPattern  string
+	Sort           string
+	Descending     bool
 	PageOffset     int64
 	PageLimit      int64
 }
@@ -133,6 +141,8 @@ func (q *Queries) ListMembers(ctx context.Context, db DBTX, arg ListMembersParam
 		arg.InstallationID,
 		arg.Role,
 		arg.SearchPattern,
+		arg.Sort,
+		arg.Descending,
 		arg.PageOffset,
 		arg.PageLimit,
 	)

@@ -9,7 +9,7 @@ Validate with `make manifests`. It renders `deploy/argocd` with `scripts/ksops-s
 
 Non-secret settings are in `base/config.env` and `overlays/production/config.env`. The variable names are the names that `core/internal/config/config.go` reads. Kustomize adds a content hash to the ConfigMap name, so a changed value rolls the pods that use it.
 
-The api sets `DB_MAX_CONNS=8` in `base/api.yaml`. The worker uses the config default, which is also the minimum: `WORKER_CONCURRENCY + max(2, WORKER_CONCURRENCY) + 7` (15 at concurrency 4). Never put `DB_MAX_CONNS` in `config.env`; the worker would inherit it and refuse to start. The GitHub queue shares its allocation with repository collection. The repository queue uses at most two slots.
+The api sets `DB_MAX_CONNS=8` in `base/api.yaml`. The worker uses the config default, which is also the minimum: `WORKER_CONCURRENCY + max(2, WORKER_CONCURRENCY) + 8` (16 at concurrency 4). Never put `DB_MAX_CONNS` in `config.env`; the worker would inherit it and refuse to start. The GitHub queue shares its allocation with repository collection. The repository queue uses at most two slots.
 
 The API init container runs goose before River. Existing production databases already have goose version 1 (`core/internal/db/migrations/00001_core.sql`); new releases apply `00002_schema_hardening.sql` and `00003_concurrent_indexes.sql` forward, then later versions in order. Never replace or renumber version 1. If a migration fails, the new API pod does not start and the old replica continues serving; do not run a down migration in production.
 
@@ -28,7 +28,7 @@ provisioned. Add missing values only through a reviewed SOPS-encrypted change:
 
 | Secret               | Required keys                                                                                                                                                                                                                                 |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gitorgasm-core`     | owner `DATABASE_URL`, `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` |
+| `gitorgasm-core`     | owner `DATABASE_URL`, `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_PUBLIC_TOKEN` |
 | `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                                                                                           |
 
 The migration init container alone uses owner `DATABASE_URL`. API explicitly maps

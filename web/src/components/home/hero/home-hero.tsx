@@ -1,8 +1,8 @@
 import { WavingMascot } from '@/components/mascot';
 import { LinkButton } from '@/components/ui';
-import { routes } from '@/lib/routes';
 
 import { ContributionScoreboard } from '../scoreboard';
+import { DashboardButton } from './dashboard-button';
 import styles from './hero.module.css';
 
 export function HomeHero() {
@@ -14,9 +14,7 @@ export function HomeHero() {
           Gitorgasm scores contributors, repositories, and teams from real GitHub activity.
         </p>
         <div className={styles.actions}>
-          <LinkButton href={routes.organizations} size="lg">
-            Open dashboard
-          </LinkButton>
+          <DashboardButton size="lg" />
           <LinkButton href="#how-it-works" variant="outline" size="lg">
             How it works
           </LinkButton>

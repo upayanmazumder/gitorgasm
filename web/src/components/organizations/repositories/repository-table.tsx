@@ -1,29 +1,44 @@
 import type { ComponentProps } from 'react';
-import { ExternalLink } from 'lucide-react';
 
-import { DataTable, Pagination, Timestamp, type Column, type PerPage } from '@/components/common';
+import {
+  DataTable,
+  ExternalLink,
+  Pagination,
+  Timestamp,
+  type Column,
+  type PerPage,
+  type TableSort,
+} from '@/components/common';
+import type { OrgMode } from '@/components/shell/org-mode';
+import { githubRepositoryUrl } from '@/lib/github';
+import { formatCount } from '@/utils/number';
 
-import type { Repository } from './schemas';
-
-function githubUrl(fullName: string) {
-  return `https://github.com/${fullName.split('/').map(encodeURIComponent).join('/')}`;
+// The fields private and public repository rows share.
+interface RepositoryRow {
+  github_id: number;
+  full_name: string;
+  description: string | null;
+  language: string | null;
+  stargazers: number;
+  pushed_at: string | null;
+  synced_at?: string;
 }
 
-const COLUMNS: Column<Repository>[] = [
+const COLUMNS: Column<RepositoryRow>[] = [
   {
     id: 'repository',
     header: 'Repository',
+    sortKey: 'name',
     className: 'min-w-64 whitespace-normal',
     cell: repository => (
       <div className="space-y-1">
-        <a
-          href={githubUrl(repository.full_name)}
+        <ExternalLink
+          href={githubRepositoryUrl(repository.full_name)}
           aria-label={`Open ${repository.full_name} on GitHub`}
-          className="inline-flex items-center gap-1.5 font-medium break-all underline-offset-4 hover:underline"
+          className="font-medium break-all"
         >
           {repository.full_name}
-          <ExternalLink aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        </a>
+        </ExternalLink>
         {repository.description && (
           <p className="line-clamp-2 text-muted-foreground">{repository.description}</p>
         )}
@@ -31,32 +46,58 @@ const COLUMNS: Column<Repository>[] = [
     ),
   },
   {
-    id: 'pushed',
-    header: 'Last push',
-    cell: repository => <Timestamp value={repository.pushed_at} fallback="Not reported" />,
+    id: 'language',
+    header: 'Language',
+    cell: repository => repository.language ?? '—',
   },
   {
-    id: 'synced',
-    header: 'Synced',
-    cell: repository => <Timestamp value={repository.synced_at} />,
+    id: 'stars',
+    header: 'Stars',
+    align: 'end',
+    sortKey: 'stars',
+    sortFirst: 'desc',
+    cell: repository => formatCount(repository.stargazers),
+  },
+  {
+    id: 'pushed',
+    header: 'Last push',
+    sortKey: 'pushed',
+    sortFirst: 'desc',
+    cell: repository => <Timestamp value={repository.pushed_at} fallback="Not reported" />,
   },
 ];
 
+const SYNCED: Column<RepositoryRow> = {
+  id: 'synced',
+  header: 'Synced',
+  cell: repository => <Timestamp value={repository.synced_at} />,
+};
+
 interface Props {
-  repositories: Repository[];
+  repositories: RepositoryRow[];
+  mode: OrgMode;
+  sort: TableSort;
   info: ComponentProps<typeof Pagination>['info'];
   onPageChange: (page: number) => void;
   onPerPageChange: (perPage: PerPage) => void;
 }
 
-export function RepositoryTable({ repositories, info, onPageChange, onPerPageChange }: Props) {
+export function RepositoryTable({
+  repositories,
+  mode,
+  sort,
+  info,
+  onPageChange,
+  onPerPageChange,
+}: Props) {
   return (
     <div className="space-y-4">
       <DataTable
-        caption="Repositories, sorted by name"
-        columns={COLUMNS}
+        caption="Repositories"
+        columns={mode === 'public' ? COLUMNS : [...COLUMNS, SYNCED]}
         rows={repositories}
         getKey={repository => String(repository.github_id)}
+        sort={sort}
       />
       <Pagination info={info} onPageChange={onPageChange} onPerPageChange={onPerPageChange} />
     </div>

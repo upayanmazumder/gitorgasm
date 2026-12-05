@@ -120,3 +120,20 @@ func WorkerInstallationLogin(ctx context.Context, q store.DBTX, installationID i
 	}
 	return login, err
 }
+
+// PublicInstallation identifies an active organization installation by login.
+type PublicInstallation struct {
+	InstallationID int64
+	Login          string
+}
+
+// GetPublicInstallation resolves an organization login to its active installation, returning
+// only the installation ID and canonical login. Run it on the system pool; it is the single
+// anonymous lookup that crosses tenants. It returns store.ErrNotFound when none exists.
+func GetPublicInstallation(ctx context.Context, q store.DBTX, login string) (PublicInstallation, error) {
+	row, err := queries.GetPublicInstallation(ctx, q, login)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PublicInstallation{}, store.ErrNotFound
+	}
+	return PublicInstallation{InstallationID: row.GithubID, Login: row.Login}, err
+}

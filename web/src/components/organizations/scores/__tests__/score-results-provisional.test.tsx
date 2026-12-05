@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { processingProgress } from '../../sync';
@@ -22,24 +23,26 @@ function show(overrides: {
   idle?: boolean;
 }) {
   render(
-    <ScoreResults
-      login="acme"
-      result={{ ...daily, fresh: false, provisional: overrides.provisional ?? true }}
-      processing={overrides.idle ? null : progress}
-      stale={overrides.stale ?? false}
-      pending={overrides.pending ?? false}
-      board={{
-        view: 'contributors',
-        q: '',
-        applied: null,
-        onViewChange: vi.fn(),
-        onQChange: vi.fn(),
-        onPageChange: vi.fn(),
-        onPerPageChange: vi.fn(),
-        onShowLastYear: vi.fn(),
-      }}
-      onReset={vi.fn()}
-    />
+    <NuqsTestingAdapter>
+      <ScoreResults
+        login="acme"
+        result={{ ...daily, fresh: false, provisional: overrides.provisional ?? true }}
+        processing={overrides.idle ? null : progress}
+        stale={overrides.stale ?? false}
+        pending={overrides.pending ?? false}
+        board={{
+          view: 'contributors',
+          q: '',
+          applied: null,
+          onViewChange: vi.fn(),
+          sort: { key: 'rank', order: 'asc', onSortChange: vi.fn() },
+          onPageChange: vi.fn(),
+          onPerPageChange: vi.fn(),
+          onShowLastYear: vi.fn(),
+        }}
+        onReset={vi.fn()}
+      />
+    </NuqsTestingAdapter>
   );
 }
 

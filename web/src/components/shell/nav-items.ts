@@ -35,6 +35,9 @@ export const NAV_GROUPS: readonly { label: string; items: readonly NavItem[] }[]
   },
 ];
 
+// The only sections the public API serves.
+export const PUBLIC_SECTIONS: readonly SectionId[] = ['overview', 'scores', 'repositories'];
+
 export const SECTION_LABELS: Record<SectionId, string> = Object.fromEntries(
   NAV_GROUPS.flatMap(group => group.items.map(item => [item.id, item.label]))
 ) as Record<SectionId, string>;

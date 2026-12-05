@@ -46,6 +46,7 @@ type Config struct {
 	ShutdownTimeout    time.Duration
 	ScoringBin         string  // Rust score binary run by the api and worker
 	GitHub             *GitHub // nil when the integration is not configured
+	GitHubPublicToken  string  // fine-grained PAT with read-only public access; empty disables public reports
 }
 
 // Mode selects which settings are required.

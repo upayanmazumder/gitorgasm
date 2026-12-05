@@ -1,25 +1,28 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
+import { SignInProvider } from '@/components/auth';
 
 import { isReadDenied, ReadError } from '../read-error';
 
 function renderError(error: unknown, props: Partial<Parameters<typeof ReadError>[0]> = {}) {
   const onRetry = vi.fn();
   render(
-    <main>
-      <ReadError
-        error={error}
-        subject="activity"
-        org="acme"
-        retrying={false}
-        onRetry={onRetry}
-        {...props}
-      />
-    </main>
+    <SignInProvider>
+      <main>
+        <ReadError
+          error={error}
+          subject="activity"
+          org="acme"
+          retrying={false}
+          onRetry={onRetry}
+          {...props}
+        />
+      </main>
+    </SignInProvider>
   );
   return onRetry;
 }
@@ -32,15 +35,15 @@ describe('ReadError', () => {
       new ApiError({ message: 'raw', code: 'github_reauthentication_required', status: 403 }),
       'Your GitHub authorization expired. Sign in with GitHub again.',
     ],
-  ])('offers only a native sign-in link for %s', (_name, error, message) => {
+  ])('offers only a sign-in dialog for %s', async (_name, error, message) => {
     renderError(error);
     expect(screen.getByRole('alert')).toHaveTextContent(message);
-    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
-      'href',
-      '/api/v1/auth/login'
-    );
     expect(screen.queryByRole('link', { name: 'Refresh GitHub access' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Sign in again' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByRole('link', { name: 'Sign in with GitHub' })
+    ).toHaveAttribute('href', expect.stringMatching(/^\/api\/v1\/auth\/login\?return_to=/));
   });
 
   it.each([403, 404])('offers access recovery for a %i', status => {

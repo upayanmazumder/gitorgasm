@@ -1,4 +1,7 @@
+'use client';
+
 import { isApiError, readFailure } from '@/api';
+import { SignInButton, useCurrentPath } from '@/components/auth';
 import { ErrorState } from '@/components/common';
 import { Button, LinkButton } from '@/components/ui';
 import { routes } from '@/lib/routes';
@@ -30,6 +33,7 @@ export function ReadError({
   rateLimited,
 }: Props) {
   const failure = readFailure(error, subject, org, rateLimited);
+  const refreshHref = routes.auth.login(useCurrentPath());
 
   if (failure.notFound) {
     return (
@@ -39,7 +43,7 @@ export function ReadError({
         action={
           <div className="flex flex-wrap items-center justify-center gap-2">
             <LinkButton href={routes.organizations}>Your organizations</LinkButton>
-            <LinkButton variant="outline" native href={routes.auth.login}>
+            <LinkButton variant="outline" native href={refreshHref}>
               Refresh GitHub access
             </LinkButton>
           </div>
@@ -54,9 +58,13 @@ export function ReadError({
         pose="shrug"
         title={failure.message}
         action={
-          <LinkButton native href={routes.auth.login}>
-            {failure.signIn ? 'Sign in again' : 'Refresh GitHub access'}
-          </LinkButton>
+          failure.signIn ? (
+            <SignInButton>Sign in again</SignInButton>
+          ) : (
+            <LinkButton native href={refreshHref}>
+              Refresh GitHub access
+            </LinkButton>
+          )
         }
       />
     );

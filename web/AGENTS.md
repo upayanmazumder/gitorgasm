@@ -46,8 +46,8 @@ src/
     page.tsx            # Home page
     not-found.tsx       # Custom 404. Replaces the Next.js default, which injects unlayered body styles
     error.tsx           # Root error boundary (fallen cat, never shows error.message)
-    organizations/      # layout.tsx wraps every org route in AppShell (sidebar cookie read here)
-                        # error.tsx is the in-shell error boundary
+    organizations/      # (directory)/ list page; [login]/layout.tsx wraps org routes in AppShell (sidebar cookie read here)
+                        # error.tsx in both is the in-shell error boundary
                         # [login] Overview; scores, analytics, repositories, people, access
                         # [login]/contributors/[userID] uses stable GitHub user IDs
   styles/               # The single Sunbeam theme (one :root and .dark for every route)
@@ -74,6 +74,7 @@ src/
       sync/             # Shared metadata/people/scoring status and pending polling
       access/           # Live installation permissions, subscriptions, capabilities, access links
       analytics/        # Counts, activity chart, top contributors, status display
+      public/           # Anonymous Overview, Scores and Repositories, report requests, locked sections (data/ holds /v1/public reads)
       feedback/         # Shared ReadError panel (session, access, retry) and isReadDenied
       contributors/     # Stable-ID profile, repository pages, UTC daily heatmap
       administration/   # Nine-action People workspace at /organizations/[login]/people
@@ -99,7 +100,7 @@ src/
       theme-provider.tsx
       index.ts          # Barrel export
     ui/                 # shadcn primitives (base-luma on @base-ui/react), named-export barrel
-      link-button.tsx   # Link styled as a button. `native` renders <a> for /api/v1/auth/*
+      link-button.tsx   # Link styled as a button. `native` renders <a> for /api/v1/auth/*; `external` opens another site in a new tab
       sonner.tsx        # Themed <Toaster> with lucide icons
   api/                  # HTTP layer; import public exports from @/api
     transport/          # Axios client, createApiClient(), schema-validated request()
@@ -242,6 +243,7 @@ Blank lines between each group are auto-inserted — do not add them by hand.
 ### Organization workflows
 
 - Navigation has Overview, Scores, Analytics (Insights) and Repositories, People, Access (Organization). Overview is `/organizations/[login]`; Scores is `/organizations/[login]/scores`. Profiles at `contributors/[userID]` use stable IDs and keep Analytics selected.
+- Public mode: `getOrgAccess(login)` (`lib/org-access.ts`) probes `/sync`; a 401 or 404 means the visitor reads public data only. Public mode shows Overview, Scores and Repositories from `/v1/public/organizations/{login}/*`, always with a `PublicDataNotice` (installed data is limited to public repositories; a report is partial). Analytics, People, Access and profiles render `PublicSectionLocked`. A report is requested with `useRequestReport()`; `usePublicOrganization` polls while it is queued or collecting.
 - Scores validate contributor, repository, and team rows with counts, point breakdowns, and line totals. Retain prior results while pending; distinguish stale, failed, and unavailable results.
 - Full `ScoreQuery` JSON transfers are bounded to 16 KiB. Preserve imported options not exposed by basic fields. Import applies to the editor only; CSV uses the current form query and selected table.
 - Preset inspection/application/JSON transfer are read-access features; saving, activating, and deleting require live owner verification. Active presets supply global rules only, not global dates/filters.
@@ -293,10 +295,10 @@ Dark mode is class-based (`@custom-variant dark (&:is(.dark *))`). `next-themes`
 - One theme applies to every route. `src/app/globals.css` contains imports only. Tokens, the Tailwind mapping, type, motion, and base rules live in `src/styles`.
 - Fonts load once in `src/styles/fonts.ts`. `RootLayout` applies `fontVariables` to `<html>`. Do not add another `next/font` load.
 - CSS modules use raw tokens (`var(--card)`, `var(--radius)`). Tailwind code uses mapped utilities.
-- Organization screens render inside `AppShell` (from `src/app/organizations/layout.tsx`). Compose `PageBody` + `PageHeader` + composites from `@/components/common`; never re-style primitives per screen and never render a second nav or `<main>`.
+- Organization screens render inside `AppShell` (from `src/app/organizations/(directory)/layout.tsx` or `[login]/layout.tsx`; `lib/org-access.ts` picks `private` or `public` mode). Compose `PageBody` + `PageHeader` + composites from `@/components/common`; never re-style primitives per screen and never render a second nav or `<main>`.
 - Use `SectionCard`/`Card` for panels, `Notice` for messages (it sets the live role from its tone), `StatusLabel` for states, `EmptyState`/`ErrorState`/`Working` for empty, failed, and busy states, and `DataTable` for tables.
 - Show every instant with `Timestamp` (local zone, 12-hour, exact time in a tooltip). Send only `toServerInstant` output to the API. Server day buckets use `UtcDay`. Never write "(UTC)" labels.
-- Build hrefs with `routes` from `@/lib/routes`. Use `LinkButton` for button-like links; pass `native` for `/api/v1/auth/*`.
+- Build hrefs with `routes` from `@/lib/routes` and GitHub URLs from `@/lib/github`. Use `LinkButton` for button-like links; pass `native` for `/api/v1/auth/*`. Links to GitHub open in a new tab: use `ExternalLink` (text links) or `LinkButton external`. Clickable cards use `Card interactive` with a `CardLink`.
 - Never style a raw `button`, `input`, `select`, or `textarea` with theme classes. Never apply `buttonVariants` outside `src/components/ui`.
 - The cat appears in the sidebar, empty/loading/syncing states, success toasts (`celebrate`), and the 404/error pages. Motion stays subtle and fully static under reduced motion (see `design-system.md`).
 - Buttons are 36px; coarse pointers get 44px targets. Focus uses `ring-ring/80` in primitives plus the global `:focus-visible` rule.

@@ -1,15 +1,18 @@
-import { useState } from 'react';
 import Link from 'next/link';
+import { parseAsInteger, parseAsStringLiteral, useQueryStates } from 'nuqs';
 
 import {
   DataTable,
   EmptyState,
   LoadingRows,
   Pagination,
+  SearchField,
   SectionCard,
+  TableToolbar,
   usePageParams,
   UserAvatar,
   useSearchParam,
+  useSortParam,
   type Column,
 } from '@/components/common';
 import { routes } from '@/lib';
@@ -18,7 +21,6 @@ import { ReadError } from '../../feedback';
 import { useMemberDirectory, type MemberRole } from '../data';
 import { RoleFilter } from '../editor/role-filter';
 import { roleLabel } from '../model';
-import { MemberSearch } from './member-search';
 
 interface Member {
   id: number;
@@ -26,11 +28,15 @@ interface Member {
   role: 'member' | 'admin';
 }
 
+const MEMBER_SORTS = ['login', 'role'] as const;
+const ROLES = ['all', 'member', 'admin'] as const satisfies readonly MemberRole[];
+
 function columns(org: string): Column<Member>[] {
   return [
     {
       id: 'member',
       header: 'Member',
+      sortKey: 'login',
       cell: row => (
         <span className="flex items-center gap-3">
           <UserAvatar login={row.login} githubId={row.id} size="sm" />
@@ -43,16 +49,22 @@ function columns(org: string): Column<Member>[] {
         </span>
       ),
     },
-    { id: 'role', header: 'Role', cell: row => roleLabel(row.role) },
+    { id: 'role', header: 'Role', sortKey: 'role', cell: row => roleLabel(row.role) },
   ];
 }
 
 export function PeopleDirectory({ login }: { login: string }) {
-  const [role, setRole] = useState<MemberRole>('all');
+  const [filters, setFilters] = useQueryStates(
+    { role: parseAsStringLiteral(ROLES).withDefault('all'), page: parseAsInteger },
+    { history: 'replace' }
+  );
+  const { role } = filters;
   const { page, perPage, setPage, setPerPage } = usePageParams();
   const search = useSearchParam();
+  const { sort, order, setSort } = useSortParam(MEMBER_SORTS, { key: 'login', order: 'asc' });
   const query = useMemberDirectory(login, {
-    role,
+    ...(role !== 'all' ? { role } : {}),
+    ...(sort !== 'login' || order !== 'asc' ? { sort, order } : {}),
     page,
     per_page: perPage,
     ...(search.q ? { q: search.q } : {}),
@@ -63,19 +75,21 @@ export function PeopleDirectory({ login }: { login: string }) {
     <SectionCard
       title="Members"
       description="Members from the last sync. Recent changes on GitHub can take a moment to show up."
-      actions={
-        <RoleFilter
-          label="Role"
-          value={role}
-          onChange={next => {
-            setRole(next);
-            void setPage(1);
-          }}
-        />
-      }
     >
       <div className="space-y-4">
-        <MemberSearch value={search.text} onChange={search.setText} onClear={search.clear} />
+        <TableToolbar>
+          <SearchField
+            label="Search members"
+            value={search.text}
+            onChange={search.setText}
+            onClear={search.clear}
+          />
+          <RoleFilter
+            label="Role"
+            value={role}
+            onChange={next => void setFilters({ role: next, page: null })}
+          />
+        </TableToolbar>
         {query.isPending && <LoadingRows columns={2} />}
         {data && (
           <DataTable
@@ -83,6 +97,7 @@ export function PeopleDirectory({ login }: { login: string }) {
             columns={columns(login)}
             rows={data.data}
             getKey={row => String(row.id)}
+            sort={{ key: sort, order, onSortChange: setSort }}
             empty={<EmptyState pose="search" title="No members match" headingLevel={3} />}
           />
         )}

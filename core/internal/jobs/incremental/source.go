@@ -76,7 +76,7 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 			return detail, found, err
 		},
 	}
-	err = githubcontributions.CollectSource(fetchCtx, w.GitHub, source.InstallationID, source.RepositoryID, owner, name,
+	err = githubcontributions.CollectSource(fetchCtx, w.GitHub.Installation(source.InstallationID), source.RepositoryID, owner, name,
 		progress.Window, progress.Cursor, source.SourceScope, options, stage)
 	if err == nil {
 		return nil

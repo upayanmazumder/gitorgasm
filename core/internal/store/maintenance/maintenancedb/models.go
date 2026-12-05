@@ -223,6 +223,23 @@ type PeopleSyncState struct {
 	MembershipDigest *string
 }
 
+type PublicReport struct {
+	LoginKey     string
+	Login        string
+	AccountID    *int64
+	Status       string
+	ErrorCode    *string
+	RequestedAt  time.Time
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	DataAsOf     *time.Time
+	PeriodStart  *time.Time
+	PeriodEnd    *time.Time
+	Overview     json.RawMessage
+	Repositories json.RawMessage
+	Scoreboards  json.RawMessage
+}
+
 type Repository struct {
 	GithubID            int64
 	InstallationID      int64

@@ -28,9 +28,11 @@ func State(ctx context.Context, q store.DBTX, userID, installationID int64) (Syn
 	}, nil
 }
 
-// ListMembers returns one page of members ordered by login, optionally filtered by role
-// and a case-insensitive literal login substring, with the total matching count.
-func ListMembers(ctx context.Context, q store.DBTX, userID, installationID int64, role, search string, offset, limit int) ([]Member, int64, error) {
+// ListMembers returns one page of members ordered by sort (login or role) and direction,
+// optionally filtered by role and a case-insensitive literal login substring, with the total matching count.
+func ListMembers(ctx context.Context, q store.DBTX, userID, installationID int64, role, search, sort string, descending bool,
+	offset, limit int,
+) ([]Member, int64, error) {
 	if role == "all" {
 		role = ""
 	}
@@ -44,6 +46,7 @@ func ListMembers(ctx context.Context, q store.DBTX, userID, installationID int64
 	members, total, err := store.FetchPage(offset, limit, func(pageOffset, pageLimit int64) ([]Member, int64, error) {
 		rows, err := queries.ListMembers(ctx, q, peopledb.ListMembersParams{
 			UserID: userID, InstallationID: installationID, Role: role, SearchPattern: pattern,
+			Sort: sort, Descending: descending,
 			PageOffset: pageOffset, PageLimit: pageLimit,
 		})
 		if err != nil {

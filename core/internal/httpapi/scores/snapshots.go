@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/access"
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/ordering"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
@@ -36,8 +37,12 @@ type scoreResponse struct {
 type boardParams struct {
 	View   string
 	Search string
+	Sort   ordering.Sort
 	Page   paging.Params
 }
+
+// ScoreSorts lists the supported score board sort keys.
+var ScoreSorts = []string{"rank", "name", "commits", "pull_requests", "reviews", "issues", "lines"}
 
 // readBoardParams validates the view, page, per_page and q query parameters.
 func readBoardParams(w http.ResponseWriter, r *http.Request) (boardParams, bool) {
@@ -47,7 +52,7 @@ func readBoardParams(w http.ResponseWriter, r *http.Request) (boardParams, bool)
 		return boardParams{}, false
 	}
 	for key, values := range params {
-		if (key != "view" && key != "page" && key != "per_page" && key != "q") || len(values) != 1 {
+		if (key != "view" && key != "page" && key != "per_page" && key != "q" && key != "sort" && key != "order") || len(values) != 1 {
 			response.Error(w, r, http.StatusBadRequest, "invalid_query", "query parameters are unknown or repeated")
 			return boardParams{}, false
 		}
@@ -75,6 +80,11 @@ func readBoardParams(w http.ResponseWriter, r *http.Request) (boardParams, bool)
 		paging.WriteError(w, r)
 		return boardParams{}, false
 	}
+	sort, ok := ordering.ParseSort(w, r, params, ScoreSorts, "rank", func(key string) bool { return key == "rank" || key == "name" })
+	if !ok {
+		return boardParams{}, false
+	}
+	board.Sort = sort
 	return board, true
 }
 
@@ -82,7 +92,7 @@ func readBoardParams(w http.ResponseWriter, r *http.Request) (boardParams, bool)
 // its generation was replaced after the caller observed it.
 func (out *scoreResponse) loadPage(ctx context.Context, tx pgx.Tx, id, generation, userID int64, key string, board boardParams) error {
 	rows, total, counts, provisional, found, err := scores.LoadSnapshotPage(ctx, tx, id, generation, userID, key,
-		board.View, board.Search, board.Page.Offset(), board.Page.PerPage)
+		board.View, board.Search, board.Sort.Key, board.Sort.Descending, board.Page.Offset(), board.Page.PerPage)
 	if err != nil {
 		return err
 	}
@@ -148,7 +158,8 @@ func scoreETag(state scores.ScoringState, fresh bool, board boardParams) (string
 	}
 	parts := []string{
 		strconv.FormatInt(state.ScoredGeneration, 10), board.View, strconv.Itoa(board.Page.Page),
-		strconv.Itoa(board.Page.PerPage), board.Search, strconv.FormatBool(state.InputProvisional),
+		strconv.Itoa(board.Page.PerPage), board.Search, board.Sort.Key, board.Sort.Direction(),
+		strconv.FormatBool(state.InputProvisional),
 		strconv.FormatBool(fresh), string(encoded),
 	}
 	return response.ETag([]byte(strings.Join(parts, "|"))), nil

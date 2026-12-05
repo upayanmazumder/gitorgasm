@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { mockApi, peoplePage, renderPeople } from './people-test-helpers';
+import { mockApi, peoplePage, renderPeople, selectOption } from './people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -39,10 +39,48 @@ describe('members directory', () => {
     await screen.findByRole('link', { name: 'alice' });
     expect(api.to('GET', '/members')[0].params).toMatchObject({ page: 2, per_page: 25 });
 
-    await user.type(screen.getByRole('searchbox', { name: 'Find a member' }), 'al');
+    await user.type(screen.getByRole('searchbox', { name: 'Search members' }), 'al');
     expect(api.to('GET', '/members')).toHaveLength(1);
     await waitFor(() =>
       expect(api.to('GET', '/members').at(-1)?.params).toMatchObject({ q: 'al', page: 1 })
+    );
+  });
+
+  it('filters by role from the URL, sorts by a column, and resets to page one', async () => {
+    const api = mockApi({
+      'GET /members': ({ params }) => ({
+        data: members,
+        ...peoplePage(2),
+        page: { page: Number(params.page ?? 1), per_page: 25, total_items: 60, total_pages: 3 },
+      }),
+    });
+    const { user } = renderPeople({ search: '?page=2&role=admin' });
+    await screen.findByRole('link', { name: 'alice' });
+    expect(api.to('GET', '/members')[0].params).toMatchObject({ role: 'admin', page: 2 });
+
+    await user.click(screen.getByRole('button', { name: 'Role' }));
+    await waitFor(() =>
+      expect(api.to('GET', '/members').at(-1)?.params).toEqual({
+        role: 'admin',
+        sort: 'role',
+        order: 'asc',
+        page: 1,
+        per_page: 25,
+      })
+    );
+    expect(screen.getByRole('columnheader', { name: 'Role' })).toHaveAttribute(
+      'aria-sort',
+      'ascending'
+    );
+
+    await selectOption(user, 'Role', 'All roles');
+    await waitFor(() =>
+      expect(api.to('GET', '/members').at(-1)?.params).toEqual({
+        sort: 'role',
+        order: 'asc',
+        page: 1,
+        per_page: 25,
+      })
     );
   });
 });

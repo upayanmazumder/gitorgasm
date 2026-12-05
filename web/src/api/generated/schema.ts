@@ -96,11 +96,16 @@ export interface paths {
          * Start GitHub App sign-in or refresh installation grants (state and PKCE)
          * @description Browser navigation endpoint, also used as the GitHub App Setup URL after installation.
          *     Always starts fresh OAuth state and PKCE. Incoming installation_id, setup_action,
-         *     state, and redirect targets are ignored; they never grant access.
+         *     state, and redirect targets are ignored; they never grant access. The only
+         *     accepted return target is `return_to`, a same-origin absolute path (at most 512
+         *     bytes, outside `/api/`); anything else is dropped and the callback redirects to
+         *     `/organizations`.
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    return_to?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -342,10 +347,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Repositories of an organization, ordered by name
+         * Repositories of an organization, sortable and filterable
          * @description Optional q is a trimmed case-insensitive literal substring of name/full_name,
          *     at most 100 Unicode characters without controls. Percent and underscore are
-         *     literal, not wildcards. Ordering is lower(name), GitHub ID.
+         *     literal, not wildcards. Ordering follows sort and order, then GitHub ID.
          */
         get: {
             parameters: {
@@ -355,6 +360,14 @@ export interface paths {
                     /** @description Rows per page. Other values return 400 invalid_page. */
                     per_page?: components["parameters"]["PerPage"];
                     q?: string;
+                    /** @description Other values return 400 invalid_sort. */
+                    sort?: "name" | "pushed" | "stars";
+                    /** @description Defaults to asc for name, desc otherwise. Other values return 400 invalid_sort. */
+                    order?: "asc" | "desc";
+                    /** @description Other values return 400 invalid_filter. */
+                    visibility?: "all" | "public" | "private";
+                    /** @description source excludes forks and archived repositories. Other values return 400 invalid_filter. */
+                    kind?: "all" | "source" | "fork" | "archived";
                 };
                 header?: never;
                 path: {
@@ -549,6 +562,10 @@ export interface paths {
                     per_page?: components["parameters"]["PerPage"];
                     /** @description Case-insensitive literal substring of the row's login, repository name or team name/slug. */
                     q?: components["parameters"]["ScoreSearch"];
+                    /** @description Board column to sort by; `name` sorts by login, repository name or team name. `order` defaults to asc for rank and name, desc otherwise. Other values return 400 invalid_sort. */
+                    sort?: components["parameters"]["ScoreSort"];
+                    /** @description Sort direction. The default depends on the endpoint and sort key. Other values return 400 invalid_sort. */
+                    order?: components["parameters"]["SortOrder"];
                 };
                 header?: never;
                 path: {
@@ -621,6 +638,10 @@ export interface paths {
                     per_page?: components["parameters"]["PerPage"];
                     /** @description Case-insensitive literal substring of the row's login, repository name or team name/slug. */
                     q?: components["parameters"]["ScoreSearch"];
+                    /** @description Board column to sort by; `name` sorts by login, repository name or team name. `order` defaults to asc for rank and name, desc otherwise. Other values return 400 invalid_sort. */
+                    sort?: components["parameters"]["ScoreSort"];
+                    /** @description Sort direction. The default depends on the endpoint and sort key. Other values return 400 invalid_sort. */
+                    order?: components["parameters"]["SortOrder"];
                 };
                 header?: never;
                 path: {
@@ -1016,7 +1037,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List a page of mirrored organization members and their roles, ordered by login
+         * List a page of mirrored organization members and their roles, sortable by login or role
          * @description Requires a live organization Owner, but not App Members write. Roles come from the last completely published
          *     directory; admin means organization Owner. State exposes directory freshness.
          *     Optional q is a case-insensitive literal substring of the login.
@@ -1294,6 +1315,309 @@ export interface paths {
                 default: components["responses"]["Error"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{login}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the public data of an organization comes from
+         * @description Anonymous. `installation` means Gitorgasm is installed and public repositories are served from
+         *     installed data; `report` means a report built from public GitHub data exists; `none` means neither.
+         *     Looking an organization up reveals whether the app is installed on it. Invalid logins return 400 `invalid_login`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description GitHub organization login, matched case-insensitively. Invalid names return 400 invalid_login. */
+                    login: components["parameters"]["PublicLogin"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Source and report progress */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublicOrganization"];
+                    };
+                };
+                /** @description Not modified */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{login}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request a report built from public GitHub data
+         * @description Anonymous. Covers up to 20 recently active public repositories of the last 30 days.
+         *     Returns 202 with the queued or collecting report, 200 when a report finished within 24 hours,
+         *     409 `organization_installed` when Gitorgasm is installed (use the public data routes),
+         *     503 `public_reports_disabled` when the server has no public GitHub token, and
+         *     429 `public_report_rate_limited` with `Retry-After` when the server-wide request limit is reached.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description GitHub organization login, matched case-insensitively. Invalid names return 400 invalid_login. */
+                    login: components["parameters"]["PublicLogin"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A recent report is already ready */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublicReportStatus"];
+                    };
+                };
+                /** @description Report queued or already being collected */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublicReportStatus"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{login}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity of the last 30 days over public repositories
+         * @description Anonymous. 404 `public_data_not_found` when the organization has neither installed data nor a finished report.
+         *     For installed organizations, `repositories_scanned` and `member_count` are null.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description GitHub organization login, matched case-insensitively. Invalid names return 400 invalid_login. */
+                    login: components["parameters"]["PublicLogin"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Public overview */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublicOverview"];
+                    };
+                };
+                /** @description Not modified */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{login}/scores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One page of the public contributor or repository scores
+         * @description Anonymous. There is no team board: view=teams returns 400 `invalid_view`. `q` is a case-insensitive literal
+         *     substring of the login or repository name. 404 `public_data_not_found` without data; 503 `scores_pending`
+         *     while an installed organization has no public snapshot yet.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Other values return 400 invalid_view. */
+                    view?: "contributors" | "repositories";
+                    /** @description One-based page number. Invalid values return 400 invalid_page. */
+                    page?: components["parameters"]["Page"];
+                    /** @description Rows per page. Other values return 400 invalid_page. */
+                    per_page?: components["parameters"]["PerPage"];
+                    /** @description Case-insensitive literal substring of the row's login, repository name or team name/slug. */
+                    q?: components["parameters"]["ScoreSearch"];
+                    /** @description Board column to sort by; `name` sorts by login, repository name or team name. `order` defaults to asc for rank and name, desc otherwise. Other values return 400 invalid_sort. */
+                    sort?: components["parameters"]["ScoreSort"];
+                    /** @description Sort direction. The default depends on the endpoint and sort key. Other values return 400 invalid_sort. */
+                    order?: components["parameters"]["SortOrder"];
+                };
+                header?: never;
+                path: {
+                    /** @description GitHub organization login, matched case-insensitively. Invalid names return 400 invalid_login. */
+                    login: components["parameters"]["PublicLogin"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Public scores */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublicScores"];
+                    };
+                };
+                /** @description Not modified */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/organizations/{login}/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public repositories of an organization, sortable and filterable
+         * @description Anonymous. Optional q is a trimmed case-insensitive literal substring of full_name, at most 100 Unicode
+         *     characters without controls. Ordering follows sort and order, then GitHub ID. 404 `public_data_not_found`
+         *     without data.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description One-based page number. Invalid values return 400 invalid_page. */
+                    page?: components["parameters"]["Page"];
+                    /** @description Rows per page. Other values return 400 invalid_page. */
+                    per_page?: components["parameters"]["PerPage"];
+                    q?: string;
+                    /** @description Other values return 400 invalid_sort. */
+                    sort?: "name" | "pushed" | "stars";
+                    /** @description Sort direction. The default depends on the endpoint and sort key. Other values return 400 invalid_sort. */
+                    order?: components["parameters"]["SortOrder"];
+                    /** @description source excludes forks and archived repositories. Other values return 400 invalid_filter. */
+                    kind?: "all" | "source" | "fork" | "archived";
+                };
+                header?: never;
+                path: {
+                    /** @description GitHub organization login, matched case-insensitively. Invalid names return 400 invalid_login. */
+                    login: components["parameters"]["PublicLogin"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of public repositories */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: components["schemas"]["PublicRepository"][];
+                            page: components["schemas"]["PageInfo"];
+                        };
+                    };
+                };
+                /** @description Not modified */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1660,7 +1984,7 @@ export interface components {
             counts: Record<string, never>;
         };
         Scores: {
-            /** @description One page of the board selected by `view`, in rank order, after `q`. */
+            /** @description One page of the board selected by `view`, in the requested sort order, after `q`. */
             data: components["schemas"]["ScoreRow"][];
             page: components["schemas"]["PageInfo"];
             totals: components["schemas"]["ScoreTotals"];
@@ -1830,6 +2154,110 @@ export interface components {
             /** Format: int64 */
             issue_close: number;
         };
+        TopContributor: {
+            /** Format: int64 */
+            user_id: number;
+            user_login: string;
+            /** Format: int64 */
+            event_count: number;
+        };
+        /**
+         * @description installation = installed data limited to public repositories; report = built from public GitHub data; none = nothing yet.
+         * @enum {string}
+         */
+        PublicSource: "installation" | "report" | "none";
+        PublicReportStatus: {
+            /** @enum {string} */
+            status: "queued" | "collecting" | "ready" | "failed";
+            /** @description Fixed code of the last failed run, for example organization_not_found, collection_failed or public_reports_disabled. */
+            error_code: string | null;
+            /** Format: date-time */
+            requested_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+            /**
+             * Format: date-time
+             * @description End of the window of the last successful run; data survives later failed runs.
+             */
+            data_as_of: string | null;
+        };
+        PublicOrganization: {
+            login: string;
+            source: components["schemas"]["PublicSource"];
+            /** @description Whether this server can build reports from public GitHub data. */
+            reports_enabled: boolean;
+            /** Format: date-time */
+            data_as_of: string | null;
+            report: components["schemas"]["PublicReportStatus"] | null;
+        };
+        PublicOverview: {
+            login: string;
+            /** @enum {string} */
+            source: "installation" | "report";
+            /** Format: date-time */
+            data_as_of: string | null;
+            /** Format: date-time */
+            from: string | null;
+            /** Format: date-time */
+            to: string | null;
+            /**
+             * Format: int64
+             * @description Public repositories of the organization.
+             */
+            repository_count: number;
+            /**
+             * Format: int64
+             * @description Repositories a report collected activity from; null for installed data.
+             */
+            repositories_scanned: number | null;
+            /**
+             * Format: int64
+             * @description Public members only; null for installed data.
+             */
+            member_count: number | null;
+            /** @description The public member listing stopped at its page limit; member_count is a lower bound. */
+            member_count_capped: boolean;
+            /** Format: int64 */
+            active_contributors: number;
+            counts: components["schemas"]["ContributionKindCounts"];
+            top_contributors: components["schemas"]["TopContributor"][];
+        };
+        PublicScoreTotals: {
+            /** Format: int64 */
+            contributors: number;
+            /** Format: int64 */
+            repositories: number;
+        };
+        PublicScores: {
+            login: string;
+            /** @enum {string} */
+            source: "installation" | "report";
+            /** @description One page of the board selected by `view`, in the requested sort order, after `q`. */
+            data: components["schemas"]["ScoreRow"][];
+            page: components["schemas"]["PageInfo"];
+            totals: components["schemas"]["PublicScoreTotals"];
+            period: {
+                /** Format: date-time */
+                start: string | null;
+                /** Format: date-time */
+                end: string | null;
+            };
+            /** Format: date-time */
+            data_as_of: string | null;
+        };
+        PublicRepository: {
+            /** Format: int64 */
+            github_id: number;
+            name: string;
+            full_name: string;
+            description: string | null;
+            fork: boolean;
+            archived: boolean;
+            language: string | null;
+            stargazers: number;
+            /** Format: date-time */
+            pushed_at: string | null;
+        };
         AnalyticsOverview: {
             state: components["schemas"]["AnalyticsState"];
             /** Format: date-time */
@@ -1845,13 +2273,7 @@ export interface components {
             /** Format: int64 */
             active_contributors: number;
             counts: components["schemas"]["ContributionKindCounts"];
-            top_contributors: {
-                /** Format: int64 */
-                user_id: number;
-                user_login: string;
-                /** Format: int64 */
-                event_count: number;
-            }[];
+            top_contributors: components["schemas"]["TopContributor"][];
             /**
              * Format: date-time
              * @description UTC midnight of the latest day with any recorded activity, regardless of the selected period.
@@ -1919,6 +2341,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description GitHub organization login, matched case-insensitively. Invalid names return 400 invalid_login. */
+        PublicLogin: string;
         /** @description Organization login, resolved case-insensitively through the caller's current installation grants. */
         AdministrationOrganization: string;
         /** @description Opaque next_cursor from this actor, organization, resource and filter; arbitrary upstream URLs are invalid. */
@@ -1931,6 +2355,10 @@ export interface components {
         ScoreView: "contributors" | "repositories" | "teams";
         /** @description Case-insensitive literal substring of the row's login, repository name or team name/slug. */
         ScoreSearch: string;
+        /** @description Sort direction. The default depends on the endpoint and sort key. Other values return 400 invalid_sort. */
+        SortOrder: "asc" | "desc";
+        /** @description Board column to sort by; `name` sorts by login, repository name or team name. `order` defaults to asc for rank and name, desc otherwise. Other values return 400 invalid_sort. */
+        ScoreSort: "rank" | "name" | "commits" | "pull_requests" | "reviews" | "issues" | "lines";
         AdministrationOperationID: string;
         /** @description Opaque case-insensitive UUID; keep stable after an uncertain response. */
         AdministrationIdempotencyKey: string;
@@ -2194,6 +2622,10 @@ export interface operations {
         parameters: {
             query?: {
                 role?: "all" | "member" | "admin";
+                /** @description Other values return 400 invalid_sort. */
+                sort?: "login" | "role";
+                /** @description Sort direction. The default depends on the endpoint and sort key. Other values return 400 invalid_sort. */
+                order?: components["parameters"]["SortOrder"];
                 q?: string;
                 /** @description One-based page number. Invalid values return 400 invalid_page. */
                 page?: components["parameters"]["Page"];
@@ -2502,6 +2934,8 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Rows per page. Other values return 400 invalid_page. */
                 per_page?: components["parameters"]["PerPage"];
+                /** @description Order by occurrence time. Other values return 400 invalid_sort. */
+                order?: "asc" | "desc";
             };
             header?: never;
             path: {

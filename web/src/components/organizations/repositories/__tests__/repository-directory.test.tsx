@@ -10,6 +10,10 @@ import { RepositoryDirectory } from '../repository-directory';
 
 interface Params {
   q?: string;
+  sort?: string;
+  order?: string;
+  visibility?: string;
+  kind?: string;
   page: number;
   per_page: number;
 }
@@ -37,6 +41,11 @@ function page(names: string[], number = 1, totalPages = names.length ? 1 : 0) {
     data: names.map(repository),
     page: { page: number, per_page: 25, total_items: names.length, total_pages: totalPages },
   };
+}
+
+// The next-page prefetch also hits the API, so assert on every request, not just the last one.
+function sentParams(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls.map(([config]) => (config as { params?: unknown }).params);
 }
 
 type Handler = (params: Params, login: string) => unknown | Promise<unknown>;
@@ -118,7 +127,7 @@ describe('RepositoryDirectory search', () => {
     await user.type(input, 'z');
     await act(() => vi.advanceTimersByTimeAsync(300));
     await waitFor(() =>
-      expect(spy.mock.calls.at(-1)?.[0].params).toMatchObject({ q: 'z', page: 1 })
+      expect(sentParams(spy)).toContainEqual(expect.objectContaining({ q: 'z', page: 1 }))
     );
     // The previous page stays visible while the new search loads.
     expect(screen.getByText('acme/bravo')).toBeInTheDocument();
@@ -147,11 +156,75 @@ describe('RepositoryDirectory search', () => {
     expect(screen.getByRole('navigation', { name: 'Pagination' })).toBeInTheDocument();
   });
 
+  it('sorts by a column and resets to page one', async () => {
+    const spy = mockRepositories(params => page(['alpha'], params.page, 3));
+    const { user } = setup();
+    await user.click(await screen.findByRole('button', { name: 'Next page' }));
+    await waitFor(() =>
+      expect(sentParams(spy)).toContainEqual(expect.objectContaining({ page: 2 }))
+    );
+    await user.click(screen.getByRole('button', { name: 'Stars' }));
+    await waitFor(() =>
+      expect(sentParams(spy)).toContainEqual({
+        page: 1,
+        per_page: 25,
+        sort: 'stars',
+        order: 'desc',
+      })
+    );
+    expect(screen.getByRole('columnheader', { name: 'Stars' })).toHaveAttribute(
+      'aria-sort',
+      'descending'
+    );
+    expect(screen.getByRole('columnheader', { name: 'Repository' })).toHaveAttribute(
+      'aria-sort',
+      'none'
+    );
+    await user.click(screen.getByRole('button', { name: 'Stars' }));
+    await waitFor(() =>
+      expect(sentParams(spy)).toContainEqual(
+        expect.objectContaining({ sort: 'stars', order: 'asc' })
+      )
+    );
+  });
+
+  it('filters by visibility and type, sends them only when set, and resets the page', async () => {
+    const spy = mockRepositories(params => page(['alpha'], params.page, 3));
+    const { user } = setup();
+    await user.click(await screen.findByRole('button', { name: 'Next page' }));
+    await waitFor(() =>
+      expect(sentParams(spy)).toContainEqual(expect.objectContaining({ page: 2 }))
+    );
+
+    await user.click(screen.getByRole('combobox', { name: 'Visibility' }));
+    await user.click(await screen.findByRole('option', { name: 'Private' }));
+    await waitFor(() =>
+      expect(sentParams(spy)).toContainEqual({
+        page: 1,
+        per_page: 25,
+        visibility: 'private',
+      })
+    );
+
+    await user.click(screen.getByRole('combobox', { name: 'Type' }));
+    await user.click(await screen.findByRole('option', { name: 'Forks' }));
+    await waitFor(() =>
+      expect(sentParams(spy)).toContainEqual({
+        page: 1,
+        per_page: 25,
+        visibility: 'private',
+        kind: 'fork',
+      })
+    );
+  });
+
   it('shows repository rows with GitHub links and times', async () => {
     mockRepositories(() => page(['alpha']));
     setup();
     const link = await screen.findByRole('link', { name: 'Open acme/alpha on GitHub' });
     expect(link).toHaveAttribute('href', 'https://github.com/acme/alpha');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.getByRole('columnheader', { name: 'Last push' })).toBeInTheDocument();
     expect(screen.getByText('Not reported')).toBeInTheDocument();
     expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-12-01T00:00:00.000Z');

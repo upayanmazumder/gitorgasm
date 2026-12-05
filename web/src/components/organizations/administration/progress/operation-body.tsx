@@ -3,11 +3,11 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 
 import { readFailure } from '@/api';
+import { SignInButton } from '@/components/auth';
 import { Notice, Timestamp } from '@/components/common';
 import { celebrate, MascotScene } from '@/components/mascot';
-import { Button, LinkButton } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { useBecame } from '@/hooks/use-became';
-import { routes } from '@/lib/routes';
 
 import type { Operation } from '../data';
 import { describeRequest } from '../draft';
@@ -68,9 +68,7 @@ export function OperationBody({ login, query, operation, reviewAgainHelp, ...act
           tone="warning"
           action={
             failure.signIn ? (
-              <LinkButton href={routes.auth.login} native size="sm">
-                Sign in again
-              </LinkButton>
+              <SignInButton size="sm">Sign in again</SignInButton>
             ) : (
               <Button
                 variant="outline"

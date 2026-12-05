@@ -21,7 +21,7 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 	if p.state.Parent != nil {
 		saved, savedNext = p.state.Parent.Issues, p.state.Parent.Next
 	}
-	return contributionParentPages(ctx, p.client, p.installationID, path, "issues/list-for-repo", saved, savedNext, func(issues []models.ContributionIssue, next string) (bool, error) {
+	return contributionParentPages(ctx, p.api, path, "issues/list-for-repo", saved, savedNext, func(issues []models.ContributionIssue, next string) (bool, error) {
 		p.cursor.Next = pagePath
 		p.state.Parent = &parentPage{Issues: issues, Next: next}
 		start, err := resumeIndex(issues, p.cursor, func(v models.ContributionIssue) string { return number(v.Number) })
@@ -58,7 +58,7 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 func (p *contributionPass) collectIssue(ctx context.Context, id int64) error {
 	if p.cursor.NestedStep == "" || p.cursor.NestedStep == "detail" {
 		var issue models.ContributionIssue
-		if _, err := p.client.GetInstallationPage(ctx, p.installationID, p.base+"/issues/"+number(id), "issues/get", &issue); err != nil {
+		if _, err := p.api.GetPage(ctx, p.base+"/issues/"+number(id), "issues/get", &issue); err != nil {
 			return err
 		}
 		if issue.ID <= 0 || issue.Number != id || issue.CreatedAt.IsZero() || issue.UpdatedAt.IsZero() || issue.PullRequest != nil {
@@ -83,7 +83,7 @@ func (p *contributionPass) timeline(ctx context.Context, id int64, pull bool) er
 	if p.cursor.NestedURL == "" {
 		return fmt.Errorf("github timeline: missing page checkpoint")
 	}
-	return contributionPages(ctx, p.client, p.installationID, p.cursor.NestedURL, "issues/list-events-for-timeline", func(events []models.ContributionIssueEvent, next string) (bool, error) {
+	return contributionPages(ctx, p.api, p.cursor.NestedURL, "issues/list-events-for-timeline", func(events []models.ContributionIssueEvent, next string) (bool, error) {
 		for _, event := range events {
 			if !event.CreatedAt.IsZero() && !event.CreatedAt.Before(p.window.Until) {
 				continue

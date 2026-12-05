@@ -11,7 +11,13 @@ ON ui.installation_id = m.installation_id AND ui.user_id = sqlc.arg(user_id)::bi
 JOIN installations i ON i.github_id = m.installation_id AND i.deleted_at IS NULL
 WHERE m.installation_id = sqlc.arg(installation_id)::bigint AND (sqlc.arg(role)::text = '' OR m.role = sqlc.arg(role)::text)
 AND (sqlc.arg(search_pattern)::text = '' OR m.login ILIKE sqlc.arg(search_pattern)::text ESCAPE '\')
-ORDER BY lower(m.login), m.github_user_id LIMIT sqlc.arg(page_limit)::bigint OFFSET sqlc.arg(page_offset)::bigint;
+ORDER BY
+	CASE WHEN sqlc.arg(sort)::text = 'login' AND NOT sqlc.arg(descending)::boolean THEN lower(m.login) END ASC,
+	CASE WHEN sqlc.arg(sort)::text = 'login' AND sqlc.arg(descending)::boolean THEN lower(m.login) END DESC,
+	CASE WHEN sqlc.arg(sort)::text = 'role' AND NOT sqlc.arg(descending)::boolean THEN m.role END ASC,
+	CASE WHEN sqlc.arg(sort)::text = 'role' AND sqlc.arg(descending)::boolean THEN m.role END DESC,
+	lower(m.login), m.github_user_id
+LIMIT sqlc.arg(page_limit)::bigint OFFSET sqlc.arg(page_offset)::bigint;
 
 -- name: ListInvitations :many
 SELECT invitation.github_id, invitation.invitee_id, invitation.invitee_login,

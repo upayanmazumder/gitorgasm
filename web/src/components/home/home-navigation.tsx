@@ -1,7 +1,7 @@
 import { BrandLink } from '@/components/brand';
 import { LinkButton } from '@/components/ui';
-import { routes } from '@/lib/routes';
 
+import { DashboardButton } from './hero';
 import styles from './home.module.css';
 
 export function HomeNavigation() {
@@ -13,7 +13,10 @@ export function HomeNavigation() {
           <LinkButton href="#how-it-works" variant="link" className={styles.hideSmall}>
             How it works
           </LinkButton>
-          <LinkButton href={routes.organizations}>Open dashboard</LinkButton>
+          <LinkButton href="#report" variant="link" className={styles.hideSmall}>
+            Get a report
+          </LinkButton>
+          <DashboardButton />
         </div>
       </nav>
     </header>

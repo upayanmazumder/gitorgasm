@@ -19,6 +19,8 @@ export function useScoreControls(login: string) {
     page: params.page,
     per_page: params.perPage,
     q: params.q,
+    sort: params.sort,
+    order: params.order,
     applied,
   });
   const owner = useOwnerAccess(login);
@@ -73,7 +75,7 @@ export function useScoreControls(login: string) {
       q: params.q,
       applied,
       onViewChange: params.setView,
-      onQChange: params.setQ,
+      sort: { key: params.sort, order: params.order, onSortChange: params.setSort },
       onPageChange: params.setPage,
       onPerPageChange: params.setPerPage,
       onShowLastYear: showLastYear,

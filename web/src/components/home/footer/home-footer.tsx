@@ -17,10 +17,13 @@ export function HomeFooter() {
           <LinkButton href="#how-it-works" variant="link">
             How it works
           </LinkButton>
+          <LinkButton href="#report" variant="link">
+            Get a report
+          </LinkButton>
           <LinkButton href={routes.organizations} variant="link">
             Organizations
           </LinkButton>
-          <LinkButton href="https://github.com/upayanmazumder/gitorgasm" variant="link">
+          <LinkButton external href="https://github.com/upayanmazumder/gitorgasm" variant="link">
             GitHub
           </LinkButton>
         </nav>

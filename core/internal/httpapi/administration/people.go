@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/ordering"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
@@ -26,7 +27,7 @@ type invitationPage struct {
 }
 
 func (h *Handler) Members(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
-	if !validateQuery(w, r, "role", "q", "page", "per_page") {
+	if !validateQuery(w, r, "role", "q", "page", "per_page", "sort", "order") {
 		return
 	}
 	query := r.URL.Query()
@@ -48,13 +49,18 @@ func (h *Handler) Members(w http.ResponseWriter, r *http.Request, u *identity.Se
 		paging.WriteError(w, r)
 		return
 	}
+	sort, ok := ordering.ParseSort(w, r, query, []string{"login", "role"}, "login", func(string) bool { return true })
+	if !ok {
+		return
+	}
 	access := h.readOwner(w, r, u)
 	if access == nil {
 		return
 	}
 	var out memberPage
 	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
-		data, total, err := people.ListMembers(r.Context(), tx, u.UserID, access.InstallationID, role, search, page.Offset(), page.PerPage)
+		data, total, err := people.ListMembers(r.Context(), tx, u.UserID, access.InstallationID, role, search,
+			sort.Key, sort.Descending, page.Offset(), page.PerPage)
 		if err != nil {
 			return err
 		}

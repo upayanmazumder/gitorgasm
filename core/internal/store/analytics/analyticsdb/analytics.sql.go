@@ -203,6 +203,28 @@ func (q *Queries) CountActiveContributors(ctx context.Context, db DBTX, arg Coun
 	return column_1, err
 }
 
+const countPublicActiveContributors = `-- name: CountPublicActiveContributors :one
+SELECT count(DISTINCT e.user_id)::bigint
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+WHERE e.installation_id = $1
+	AND e.occurred_at >= $2::timestamptz AND e.occurred_at < $3::timestamptz
+`
+
+type CountPublicActiveContributorsParams struct {
+	InstallationID int64
+	FromAt         time.Time
+	ToAt           time.Time
+}
+
+func (q *Queries) CountPublicActiveContributors(ctx context.Context, db DBTX, arg CountPublicActiveContributorsParams) (int64, error) {
+	row := db.QueryRow(ctx, countPublicActiveContributors, arg.InstallationID, arg.FromAt, arg.ToAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteRepositoryRollups = `-- name: DeleteRepositoryRollups :exec
 DELETE FROM contribution_daily_rollups
 WHERE installation_id = $1 AND repository_id = ANY($2::bigint[])
@@ -266,6 +288,104 @@ func (q *Queries) OverviewCounts(ctx context.Context, db DBTX, arg OverviewCount
 	var i OverviewCountsRow
 	err := row.Scan(&i.RepositoryCount, &i.MemberCount, &i.TeamCount)
 	return i, err
+}
+
+const publicRepositoryCount = `-- name: PublicRepositoryCount :one
+SELECT count(*)::bigint FROM repositories r
+JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
+WHERE r.installation_id = $1 AND r.deleted_at IS NULL AND NOT r.private
+`
+
+func (q *Queries) PublicRepositoryCount(ctx context.Context, db DBTX, installationID int64) (int64, error) {
+	row := db.QueryRow(ctx, publicRepositoryCount, installationID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const publicTopContributors = `-- name: PublicTopContributors :many
+SELECT e.user_id,
+	(array_agg(e.user_login ORDER BY e.occurred_at DESC, e.repository_id DESC, e.event_id DESC))[1]::text AS user_login,
+	count(*)::bigint AS event_count
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+WHERE e.installation_id = $1
+	AND e.occurred_at >= $2::timestamptz AND e.occurred_at < $3::timestamptz
+GROUP BY e.user_id ORDER BY count(*) DESC, e.user_id LIMIT 10
+`
+
+type PublicTopContributorsParams struct {
+	InstallationID int64
+	FromAt         time.Time
+	ToAt           time.Time
+}
+
+type PublicTopContributorsRow struct {
+	UserID     int64
+	UserLogin  string
+	EventCount int64
+}
+
+func (q *Queries) PublicTopContributors(ctx context.Context, db DBTX, arg PublicTopContributorsParams) ([]PublicTopContributorsRow, error) {
+	rows, err := db.Query(ctx, publicTopContributors, arg.InstallationID, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PublicTopContributorsRow{}
+	for rows.Next() {
+		var i PublicTopContributorsRow
+		if err := rows.Scan(&i.UserID, &i.UserLogin, &i.EventCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readPublicTotals = `-- name: ReadPublicTotals :many
+SELECT e.kind, count(*)::bigint AS event_count
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+WHERE e.installation_id = $1
+	AND e.occurred_at >= $2::timestamptz AND e.occurred_at < $3::timestamptz
+GROUP BY e.kind
+`
+
+type ReadPublicTotalsParams struct {
+	InstallationID int64
+	FromAt         time.Time
+	ToAt           time.Time
+}
+
+type ReadPublicTotalsRow struct {
+	Kind       string
+	EventCount int64
+}
+
+func (q *Queries) ReadPublicTotals(ctx context.Context, db DBTX, arg ReadPublicTotalsParams) ([]ReadPublicTotalsRow, error) {
+	rows, err := db.Query(ctx, readPublicTotals, arg.InstallationID, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadPublicTotalsRow{}
+	for rows.Next() {
+		var i ReadPublicTotalsRow
+		if err := rows.Scan(&i.Kind, &i.EventCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const readTotals = `-- name: ReadTotals :many

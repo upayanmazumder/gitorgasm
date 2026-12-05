@@ -114,8 +114,8 @@ DELETE FROM score_snapshots WHERE installation_id = sqlc.arg(installation_id) AN
 
 -- name: TrimQuerySnapshots :exec
 DELETE FROM score_snapshots AS ss WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation)::bigint
-	AND ss.query_key <> 'default' AND ss.query_key NOT IN (
-	  SELECT k.query_key FROM score_snapshots k WHERE k.installation_id = sqlc.arg(installation_id) AND k.generation = sqlc.arg(generation)::bigint AND k.query_key <> 'default'
+	AND ss.query_key NOT IN ('default', 'public') AND ss.query_key NOT IN (
+	  SELECT k.query_key FROM score_snapshots k WHERE k.installation_id = sqlc.arg(installation_id) AND k.generation = sqlc.arg(generation)::bigint AND k.query_key NOT IN ('default', 'public')
 	   ORDER BY k.created_at DESC LIMIT sqlc.arg(keep)::bigint);
 
 -- name: LoadSnapshot :one
@@ -134,18 +134,73 @@ WITH snap AS (
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key)
 ), matched AS (
-	SELECT a.value, a.ord, count(*) OVER () AS total
+	SELECT a.value, a.ord, count(*) OVER () AS total,
+		CASE sqlc.arg(sort)::text
+			WHEN 'commits' THEN (a.value->'counts'->>'commits')::numeric
+			WHEN 'pull_requests' THEN (a.value->'counts'->>'pullRequests')::numeric
+			WHEN 'reviews' THEN (a.value->'counts'->>'reviews')::numeric
+			WHEN 'issues' THEN (a.value->'counts'->>'issues')::numeric
+			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
+		END AS sort_num,
+		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
 	FROM snap, jsonb_array_elements(snap.result -> sqlc.arg(view)::text) WITH ORDINALITY AS a(value, ord)
 	WHERE sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE sqlc.arg(search) ESCAPE '\'
 		WHEN 'repositories' THEN a.value->>'repoName' ILIKE sqlc.arg(search) ESCAPE '\'
 		ELSE a.value->>'teamName' ILIKE sqlc.arg(search) ESCAPE '\' OR a.value->>'teamSlug' ILIKE sqlc.arg(search) ESCAPE '\' END
+), ordered AS (
+	SELECT m.value, m.total, row_number() OVER (ORDER BY
+		CASE WHEN sqlc.arg(descending)::boolean THEN m.sort_num END DESC NULLS LAST,
+		CASE WHEN NOT sqlc.arg(descending)::boolean THEN m.sort_num END ASC NULLS LAST,
+		CASE WHEN sqlc.arg(sort)::text = 'name' AND sqlc.arg(descending)::boolean THEN m.sort_text END DESC,
+		CASE WHEN sqlc.arg(sort)::text = 'name' AND NOT sqlc.arg(descending)::boolean THEN m.sort_text END ASC,
+		CASE WHEN sqlc.arg(sort)::text = 'rank' AND sqlc.arg(descending)::boolean THEN m.ord END DESC,
+		m.ord) AS pos
+	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.ord)
-		FROM (SELECT value, ord FROM matched ORDER BY ord OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
+SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
 	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
 	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
 	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
 	COALESCE(jsonb_array_length(snap.result->'teams'), 0)::bigint AS teams,
 	snap.provisional
+FROM snap;
+
+-- name: GetPublicScoringState :one
+SELECT scored_generation, data_as_of FROM scoring_state WHERE installation_id = sqlc.arg(installation_id)::bigint;
+
+-- name: LoadPublicSnapshotPage :one
+WITH snap AS (
+	SELECT ss.result FROM score_snapshots ss
+	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = 'public'
+), matched AS (
+	SELECT a.value, a.ord, count(*) OVER () AS total,
+		CASE sqlc.arg(sort)::text
+			WHEN 'commits' THEN (a.value->'counts'->>'commits')::numeric
+			WHEN 'pull_requests' THEN (a.value->'counts'->>'pullRequests')::numeric
+			WHEN 'reviews' THEN (a.value->'counts'->>'reviews')::numeric
+			WHEN 'issues' THEN (a.value->'counts'->>'issues')::numeric
+			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
+		END AS sort_num,
+		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName')) AS sort_text
+	FROM snap, jsonb_array_elements(snap.result -> sqlc.arg(view)::text) WITH ORDINALITY AS a(value, ord)
+	WHERE sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
+		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE sqlc.arg(search) ESCAPE '\'
+		ELSE a.value->>'repoName' ILIKE sqlc.arg(search) ESCAPE '\' END
+), ordered AS (
+	SELECT m.value, m.total, row_number() OVER (ORDER BY
+		CASE WHEN sqlc.arg(descending)::boolean THEN m.sort_num END DESC NULLS LAST,
+		CASE WHEN NOT sqlc.arg(descending)::boolean THEN m.sort_num END ASC NULLS LAST,
+		CASE WHEN sqlc.arg(sort)::text = 'name' AND sqlc.arg(descending)::boolean THEN m.sort_text END DESC,
+		CASE WHEN sqlc.arg(sort)::text = 'name' AND NOT sqlc.arg(descending)::boolean THEN m.sort_text END ASC,
+		CASE WHEN sqlc.arg(sort)::text = 'rank' AND sqlc.arg(descending)::boolean THEN m.ord END DESC,
+		m.ord) AS pos
+	FROM matched m
+)
+SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
+	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
+	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
+	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories
 FROM snap;

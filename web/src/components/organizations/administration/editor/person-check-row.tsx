@@ -30,7 +30,7 @@ export function PersonCheckRow({
     <li>
       <label
         htmlFor={id}
-        className="flex items-center gap-3 px-4 py-2.5 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-60"
+        className="flex items-center gap-3 px-4 py-3 has-data-disabled:cursor-not-allowed has-data-disabled:opacity-60"
       >
         <Checkbox
           id={id}

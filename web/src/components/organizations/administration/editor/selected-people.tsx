@@ -51,7 +51,7 @@ export function SelectedPeople({
             return (
               <li
                 key={person.key}
-                className="flex flex-col gap-2 px-4 py-2.5 md:flex-row md:items-center md:justify-between"
+                className="flex flex-col gap-2 px-4 py-3 md:flex-row md:items-center md:justify-between"
               >
                 <div>
                   <span className="font-semibold wrap-anywhere">{person.login}</span>

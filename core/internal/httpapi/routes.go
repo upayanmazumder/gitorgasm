@@ -6,7 +6,9 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/analytics"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/auth"
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/middleware/admission"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/organization"
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/publicdata"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/webhook"
@@ -27,6 +29,11 @@ func (s *Server) routes() *http.ServeMux {
 	administration := &administration.Handler{
 		Pool: s.Pool, Jobs: s.Jobs, GitHub: s.GitHub, Keyring: s.Keyring, TokenRefreshSkew: s.Cfg.TokenRefreshSkew, Log: s.Log, Now: s.Now,
 		Search: administration.NewSearchGuard(s.Now),
+	}
+
+	public := &publicdata.Handler{
+		Pool: s.Pool, SystemPool: s.SystemPool, Jobs: s.Jobs, ReportsEnabled: s.Cfg.GitHubPublicToken != "",
+		Limiter: admission.NewWindowLimiter(publicdata.ReportLimit, publicdata.ReportWindow, s.Now), Log: s.Log, Now: s.Now,
 	}
 
 	mux := http.NewServeMux()
@@ -65,6 +72,12 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /v2/organizations/{login}/administration/operations/{id}/execute", sessions.RequireSession(administration.ExecutePlan))
 	mux.HandleFunc("POST /v2/organizations/{login}/administration/operations/{id}/cancel", sessions.RequireSession(administration.CancelOperation))
 	mux.HandleFunc("GET /v2/organizations/{login}/administration/operations/{id}/events", sessions.RequireSession(administration.Events))
+
+	mux.HandleFunc("GET /v1/public/organizations/{login}", public.Organization)
+	mux.HandleFunc("POST /v1/public/organizations/{login}/report", public.RequestReport)
+	mux.HandleFunc("GET /v1/public/organizations/{login}/overview", public.Overview)
+	mux.HandleFunc("GET /v1/public/organizations/{login}/scores", public.Scores)
+	mux.HandleFunc("GET /v1/public/organizations/{login}/repositories", public.Repositories)
 
 	mux.HandleFunc("POST /webhooks/github", s.requireGitHub(webhooks.Handler()))
 	return mux

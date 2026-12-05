@@ -35,11 +35,9 @@ export function ResultNotes({ operation, org, reviewAgainHelp, onReviewAgain }: 
           </p>
           <LinkButton
             href={`https://github.com/orgs/${encodeURIComponent(org)}/${resource}`}
-            native
+            external
             variant="outline"
             size="sm"
-            target="_blank"
-            rel="noopener noreferrer"
           >
             Open {org} {resource} on GitHub
           </LinkButton>

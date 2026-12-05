@@ -91,7 +91,7 @@ spec:
           env:
             - name: GOMEMLIMIT
               value: 256MiB
-            # The worker uses the config default; it needs at least 15 connections.
+            # The worker uses the config default; it needs at least 16 connections.
             - name: DB_MAX_CONNS
               value: "8"
             - name: DATABASE_URL

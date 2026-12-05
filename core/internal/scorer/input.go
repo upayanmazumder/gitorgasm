@@ -18,12 +18,15 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
-func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, userID int64, worker bool, organization string, query json.RawMessage) error {
+func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, userID int64, worker, public bool, organization string, query json.RawMessage) error {
 	var rows pgx.Rows
 	var err error
-	if worker {
+	switch {
+	case public:
+		rows, err = contributions.WorkerPublicContributionRows(ctx, q, installationID)
+	case worker:
 		rows, err = contributions.WorkerContributionRows(ctx, q, installationID)
-	} else {
+	default:
 		rows, err = contributions.ContributionRows(ctx, q, installationID, userID)
 	}
 	if err != nil {
@@ -53,15 +56,7 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 			}
 		}
 		first = false
-		signal := struct {
-			UserID         int64           `json:"userId"`
-			UserLogin      string          `json:"userLogin"`
-			Kind           string          `json:"type"`
-			Repo           string          `json:"repo"`
-			EventTimestamp time.Time       `json:"eventTimestamp"`
-			Metadata       json.RawMessage `json:"metadata"`
-		}{UserID: id, UserLogin: login, Kind: kind, Repo: repo, EventTimestamp: at, Metadata: metadata}
-		if err := enc.Encode(signal); err != nil {
+		if err := enc.Encode(signal{UserID: id, UserLogin: login, Type: kind, Repo: repo, EventTimestamp: at, Metadata: metadata}); err != nil {
 			return err
 		}
 	}
@@ -70,6 +65,11 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 	}
 	rows.Close()
 	if _, err := io.WriteString(w, `],"teams":[`); err != nil {
+		return err
+	}
+	if public {
+		// Public boards carry no teams or memberships.
+		_, err = io.WriteString(w, `],"memberships":[]}`)
 		return err
 	}
 	if err := writeTeams(ctx, w, enc, q, installationID, userID, worker); err != nil {
@@ -107,7 +107,7 @@ func (r *Runner) PrepareUserInput(ctx context.Context, tx pgx.Tx, installationID
 	if userID <= 0 || installationID <= 0 {
 		return nil, errors.New("scoring input requires positive user and installation IDs")
 	}
-	return r.prepareInput(ctx, tx, installationID, userID, false, organization, query)
+	return r.prepareInput(ctx, tx, installationID, userID, false, false, organization, query)
 }
 
 // PrepareWorkerInput captures the bound worker installation's inputs.
@@ -115,10 +115,19 @@ func (r *Runner) PrepareWorkerInput(ctx context.Context, tx pgx.Tx, installation
 	if err := store.BindWorker(ctx, tx, installationID); err != nil {
 		return nil, err
 	}
-	return r.prepareInput(ctx, tx, installationID, 0, true, organization, query)
+	return r.prepareInput(ctx, tx, installationID, 0, true, false, organization, query)
 }
 
-func (r *Runner) prepareInput(ctx context.Context, tx pgx.Tx, installationID, userID int64, worker bool, organization string, query json.RawMessage) (*Input, error) {
+// PrepareWorkerPublicInput captures the bound worker installation's inputs limited
+// to public repositories, with no teams or memberships.
+func (r *Runner) PrepareWorkerPublicInput(ctx context.Context, tx pgx.Tx, installationID int64, organization string, query json.RawMessage) (*Input, error) {
+	if err := store.BindWorker(ctx, tx, installationID); err != nil {
+		return nil, err
+	}
+	return r.prepareInput(ctx, tx, installationID, 0, true, true, organization, query)
+}
+
+func (r *Runner) prepareInput(ctx context.Context, tx pgx.Tx, installationID, userID int64, worker, public bool, organization string, query json.RawMessage) (*Input, error) {
 	release, err := r.acquire(ctx, installationID, userID)
 	if err != nil {
 		return nil, err
@@ -130,7 +139,7 @@ func (r *Runner) prepareInput(ctx context.Context, tx pgx.Tx, installationID, us
 	}
 	input := &Input{file: file, release: release}
 	buffered := bufio.NewWriterSize(file, 64<<10)
-	if err := writeInput(ctx, buffered, tx, installationID, userID, worker, organization, query); err != nil {
+	if err := writeInput(ctx, buffered, tx, installationID, userID, worker, public, organization, query); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
 	if err := buffered.Flush(); err != nil {

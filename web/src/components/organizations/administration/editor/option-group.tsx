@@ -49,7 +49,7 @@ export function OptionGroup<T extends string>({
           const id = `${prefix}-${option.value}`;
           return (
             <FieldLabel key={option.value} htmlFor={id}>
-              <Field orientation="horizontal" className="p-3">
+              <Field orientation="horizontal" className="px-4 py-3">
                 <RadioGroupItem
                   id={id}
                   value={option.value}

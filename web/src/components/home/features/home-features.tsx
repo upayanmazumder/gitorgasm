@@ -32,7 +32,7 @@ export function HomeFeatures() {
           <li key={title}>
             <Card className="h-full">
               <CardHeader>
-                <span className="mb-2 flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                <span className="mb-2 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                   <Icon aria-hidden="true" className="size-5" />
                 </span>
                 <CardTitle>
