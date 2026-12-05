@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy/tenancydb"
 )
 
 // AdministrationInstallation is the tenant identity authorized by a current grant.
@@ -20,21 +21,16 @@ type AdministrationInstallation struct {
 
 // AccessibleAdministrationInstallation resolves tenant access before any upstream call.
 func AccessibleAdministrationInstallation(ctx context.Context, q store.DBTX, userID int64, login string) (*AdministrationInstallation, error) {
-	var out AdministrationInstallation
-	err := q.QueryRow(ctx, `
-		SELECT a.login,a.github_id,i.github_id,a.type,i.suspended_at IS NOT NULL
-		  FROM accounts a
-		  JOIN installations i ON i.account_id=a.github_id AND i.deleted_at IS NULL
-		  JOIN user_installations ui ON ui.installation_id=i.github_id AND ui.user_id=$1
-		 WHERE lower(a.login)=lower($2)
-		 ORDER BY a.updated_at DESC
-		 LIMIT 1`, userID, login).
-		Scan(&out.Organization, &out.AccountID, &out.InstallationID, &out.AccountType, &out.Suspended)
+	row, err := queries.GetAccessibleAdministrationInstallation(ctx, q,
+		tenancydb.GetAccessibleAdministrationInstallationParams{UserID: userID, Login: login})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return &AdministrationInstallation{
+		Organization: row.Login, AccountID: row.AccountID, InstallationID: row.InstallationID,
+		AccountType: row.Type, Suspended: row.Suspended,
+	}, nil
 }

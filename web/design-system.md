@@ -66,6 +66,7 @@ Contrast on navy: foreground 13.98, muted 7.74, marigold 8.69.
 ### Radius and elevation
 
 - `--radius: 0.75rem`. Scale: `rounded-sm` 0.6×, `rounded-md` 0.8×, `rounded-lg` 1×, `rounded-xl` 1.4×, `rounded-2xl` 1.8× (cards and homepage panels), `rounded-3xl` 2.2×, `rounded-4xl` 2.6×.
+- Controls (buttons, inputs, select triggers, input groups, tabs list) use `rounded-lg`; toggles, tab triggers, and badges use `rounded-md`. Dialogs, popovers, and cards keep the surface radius.
 - `--shadow-card` (`shadow-card`): a soft two-layer shadow in light, one deep layer in dark. Cards use it; nothing else casts a shadow except popovers and sheets.
 - Mascot colors: `--mascot-fur`, `--mascot-shade`, `--mascot-light`, `--mascot-ink`, `--mascot-paper` (`bg-mascot-*`).
 
@@ -119,7 +120,7 @@ Every screen uses these instead of re-styling primitives.
 | `SectionCard`                  | Card with a real heading (`h2` by default), description, actions, footer                 |
 | `StatCard` / `StatGrid`        | KPI tiles: icon, label, tabular value, hint; optional link                               |
 | `Notice`                       | Alert with a tone icon; `role="status"` (polite) or `role="alert"` (errors)              |
-| `StatusBadge`                  | Outline badge with a tone dot; `working` pulses                                          |
+| `StatusLabel`                  | Inline dot plus text, no border or background; `working` pulses                          |
 | `EmptyState`                   | Mascot scene, title, description, action                                                 |
 | `ErrorState`                   | Same layout as `EmptyState`, `role="alert"`, poses confused, shrug, or fallen            |
 | `Working`                      | Playing cat, status text, optional `N of M` progress                                     |
@@ -194,7 +195,6 @@ Reduced motion: every pose is static. The wave shows the raised arm with happy e
 - Budget: cat moments, plus 150–250ms fades and slides for page content, sheets, menus, and tooltips.
 - No stagger on tables, no KPI count-ups, no decorative loops outside the cat.
 - Page entrances are CSS (`motion-safe:animate-in fade-in-0 slide-in-from-bottom-2`, 200ms) so server and client markup match. Primitives use their built-in `tw-animate-css` transitions.
-- `MotionProvider` (Framer Motion `LazyMotion` + `MotionConfig reducedMotion="user"`) stays available for future JS-driven motion.
 - CSS motion tokens (`--motion-*`) drop to 0ms under reduced motion.
 
 ## 10. Copy

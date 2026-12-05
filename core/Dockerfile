@@ -11,6 +11,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM rust:1.99-bookworm AS build-score
 WORKDIR /src
 COPY scoring/Cargo.toml scoring/Cargo.lock ./
+COPY scoring/rust-toolchain.toml ./
 COPY scoring/src ./src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked --bin score && cp target/release/score /out-score

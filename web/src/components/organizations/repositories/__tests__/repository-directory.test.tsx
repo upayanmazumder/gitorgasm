@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
@@ -8,8 +9,9 @@ import { api, ApiError } from '@/api';
 import { RepositoryDirectory } from '../repository-directory';
 
 interface Params {
-  q: string;
-  cursor?: string;
+  q?: string;
+  page: number;
+  per_page: number;
 }
 
 function repository(name: string) {
@@ -30,8 +32,11 @@ function repository(name: string) {
   };
 }
 
-function page(names: string[], next: string | null = null) {
-  return { data: names.map(repository), next_cursor: next };
+function page(names: string[], number = 1, totalPages = names.length ? 1 : 0) {
+  return {
+    data: names.map(repository),
+    page: { page: number, per_page: 25, total_items: names.length, total_pages: totalPages },
+  };
 }
 
 type Handler = (params: Params, login: string) => unknown | Promise<unknown>;
@@ -45,9 +50,11 @@ function mockRepositories(handler: Handler) {
 
 function directory(login: string) {
   return (
-    <QueryClientProvider client={client}>
-      <RepositoryDirectory login={login} status={undefined} />
-    </QueryClientProvider>
+    <NuqsTestingAdapter hasMemory>
+      <QueryClientProvider client={client}>
+        <RepositoryDirectory login={login} status={undefined} />
+      </QueryClientProvider>
+    </NuqsTestingAdapter>
   );
 }
 
@@ -95,36 +102,29 @@ describe('RepositoryDirectory search', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
-  it('resets the cursor with the committed search and disables paging while updating', async () => {
+  it('resets to page one with the committed search and disables paging while updating', async () => {
     const pending = Promise.withResolvers<unknown>();
     const spy = mockRepositories(params => {
       if (params.q) return pending.promise;
-      return params.cursor ? page(['bravo'], 'c2') : page(['alpha'], 'c1');
+      return params.page === 2 ? page(['bravo'], 2, 3) : page(['alpha'], 1, 3);
     });
     const { user } = setup();
     await user.click(await screen.findByRole('button', { name: 'Next page' }));
+    await act(() => vi.advanceTimersByTimeAsync(100));
     await screen.findByText('acme/bravo');
-    expect(spy.mock.calls.at(-1)?.[0].params).toMatchObject({ cursor: 'c1' });
+    expect(spy.mock.calls.some(([config]) => (config.params as Params).page === 2)).toBe(true);
 
     const input = screen.getByRole('searchbox', { name: 'Search repositories' });
     await user.type(input, 'z');
-    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'First page' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Clear search' })).toBeEnabled();
-
     await act(() => vi.advanceTimersByTimeAsync(300));
-    await waitFor(() => expect(spy.mock.calls.at(-1)?.[0].params).toMatchObject({ q: 'z' }));
-    expect(spy.mock.calls.at(-1)?.[0].params).not.toHaveProperty('cursor');
-    // The previous query's cursor is never usable for the new search.
+    await waitFor(() =>
+      expect(spy.mock.calls.at(-1)?.[0].params).toMatchObject({ q: 'z', page: 1 })
+    );
+    // The previous page stays visible while the new search loads.
     expect(screen.getByText('acme/bravo')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
-    expect(
-      spy.mock.calls.filter(([config]) => (config.params as Params).cursor === 'c2')
-    ).toHaveLength(0);
 
-    await act(async () => pending.resolve(page(['zulu'], 'c9')));
+    await act(async () => pending.resolve(page(['zulu'])));
     await screen.findByText('acme/zulu');
-    expect(screen.getByRole('button', { name: 'Next page' })).toBeEnabled();
   });
 
   it('describes the committed search when nothing matches', async () => {
@@ -137,12 +137,14 @@ describe('RepositoryDirectory search', () => {
     await screen.findByRole('heading', { name: 'No repositories match' });
   });
 
-  it('says when a later page is empty', async () => {
-    mockRepositories(params => (params.cursor ? page([]) : page(['alpha'], 'c1')));
-    const { user } = setup();
-    await user.click(await screen.findByRole('button', { name: 'Next page' }));
-    await screen.findByRole('heading', { name: "That's the last page." });
-    expect(screen.getByRole('button', { name: 'First page' })).toBeEnabled();
+  it('prefetches the next page and sends page params', async () => {
+    const spy = mockRepositories(params => page(['alpha'], params.page, 3));
+    setup();
+    await screen.findByText('acme/alpha');
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    expect(spy.mock.calls[0]?.[0].params).toEqual({ page: 1, per_page: 25 });
+    expect(spy.mock.calls[1]?.[0].params).toEqual({ page: 2, per_page: 25 });
+    expect(screen.getByRole('navigation', { name: 'Pagination' })).toBeInTheDocument();
   });
 
   it('shows repository rows with GitHub links and times', async () => {

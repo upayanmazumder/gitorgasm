@@ -11,7 +11,6 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
 func TestPendingRunKindKeepsPausedPassAheadOfNewerSourceWork(t *testing.T) {
@@ -87,9 +86,10 @@ func TestWorkerContributionProgressRejectsMissingAndForeignContext(t *testing.T)
 				})
 			}
 			if err := scoped(func(tx pgx.Tx) error {
-				repos, err := tenancy.WorkerListRepositories(ctx, tx, 11, nil, 100)
-				if err == nil && len(repos) != 0 {
-					t.Fatalf("unbound tenant repositories visible: %+v", repos)
+				var n int64
+				err := tx.QueryRow(ctx, `SELECT count(*) FROM repositories WHERE installation_id = 11`).Scan(&n)
+				if err == nil && n != 0 {
+					t.Fatalf("unbound tenant repositories visible: %d", n)
 				}
 				return err
 			}); err != nil {

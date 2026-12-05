@@ -15,16 +15,29 @@ const progress = processingProgress(
   })
 );
 
-function show(overrides: { pending?: boolean; stale?: boolean; provisional?: boolean }) {
+function show(overrides: {
+  pending?: boolean;
+  stale?: boolean;
+  provisional?: boolean;
+  idle?: boolean;
+}) {
   render(
     <ScoreResults
       login="acme"
       result={{ ...daily, fresh: false, provisional: overrides.provisional ?? true }}
-      processing={progress}
+      processing={overrides.idle ? null : progress}
       stale={overrides.stale ?? false}
       pending={overrides.pending ?? false}
-      view="contributors"
-      onViewChange={vi.fn()}
+      board={{
+        view: 'contributors',
+        q: '',
+        applied: null,
+        onViewChange: vi.fn(),
+        onQChange: vi.fn(),
+        onPageChange: vi.fn(),
+        onPerPageChange: vi.fn(),
+        onShowLastYear: vi.fn(),
+      }}
       onReset={vi.fn()}
     />
   );
@@ -33,7 +46,6 @@ function show(overrides: { pending?: boolean; stale?: boolean; provisional?: boo
 describe('ScoreResults early results under pending and stale copy', () => {
   it.each([
     ['pending', { pending: true }, 'Calculating new scores. Previous results stay visible.'],
-    ['stale', { stale: true }, 'These results use older data. Choose Show scores to update them.'],
   ])(
     'keeps %s copy, adds the early-results notice, and lists checkpoints once',
     (_, flags, copy) => {
@@ -47,6 +59,14 @@ describe('ScoreResults early results under pending and stale copy', () => {
       expect(screen.getByText('alice')).toBeInTheDocument();
     }
   );
+
+  it('keeps stale copy and the early-results notice when nothing is processing', () => {
+    show({ stale: true, idle: true });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'These results use older data. Choose Apply to update them.'
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Final scores will replace them.');
+  });
 
   it('labels early results in the header badge', () => {
     show({});

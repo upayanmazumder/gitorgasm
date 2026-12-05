@@ -99,7 +99,7 @@ func newTokenFixture(t *testing.T, respond http.HandlerFunc) *tokenFixture {
 				return
 			}
 			t.Errorf("unexpected upstream route %s", r.URL.Path)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -359,7 +359,7 @@ func TestGrantVerificationReusesConcurrentWinningRefresh(t *testing.T) {
 	f.extra = func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/user/installations" {
 			t.Errorf("unexpected route %s", r.URL.Path)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		if r.Header.Get("Authorization") == "Bearer old-access" {

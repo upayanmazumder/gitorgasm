@@ -9,9 +9,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/access"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 )
 
 type exportBreakdown struct {
@@ -67,12 +71,25 @@ func (s *Handler) Export(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), scoreRequestTimeout)
 	defer cancel()
-	result, err := s.runQuery(ctx, id, u.UserID, query)
+	ref, err := s.ensureSnapshot(ctx, id, u.UserID, query)
 	if err != nil {
 		s.scoreError(w, r, err)
 		return
 	}
-	rows, err := selectedExportRows(result.Data, view)
+	var data json.RawMessage
+	err = store.WithInstallation(ctx, s.Pool, u.UserID, id, func(tx pgx.Tx) error {
+		var err error
+		data, err = scores.LoadSnapshot(ctx, tx, id, ref.Generation, u.UserID, ref.Key)
+		if err == nil && data == nil {
+			err = scores.ErrStaleGeneration
+		}
+		return err
+	})
+	if err != nil {
+		s.scoreError(w, r, err)
+		return
+	}
+	rows, err := selectedExportRows(data, view)
 	if err != nil {
 		response.InternalError(s.Log, w, r, err)
 		return

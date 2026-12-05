@@ -118,7 +118,7 @@ func (f *peopleFixture) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(rows)
+	_ = json.NewEncoder(w).Encode(rows) //nolint:errchkjson // A failed write only fails the test client.
 }
 
 func setupPeople(t *testing.T, accountType string) (*pgxpool.Pool, *people.Worker, *peopleFixture) {
@@ -165,7 +165,7 @@ func TestPeoplePublishesRolesAndResumesFailedNestedPages(t *testing.T) {
 	ctx := t.Context()
 	covered := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := pool.Exec(ctx, `INSERT INTO scoring_state (installation_id,generation,last_ingested_at,data_as_of,input_version)
-		VALUES ($1,4,$2,$2,2)`, instID, covered); err != nil {
+		VALUES ($1,4,$2,$2,3)`, instID, covered); err != nil {
 		t.Fatal(err)
 	}
 	if err := runPeople(t, worker); err != nil {

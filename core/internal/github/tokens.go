@@ -25,7 +25,8 @@ func (c *Client) appJWT() (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SignedString(c.cfg.PrivateKey)
 }
 
-// installationToken caches POST /app/installations/{installation_id}/access_tokens (apps/create-installation-access-token), refreshing five minutes before expiry.
+// installationToken caches POST /app/installations/{installation_id}/access_tokens (apps/create-installation-access-token),
+// refreshing five minutes before expiry. Concurrent callers share one request; each still honours its own context.
 func (c *Client) installationToken(ctx context.Context, id int64) (string, error) {
 	c.mu.Lock()
 	t, ok := c.tokens[id]
@@ -33,10 +34,27 @@ func (c *Client) installationToken(ctx context.Context, id int64) (string, error
 	if ok && c.now().Before(t.expiresAt.Add(-5*time.Minute)) {
 		return t.value, nil
 	}
+	result := c.mint.DoChan(strconv.FormatInt(id, 10), func() (any, error) {
+		return c.mintInstallationToken(context.WithoutCancel(ctx), id)
+	})
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return "", r.Err
+		}
+		token, _ := r.Val.(string)
+		return token, nil
+	}
+}
+
+func (c *Client) mintInstallationToken(ctx context.Context, id int64) (string, error) {
 	jwtToken, err := c.appJWT()
 	if err != nil {
 		return "", err
 	}
+	const operation = "apps/create-installation-access-token"
 	req, err := c.newRequest(ctx, http.MethodPost, "/app/installations/"+strconv.FormatInt(id, 10)+"/access_tokens", nil)
 	if err != nil {
 		return "", err
@@ -46,13 +64,25 @@ func (c *Client) installationToken(ctx context.Context, id int64) (string, error
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	if _, err := c.do(ctx, "apps/create-installation-access-token", "app", req, &out); err != nil {
+	if _, err := c.do(ctx, operation, "app", req, &out); err != nil {
 		return "", err
+	}
+	if out.Token == "" || out.ExpiresAt.IsZero() {
+		return "", &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "token response missing token or expiry"}
 	}
 	c.mu.Lock()
 	c.tokens[id] = installationToken{value: out.Token, expiresAt: out.ExpiresAt}
 	c.mu.Unlock()
 	return out.Token, nil
+}
+
+// forgetToken drops a cached token GitHub rejected, unless a newer token already replaced it.
+func (c *Client) forgetToken(id int64, token string) {
+	c.mu.Lock()
+	if t, ok := c.tokens[id]; ok && t.value == token {
+		delete(c.tokens, id)
+	}
+	c.mu.Unlock()
 }
 
 // ForgetInstallation drops a cached token, for example after the installation is deleted.

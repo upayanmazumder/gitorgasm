@@ -1,0 +1,208 @@
+version: "2"
+# Typed store queries. Each package keeps its hand-written adapters; sqlc generates <pkg>/<pkg>db from <pkg>/queries.
+# Queries that sqlc cannot express (river_job joins, advisory locks, SET LOCAL) stay hand-written with a comment.
+sql:
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/tenancy/queries
+    gen:
+      go:
+        package: tenancydb
+        out: internal/store/tenancy/tenancydb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/identity/queries
+    gen:
+      go:
+        package: identitydb
+        out: internal/store/identity/identitydb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/analytics/queries
+    gen:
+      go:
+        package: analyticsdb
+        out: internal/store/analytics/analyticsdb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/audit/queries
+    gen:
+      go:
+        package: auditdb
+        out: internal/store/audit/auditdb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/scores/queries
+    gen:
+      go:
+        package: scoresdb
+        out: internal/store/scores/scoresdb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/people/queries
+    gen:
+      go:
+        package: peopledb
+        out: internal/store/people/peopledb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/administration/queries
+    gen:
+      go:
+        package: administrationdb
+        out: internal/store/administration/administrationdb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/webhooks/queries
+    gen:
+      go:
+        package: webhooksdb
+        out: internal/store/webhooks/webhooksdb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/githubbudget/queries
+    gen:
+      go:
+        package: githubbudgetdb
+        out: internal/store/githubbudget/githubbudgetdb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/maintenance/queries
+    gen:
+      go:
+        package: maintenancedb
+        out: internal/store/maintenance/maintenancedb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/rotationstore/queries
+    gen:
+      go:
+        package: rotationstoredb
+        out: internal/store/rotationstore/rotationstoredb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/store/contributions/queries
+    gen:
+      go:
+        package: contributionsdb
+        out: internal/store/contributions/contributionsdb
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - { db_type: timestamptz, go_type: time.Time }
+          - { db_type: timestamptz, nullable: true, go_type: { import: time, type: Time, pointer: true } }
+          - { db_type: jsonb, go_type: encoding/json.RawMessage }
+          - { db_type: jsonb, nullable: true, go_type: encoding/json.RawMessage }

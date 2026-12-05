@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 
+import { isOrganizationMissing } from '@/api';
 import { PageBody, PageHeader } from '@/components/common';
 
-import { AccessGate, NewChangeButton } from './access';
+import { AccessGate, NewChangeButton, useAdministrationAccess } from './access';
 import { PeopleWorkspace } from './workspace';
 
 interface Props {
@@ -13,11 +14,16 @@ interface Props {
 
 export function PeopleView({ login }: Props) {
   const [open, setOpen] = useState(false);
+  const access = useAdministrationAccess(login);
   return (
     <PageBody>
       <PageHeader
         title="People"
-        description="Invite people, change roles, and manage teams. You'll see a preview before anything changes."
+        description={
+          isOrganizationMissing(access.error)
+            ? undefined
+            : "Invite people, change roles, and manage teams. You'll see a preview before anything changes."
+        }
         actions={<NewChangeButton login={login} onClick={() => setOpen(true)} />}
       />
       <AccessGate login={login}>

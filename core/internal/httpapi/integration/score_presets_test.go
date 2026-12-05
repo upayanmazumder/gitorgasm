@@ -24,13 +24,11 @@ func TestScorePresetsRespectTenantsAndNamedPeriods(t *testing.T) {
 	h, alice, bob, start, _ := newScoreFixture(t)
 	query := fmt.Sprintf(`{"period":{"kind":"custom","start":%q,"end":%q},"filter":{"search":"alice"}}`, start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339))
 	var result struct {
-		Data struct {
-			Contributors []struct {
-				UserID int64 `json:"userId"`
-				Counts struct {
-					Commits uint32 `json:"commits"`
-				} `json:"counts"`
-			} `json:"contributors"`
+		Data []struct {
+			UserID int64 `json:"userId"`
+			Counts struct {
+				Commits uint32 `json:"commits"`
+			} `json:"counts"`
 		} `json:"data"`
 	}
 	if rec := h.do("PUT", "/v1/organizations/acme/scores/presets/first-hour", alice, []byte(query), map[string]string{"Origin": appOrigin}); rec.Code != 200 {
@@ -50,7 +48,7 @@ func TestScorePresetsRespectTenantsAndNamedPeriods(t *testing.T) {
 		t.Fatalf("named preset = %d %s", rec.Code, rec.Body)
 	}
 	rec = h.do("POST", "/v1/organizations/acme/scores/query", alice, []byte(`{"period":{"kind":"preset","preset":"last7_days"}}`), map[string]string{"Origin": appOrigin})
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); rec.Code != 200 || err != nil || result.Data.Contributors[0].Counts.Commits != 2 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); rec.Code != 200 || err != nil || result.Data[0].Counts.Commits != 2 {
 		t.Fatalf("named period = %d %s", rec.Code, rec.Body)
 	}
 	if rec := h.do("DELETE", "/v1/organizations/acme/scores/presets/week%20", alice, nil, map[string]string{"Origin": appOrigin}); rec.Code != 204 {
@@ -94,13 +92,11 @@ func requirePresetScore(t *testing.T, h *harness, session, body string, want flo
 	}
 	rec := h.do(method, path, session, payload, map[string]string{"Origin": appOrigin})
 	var result struct {
-		Data struct {
-			Contributors []struct {
-				Score float64 `json:"score"`
-			} `json:"contributors"`
+		Data []struct {
+			Score float64 `json:"score"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); rec.Code != 200 || err != nil || len(result.Data.Contributors) != 1 || result.Data.Contributors[0].Score != want {
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); rec.Code != 200 || err != nil || len(result.Data) != 1 || result.Data[0].Score != want {
 		t.Fatalf("score = %d %s, want %v", rec.Code, rec.Body, want)
 	}
 }
@@ -153,13 +149,13 @@ func TestActivePresetRulesRescoreWithoutApplyingSavedView(t *testing.T) {
 	if rec := h.do("POST", "/v1/organizations/acme/scores/query", alice, []byte(`{}`), headers); rec.Code != 503 {
 		t.Fatalf("pending active rules = %d %s", rec.Code, rec.Body)
 	}
-	// Last good default remains visible until the new all-history result is ready.
+	// Last good default remains visible until the new last-30-days result is ready.
 	requirePresetScore(t, h, alice, "", 2)
 	scorePresetGeneration(t, h, generation)
 	requirePresetScore(t, h, alice, "", 10)
 	requirePresetScore(t, h, alice, `{}`, 10)
 	requirePresetScore(t, h, alice, `{"rules":`+presetRules(1)+`}`, 2)
-	// View-only edits cannot change all-history scores, generation or queued jobs.
+	// View-only edits cannot change default scores, generation or queued jobs.
 	viewOnly := `{"rules":` + presetRules(5) + `,"filter":{"users":[999999]}}`
 	for _, request := range []struct {
 		path string

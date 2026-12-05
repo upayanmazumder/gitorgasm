@@ -58,8 +58,7 @@ func (s *Handler) presetOwner(w http.ResponseWriter, r *http.Request, u *identit
 	authorizer := domain.Authorizer{Pool: s.Pool, GitHub: s.GitHub, Keyring: s.Keyring, TokenRefreshSkew: s.TokenRefreshSkew, Now: s.Now}
 	actor, err := authorizer.CheckOwner(r.Context(), u.UserID, u.SessionHash, r.PathValue("login"))
 	if err != nil {
-		var denied *domain.AccessError
-		if errors.As(err, &denied) {
+		if denied, ok := errors.AsType[*domain.AccessError](err); ok {
 			response.Error(w, r, denied.Status, denied.Code, denied.Message)
 		} else {
 			response.InternalError(s.Log, w, r, errors.New("preset authorization failed"))

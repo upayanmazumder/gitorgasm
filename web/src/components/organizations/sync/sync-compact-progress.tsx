@@ -1,4 +1,4 @@
-import { StatusBadge } from '@/components/common';
+import { StatusLabel } from '@/components/common';
 
 import { processingProgress, type Stage } from './processing';
 import { coverageMessage } from './processing-message';
@@ -16,9 +16,9 @@ export function SyncCompactProgress({ status }: { status: SyncStatus }) {
   const label = stageLabel[progress.stage];
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      <StatusBadge tone={progress.terminal ? 'error' : 'working'}>
+      <StatusLabel tone={progress.terminal ? 'error' : 'working'}>
         {progress.terminal ? label.stopped : label.working}
-      </StatusBadge>
+      </StatusLabel>
       {progress.coverage && (
         <span className="text-muted-foreground tabular">{coverageMessage(progress.coverage)}</span>
       )}

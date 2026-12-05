@@ -6,7 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api';
 
 import type { Operation } from '../data';
-import { mockApi, operation, paste, receiptId, renderPeople, review } from './people-test-helpers';
+import {
+  mockApi,
+  operation,
+  pageOf,
+  paste,
+  peoplePage,
+  receiptId,
+  renderPeople,
+  review,
+} from './people-test-helpers';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -123,7 +132,7 @@ describe('enqueue outcomes', () => {
         lists += 1;
         // The first read loads one page. The check that follows the lost response fails.
         if (lists === 2) throw new ApiError({ message: 'raw', status: 502 });
-        return { data: lists === 1 ? [first] : [second, first], next_cursor: null };
+        return { data: lists === 1 ? [first] : [second, first], ...pageOf(1) };
       },
     });
     const { user } = renderPeople({ search: '?tab=requests' });
@@ -215,7 +224,7 @@ describe('receipt progress', () => {
         data: [
           { ...operation({ status: reads > 1 ? 'completed' : 'running' }), results: undefined },
         ],
-        next_cursor: null,
+        ...pageOf(1),
       }),
       'GET /operations/:id': () => ({ data: ++reads === 1 ? running : completed }),
     });
@@ -245,7 +254,7 @@ describe('receipt progress', () => {
     const api = mockApi({
       'GET /operations': () => ({
         data: [{ ...operation({ status: listed }), results: undefined }],
-        next_cursor: null,
+        ...pageOf(1),
       }),
       'GET /operations/:id': () => ({ data: running }),
     });
@@ -297,7 +306,7 @@ describe('receipt progress', () => {
     const api = mockApi({
       'GET /members': () => ({
         data: [{ id: 11, login: 'zoe', role: 'member' }],
-        next_cursor: null,
+        ...peoplePage(1),
       }),
       'GET /operations/:id': () => ({ data: interrupted }),
     });
@@ -383,7 +392,7 @@ describe('recent requests', () => {
     const onUrlUpdate = vi.fn();
     const summary = { ...operation(), results: undefined };
     mockApi({
-      'GET /operations': () => ({ data: [summary], next_cursor: null }),
+      'GET /operations': () => ({ data: [summary], ...pageOf(1) }),
       'GET /operations/:id': () => ({ data: operation() }),
     });
     const { user } = renderPeople({ onUrlUpdate, search: '?tab=requests' });

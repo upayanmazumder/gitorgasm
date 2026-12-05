@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 	"github.com/upayanmazumder/gitorgasm/core/internal/db"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
@@ -46,11 +48,19 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	if err := db.ValidateRuntimeRole(ctx, systemPool, "gitorgasm_system"); err != nil {
 		return err
 	}
+	if err := registerPoolMetrics(map[string]*pgxpool.Pool{"worker": pool, "system": systemPool}); err != nil {
+		return err
+	}
 	maintenanceStore := maintenance.NewSystem(systemPool)
 	keyring, err := cfg.NewKeyring()
 	if err != nil {
 		return err
 	}
+	// The worker has no public port. Its metrics port also answers liveness and readiness.
+	// It listens before River starts, so the startup probe sees a live process.
+	metrics := obs.MetricsServer(cfg.MetricsAddr, func(r *http.Request) error {
+		return db.PingPools(r.Context(), pool, systemPool)
+	})
 	// Reserve a fifth of the shutdown budget for River's own stop sequence, so
 	// active jobs drain without overrunning the pod's termination grace period.
 	softStop := cfg.ShutdownTimeout - cfg.ShutdownTimeout/5
@@ -71,14 +81,7 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer stopObserving()
-	if err := client.Start(ctx); err != nil {
-		return err
-	}
-	// The worker has no public port. Its metrics port also answers liveness and readiness.
-	metrics := obs.MetricsServer(cfg.MetricsAddr, func(r *http.Request) error {
-		return db.PingPools(r.Context(), pool, systemPool)
-	})
-	return serve(ctx, log, cfg.ShutdownTimeout, []*http.Server{metrics}, func(c context.Context) error {
+	return serve(ctx, log, cfg.ShutdownTimeout, []*http.Server{metrics}, client.Start, func(c context.Context) error {
 		stopErr := client.Stop(c)
 		stopObserving()
 		return errors.Join(stopErr, shutdownTracing(c))

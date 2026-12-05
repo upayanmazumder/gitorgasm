@@ -2,7 +2,7 @@ import { act, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Operation, TargetResult } from '../data';
-import { mockApi, operation, receiptId, renderPeople } from './people-test-helpers';
+import { mockApi, operation, pageOf, receiptId, renderPeople } from './people-test-helpers';
 
 interface ReceiptCase {
   kind: Operation['kind'];
@@ -44,7 +44,7 @@ describe('generic receipt reads', () => {
         ],
       });
       mockApi({
-        'GET /operations': () => ({ data: [data], next_cursor: null }),
+        'GET /operations': () => ({ data: [data], ...pageOf(1) }),
         'GET /operations/:id': () => ({ data }),
       });
       renderPeople({ search: `?receipt=${receiptId(1)}` });
@@ -100,7 +100,7 @@ describe('generic receipt reads', () => {
       })),
     };
     const api = mockApi({
-      'GET /operations': () => ({ data: [reads > 1 ? ready : planning], next_cursor: null }),
+      'GET /operations': () => ({ data: [reads > 1 ? ready : planning], ...pageOf(1) }),
       'GET /operations/:id': () => ({ data: ++reads === 1 ? planning : ready }),
     });
     renderPeople({

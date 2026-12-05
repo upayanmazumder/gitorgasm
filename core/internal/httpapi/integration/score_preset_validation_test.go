@@ -32,11 +32,11 @@ else
 fi
 exec "$SCORING_BIN" "$@"
 `
-	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { //nolint:gosec // test wrapper script
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	count := func() scorerCalls {
-		data, err := os.ReadFile(log) //nolint:gosec // path built in this test
+		data, err := os.ReadFile(log)
 		if os.IsNotExist(err) {
 			return scorerCalls{}
 		}

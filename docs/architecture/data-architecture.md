@@ -172,10 +172,10 @@ Sync algorithm (`jobs/sync` `Worker.Work`):
 `DB_STATEMENT_TIMEOUT` defaults to 15 seconds, `DB_LOCK_TIMEOUT` to five seconds, and `DB_IDLE_IN_TX_TIMEOUT` to 30 seconds.
 Migrations disable the statement timeout but retain the lock timeout. Their pool has two connections.
 Pool connections have a one-hour maximum lifetime, five-minute jitter, five-minute idle timeout, 30-second health interval, and five-second connect timeout.
-The API manifest sets `DB_MAX_CONNS=8`. The worker manifest sets 15 at concurrency four.
+The API manifest sets `DB_MAX_CONNS=8`. The worker uses the config default of 15 at concurrency four.
 The worker requires at least `2 * WORKER_CONCURRENCY + 7` connections.
 Administration reserves a lock connection and a separate connection for fresh authorization. Sync jobs use their advisory-lock connection for SQL.
-PostgreSQL sets `max_connections=60`, `log_lock_waits=on`, and a five-minute `idle_in_transaction_session_timeout`.
+PostgreSQL sets `max_connections=80`, `log_lock_waits=on`, and a five-minute `idle_in_transaction_session_timeout`. PgBouncer pools the api connections in transaction mode (ADR 0015).
 See `deployment-topology.md` §3 for the connection budget. These values describe repository configuration, not a live deployment check.
 
 ## 9. Job argument schema evolution

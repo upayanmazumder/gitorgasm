@@ -1,3 +1,3 @@
-export * from './id';
 export * from './number';
+export * from './text';
 export * from './time';

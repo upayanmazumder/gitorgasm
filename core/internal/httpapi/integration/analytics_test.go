@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"testing"
 	"time"
 
@@ -17,7 +16,7 @@ import (
 func seedAnalyticsCoverage(h *harness, installationID int64, end time.Time) {
 	h.t.Helper()
 	h.exec(`INSERT INTO scoring_state(installation_id,generation,scored_generation,last_ingested_at,data_as_of,input_version)
-		VALUES($1,1,1,$2,$2,2)`, installationID, end)
+		VALUES($1,1,1,$2,$2,3)`, installationID, end)
 }
 
 func rebuildAnalytics(t *testing.T, h *harness, installationID int64, repositories ...int64) {
@@ -78,30 +77,23 @@ func TestAnalyticsExactBoundsProfilesAndHeatmap(t *testing.T) {
 	}
 
 	bounds := "from=2026-11-01T12:00:00Z&to=2026-11-02T12:00:00Z"
-	rec = h.do("GET", "/v1/organizations/acme/contributors/11?"+bounds+"&limit=1", session, nil, nil)
+	rec = h.do("GET", "/v1/organizations/acme/contributors/11?"+bounds+"&per_page=10", session, nil, nil)
 	profile := decode[analyticsapi.ContributorResponse](t, rec)
 	if rec.Code != http.StatusOK || profile.UserID != 11 || profile.UserLogin != "alice" || profile.Counts["commit"] != 2 ||
-		profile.Additions != 25 || profile.Deletions != 12 || len(profile.Repositories.Data) != 1 || profile.Repositories.NextCursor == nil ||
-		profile.Repositories.Data[0].RepositoryID != 10000 || profile.Repositories.Data[0].Counts["commit"] != 1 {
-		t.Fatalf("exact intraday totals or first repository = %d %s", rec.Code, rec.Body)
+		profile.Additions != 25 || profile.Deletions != 12 || len(profile.Repositories.Data) != 3 ||
+		profile.Repositories.Page.TotalItems != 3 || profile.Repositories.Page.TotalPages != 1 || profile.Repositories.Page.PerPage != 10 ||
+		profile.Repositories.Data[0].RepositoryID != 10000 || profile.Repositories.Data[0].Counts["commit"] != 1 ||
+		profile.Repositories.Data[1].RepositoryID != 10001 || profile.Repositories.Data[2].RepositoryID != 10002 {
+		t.Fatalf("exact intraday totals or busiest-first repositories = %d %s", rec.Code, rec.Body)
 	}
-	cursor := *profile.Repositories.NextCursor
-	for _, wantID := range []int64{10001, 10002} {
-		rec = h.do("GET", "/v1/organizations/acme/contributors/11?"+bounds+"&limit=1&cursor="+url.QueryEscape(cursor), session, nil, nil)
-		page := decode[analyticsapi.ContributorResponse](t, rec)
-		if rec.Code != http.StatusOK || len(page.Repositories.Data) != 1 || page.Repositories.Data[0].RepositoryID != wantID || page.Additions != 25 {
-			t.Fatalf("keyset page %d = %d %s", wantID, rec.Code, rec.Body)
-		}
-		if wantID == 10002 {
-			if page.Repositories.NextCursor != nil {
-				t.Fatalf("last page has cursor: %s", rec.Body)
-			}
-		} else {
-			if page.Repositories.NextCursor == nil {
-				t.Fatalf("missing next page: %s", rec.Body)
-			}
-			cursor = *page.Repositories.NextCursor
-		}
+	rec = h.do("GET", "/v1/organizations/acme/contributors/11?"+bounds+"&per_page=10&page=2", session, nil, nil)
+	past := decode[analyticsapi.ContributorResponse](t, rec)
+	if rec.Code != http.StatusOK || len(past.Repositories.Data) != 0 || past.Repositories.Page.TotalItems != 3 || past.Repositories.Page.Page != 2 || past.Additions != 25 {
+		t.Fatalf("page past the end keeps totals = %d %s", rec.Code, rec.Body)
+	}
+	assertInvalidPages(h, "/v1/organizations/acme/contributors/11", session)
+	for _, path := range []string{"/analytics/overview", "/contributors/11?" + bounds, "/contributors/11/heatmap"} {
+		assertNotModified(h, "/v1/organizations/acme"+path, session)
 	}
 
 	rec = h.do("GET", "/v1/organizations/acme/contributors/11/heatmap", session, nil, nil)
@@ -154,10 +146,6 @@ func TestAnalyticsValidationIsolationAndPending(t *testing.T) {
 			t.Fatalf("uncollected dates must remain zero: %+v", day)
 		}
 	}
-	badCursor := h.do("GET", base+"/contributors/11?cursor=not-a-cursor", session, nil, nil)
-	if badCursor.Code != http.StatusBadRequest {
-		t.Fatalf("malformed cursor = %d %s", badCursor.Code, badCursor.Body)
-	}
 	for _, suffix := range []string{"/contributors/22", "/contributors/22/heatmap", "/contributors/999", "/contributors/999/heatmap"} {
 		if rec := h.do("GET", base+suffix, session, nil, nil); rec.Code != http.StatusNotFound {
 			t.Fatalf("unknown or foreign contributor = %d %s", rec.Code, rec.Body)
@@ -172,8 +160,8 @@ func TestAnalyticsValidationIsolationAndPending(t *testing.T) {
 		{"reversed", "/analytics/overview?from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z"},
 		{"wildcard", "/contributors/%25"}, {"negative", "/contributors/-1"}, {"zero", "/contributors/0"},
 		{"overflow", "/contributors/9223372036854775808"}, {"login", "/contributors/alice"},
-		{"profile unknown", "/contributors/11?extra=1"}, {"profile limit", "/contributors/11?limit=101"},
-		{"profile repeated limit", "/contributors/11?limit=1&limit=2"},
+		{"profile unknown", "/contributors/11?extra=1"}, {"profile cursor", "/contributors/11?cursor=not-a-cursor"},
+		{"profile limit", "/contributors/11?limit=10"}, {"profile repeated page", "/contributors/11?page=1&page=2"},
 		{"heatmap malformed", "/contributors/11/heatmap?end=2026-01-01"},
 		{"heatmap repeated", "/contributors/11/heatmap?end=2026-01-01T00:00:00Z&end=2026-01-02T00:00:00Z"},
 		{"heatmap unknown", "/contributors/11/heatmap?from=2026-01-01T00:00:00Z"},
@@ -237,49 +225,25 @@ func TestAnalyticsContributorRepositoriesHaveNoSilentCap(t *testing.T) {
 			t.Fatalf("stable-ID top ten cutoff = %s", overviewRec.Body)
 		}
 	}
-	cursor := ""
 	seen := make(map[int64]bool)
-	for {
-		path := "/v1/organizations/acme/contributors/11?limit=100"
-		if cursor != "" {
-			path += "&cursor=" + url.QueryEscape(cursor)
-		}
-		rec := h.do("GET", path, session, nil, nil)
+	for page := 1; ; page++ {
+		rec := h.do("GET", fmt.Sprintf("/v1/organizations/acme/contributors/11?per_page=100&page=%d", page), session, nil, nil)
 		got := decode[analyticsapi.ContributorResponse](t, rec)
-		if rec.Code != http.StatusOK || len(got.Repositories.Data) > 100 || got.Counts["commit"] != 1005 {
+		if rec.Code != http.StatusOK || len(got.Repositories.Data) > 100 || got.Counts["commit"] != 1005 ||
+			got.Repositories.Page.TotalItems != 1005 || got.Repositories.Page.TotalPages != 11 {
 			t.Fatalf("repository page = %d %s", rec.Code, rec.Body)
 		}
 		for _, repository := range got.Repositories.Data {
 			if seen[repository.RepositoryID] {
-				t.Fatalf("duplicate keyset repository %d", repository.RepositoryID)
+				t.Fatalf("duplicate paged repository %d", repository.RepositoryID)
 			}
 			seen[repository.RepositoryID] = true
 		}
-		if got.Repositories.NextCursor == nil {
+		if int64(page) >= got.Repositories.Page.TotalPages {
 			break
 		}
-		if len(seen) > 1005 || *got.Repositories.NextCursor == cursor {
-			t.Fatal("pagination failed to advance")
-		}
-		cursor = *got.Repositories.NextCursor
 	}
 	if len(seen) != 1005 {
 		t.Fatalf("silently truncated repository count = %d", len(seen))
-	}
-	for _, suffix := range []string{"/contributors/11?to=2026-11-01T00:00:00Z&cursor=", "/contributors/12?cursor="} {
-		if suffix == "/contributors/12?cursor=" {
-			h.exec(`INSERT INTO organization_members(installation_id,github_user_id,login,role) VALUES(10,12,'bob','member')`)
-		}
-		rec := h.do("GET", "/v1/organizations/acme"+suffix+url.QueryEscape(cursor), session, nil, nil)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("cursor must bind contributor and bounds: %d %s", rec.Code, rec.Body)
-		}
-	}
-	otherSession := h.seedTenant(2, "other", 200, 20)
-	seedAnalyticsCoverage(h, 20, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC))
-	h.exec(`INSERT INTO organization_members(installation_id,github_user_id,login,role) VALUES(20,11,'alice','member')`)
-	rec := h.do("GET", "/v1/organizations/other/contributors/11?cursor="+url.QueryEscape(cursor), otherSession, nil, nil)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("cursor must bind installation: %d %s", rec.Code, rec.Body)
 	}
 }

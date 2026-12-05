@@ -1,4 +1,4 @@
-import { KeyValueList, StatusBadge, Timestamp } from '@/components/common';
+import { KeyValueList, StatusLabel, Timestamp } from '@/components/common';
 
 import type { SyncStatus } from './schemas';
 import { repositoryBadge } from './sync-copy';
@@ -9,8 +9,8 @@ function PeopleValue({ people }: { people: SyncStatus['people'] }) {
   return (
     <span className="flex flex-wrap items-center gap-2">
       <Timestamp value={people.last_succeeded_at} />
-      {pending && <StatusBadge tone="working">Syncing</StatusBadge>}
-      {!pending && people.last_error_code && <StatusBadge tone="error">Failed</StatusBadge>}
+      {pending && <StatusLabel tone="working">Syncing</StatusLabel>}
+      {!pending && people.last_error_code && <StatusLabel tone="error">Failed</StatusLabel>}
     </span>
   );
 }
@@ -26,7 +26,7 @@ export function SyncSummary({ status, columns = 1 }: { status: SyncStatus; colum
           value: (
             <span className="flex flex-wrap items-center gap-2">
               <Timestamp value={status.succeeded_at} />
-              <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+              <StatusLabel tone={badge.tone}>{badge.label}</StatusLabel>
             </span>
           ),
         },

@@ -9,9 +9,17 @@ use crate::model::{
 use crate::query::Scoreboards;
 
 fn rank<T>(rows: &mut [T], score: impl Fn(&T) -> f64, set_rank: impl Fn(&mut T, u32)) {
+    // Competition ranking: equal scores share a rank (1, 1, 3); the stable sort keeps tie order.
     rows.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    let mut previous: Option<(f64, u32)> = None;
     for (i, row) in rows.iter_mut().enumerate() {
-        set_rank(row, u32::try_from(i + 1).unwrap_or(u32::MAX));
+        let value = score(row);
+        let rank = match previous {
+            Some((last, rank)) if last.total_cmp(&value).is_eq() => rank,
+            _ => u32::try_from(i + 1).unwrap_or(u32::MAX),
+        };
+        previous = Some((value, rank));
+        set_rank(row, rank);
     }
 }
 

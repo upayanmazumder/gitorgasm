@@ -99,7 +99,7 @@ func TestParseRequestLimitsAndPayloadFingerprints(t *testing.T) {
 		targets = append(targets, Target{Kind: TargetLogin, Login: fmt.Sprintf("user%d", i)})
 	}
 	makeBody := func(targets []Target) []byte {
-		body, _ := json.Marshal(Request{Kind: KindInvite, Mode: ModeExecute, Targets: targets})
+		body, _ := json.Marshal(Request{Kind: KindInvite, Mode: ModeExecute, Targets: targets}) //nolint:errchkjson // Plain test values always encode.
 		return body
 	}
 	if _, err := ParseRequest(makeBody(append(targets, Target{Kind: TargetLogin, Login: "USER0"}))); err != nil {
@@ -124,7 +124,7 @@ func TestParseRequestLimitsAndPayloadFingerprints(t *testing.T) {
 		}
 	}
 	for _, description := range []string{strings.Repeat("x", 1025), strings.Repeat("界", 1024), "bad\tcontrol"} {
-		payload, _ := json.Marshal(TeamPayload{Name: new("Core"), Privacy: new("closed"), Description: &description})
+		payload, _ := json.Marshal(TeamPayload{Name: new("Core"), Privacy: new("closed"), Description: &description}) //nolint:errchkjson // Plain test values always encode.
 		body := `{"kind":"team_create","mode":"plan","targets":[],"payload":` + string(payload) + `}`
 		_, err := ParseRequest([]byte(body))
 		if description == strings.Repeat("界", 1024) {

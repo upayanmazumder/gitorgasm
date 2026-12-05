@@ -1,16 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 
-import { request } from '@/api';
-import { createQueryKeys } from '@/lib';
+import { POLL_INTERVAL_MS } from '@/constants';
+import { usePageVisible } from '@/hooks';
 
 import { contributionWorkPending } from './processing';
-import { syncStatusSchema, type SyncStatus } from './schemas';
+import type { SyncStatus } from './schemas';
+import { syncKeys, syncStatusQueryOptions } from './sync-query';
 
 export type SyncStatusQuery = UseQueryResult<SyncStatus, Error>;
-export const syncKeys = createQueryKeys('organization-sync');
+export { syncKeys };
 
 export function peopleSyncPending(people: SyncStatus['people']) {
   return (
@@ -30,30 +30,18 @@ export function syncStatusPending(status: SyncStatus) {
 }
 
 export function useSyncStatus(login: string) {
-  const [visible, setVisible] = useState(true);
-  useEffect(() => {
-    const update = () => setVisible(document.visibilityState === 'visible');
-    update();
-    document.addEventListener('visibilitychange', update);
-    return () => document.removeEventListener('visibilitychange', update);
-  }, []);
+  const visible = usePageVisible();
 
   return useQuery({
-    queryKey: syncKeys.detail(login),
-    queryFn: ({ signal }) =>
-      request({
-        url: `/v1/organizations/${encodeURIComponent(login)}/sync`,
-        signal,
-        schema: syncStatusSchema,
-      }),
-    retry: false,
-    staleTime: 0,
+    ...syncStatusQueryOptions(login),
+    // Server-seeded data is fresh; an immediate refetch could change it before the page hydrates.
+    staleTime: POLL_INTERVAL_MS,
     refetchInterval: query =>
       visible &&
       query.state.status !== 'error' &&
       query.state.data &&
       syncStatusPending(query.state.data)
-        ? 3_000
+        ? POLL_INTERVAL_MS
         : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,

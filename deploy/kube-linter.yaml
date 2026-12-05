@@ -1,0 +1,7 @@
+# kube-linter for the rendered deploy/argocd tree (make manifests, .github/workflows/manifests.yml).
+checks:
+  addAllBuiltIn: false
+  exclude:
+    # Argo CD Image Updater pins the digest of `latest` as an Application override
+    # (deploy/kustomize/base/kustomization.yaml).
+    - latest-tag

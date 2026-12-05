@@ -52,7 +52,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		if state.InputProvisional || state.ScoredGeneration >= generation {
 			return errAlreadyScored
 		}
-		input, err = prepareDefaultInput(ctx, tx, w.Scorer, id)
+		if state.DataAsOf == nil {
+			return errAlreadyScored
+		}
+		input, err = prepareDefaultInput(ctx, tx, w.Scorer, id, *state.DataAsOf)
 		return err
 	})
 	if errors.Is(err, errAlreadyScored) {
@@ -80,7 +83,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	return err
 }
 
-func prepareDefaultInput(ctx context.Context, tx pgx.Tx, runner *scorer.Runner, id int64) (*scorer.Input, error) {
+func prepareDefaultInput(ctx context.Context, tx pgx.Tx, runner *scorer.Runner, id int64, asOf time.Time) (*scorer.Input, error) {
 	login, err := tenancy.WorkerInstallationLogin(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -89,9 +92,15 @@ func prepareDefaultInput(ctx context.Context, tx pgx.Tx, runner *scorer.Runner, 
 	if err != nil {
 		return nil, err
 	}
+	type period struct {
+		Kind   string `json:"kind"`
+		Preset string `json:"preset"`
+		AsOf   string `json:"as_of"`
+	}
 	query, err := json.Marshal(struct {
-		Rules json.RawMessage `json:"rules,omitempty"`
-	}{rules})
+		Period period          `json:"period"`
+		Rules  json.RawMessage `json:"rules,omitempty"`
+	}{period{Kind: "preset", Preset: "last30_days", AsOf: asOf.UTC().Format(time.RFC3339)}, rules})
 	if err != nil {
 		return nil, err
 	}

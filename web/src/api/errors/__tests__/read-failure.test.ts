@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApiError, readFailure, REAUTHENTICATION_CODE } from '..';
+import { ApiError, isOrganizationMissing, readFailure, REAUTHENTICATION_CODE } from '..';
 
 const failure = (init: ConstructorParameters<typeof ApiError>[0]) =>
   readFailure(new ApiError(init), 'things', 'acme');
@@ -30,6 +30,17 @@ describe('readFailure', () => {
     ).toEqual({
       message: 'Slow down',
       signIn: false,
+    });
+  });
+
+  it('reports an unknown organization before the generic 404 branch', () => {
+    const error = new ApiError({ message: 'raw', code: 'organization_not_found', status: 404 });
+    expect(isOrganizationMissing(error)).toBe(true);
+    expect(readFailure(error, 'things', 'acme')).toEqual({
+      message: "We couldn't find acme, or you don't have access to it.",
+      signIn: false,
+      denied: true,
+      notFound: true,
     });
   });
 

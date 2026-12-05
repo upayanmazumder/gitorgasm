@@ -6,6 +6,7 @@ import {
   mockApi,
   operation,
   paste,
+  peoplePage,
   renderPeople,
   review,
   selectOption,
@@ -77,7 +78,7 @@ describe('People request review', () => {
     const api = mockApi({
       'GET /members': () => ({
         data: [{ id: 11, login: 'alice', role: 'member' }],
-        next_cursor: null,
+        ...peoplePage(1),
       }),
     });
     const { user } = renderPeople();
@@ -109,7 +110,7 @@ describe('People request review', () => {
     mockApi({
       'GET /members': () => ({
         data: [{ id: 11, login: 'alice', role: 'member' }],
-        next_cursor: null,
+        ...peoplePage(1),
       }),
     });
     const { user } = renderPeople();

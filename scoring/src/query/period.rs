@@ -64,13 +64,13 @@ impl Period {
                             PeriodPreset::ThisMonth => Date::from_calendar_date(date.year(), date.month(), 1).ok(),
                             PeriodPreset::Last7Days | PeriodPreset::Last30Days => None,
                         };
-                        day.map(|day| PeriodInstant::from(day.with_time(Time::MIDNIGHT).assume_utc()))
+                        day.and_then(|day| PeriodInstant::try_from(day.with_time(Time::MIDNIGHT).assume_utc()).ok())
                     }
                 };
                 (start.ok_or(ScoringError::InvalidPeriod)?, *as_of)
             }
         };
-        if start >= end || !start.in_supported_range() || !end.in_supported_range() {
+        if start >= end {
             return Err(ScoringError::InvalidPeriod);
         }
         Ok(Some((start, end)))

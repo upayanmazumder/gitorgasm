@@ -38,8 +38,7 @@ var validEvent = regexp.MustCompile(`^[a-z_]{1,64}$`)
 func (s *Handler) deliver(w http.ResponseWriter, r *http.Request) {
 	body, err := s.readBody(w, r)
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			response.Error(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "payload exceeds 25 MB")
 			return
 		}

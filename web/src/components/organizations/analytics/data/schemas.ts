@@ -1,5 +1,7 @@
 import * as z from 'zod';
 
+import type { components } from '@/api/generated/schema';
+
 export const countSchema = z.int().nonnegative();
 export const countsSchema = z.object({
   commit: countSchema,
@@ -27,6 +29,8 @@ export const analyticsStateSchema = z.object({
   pending: z.boolean(),
 });
 
+// Activity outside the selected period still tells the UI where to look.
+export const lastActivityShape = { last_activity_at: timestampSchema };
 export const periodShape = { from: timestampSchema, to: timestampSchema };
 export const totalsShape = {
   counts: countsSchema,
@@ -48,7 +52,8 @@ export const overviewSchema = z.object({
       event_count: countSchema,
     })
   ),
-});
+  ...lastActivityShape,
+}) satisfies z.ZodType<components['schemas']['AnalyticsOverview']>;
 
 export type Counts = z.infer<typeof countsSchema>;
 export type AnalyticsState = z.infer<typeof analyticsStateSchema>;

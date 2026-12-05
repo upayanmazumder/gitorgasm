@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -179,10 +180,8 @@ func observeJobs(ctx context.Context, client jobSubscriber, sample func(context.
 }
 
 func boundedJobLabel(value string, known []string) string {
-	for _, candidate := range known {
-		if value == candidate {
-			return value
-		}
+	if slices.Contains(known, value) {
+		return value
 	}
 	return "other"
 }

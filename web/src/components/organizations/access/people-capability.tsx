@@ -34,7 +34,7 @@ export function PeopleCapability({ login }: { login: string }) {
               disabled={query.isFetching}
               onClick={() => void query.refetch()}
             >
-              {query.isFetching ? 'Checking…' : 'Check again'}
+              {query.isFetching ? 'Checking…' : 'Re-check access'}
             </Button>
           }
         >

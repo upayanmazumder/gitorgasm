@@ -23,16 +23,14 @@ func TestScoreQueriesRespectTenantPeriodsAndGeneration(t *testing.T) {
 		t.Fatalf("custom scores = %d %s", rec.Code, rec.Body)
 	}
 	var result struct {
-		Data struct {
-			Contributors []struct {
-				UserID int64 `json:"userId"`
-				Counts struct {
-					Commits uint32 `json:"commits"`
-				} `json:"counts"`
-			} `json:"contributors"`
+		Data []struct {
+			UserID int64 `json:"userId"`
+			Counts struct {
+				Commits uint32 `json:"commits"`
+			} `json:"counts"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || len(result.Data.Contributors) != 1 || result.Data.Contributors[0].UserID != 7 || result.Data.Contributors[0].Counts.Commits != 1 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || len(result.Data) != 1 || result.Data[0].UserID != 7 || result.Data[0].Counts.Commits != 1 {
 		t.Fatalf("boundary or tenant result = %s, %v", rec.Body, err)
 	}
 	publish(10, 10000, 7, "alice", start, start.Add(30*time.Minute))
@@ -40,7 +38,7 @@ func TestScoreQueriesRespectTenantPeriodsAndGeneration(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("fresh query = %d %s", rec.Code, rec.Body)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Data.Contributors[0].Counts.Commits != 2 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Data[0].Counts.Commits != 2 {
 		t.Fatalf("new generation result = %s, %v", rec.Body, err)
 	}
 

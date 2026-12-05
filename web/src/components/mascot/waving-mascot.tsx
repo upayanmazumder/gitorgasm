@@ -2,14 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { useReducedMotion } from '@/hooks';
+
 import { MascotFigure } from './mascot-figure';
 import styles from './mascot.module.css';
-import { useReducedMotionPreference } from './use-reduced-motion-preference';
 
 const VISIBLE_SHARE = 0.6;
 
 export function WavingMascot() {
-  const reduced = useReducedMotionPreference();
+  const reduced = useReducedMotion();
   const rootRef = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
   const [run, setRun] = useState(0);

@@ -330,6 +330,7 @@ func precheckFailure(err error, missingCode string) targetOutcome {
 		if apiErr.Status == 422 {
 			return terminal("failed", "github_invalid")
 		}
+	default: // Transient failures are unavailable.
 	}
 	return unavailable()
 }

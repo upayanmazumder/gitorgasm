@@ -2,10 +2,11 @@
 
 import { useId, useState } from 'react';
 
-import { EmptyState, SectionCard, UtcDay } from '@/components/common';
+import { AFTER_FIRST_SYNC, EmptyState, SectionCard, UtcDay } from '@/components/common';
 import { Slider } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { formatCount } from '@/utils/number';
+import { pluralize } from '@/utils/text';
 import { formatUtcDay } from '@/utils/time';
 
 import type { Heatmap } from './data';
@@ -17,12 +18,20 @@ interface Props {
 }
 
 function events(count: number) {
-  return `${formatCount(count)} ${count === 1 ? 'event' : 'events'}`;
+  return `${formatCount(count)} ${pluralize(count, 'event')}`;
+}
+
+// Opening on the latest active day beats an empty trailing square.
+function initialIndex(days: Heatmap['days']) {
+  const active = days.findLastIndex(day => day.count > 0);
+  return active === -1 ? days.length - 1 : active;
 }
 
 export function ActivityHeatmap({ heatmap }: Props) {
   const { days } = heatmap;
-  const [selected, setSelected] = useState(days.length - 1);
+  const [picked, setSelected] = useState(() => initialIndex(days));
+  // Derived rather than synced in an effect: a shorter series must never leave the pick out of range.
+  const selected = picked < days.length ? picked : initialIndex(days);
   const labelId = useId();
   const maximum = Math.max(0, ...days.map(day => day.count));
   const day = days[selected];
@@ -38,7 +47,7 @@ export function ActivityHeatmap({ heatmap }: Props) {
         <EmptyState
           pose="sleep"
           title="No activity yet"
-          description="Daily activity shows up after the first sync."
+          description={AFTER_FIRST_SYNC}
           headingLevel={3}
         />
       ) : (

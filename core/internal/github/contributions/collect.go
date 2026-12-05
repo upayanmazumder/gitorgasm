@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
@@ -50,8 +51,7 @@ func Collect(ctx context.Context, client *github.Client, installationID, repoID 
 // returned unchanged so the worker can verify repository access before deletion.
 func CollectSource(ctx context.Context, client *github.Client, installationID, repoID int64, owner, repo string, w models.ContributionWindow, from models.ContributionCursor, sourceScope string, options Options, emit func(models.ContributionPage) error) error {
 	if sourceScope != "commits" {
-		w.ActivitySince = historyStart
-		w.CommitsSince = historyStart
+		w.ActivitySince, w.CommitsSince = historyFloor(w), historyFloor(w)
 	}
 	p, err := newPass(client, installationID, repoID, owner, repo, w, from, options, emit)
 	if err != nil {
@@ -130,5 +130,18 @@ func newPass(client *github.Client, installationID, repoID int64, owner, repo st
 			return nil, fmt.Errorf("github contributions: invalid nested state")
 		}
 	}
+	p.floor = historyFloor(w)
 	return p, nil
+}
+
+// historyFloor is the earliest instant a pass keeps: HistoryStart, or later for a fork's creation.
+func historyFloor(w models.ContributionWindow) time.Time {
+	f := models.HistoryStart
+	if w.HistoryFloor.After(f) {
+		f = w.HistoryFloor
+	}
+	if !f.Before(w.Until) {
+		f = w.Until.Add(-time.Second)
+	}
+	return f
 }

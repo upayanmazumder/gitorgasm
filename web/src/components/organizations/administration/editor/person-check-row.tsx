@@ -5,6 +5,7 @@ import { Checkbox } from '@/components/ui';
 
 interface Props {
   login: string;
+  githubId?: number;
   label: string;
   checked: boolean;
   disabled: boolean;
@@ -16,6 +17,7 @@ interface Props {
 
 export function PersonCheckRow({
   login,
+  githubId,
   label,
   checked,
   disabled,
@@ -38,7 +40,7 @@ export function PersonCheckRow({
           aria-describedby={help ? `${id}-help` : undefined}
           onCheckedChange={onCheckedChange}
         />
-        <UserAvatar login={login} size="sm" />
+        <UserAvatar login={login} githubId={githubId} size="sm" />
         <span className="min-w-0 flex-1">
           <span id={`${id}-name`} className="block font-medium wrap-anywhere">
             {label}

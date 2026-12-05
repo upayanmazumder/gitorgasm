@@ -69,10 +69,14 @@ func (s *Handler) RequireSession(next func(http.ResponseWriter, *http.Request, *
 			return
 		}
 		u.SessionHash = sessionHash
-		if !u.GrantsStale && r.PathValue("login") != "" {
-			if _, ok := access.ResolveOrganization(s.Pool, s.Log, w, r, u); !ok {
+		login := r.PathValue("login")
+		var orgID int64
+		if !u.GrantsStale && login != "" {
+			id, ok := access.ResolveOrganization(s.Pool, s.Log, w, r, u)
+			if !ok {
 				return
 			}
+			orgID = id
 		}
 		if _, err := s.tokenManager().Valid(r.Context(), u.UserID, sessionHash); err != nil {
 			s.tokenFailure(w, r, err)
@@ -82,10 +86,15 @@ func (s *Handler) RequireSession(next func(http.ResponseWriter, *http.Request, *
 			return
 		}
 		// Stale grants must be replaced before resolving a newly restored membership.
-		if u.GrantsStale && r.PathValue("login") != "" {
-			if _, ok := access.ResolveOrganization(s.Pool, s.Log, w, r, u); !ok {
+		if u.GrantsStale && login != "" {
+			id, ok := access.ResolveOrganization(s.Pool, s.Log, w, r, u)
+			if !ok {
 				return
 			}
+			orgID = id
+		}
+		if login != "" {
+			r = r.WithContext(access.WithResolvedOrganization(r.Context(), login, orgID))
 		}
 		next(w, r, u)
 	}
@@ -100,8 +109,7 @@ func (s *Handler) tokenManager() *authn.Manager {
 }
 
 func (s *Handler) tokenFailure(w http.ResponseWriter, r *http.Request, err error) {
-	var failure *authn.TokenError
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*authn.TokenError](err); ok {
 		if failure.RetryAfter > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(failure.RetryAfter.Seconds()))))
 		}

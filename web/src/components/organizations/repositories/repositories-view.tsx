@@ -2,7 +2,7 @@
 
 import { PageBody, PageHeader } from '@/components/common';
 
-import { SyncPanel, useSyncStatus } from '../sync';
+import { useSyncStatus } from '../sync';
 import { RepositoryDirectory } from './repository-directory';
 
 interface Props {
@@ -17,7 +17,6 @@ export function RepositoriesView({ login }: Props) {
         title="Repositories"
         description="Repositories Gitorgasm tracks in this organization."
       />
-      <SyncPanel login={login} query={sync} size="full" />
       <RepositoryDirectory
         key={login}
         login={login}

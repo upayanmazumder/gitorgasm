@@ -146,11 +146,57 @@ func TestQueryInstallationErrorsWithoutRateSignalsAreInvalid(t *testing.T) {
 	const upstream = "private upstream diagnostic"
 	c, _ := graphQLClient(t, time.Unix(1_700_000_000, 0), func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-RateLimit-Remaining", "4999")
-		_, _ = fmt.Fprintf(w, `{"data":{"repository":null},"errors":[{"type":"FORBIDDEN","message":%q}]}`, upstream)
+		_, _ = fmt.Fprintf(w, `{"data":{"repository":null},"errors":[{"type":"MAX_NODE_LIMIT_EXCEEDED","message":%q}]}`, upstream)
 	})
 	err := c.QueryInstallation(t.Context(), 42, "graphql/test", "query { viewer { login } }", nil, &struct{}{})
 	if apiErr := queryAPIError(t, err); apiErr.Kind != KindInvalid || apiErr.Status != http.StatusOK || strings.Contains(err.Error(), upstream) {
 		t.Fatalf("error = %v (%+v), want an invalid result without the upstream message", err, apiErr)
+	}
+}
+
+func TestQueryInstallationClassifiesErrorTypes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		errors string
+		want   ErrorKind
+	}{
+		{"rate limited", `[{"type":"RATE_LIMITED"}]`, KindRateLimited},
+		{"not found", `[{"type":"NOT_FOUND"}]`, KindNotFound},
+		{"forbidden", `[{"type":"FORBIDDEN"}]`, KindForbidden},
+		{"internal", `[{"type":"INTERNAL"}]`, KindTransient},
+		{"internal server error", `[{"type":"INTERNAL_SERVER_ERROR"}]`, KindTransient},
+		{"unavailable", `[{"type":"SERVICE_UNAVAILABLE"}]`, KindTransient},
+		{"timeout", `[{"type":"TIMEOUT"}]`, KindTransient},
+		{"untyped", `[{"message":"Something went wrong"}]`, KindTransient},
+		{"unknown", `[{"type":"PARSE_ERROR"}]`, KindInvalid},
+		{"transient beats forbidden", `[{"type":"FORBIDDEN"},{"type":"TIMEOUT"}]`, KindTransient},
+		{"forbidden beats not found", `[{"type":"NOT_FOUND"},{"type":"FORBIDDEN"}]`, KindForbidden},
+		{"not found beats invalid", `[{"type":"PARSE_ERROR"},{"type":"NOT_FOUND"}]`, KindNotFound},
+		{"rate limit beats all", `[{"type":"TIMEOUT"},{"type":"RATE_LIMITED"}]`, KindRateLimited},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := graphQLClient(t, time.Unix(1_700_000_000, 0), func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-RateLimit-Remaining", "4999")
+				_, _ = fmt.Fprintf(w, `{"data":null,"errors":%s}`, tc.errors)
+			})
+			err := c.QueryInstallation(t.Context(), 42, "graphql/test", "query { viewer { login } }", nil, &struct{}{})
+			if apiErr := queryAPIError(t, err); apiErr.Kind != tc.want {
+				t.Fatalf("kind = %v, want %v", apiErr.Kind, tc.want)
+			}
+		})
+	}
+}
+
+func TestQueryInstallationPartialIgnoresSelectedErrors(t *testing.T) {
+	c, _ := graphQLClient(t, time.Unix(1_700_000_000, 0), func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"data":{"repository":{"c0":null}},"errors":[{"type":"NOT_FOUND","path":["repository","c0"]}]}`)
+	})
+	var data struct {
+		Repository map[string]any `json:"repository"`
+	}
+	ignore := func(errType string, path []any) bool { return errType == "NOT_FOUND" && len(path) == 2 }
+	if err := c.QueryInstallationPartial(t.Context(), 42, "graphql/test", "query { x }", nil, &data, ignore); err != nil || data.Repository == nil {
+		t.Fatalf("partial = %v, %+v", err, data)
 	}
 }
 

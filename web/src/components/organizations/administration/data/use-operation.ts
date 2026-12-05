@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { isServiceUnavailable } from '@/api';
+import { POLL_INTERVAL_MS } from '@/constants';
 
 import { adminGet } from './admin-get';
 import { operationDetailKey } from './keys';
@@ -10,8 +11,6 @@ import { isActive } from './operation-status';
 import { operationSchema, type Operation } from './schemas';
 import { useOperationStream } from './use-operation-stream';
 
-// Each detail read makes the API check owner state on GitHub, so 3 seconds keeps a 50-person run near 30 to 60 calls.
-const POLL_INTERVAL_MS = 3_000;
 // Matches the operation id pattern in contracts/openapi/v1.yaml.
 const RECEIPT_ID = /^[A-Za-z0-9_-]{43}$/;
 

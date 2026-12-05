@@ -44,7 +44,7 @@ describe('ActivityHeatmap', () => {
     const slider = screen.getByRole('slider', { hidden: true });
     const label = document.getElementById(slider.getAttribute('aria-labelledby') ?? '');
     expect(label).toHaveTextContent('Pick a day');
-    expect(slider).toHaveAttribute('aria-valuetext', 'Thu, Dec 31, 2026: 0 events');
+    expect(slider).toHaveAttribute('aria-valuetext', 'Wed, Dec 30, 2026: 3 events');
 
     fireEvent.keyDown(slider, { key: 'Home' });
     fireEvent.keyDown(slider, { key: 'ArrowRight' });
@@ -80,12 +80,20 @@ describe('ActivityHeatmap', () => {
     expect(await violations(container)).toEqual([]);
   });
 
+  it('opens on the latest day that has events', () => {
+    render(<ActivityHeatmap heatmap={heatmap(index => (index === 100 ? 1 : 0))} />);
+    expect(screen.getByRole('slider', { hidden: true })).toHaveAttribute(
+      'aria-valuetext',
+      'Sat, Apr 11, 2026: 1 event'
+    );
+  });
+
   it('shows the sleeping cat instead of a grid before the first sync', async () => {
     const { container } = render(
       <ActivityHeatmap heatmap={{ from: null, to: null, days: [], state }} />
     );
     expect(screen.getByRole('heading', { name: 'No activity yet' })).toBeInTheDocument();
-    expect(screen.getByText('Daily activity shows up after the first sync.')).toBeInTheDocument();
+    expect(screen.getByText('Data appears after the first sync.')).toBeInTheDocument();
     expect(screen.queryByRole('slider', { hidden: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /Activity heatmap/ })).not.toBeInTheDocument();
     expect(await violations(container)).toEqual([]);

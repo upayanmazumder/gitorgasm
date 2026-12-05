@@ -53,7 +53,7 @@ func TestSignedCommentDeletionRefreshesScoresWithoutAdvancingFullCoverage(t *tes
 		       (10,10000,'comment-fixture',1,'alice','comment',$1,false,'{}','comment:500'),
 		       (20,20000,'other-comment',2,'bob','comment',$1,false,'{}','comment:500')`, covered)
 	h.exec(`INSERT INTO scoring_state (installation_id,generation,scored_generation,last_ingested_at,data_as_of,input_version)
-		VALUES (10,1,1,$1,$1,2)`, covered)
+		VALUES (10,1,1,$1,$1,3)`, covered)
 	h.exec(`INSERT INTO score_snapshots (installation_id,generation,query_key,result)
 		VALUES (10,1,'default','{"contributors":[],"repositories":[],"teams":[]}')`)
 	ctx := context.Background()
@@ -126,13 +126,11 @@ func TestSignedCommentDeletionRefreshesScoresWithoutAdvancingFullCoverage(t *tes
 	}
 	after := h.do("GET", "/v1/organizations/acme/scores", session, nil, nil)
 	got := decode[struct {
-		Data struct {
-			Contributors []struct {
-				Score float64 `json:"score"`
-			} `json:"contributors"`
+		Data []struct {
+			Score float64 `json:"score"`
 		} `json:"data"`
 	}](t, after)
-	if after.Code != http.StatusOK || len(got.Data.Contributors) != 1 || got.Data.Contributors[0].Score != 1 {
+	if after.Code != http.StatusOK || len(got.Data) != 1 || got.Data[0].Score != 1 {
 		t.Fatalf("refreshed score = %d %s", after.Code, after.Body)
 	}
 }

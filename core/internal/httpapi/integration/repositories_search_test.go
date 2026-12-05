@@ -10,8 +10,8 @@ import (
 )
 
 type repositorySearchPage struct {
-	Data       []tenancy.Repository `json:"data"`
-	NextCursor *string              `json:"next_cursor"`
+	Data []tenancy.Repository `json:"data"`
+	Page pageInfo             `json:"page"`
 }
 
 func TestRepositorySearchLiteralSubstrings(t *testing.T) {
@@ -46,8 +46,8 @@ func TestRepositorySearchLiteralSubstrings(t *testing.T) {
 			for i, repo := range page.Data {
 				names[i] = repo.Name
 			}
-			if !slices.Equal(names, tc.want) || page.NextCursor != nil {
-				t.Fatalf("repositories = %v, cursor = %v; want %v with no cursor", names, page.NextCursor, tc.want)
+			if !slices.Equal(names, tc.want) || page.Page.TotalItems != int64(len(tc.want)) {
+				t.Fatalf("repositories = %v, page = %+v; want %v", names, page.Page, tc.want)
 			}
 		})
 	}
@@ -62,8 +62,10 @@ func TestRepositorySearchQueryValidation(t *testing.T) {
 	}{
 		{name: "unknown", query: "unknown=value"},
 		{name: "repeated search", query: "q=api&q=api"},
-		{name: "repeated limit", query: "limit=1&limit=2"},
-		{name: "repeated cursor", query: "cursor=&cursor="},
+		{name: "repeated page", query: "page=1&page=2"},
+		{name: "repeated per_page", query: "per_page=10&per_page=25"},
+		{name: "legacy cursor", query: "cursor=e30"},
+		{name: "legacy limit", query: "limit=10"},
 		{name: "too long", query: "q=" + strings.Repeat("a", 101)},
 		{name: "too many Unicode characters", query: "q=" + url.QueryEscape(strings.Repeat("界", 101))},
 		{name: "embedded control", query: "q=a%00b"},
@@ -72,10 +74,6 @@ func TestRepositorySearchQueryValidation(t *testing.T) {
 		{name: "invalid UTF-8", query: "q=%FF"},
 		{name: "malformed escape", query: "q=%ZZ"},
 		{name: "semicolon", query: "q=api;other=x"},
-		{name: "empty limit", query: "limit="},
-		{name: "zero limit", query: "limit=0"},
-		{name: "large limit", query: "limit=101"},
-		{name: "malformed limit", query: "limit=x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := h.do("GET", "/v1/organizations/acme/repositories?"+tc.query, session, nil, nil)
@@ -86,58 +84,37 @@ func TestRepositorySearchQueryValidation(t *testing.T) {
 	}
 }
 
-func TestRepositorySearchStablePagingAndCursorBinding(t *testing.T) {
+func TestRepositorySearchStablePaging(t *testing.T) {
 	h := newHarness(t)
-	session := h.seedTenant(1, "acme", 100, 10, "z-api", "API", "api", "api-b", "not-a-match")
-	foreign := h.seedTenant(2, "globex", 200, 20, "API", "api")
+	names := []string{"z-api", "API", "api", "api-b", "not-a-match"}
+	for i := range 10 {
+		names = append(names, "api-"+string(rune('c'+i)))
+	}
+	session := h.seedTenant(1, "acme", 100, 10, names...)
+	h.seedTenant(2, "globex", 200, 20, "API", "api")
 
-	first := h.do("GET", "/v1/organizations/acme/repositories?q=%20ApI%20&limit=1", session, nil, nil)
-	if first.Code != 200 {
-		t.Fatalf("first page = %d %s", first.Code, first.Body)
-	}
-	page := decode[repositorySearchPage](t, first)
-	if len(page.Data) != 1 || page.Data[0].Name != "API" || page.NextCursor == nil {
-		t.Fatalf("first page = %s", first.Body)
-	}
-	cursor := *page.NextCursor
-	ids := []int64{page.Data[0].GitHubID}
-	for range 4 {
-		rec := h.do("GET", "/v1/organizations/ACME/repositories?q=api&limit=1&cursor="+url.QueryEscape(cursor), session, nil, nil)
+	var ids []int64
+	for _, n := range []string{"1", "2", "3"} {
+		rec := h.do("GET", "/v1/organizations/ACME/repositories?q=%20ApI%20&per_page=10&page="+n, session, nil, nil)
 		if rec.Code != 200 {
-			t.Fatalf("next page = %d %s", rec.Code, rec.Body)
+			t.Fatalf("page %s = %d %s", n, rec.Code, rec.Body)
 		}
-		page = decode[repositorySearchPage](t, rec)
+		page := decode[repositorySearchPage](t, rec)
+		if page.Page.TotalItems != 14 || page.Page.TotalPages != 2 {
+			t.Fatalf("page %s info = %+v", n, page.Page)
+		}
+		if n == "3" && len(page.Data) != 0 {
+			t.Fatalf("page past the end = %s", rec.Body)
+		}
 		for _, repo := range page.Data {
 			ids = append(ids, repo.GitHubID)
 		}
-		if page.NextCursor == nil {
-			break
-		}
-		cursor = *page.NextCursor
 	}
-	if want := []int64{10001, 10002, 10003, 10000}; !slices.Equal(ids, want) {
-		t.Fatalf("paged IDs = %v, want %v", ids, want)
+	// API and api tie under lower(name), so github_id orders them; z-api sorts last.
+	if len(ids) != 14 || ids[0] != 10001 || ids[1] != 10002 || ids[2] != 10003 || ids[13] != 10000 {
+		t.Fatalf("paged IDs = %v", ids)
 	}
-
-	firstCursor := *decode[repositorySearchPage](t, first).NextCursor
-	for _, tc := range []struct {
-		name    string
-		path    string
-		session string
-	}{
-		{name: "changed query", path: "/v1/organizations/acme/repositories?q=other&cursor=" + firstCursor, session: session},
-		{name: "omitted query", path: "/v1/organizations/acme/repositories?cursor=" + firstCursor, session: session},
-		{name: "other installation", path: "/v1/organizations/globex/repositories?q=api&cursor=" + firstCursor, session: foreign},
-		{name: "unscoped old cursor", path: "/v1/organizations/acme/repositories?q=api&cursor=eyJuIjoiYXBpIiwiaSI6MTAwMDF9", session: session},
-		{name: "empty cursor", path: "/v1/organizations/acme/repositories?cursor=", session: session},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := h.do("GET", tc.path, tc.session, nil, nil)
-			if rec.Code != 400 || decode[adminError](t, rec).Error.Code != "invalid_cursor" {
-				t.Fatalf("mismatched cursor = %d %s, want 400 invalid_cursor", rec.Code, rec.Body)
-			}
-		})
-	}
+	assertInvalidPages(h, "/v1/organizations/acme/repositories?q=api", session)
 }
 
 func TestRepositorySearchHidesInaccessibleTenants(t *testing.T) {
@@ -150,16 +127,8 @@ func TestRepositorySearchHidesInaccessibleTenants(t *testing.T) {
 			t.Fatalf("inaccessible search = %d %s, want 404", rec.Code, rec.Body)
 		}
 	}
-	first := h.do("GET", "/v1/organizations/acme/repositories?q=api&limit=1", session, nil, nil)
-	if first.Code != 200 {
-		t.Fatalf("first page = %d %s", first.Code, first.Body)
-	}
-	page := decode[repositorySearchPage](t, first)
-	if page.NextCursor == nil {
-		t.Fatal("missing next cursor")
-	}
 	h.exec(`DELETE FROM user_installations WHERE installation_id = 10`)
-	rec := h.do("GET", "/v1/organizations/acme/repositories?q=api&cursor="+url.QueryEscape(*page.NextCursor), session, nil, nil)
+	rec := h.do("GET", "/v1/organizations/acme/repositories?q=api&page=2&per_page=10", session, nil, nil)
 	if rec.Code != 404 {
 		t.Fatalf("grant loss = %d %s, want 404", rec.Code, rec.Body)
 	}

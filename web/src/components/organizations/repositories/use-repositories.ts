@@ -1,41 +1,55 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
+import { keepPreviousData, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 
-import { request } from '@/api';
-import { createQueryKeys } from '@/lib';
-
-import { repositoriesSchema } from './schemas';
-
-export const repositoryKeys = createQueryKeys('organization-repositories');
+import {
+  repositoriesQueryOptions,
+  repositoryKeys,
+  type RepositoryParams,
+} from './repositories-query';
 
 // Rows from another organization must never stand in for the one being loaded.
-function filterLogin(queryKey: readonly unknown[] | undefined): unknown {
+function filterLogin(queryKey: QueryKey | undefined): unknown {
   const filters = queryKey?.[2];
   return typeof filters === 'object' && filters !== null && 'login' in filters
     ? filters.login
     : undefined;
 }
 
+// `syncedAt` is undefined until the sync status loads, so the first load never refetches twice.
 export function useRepositories(
   login: string,
-  q: string,
-  cursor: string | null,
-  syncedAt: string | null
+  params: RepositoryParams,
+  syncedAt: string | null | undefined
 ) {
-  return useQuery({
-    queryKey: repositoryKeys.list({ login, q, cursor, syncedAt }),
-    queryFn: ({ signal }) =>
-      request({
-        url: `/v1/organizations/${encodeURIComponent(login)}/repositories`,
-        params: { q, limit: 50, ...(cursor ? { cursor } : {}) },
-        signal,
-        schema: repositoriesSchema,
-      }),
+  const client = useQueryClient();
+  const query = useQuery({
+    ...repositoriesQueryOptions(login, params),
     placeholderData: (previous, previousQuery) =>
-      filterLogin(previousQuery?.queryKey) === login ? previous : undefined,
+      filterLogin(previousQuery?.queryKey) === login ? keepPreviousData(previous) : undefined,
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
+
+  const { page = 1, per_page: perPage, q } = params;
+  const totalPages = query.data?.page.total_pages ?? 0;
+  const settled = query.isSuccess && !query.isPlaceholderData;
+  useEffect(() => {
+    if (!settled || page >= totalPages) return;
+    void client.prefetchQuery(
+      repositoriesQueryOptions(login, { page: page + 1, per_page: perPage, q })
+    );
+  }, [client, login, page, perPage, q, settled, totalPages]);
+
+  const lastSynced = useRef(syncedAt);
+  useEffect(() => {
+    const previous = lastSynced.current;
+    lastSynced.current = syncedAt;
+    if (previous === undefined || previous === syncedAt) return;
+    void client.invalidateQueries({ queryKey: repositoryKeys.list({ login }) });
+  }, [client, login, syncedAt]);
+
+  return query;
 }

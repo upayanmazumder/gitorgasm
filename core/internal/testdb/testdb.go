@@ -4,7 +4,6 @@ package testdb
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -75,7 +74,7 @@ func New(t testing.TB) *pgxpool.Pool {
 		}
 		_ = admin.Close(cctx)
 	})
-	if err := db.Migrate(ctx, pool, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := db.Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return pool

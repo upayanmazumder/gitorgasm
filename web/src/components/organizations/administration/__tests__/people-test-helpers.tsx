@@ -67,23 +67,40 @@ export function operation({
 export interface Call {
   method: string;
   route: string;
-  params: Record<string, string | undefined>;
+  params: Record<string, string | number | undefined>;
   headers: Record<string, string>;
   data: unknown;
 }
 
 type Handler = (call: Call) => unknown;
 
+const emptyState = {
+  last_started_at: null,
+  last_succeeded_at: null,
+  last_finished_at: null,
+  last_error_code: null,
+};
+
+export function pageOf(items: number) {
+  return {
+    page: { page: 1, per_page: 25, total_items: items, total_pages: items ? 1 : 0 },
+  };
+}
+
+export function peoplePage(items: number) {
+  return { ...pageOf(items), state: emptyState };
+}
+
 const defaults: Record<string, Handler> = {
   'GET /': () => ({ data: capability }),
-  'GET /operations': () => ({ data: [], next_cursor: null }),
+  'GET /operations': () => ({ data: [], ...pageOf(0) }),
   'GET /teams': () => ({
     data: [{ id: 1, name: 'Platform', slug: 'platform' }],
     next_cursor: null,
   }),
-  'GET /members': () => ({ data: [], next_cursor: null }),
-  'GET /invitations': () => ({ data: [], next_cursor: null }),
-  'GET /audit': () => ({ data: [], next_cursor: null }),
+  'GET /members': () => ({ data: [], ...peoplePage(0) }),
+  'GET /invitations': () => ({ data: [], ...peoplePage(0) }),
+  'GET /audit': () => ({ data: [], ...pageOf(0) }),
 };
 
 function describeCall(config: {

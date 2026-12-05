@@ -23,19 +23,26 @@ func nextLink(header string) string {
 }
 
 // GetInstallationPage decodes an installation-authenticated GET and returns its next link.
+// A token GitHub rejects is minted again once, since it can be revoked before its expiry.
 func (c *Client) GetInstallationPage(ctx context.Context, installationID int64, path, operation string, dst any) (string, error) {
-	token, err := c.installationToken(ctx, installationID)
-	if err != nil {
-		return "", err
+	for attempt := 0; ; attempt++ {
+		token, err := c.installationToken(ctx, installationID)
+		if err != nil {
+			return "", err
+		}
+		req, err := c.newRequest(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		hdr, err := c.doInstallation(ctx, installationID, ResourceCore, operation, req, dst, nil)
+		if attempt == 0 && IsKind(err, KindUnauthorized) {
+			c.forgetToken(installationID, token)
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return nextLink(hdr.Get("Link")), nil
 	}
-	req, err := c.newRequest(ctx, http.MethodGet, path, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	hdr, err := c.doInstallation(ctx, installationID, ResourceCore, operation, req, dst, nil)
-	if err != nil {
-		return "", err
-	}
-	return nextLink(hdr.Get("Link")), nil
 }

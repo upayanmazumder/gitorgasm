@@ -105,10 +105,13 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 	case errors.Is(err, errRepositorySliceSpent):
 		return nil // The coordinator requeues this checkpoint behind unsliced repositories.
 	}
-	var apiErr *github.APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*github.APIError](err); ok {
 		if apiErr.Kind == github.KindRateLimited {
 			return deferRepository(ctx, conn, key, max(time.Second, apiErr.RetryAfter), "")
+		}
+		// A transient failure retries within the same run instead of blocking this coordinator.
+		if apiErr.Kind == github.KindTransient {
+			return deferRepository(ctx, conn, key, contributions.RepositoryFailureCooldown, "")
 		}
 		if apiErr.Kind == github.KindNotFound && repositoryListOperation(apiErr.Operation) {
 			return withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {

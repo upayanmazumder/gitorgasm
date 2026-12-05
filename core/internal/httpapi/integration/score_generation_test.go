@@ -69,7 +69,7 @@ func TestScoringGenerationAdvanceDiscardsPausedResults(t *testing.T) {
 			h.exec(`INSERT INTO contribution_events(installation_id,repository_id,event_id,user_id,user_login,kind,occurred_at,is_bot,source_scope)
 			VALUES(10,10000,'commit-1',1,'alice','commit','2026-10-01T01:00:00Z',false,'commits');
 			INSERT INTO scoring_state(installation_id,generation,scored_generation,last_ingested_at,data_as_of,input_version)
-			VALUES(10,1,0,'2026-10-02T00:00:00Z','2026-10-02T00:00:00Z',2);`)
+			VALUES(10,1,0,'2026-10-02T00:00:00Z','2026-10-02T00:00:00Z',3);`)
 			var background <-chan error
 			var custom <-chan *httptest.ResponseRecorder
 			if mode == "background" {
@@ -84,7 +84,7 @@ func TestScoringGenerationAdvanceDiscardsPausedResults(t *testing.T) {
 				done := make(chan *httptest.ResponseRecorder, 1)
 				custom = done
 				go func() {
-					req := httptest.NewRequest("POST", "/v1/organizations/acme/scores/query", strings.NewReader(`{"filter":{"excludeBots":true}}`))
+					req := httptest.NewRequest(http.MethodPost, "/v1/organizations/acme/scores/query", strings.NewReader(`{"filter":{"excludeBots":true}}`))
 					req.AddCookie(&http.Cookie{Name: "__Host-gitorgasm_session", Value: session})
 					req.Header.Set("Origin", appOrigin)
 					rec := httptest.NewRecorder()

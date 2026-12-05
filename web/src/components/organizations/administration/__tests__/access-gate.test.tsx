@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
 
-import { capability, mockApi, renderPeople } from './people-test-helpers';
+import { capability, mockApi, peoplePage, renderPeople } from './people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -75,7 +75,7 @@ describe('People access gate', () => {
       }),
       'GET /members': () => ({
         data: [{ id: 7, login: 'Owner', role: 'admin' }],
-        next_cursor: null,
+        ...peoplePage(1),
       }),
       'GET /invitations': () => ({
         data: [
@@ -88,7 +88,7 @@ describe('People access gate', () => {
             team_count: 0,
           },
         ],
-        next_cursor: null,
+        ...peoplePage(1),
       }),
     });
     renderPeople();

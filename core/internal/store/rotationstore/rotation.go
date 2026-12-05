@@ -11,13 +11,14 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/rotationstore/rotationstoredb"
 )
+
+var queries = rotationstoredb.New()
 
 // Count includes locked rows so a temporarily unavailable batch is not completion.
 func Count(ctx context.Context, q store.DBTX, activeVersion int16) (int64, error) {
-	var count int64
-	err := q.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE key_version <> $1`, activeVersion).Scan(&count)
-	return count, err
+	return queries.CountSessionsNotOnKey(ctx, q, activeVersion)
 }
 
 // RotateBatch reseals both credentials atomically, skipping sessions currently in use.
@@ -28,49 +29,27 @@ func RotateBatch(ctx context.Context, pool *pgxpool.Pool, keyring *secure.Keyrin
 	}
 	rotated := 0
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id_hash, user_id, key_version, github_token_sealed, github_refresh_sealed
-			FROM sessions WHERE key_version <> $1
-			ORDER BY id_hash LIMIT $2 FOR UPDATE SKIP LOCKED`, keyring.Version(), batchSize)
+		sessions, err := queries.LockSessionsForRotation(ctx, tx, rotationstoredb.LockSessionsForRotationParams{
+			ActiveVersion: keyring.Version(), BatchSize: int64(batchSize)})
 		if err != nil {
 			return err
 		}
-		type session struct {
-			hash           []byte
-			userID         int64
-			version        int16
-			token, refresh []byte
-		}
-		sessions := make([]session, 0, batchSize)
-		for rows.Next() {
-			var s session
-			if err := rows.Scan(&s.hash, &s.userID, &s.version, &s.token, &s.refresh); err != nil {
-				rows.Close()
-				return err
-			}
-			sessions = append(sessions, s)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
 		for _, s := range sessions {
-			aad := []byte(strconv.FormatInt(s.userID, 10))
-			token, err := keyring.Open(s.version, s.token, aad)
+			aad := []byte(strconv.FormatInt(s.UserID, 10))
+			token, err := keyring.Open(s.KeyVersion, s.GithubTokenSealed, aad)
 			if err != nil {
 				return errors.New("cannot decrypt session credentials for rotation")
 			}
 			var refresh []byte
-			if s.refresh != nil {
-				plaintext, err := keyring.Open(s.version, s.refresh, aad)
+			if s.GithubRefreshSealed != nil {
+				plaintext, err := keyring.Open(s.KeyVersion, s.GithubRefreshSealed, aad)
 				if err != nil {
 					return errors.New("cannot decrypt session credentials for rotation")
 				}
 				refresh = keyring.Seal(plaintext, aad)
 			}
-			if _, err := tx.Exec(ctx, `
-				UPDATE sessions SET key_version = $2, github_token_sealed = $3, github_refresh_sealed = $4
-				WHERE id_hash = $1`, s.hash, keyring.Version(), keyring.Seal(token, aad), refresh); err != nil {
+			if err := queries.ResealSession(ctx, tx, rotationstoredb.ResealSessionParams{
+				IDHash: s.IDHash, KeyVersion: keyring.Version(), GithubTokenSealed: keyring.Seal(token, aad), GithubRefreshSealed: refresh}); err != nil {
 				return err
 			}
 			rotated++

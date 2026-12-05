@@ -87,6 +87,7 @@ export function UserSearch({ login, people, max, onChange }: Props) {
                 <PersonCheckRow
                   key={row.id}
                   login={row.login}
+                  githubId={row.id}
                   label={row.login}
                   checked={checked}
                   disabled={!checked && people.length >= max}

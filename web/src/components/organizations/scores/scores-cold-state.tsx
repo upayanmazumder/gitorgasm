@@ -16,10 +16,11 @@ interface Props {
 
 // What the page shows before any scores load: loading, not ready yet, or a read error.
 export function ScoresColdState({ login, controls, processing }: Props) {
-  const { daily, sync } = controls;
-  if (daily.isPending) return <LoadingRows rows={5} columns={5} />;
-  if (!daily.isError) return null;
-  const notReady = isApiError(daily.error) && daily.error.code === 'scores_pending';
+  const { board, sync, applied } = controls;
+  if (board.isPending) return <LoadingRows rows={5} columns={5} />;
+  // A failed custom query reports through the notices and keeps the filters usable.
+  if (!board.isError || applied) return null;
+  const notReady = isApiError(board.error) && board.error.code === 'scores_pending';
   if (notReady && processing) {
     return (
       <div className="space-y-4">
@@ -31,9 +32,9 @@ export function ScoresColdState({ login, controls, processing }: Props) {
           action={
             <Button
               variant="outline"
-              disabled={daily.isFetching || sync.isFetching}
+              disabled={board.isFetching || sync.isFetching}
               onClick={() => {
-                void daily.refetch();
+                void board.refetch();
                 void sync.refetch();
               }}
             >
@@ -46,12 +47,12 @@ export function ScoresColdState({ login, controls, processing }: Props) {
   }
   return (
     <ReadError
-      error={daily.error}
+      error={board.error}
       subject="scores"
       org={login}
-      retrying={daily.isFetching}
+      retrying={board.isFetching}
       onRetry={() => {
-        void daily.refetch();
+        void board.refetch();
         if (notReady) void sync.refetch();
       }}
     />

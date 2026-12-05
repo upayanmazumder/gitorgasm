@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	analyticsstore "github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
@@ -28,24 +29,21 @@ type State struct {
 }
 
 type OverviewResponse struct {
-	State State      `json:"state"`
-	From  *time.Time `json:"from"`
-	To    *time.Time `json:"to"`
+	State          State      `json:"state"`
+	From           *time.Time `json:"from"`
+	To             *time.Time `json:"to"`
+	LastActivityAt *time.Time `json:"last_activity_at"`
 	analyticsstore.Overview
 }
 
-type RepositoryPage struct {
-	Data       []analyticsstore.Repository `json:"data"`
-	NextCursor *string                     `json:"next_cursor"`
-}
-
 type ContributorResponse struct {
-	UserID       int64          `json:"user_id"`
-	UserLogin    string         `json:"user_login"`
-	From         *time.Time     `json:"from"`
-	To           *time.Time     `json:"to"`
-	Repositories RepositoryPage `json:"repositories"`
-	State        State          `json:"state"`
+	UserID         int64                                  `json:"user_id"`
+	UserLogin      string                                 `json:"user_login"`
+	From           *time.Time                             `json:"from"`
+	To             *time.Time                             `json:"to"`
+	LastActivityAt *time.Time                             `json:"last_activity_at"`
+	Repositories   paging.Page[analyticsstore.Repository] `json:"repositories"`
+	State          State                                  `json:"state"`
 	analyticsstore.Totals
 }
 
@@ -66,17 +64,14 @@ func (s *Handler) state(raw scores.ScoringState) State {
 	return State{ScoringState: raw, Fresh: fresh, Pending: pending}
 }
 
-var (
-	errInvalidQuery  = errors.New("invalid analytics query")
-	errInvalidCursor = errors.New("invalid analytics cursor")
-)
+var errInvalidQuery = errors.New("invalid analytics query")
 
 func (s *Handler) readError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, errInvalidQuery):
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "query parameters are invalid")
-	case errors.Is(err, errInvalidCursor):
-		response.Error(w, r, http.StatusBadRequest, "invalid_cursor", "cursor is malformed or does not match this query")
+	case errors.Is(err, paging.ErrInvalid):
+		paging.WriteError(w, r)
 	case errors.Is(err, store.ErrNotFound):
 		response.Error(w, r, http.StatusNotFound, "contributor_not_found", "organization or contributor not found")
 	default:

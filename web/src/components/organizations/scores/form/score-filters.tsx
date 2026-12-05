@@ -38,7 +38,7 @@ export function ScoreFilters({ form, onChange, onSubmit, disabled, pending }: Pr
               />
             )}
             <Button type="submit" disabled={disabled || pending} className="self-end">
-              {pending ? 'Calculating…' : 'Show scores'}
+              {pending ? 'Calculating…' : 'Apply'}
             </Button>
           </div>
           <FilterFields form={form} set={set} />

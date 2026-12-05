@@ -1,6 +1,8 @@
 // Package permissions defines the GitHub App access required by each feature.
 package permissions
 
+import "slices"
+
 // Requirement compares one required permission or webhook subscription with its grant.
 type Requirement struct {
 	Key       string `json:"key"`
@@ -66,13 +68,7 @@ func Evaluate(granted map[string]string, events []string, suspended bool) Report
 		{"pull_request_review", "incremental_ingest"}, {"pull_request_review_comment", "incremental_ingest"},
 		{"issues", "incremental_ingest"}, {"issue_comment", "incremental_ingest"},
 	} {
-		subscribed := false
-		for _, event := range events {
-			if event == required.event {
-				subscribed = true
-				break
-			}
-		}
+		subscribed := slices.Contains(events, required.event)
 		value := ""
 		if subscribed {
 			value = "subscribed"

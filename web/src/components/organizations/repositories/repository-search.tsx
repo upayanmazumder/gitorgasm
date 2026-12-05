@@ -3,7 +3,7 @@
 import { useId } from 'react';
 import { Search, X } from 'lucide-react';
 
-import { StatusBadge } from '@/components/common';
+import { StatusLabel } from '@/components/common';
 import {
   Field,
   FieldDescription,
@@ -54,7 +54,7 @@ export function RepositorySearch({ value, updating, onChange, onClear }: Props) 
         </InputGroup>
         {updating && (
           <div id={statusId} role="status">
-            <StatusBadge tone="working">Updating</StatusBadge>
+            <StatusLabel tone="working">Updating</StatusLabel>
           </div>
         )}
       </div>

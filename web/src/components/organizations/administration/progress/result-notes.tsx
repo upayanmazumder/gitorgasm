@@ -1,4 +1,5 @@
 import { Button, LinkButton } from '@/components/ui';
+import { pluralize } from '@/utils/text';
 
 import type { Operation } from '../data';
 import { canRetryPeople, people } from '../draft';
@@ -50,7 +51,7 @@ export function ResultNotes({ operation, org, reviewAgainHelp, onReviewAgain }: 
             Gitorgasm didn&apos;t try{' '}
             {loginTargets
               ? people(notAttempted)
-              : `${notAttempted} ${notAttempted === 1 ? 'target' : 'targets'}`}{' '}
+              : `${notAttempted} ${pluralize(notAttempted, 'target')}`}{' '}
             because the request stopped.
           </p>
           {retryable && (

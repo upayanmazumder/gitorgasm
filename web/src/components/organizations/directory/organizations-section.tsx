@@ -1,4 +1,4 @@
-import { ErrorState, LoadingCards } from '@/components/common';
+import { ErrorState, LoadingCards, SERVICE_UNAVAILABLE } from '@/components/common';
 import { Button } from '@/components/ui';
 
 import type { Organization } from '../model';
@@ -27,11 +27,7 @@ export function OrganizationsSection({
     return (
       <ErrorState
         title="Couldn't load your organizations"
-        description={
-          isUnavailable
-            ? 'The service may be temporarily unavailable. Try again in a moment.'
-            : undefined
-        }
+        description={isUnavailable ? SERVICE_UNAVAILABLE : undefined}
         action={
           <Button variant="outline" onClick={onRetry} disabled={isRetrying}>
             {isRetrying ? 'Trying again…' : 'Try again'}

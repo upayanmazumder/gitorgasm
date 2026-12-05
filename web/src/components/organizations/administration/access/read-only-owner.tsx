@@ -19,7 +19,7 @@ export function ReadOnlyOwner({ login }: { login: string }) {
             disabled={owner.isFetching}
             onClick={() => void owner.refetch()}
           >
-            Check again
+            Re-check access
           </Button>
         }
       />

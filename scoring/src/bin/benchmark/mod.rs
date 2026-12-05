@@ -8,10 +8,13 @@ mod workload;
 use workload::EVENTS;
 
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args().skip(1);
-    let limit = match (args.next().as_deref(), args.next(), args.next()) {
+    let mut args = std::env::args_os().skip(1);
+    let limit = match (args.next(), args.next(), args.next()) {
         (None, None, None) => 60,
-        (Some("--limit-seconds"), Some(seconds), None) => seconds.parse::<u64>()?,
+        (Some(flag), Some(seconds), None) if flag == "--limit-seconds" => seconds
+            .to_str()
+            .ok_or("--limit-seconds must be a number")?
+            .parse::<u64>()?,
         _ => return Err("usage: score-bench [--limit-seconds 60]".into()),
     };
     if limit == 0 {

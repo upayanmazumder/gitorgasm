@@ -11,7 +11,7 @@ interface Props {
 }
 
 export function ScoresNotices({ controls, provisional }: Props) {
-  const { owner, calculate, exportError } = controls;
+  const { owner, board, applied, exportError } = controls;
   return (
     <>
       {provisional && (
@@ -26,19 +26,16 @@ export function ScoresNotices({ controls, provisional }: Props) {
               onClick={() => void owner.refetch()}
               disabled={owner.isFetching}
             >
-              Check again
+              Refresh status
             </Button>
           }
         >
           We couldn&apos;t check if you&apos;re an owner. You can still load and export views.
         </Notice>
       )}
-      {calculate.isError && (
+      {applied && board.isError && (
         <Notice tone="error">
-          {errorMessage(
-            calculate.error,
-            "Couldn't calculate scores. Choose Show scores to try again."
-          )}
+          {errorMessage(board.error, "Couldn't calculate scores. Choose Apply to try again.")}
         </Notice>
       )}
       {exportError && <Notice tone="error">{exportError}</Notice>}

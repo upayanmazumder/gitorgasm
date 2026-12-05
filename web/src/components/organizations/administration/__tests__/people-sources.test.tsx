@@ -9,6 +9,7 @@ import {
   choose,
   mockApi,
   openChange,
+  peoplePage,
   renderPeople,
   selectOption,
   upload as uploadFile,
@@ -27,15 +28,20 @@ describe('current member directory', () => {
   const members = {
     'GET /members': ({ params }: Call) => {
       if (params.role === 'admin')
-        return { data: [{ id: 21, login: 'zed', role: 'admin' }], next_cursor: null };
-      if (params.cursor === 'c2')
-        return { data: [{ id: 12, login: 'carol', role: 'member' }], next_cursor: null };
+        return { data: [{ id: 21, login: 'zed', role: 'admin' }], ...peoplePage(1) };
+      if (params.page === 2)
+        return {
+          data: [{ id: 12, login: 'carol', role: 'member' }],
+          ...peoplePage(1),
+          page: { page: 2, per_page: 100, total_items: 3, total_pages: 2 },
+        };
       return {
         data: [
           { id: actor.github_id, login: actor.login, role: 'admin' },
           { id: 11, login: 'alice', role: 'member' },
         ],
-        next_cursor: 'c2',
+        ...peoplePage(2),
+        page: { page: 1, per_page: 100, total_items: 3, total_pages: 2 },
       };
     },
   };
@@ -46,17 +52,18 @@ describe('current member directory', () => {
     await choose(user, 'Add to a team');
     await user.click(await screen.findByRole('checkbox', { name: 'alice' }));
 
-    expect(api.to('GET', '/members')).toHaveLength(1);
+    const picker = () => api.to('GET', '/members').filter(call => call.params.per_page === 100);
+    expect(picker()).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Show more members' }));
     await user.click(await screen.findByRole('checkbox', { name: 'carol' }));
 
-    expect(api.to('GET', '/members')[1].params.cursor).toBe('c2');
+    expect(picker()[1].params.page).toBe(2);
     expect(screen.getByText('2 of 50 selected')).toBeInTheDocument();
 
     await selectOption(user, 'Show', 'Owners');
     await screen.findByRole('checkbox', { name: 'zed' });
 
-    expect(api.to('GET', '/members')[2].params.role).toBe('admin');
+    expect(picker()[2].params.role).toBe('admin');
     expect(screen.getByText('2 of 50 selected')).toBeInTheDocument();
     expect(selected().join(' ')).toMatch(/alice.*carol/);
   });

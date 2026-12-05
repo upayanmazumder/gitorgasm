@@ -115,7 +115,7 @@ func (f *orgGitHub) handler() http.Handler {
 	send := func(w http.ResponseWriter, status int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(v)
+		_ = json.NewEncoder(w).Encode(v) //nolint:errchkjson // A failed write only fails the test client.
 	}
 	notFound := func(w http.ResponseWriter) { send(w, http.StatusNotFound, map[string]string{"message": "Not Found"}) }
 	// write records the request and applies a scripted failure. It returns false when the handler must stop.
@@ -307,7 +307,7 @@ func (f *orgGitHub) handler() http.Handler {
 		}
 		var in models.TeamChanges
 		_ = json.Unmarshal(body, &in)
-		team := models.TeamResource{Team: models.Team{ID: 91, Name: *in.Name, Slug: "github-returned-slug"}, Description: in.Description, Privacy: *in.Privacy}
+		team := models.TeamResource{ID: 91, Name: *in.Name, Slug: "github-returned-slug", Description: in.Description, Privacy: *in.Privacy}
 		f.resources[team.Slug] = team
 		if f.omitTeamIdentity {
 			team.ID = 0
@@ -432,7 +432,9 @@ func (a *adminFixture) submit(t *testing.T, body string) string {
 	a.keys++
 	payload := json.RawMessage(`{}`)
 	if req.Payload != nil {
-		payload, _ = json.Marshal(req.Payload)
+		if payload, err = json.Marshal(req.Payload); err != nil {
+			t.Fatal(err)
+		}
 	}
 	id := secure.RandomToken()
 	ctx := context.Background()

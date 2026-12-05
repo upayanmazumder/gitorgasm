@@ -16,7 +16,7 @@ import (
 )
 
 func TestAccessLogResponseControllerPreservesOrdinaryTimeout(t *testing.T) {
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 	release := make(chan struct{})
 	streamErrors := make(chan error, 1)
 	mux := http.NewServeMux()

@@ -105,7 +105,7 @@ func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 					return false, fmt.Errorf("github reviews: missing submitted identity")
 				}
 				metadata := models.ContributionMetadata{State: state, IsSelfReview: p.state.Pull.User != nil && p.state.Pull.User.ID == review.User.ID}
-				if err := p.add(&events, historyStart, "review", number(review.ID), "pull:"+number(id), review.User, *review.SubmittedAt, metadata); err != nil {
+				if err := p.add(&events, p.floor, "review", number(review.ID), "pull:"+number(id), review.User, *review.SubmittedAt, metadata); err != nil {
 					return false, err
 				}
 			}
@@ -132,15 +132,15 @@ func (p *contributionPass) finishPull(id int64) error {
 		IsSelfMerge: pull.User != nil && pull.MergedBy != nil && pull.User.ID == pull.MergedBy.ID}
 	scope := "pull:" + number(id)
 	var events []models.Contribution
-	if err := p.add(&events, historyStart, "pr_open", number(pull.ID), scope, pull.User, pull.CreatedAt, metadata); err != nil {
+	if err := p.add(&events, p.floor, "pr_open", number(pull.ID), scope, pull.User, pull.CreatedAt, metadata); err != nil {
 		return err
 	}
 	if pull.MergedAt != nil {
-		if err := p.add(&events, historyStart, "pr_merge", number(pull.ID), scope, pull.User, *pull.MergedAt, metadata); err != nil {
+		if err := p.add(&events, p.floor, "pr_merge", number(pull.ID), scope, pull.User, *pull.MergedAt, metadata); err != nil {
 			return err
 		}
 	} else if pull.State == "closed" && pull.ClosedAt != nil {
-		if err := p.add(&events, historyStart, "pr_close_no_merge", number(pull.ID), scope, pull.User, *pull.ClosedAt, metadata); err != nil {
+		if err := p.add(&events, p.floor, "pr_close_no_merge", number(pull.ID), scope, pull.User, *pull.ClosedAt, metadata); err != nil {
 			return err
 		}
 	}

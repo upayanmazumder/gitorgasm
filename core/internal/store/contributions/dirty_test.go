@@ -53,7 +53,7 @@ func TestDirtyRevisionCASForcedHistoryAndIndependentCoverage(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	f.exec(t, `INSERT INTO scoring_state (installation_id, generation, input_version, last_ingested_at, data_as_of)
-		VALUES (11, 7, 2, $1, $1)`, sourceTime)
+		VALUES (11, 7, $2, $1, $1)`, sourceTime, contributions.InputVersion)
 	f.exec(t, `INSERT INTO repository_ingest_state (repository_id, ingested_until) VALUES (101, $1)`, sourceTime)
 	f.exec(t, `INSERT INTO contribution_events (installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, source_scope)
 		VALUES (11, 101, 'rewritten-old', 1001, 'alice', 'commit', $1, false, 'commits'),
@@ -96,7 +96,7 @@ func TestDirtyRevisionCASForcedHistoryAndIndependentCoverage(t *testing.T) {
 		FROM scoring_state s CROSS JOIN repository_ingest_state r WHERE s.installation_id = 11 AND r.repository_id = 101`).Scan(&covered, &asOf, &version, &watermark); err != nil {
 		t.Fatal(err)
 	}
-	if !covered.Equal(sourceTime) || !watermark.Equal(sourceTime) || !asOf.Equal(claimed.Run.WindowEnd) || version != 2 {
+	if !covered.Equal(sourceTime) || !watermark.Equal(sourceTime) || !asOf.Equal(claimed.Run.WindowEnd) || version != contributions.InputVersion {
 		t.Fatalf("scoped refresh fabricated full coverage: covered=%s asOf=%s watermark=%s version=%d", covered, asOf, watermark, version)
 	}
 	next := f.dirty(t, sourceTime.Add(3*time.Hour))

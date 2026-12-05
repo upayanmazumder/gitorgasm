@@ -13,6 +13,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/audit"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks/webhooksdb"
 )
 
 // System owns global delivery discovery and authorization revocation.
@@ -47,18 +48,19 @@ func (s *System) Finish(ctx context.Context, deliveryID, errText string) error {
 
 func (s *System) RevokeGitHubUser(ctx context.Context, githubID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM user_installations
-			 WHERE user_id = (SELECT id FROM users WHERE github_id = $1)`, githubID); err != nil {
+		if err := queries.DeleteUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM sessions
-			 WHERE user_id = (SELECT id FROM users WHERE github_id = $1)`, githubID); err != nil {
+		if err := queries.DeleteSessionsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
 		return audit.Audit(ctx, tx, audit.AuditEvent{Action: "session.revoked_by_github", Target: fmt.Sprintf("github_user:%d", githubID)})
 	})
+}
+
+// ExpireUserGrants makes every session of a GitHub user re-verify its installation grants on the next request.
+func (s *System) ExpireUserGrants(ctx context.Context, githubID int64) error {
+	return queries.ExpireUserGrants(ctx, s.pool, githubID)
 }
 
 var errInstallationExists = errors.New("installation already exists")
@@ -70,20 +72,19 @@ func (s *System) BootstrapInstallation(ctx context.Context, installation *models
 		return errors.New("installation has no account")
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO accounts (github_id, login, type, avatar_url)
-			VALUES ($1, $2, $3, $4) ON CONFLICT (github_id) DO NOTHING`,
-			installation.Account.ID, installation.Account.Name(), installation.Account.Kind(), installation.Account.AvatarURL); err != nil {
+		if err := queries.InsertAccountIfAbsent(ctx, tx, webhooksdb.InsertAccountIfAbsentParams{
+			GithubID: installation.Account.ID, Login: installation.Account.Name(), Type: installation.Account.Kind(),
+			AvatarUrl: &installation.Account.AvatarURL,
+		}); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO installations (github_id, account_id, repository_selection)
-			VALUES ($1, $2, $3) ON CONFLICT (github_id) DO NOTHING`,
-			installation.ID, installation.Account.ID, installation.RepositorySelection)
+		inserted, err := queries.InsertInstallationIfAbsent(ctx, tx, webhooksdb.InsertInstallationIfAbsentParams{
+			GithubID: installation.ID, AccountID: installation.Account.ID, RepositorySelection: installation.RepositorySelection,
+		})
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
+		if inserted == 0 {
 			return errInstallationExists
 		}
 		if err := tenancy.UpsertInstallation(ctx, tx, installation); err != nil {
@@ -104,12 +105,9 @@ func (s *System) BootstrapInstallation(ctx context.Context, installation *models
 // RevokeInstallation atomically withdraws an installation and every user's authorization grant.
 func (s *System) RevokeInstallation(ctx context.Context, installationID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			UPDATE installations SET deleted_at = now(), updated_at = now()
-			 WHERE github_id = $1`, installationID); err != nil {
+		if err := queries.SoftDeleteInstallation(ctx, tx, installationID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM user_installations WHERE installation_id = $1`, installationID)
-		return err
+		return queries.DeleteUserInstallationsByInstallation(ctx, tx, installationID)
 	})
 }

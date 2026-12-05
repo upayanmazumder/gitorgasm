@@ -1,11 +1,10 @@
-export { api, createApiClient, request } from './transport';
+export { api, request } from './transport';
 export {
   ApiError,
   isApiError,
+  isOrganizationMissing,
   isServiceUnavailable,
   REAUTHENTICATION_CODE,
   readFailure,
   scoreStateMessage,
-  toApiError,
-  type ReadFailure,
 } from './errors';

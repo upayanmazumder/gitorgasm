@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
@@ -11,9 +12,11 @@ afterEach(() => vi.restoreAllMocks());
 function renderView() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <ContributorView login="acme" userID="9" />
-    </QueryClientProvider>
+    <NuqsTestingAdapter>
+      <QueryClientProvider client={client}>
+        <ContributorView login="acme" userID="9" />
+      </QueryClientProvider>
+    </NuqsTestingAdapter>
   );
 }
 

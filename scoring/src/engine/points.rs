@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use time::Date;
 
 use crate::ScoringError;
@@ -9,7 +11,8 @@ pub(super) struct Compiled<'a> {
     rules: &'a Ruleset,
     base: [f64; N],
     quota: [Option<u32>; N],
-    zero: [bool; 5],
+    zero: [bool; ZeroPointKind::COUNT],
+    review: HashMap<&'a str, f64>,
 }
 
 impl<'a> Compiled<'a> {
@@ -36,7 +39,8 @@ impl<'a> Compiled<'a> {
             if !value.is_finite() {
                 return Err(ScoringError::NonFiniteRule(field));
             }
-            if value < 0.0 && field != "spamPenalty" && field != "prClosedNoMergePenalty" {
+            let penalty = field == "spamPenalty" || field == "prClosedNoMergePenalty";
+            if (penalty && value > 0.0) || (!penalty && value < 0.0) {
                 return Err(ScoringError::InvalidRule(field));
             }
         }
@@ -51,7 +55,7 @@ impl<'a> Compiled<'a> {
         for r in &rules.daily_quotas {
             quota[r.kind.index()] = Some(r.limit);
         }
-        let mut zero = [false; 5];
+        let mut zero = [false; ZeroPointKind::COUNT];
         for condition in &rules.zero_point_conditions {
             zero[condition.kind as usize] = condition.enabled;
         }
@@ -60,6 +64,11 @@ impl<'a> Compiled<'a> {
             base,
             quota,
             zero,
+            review: rules
+                .review_state_weights
+                .iter()
+                .map(|w| (w.state.as_str(), w.weight))
+                .collect(),
         })
     }
 
@@ -128,13 +137,9 @@ impl<'a> Compiled<'a> {
         }
         state.first[kind] = true;
         if s.kind == SignalType::Review
-            && let Some(weight) = self
-                .rules
-                .review_state_weights
-                .iter()
-                .find(|w| w.state == s.metadata.state.as_deref().unwrap_or("commented"))
+            && let Some(weight) = self.review.get(s.metadata.state.as_deref().unwrap_or("commented"))
         {
-            points *= weight.weight;
+            points *= weight;
         }
         (points, 0.0)
     }

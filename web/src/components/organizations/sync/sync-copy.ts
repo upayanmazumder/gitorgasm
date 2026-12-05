@@ -15,6 +15,12 @@ export const syncErrorReason: Record<SyncError, string> = {
   internal_error: 'Something went wrong on our side.',
 };
 
+// People sync stores the same codes; legacy codes from older workers still read sensibly.
+export function peopleErrorReason(code: string): string {
+  const known: Partial<Record<string, string>> = syncErrorReason;
+  return known[code] ?? `GitHub reported: ${code.replaceAll('_', ' ')}.`;
+}
+
 export function repositoryBadge(state: SyncStatus['state']): { tone: StatusTone; label: string } {
   if (state === 'queued' || state === 'running') return { tone: 'working', label: 'Syncing' };
   if (state === 'failed') return { tone: 'error', label: 'Failed' };
@@ -25,7 +31,7 @@ export function repositoryBadge(state: SyncStatus['state']): { tone: StatusTone;
 // Older servers report no processing, so this only says that work remains.
 export function scoringNote(status: SyncStatus, pending: boolean): string | null {
   if (pending) return 'Collecting activity or scoring is in progress.';
-  if (status.scoring.input_version < 2) {
+  if (status.scoring.input_version < 3) {
     return "Activity is still being collected. Scores appear once it's done.";
   }
   return status.scoring.last_scored_at ? null : 'No scores are ready yet.';

@@ -31,6 +31,23 @@ export function ReadError({
 }: Props) {
   const failure = readFailure(error, subject, org, rateLimited);
 
+  if (failure.notFound) {
+    return (
+      <ErrorState
+        pose="shrug"
+        title={failure.message}
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <LinkButton href={routes.organizations}>Your organizations</LinkButton>
+            <LinkButton variant="outline" native href={routes.auth.login}>
+              Refresh GitHub access
+            </LinkButton>
+          </div>
+        }
+      />
+    );
+  }
+
   if (failure.signIn || failure.denied) {
     return (
       <ErrorState

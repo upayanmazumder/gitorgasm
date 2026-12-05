@@ -33,7 +33,7 @@ export function fromQuery(query: ScoreQuery): ScoreFormValues {
     repository: filter?.repositories?.[0] ?? '',
     userId: filter?.users?.[0]?.toString() ?? '',
     kinds: filter?.kinds?.join(', ') ?? '',
-    excludeBots: filter?.excludeBots ?? false,
+    excludeBots: filter?.excludeBots ?? true,
     rules: query.rules ? JSON.stringify(query.rules, null, 2) : '',
     sourceQuery: query,
   };

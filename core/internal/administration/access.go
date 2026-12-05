@@ -9,9 +9,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/authn"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/permissions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
@@ -144,15 +146,30 @@ func (a *Authorizer) check(ctx context.Context, userID int64, sessionHash []byte
 	manager := authn.Manager{Pool: a.Pool, GitHub: a.GitHub, Keyring: a.Keyring, Skew: a.TokenRefreshSkew, Now: a.Now}
 	token, err := manager.Valid(ctx, userID, sessionHash)
 	if err != nil {
-		var failure *authn.TokenError
-		if errors.As(err, &failure) {
+		if failure, ok := errors.AsType[*authn.TokenError](err); ok {
 			return nil, &AccessError{Status: failure.Status, Code: failure.Code, Message: failure.Message}
 		}
 		return nil, internalAccessError()
 	}
-	inst, err := a.GitHub.GetInstallation(ctx, tenant.InstallationID)
-	if err != nil {
-		return nil, githubAccessError(err)
+	// Both lookups run together; their results are still judged in the order below, so
+	// installation_suspended and members_permission_required win over membership outcomes.
+	var (
+		inst                   *models.Installation
+		membership             *models.Membership
+		instErr, membershipErr error
+		lookups                errgroup.Group
+	)
+	lookups.Go(func() error {
+		inst, instErr = a.GitHub.GetInstallation(ctx, tenant.InstallationID)
+		return nil
+	})
+	lookups.Go(func() error {
+		membership, membershipErr = a.GitHub.OrganizationMembership(ctx, token, tenant.Organization)
+		return nil
+	})
+	_ = lookups.Wait()
+	if instErr != nil {
+		return nil, githubAccessError(instErr)
 	}
 	if inst.ID != tenant.InstallationID || inst.Account == nil || inst.Account.ID != tenant.AccountID || !strings.EqualFold(inst.Account.Name(), tenant.Organization) {
 		return nil, organizationNotFound()
@@ -171,12 +188,11 @@ func (a *Authorizer) check(ctx context.Context, userID int64, sessionHash []byte
 	if requireMembersWrite && !permissions.Satisfies(inst.Permissions["members"], "write") {
 		return deny("members_permission_required")
 	}
-	membership, err := a.GitHub.OrganizationMembership(ctx, token, tenant.Organization)
-	if github.IsKind(err, github.KindNotFound) {
+	if github.IsKind(membershipErr, github.KindNotFound) {
 		return deny("not_owner")
 	}
-	if err != nil {
-		return nil, githubAccessError(err)
+	if membershipErr != nil {
+		return nil, githubAccessError(membershipErr)
 	}
 	if membership.Organization == nil || membership.Organization.ID != tenant.AccountID || !strings.EqualFold(membership.Organization.Login, tenant.Organization) {
 		return nil, organizationNotFound()

@@ -79,7 +79,7 @@ func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner
 	s := &httpapi.Server{
 		Pool: apiPool, SystemPool: systemPool, Jobs: jobClient, Keyring: sealer, Cfg: cfg, GitHub: github.New(gh),
 		Identity: identity.NewSystem(systemPool), Deliveries: webhooks.NewSystem(systemPool),
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now, Scorer: runner,
+		Log: slog.New(slog.DiscardHandler), Now: time.Now, Scorer: runner,
 	}
 
 	doc, err := openapi3.NewLoader().LoadFromFile("../../../../contracts/openapi/v1.yaml")

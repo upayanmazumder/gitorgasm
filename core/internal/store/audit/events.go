@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/audit/auditdb"
 )
+
+var queries = auditdb.New()
 
 // AuditEvent is one security-relevant action.
 type AuditEvent struct {
@@ -26,8 +29,8 @@ func Audit(ctx context.Context, q store.DBTX, e AuditEvent) error {
 	if e.Metadata == nil {
 		meta = []byte("{}")
 	}
-	_, err = q.Exec(ctx, `
-		INSERT INTO audit_events (actor_user_id, installation_id, action, target, request_id, metadata)
-		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6)`, e.ActorUserID, e.InstallationID, e.Action, e.Target, e.RequestID, meta)
-	return err
+	return queries.InsertAuditEvent(ctx, q, auditdb.InsertAuditEventParams{
+		ActorUserID: e.ActorUserID, InstallationID: e.InstallationID, Action: e.Action,
+		Target: e.Target, RequestID: e.RequestID, Metadata: meta,
+	})
 }

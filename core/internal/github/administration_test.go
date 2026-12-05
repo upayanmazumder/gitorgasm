@@ -152,7 +152,7 @@ func TestAdministrationDirectoriesAreBoundedAndPublicSearchIsUnauthenticated(t *
 			_, _ = w.Write([]byte(`[{"id":1,"name":"Core","slug":"core","description":"private"}]`))
 		default:
 			t.Errorf("followed pagination URL: %s", r.URL)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()
@@ -168,7 +168,10 @@ func TestAdministrationDirectoriesAreBoundedAndPublicSearchIsUnauthenticated(t *
 	if calls != 2 {
 		t.Fatalf("eagerly followed %d requests", calls)
 	}
-	encoded, _ := json.Marshal(teams)
+	encoded, err := json.Marshal(teams)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(string(encoded), "private") {
 		t.Fatal("exposed private team details")
 	}

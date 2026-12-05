@@ -1,32 +1,11 @@
-import {
-  useInfiniteQuery,
-  useQuery,
-  type InfiniteData,
-  type UseInfiniteQueryResult,
-  type UseQueryResult,
-} from '@tanstack/react-query';
+import { keepPreviousData, useQuery, type UseQueryResult } from '@tanstack/react-query';
 
-import { request } from '@/api';
-import { createQueryKeys } from '@/lib';
+import { DEFAULT_PERIOD, periodRange, usePageParams, type Period } from '@/components/common';
 
-import {
-  contributorIDSchema,
-  contributorSchema,
-  heatmapSchema,
-  type Contributor,
-  type Heatmap,
-} from './schemas';
+import { contributorQueryOptions, heatmapQueryOptions } from './contributor-query';
+import { contributorIDSchema, type Contributor, type Heatmap } from './schemas';
 
-const contributorKeys = createQueryKeys('contributor');
-const heatmapKeys = createQueryKeys('contributor-heatmap');
-
-interface PageParam {
-  cursor: string | null;
-  from?: string;
-  to?: string;
-}
-
-export type ProfileQuery = UseInfiniteQueryResult<InfiniteData<Contributor>>;
+export type ProfileQuery = UseQueryResult<Contributor>;
 export type HeatmapQuery = UseQueryResult<Heatmap>;
 
 interface ContributorQueries {
@@ -35,35 +14,23 @@ interface ContributorQueries {
   validID: boolean;
 }
 
-export function useContributor(login: string, userID: string): ContributorQueries {
+// The first read has no range, so the server's default window supplies the data_as_of that anchors every other period.
+export function useContributor(login: string, userID: string, period: Period): ContributorQueries {
   const enabled = contributorIDSchema.safeParse(userID).success;
-  const url = `/v1/organizations/${encodeURIComponent(login)}/contributors/${encodeURIComponent(userID)}`;
-  const profile = useInfiniteQuery({
-    queryKey: contributorKeys.detail(url),
-    queryFn: ({ signal, pageParam }) =>
-      request({
-        url,
-        signal,
-        schema: contributorSchema,
-        params: { ...pageParam, cursor: pageParam.cursor ?? undefined, limit: 20 },
-      }),
-    initialPageParam: { cursor: null } as PageParam,
-    getNextPageParam: (last): PageParam | undefined =>
-      last.repositories.next_cursor
-        ? {
-            cursor: last.repositories.next_cursor,
-            from: last.from ?? undefined,
-            to: last.to ?? undefined,
-          }
-        : undefined,
+  const { page, perPage } = usePageParams();
+  const paging = { page, perPage };
+  const base = useQuery({
+    ...contributorQueryOptions(login, userID, {}, paging),
     enabled,
-    retry: false,
+    placeholderData: keepPreviousData,
   });
-  const heatmap = useQuery({
-    queryKey: heatmapKeys.detail(url),
-    queryFn: ({ signal }) => request({ url: `${url}/heatmap`, signal, schema: heatmapSchema }),
-    enabled,
-    retry: false,
+  const anchor = base.data?.state.data_as_of ?? null;
+  const ranged = useQuery({
+    ...contributorQueryOptions(login, userID, periodRange(period, anchor), paging),
+    enabled: enabled && period !== DEFAULT_PERIOD && anchor !== null,
+    placeholderData: keepPreviousData,
   });
+  const profile = period === DEFAULT_PERIOD || anchor === null ? base : ranged;
+  const heatmap = useQuery({ ...heatmapQueryOptions(login, userID), enabled });
   return { profile, heatmap, validID: enabled };
 }

@@ -40,14 +40,14 @@ const collecting = syncStatus({
 afterEach(() => vi.restoreAllMocks());
 
 describe('SyncPanel', () => {
-  it('shows the full card with summary, working progress, and data version', () => {
+  it('shows the full card with summary, and working progress', () => {
     show(collecting);
     expect(screen.getByRole('region', { name: 'Data sync' })).toBeInTheDocument();
     expect(screen.getByText('Repositories')).toBeInTheDocument();
     expect(screen.getByText('Data up to')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Collecting activity from GitHub.');
     expect(screen.getByText('12 of 40')).toBeInTheDocument();
-    expect(screen.getByText('Data version 2')).toBeInTheDocument();
+    expect(screen.queryByText(/Data version/)).not.toBeInTheDocument();
   });
 
   it('keeps the compact view to one status line and the summary', () => {

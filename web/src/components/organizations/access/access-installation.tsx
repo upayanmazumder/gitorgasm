@@ -1,4 +1,4 @@
-import { KeyValueList, SectionCard, StatusBadge } from '@/components/common';
+import { KeyValueList, SectionCard, StatusLabel } from '@/components/common';
 import { Button } from '@/components/ui';
 
 import type { InstallationAccess } from './schemas';
@@ -15,7 +15,7 @@ export function AccessInstallation({ access, checking, onCheck }: Props) {
       title="Installation"
       actions={
         <Button variant="outline" size="sm" disabled={checking} onClick={onCheck}>
-          {checking ? 'Checking…' : 'Check again'}
+          {checking ? 'Checking…' : 'Re-check access'}
         </Button>
       }
     >
@@ -25,9 +25,9 @@ export function AccessInstallation({ access, checking, onCheck }: Props) {
           {
             label: 'Status',
             value: (
-              <StatusBadge tone={access.suspended ? 'error' : 'success'}>
+              <StatusLabel tone={access.suspended ? 'error' : 'success'}>
                 {access.suspended ? 'Suspended' : 'Active'}
-              </StatusBadge>
+              </StatusLabel>
             ),
           },
           {

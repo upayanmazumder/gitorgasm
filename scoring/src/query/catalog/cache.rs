@@ -45,13 +45,11 @@ pub(super) fn score<'a>(
     if cache.entries.len() == capacity {
         cache.entries.pop_front();
     }
+    let index = cache.entries.len();
     cache.entries.push_back(Entry {
         query: query.clone(),
         result,
     });
     cache.misses = cache.misses.saturating_add(1);
-    let Some(entry) = cache.entries.back() else {
-        unreachable!("the newly inserted cache entry must exist");
-    };
-    Ok(&entry.result)
+    Ok(&cache.entries[index].result)
 }

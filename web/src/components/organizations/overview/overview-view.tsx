@@ -1,7 +1,7 @@
 'use client';
 
-import { LoadingCards, PageBody, PageHeader } from '@/components/common';
-import { Skeleton } from '@/components/ui';
+import { isOrganizationMissing } from '@/api';
+import { PageBody, PageHeader, PageSkeleton, PeriodSelect, usePeriod } from '@/components/common';
 
 import { PeriodLabel, useOverview } from '../analytics';
 import { isReadDenied, ReadError } from '../feedback';
@@ -15,7 +15,8 @@ interface Props {
 }
 
 export function OverviewView({ login }: Props) {
-  const overview = useOverview(login);
+  const [period] = usePeriod();
+  const overview = useOverview(login, period);
   const sync = useSyncStatus(login);
   // A failed status read must not trigger refetches from stale scoring state.
   const status = sync.isError ? undefined : sync.data;
@@ -26,15 +27,13 @@ export function OverviewView({ login }: Props) {
     <PageBody>
       <PageHeader
         title={login}
-        description="Your organization at a glance."
+        description={
+          isOrganizationMissing(overview.error) ? undefined : 'Your organization at a glance.'
+        }
+        actions={<PeriodSelect />}
         meta={data && <PeriodLabel from={data.from} to={data.to} />}
       />
-      {overview.isPending && (
-        <>
-          <LoadingCards />
-          <Skeleton className="h-64" />
-        </>
-      )}
+      {overview.isPending && <PageSkeleton />}
       {overview.isError && (
         <ReadError
           error={overview.error}
@@ -53,7 +52,7 @@ export function OverviewView({ login }: Props) {
         ) : (
           <>
             <OverviewStats login={login} overview={data} />
-            <OverviewActivity login={login} overview={data} />
+            <OverviewActivity login={login} overview={data} period={period} />
             <SyncPanel login={login} query={sync} size="full" />
           </>
         ))}

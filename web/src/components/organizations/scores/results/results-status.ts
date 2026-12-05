@@ -26,7 +26,7 @@ export function resultsMessage({ result, stale, pending }: Flags): string | null
   const main = pending
     ? 'Calculating new scores. Previous results stay visible.'
     : stale
-      ? 'These results use older data. Choose Show scores to update them.'
+      ? 'These results use older data. Choose Apply to update them.'
       : provisional
         ? provisionalScores
         : result.fresh

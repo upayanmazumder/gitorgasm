@@ -154,7 +154,7 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 	for i := range many {
 		many[i] = map[string]string{"kind": "login", "login": fmt.Sprintf("user%d", i)}
 	}
-	manyJSON, _ := json.Marshal(many)
+	manyJSON, _ := json.Marshal(many) //nolint:errchkjson // Plain test values always encode.
 	invalid := []struct {
 		body   string
 		status int
@@ -262,19 +262,19 @@ func TestAdministrationReceiptsListOnlyTheActorsRecentOperations(t *testing.T) {
 		t.Fatalf("carol submit = %d", rec.Code)
 	}
 	type list struct {
-		Data       []adminOperation `json:"data"`
-		NextCursor *string          `json:"next_cursor"`
+		Data []adminOperation `json:"data"`
+		Page pageInfo         `json:"page"`
 	}
-	first := decode[list](t, h.do("GET", path, alice, nil, nil))
-	if len(first.Data) != 10 || first.NextCursor == nil || first.Data[0].Results != nil {
-		t.Fatalf("first page = %d items, cursor %v", len(first.Data), first.NextCursor)
+	first := decode[list](t, h.do("GET", path+"?per_page=10", alice, nil, nil))
+	if len(first.Data) != 10 || first.Page != (pageInfo{Page: 1, PerPage: 10, TotalItems: 12, TotalPages: 2}) || first.Data[0].Results != nil {
+		t.Fatalf("first page = %d items, page %+v", len(first.Data), first.Page)
 	}
-	if rec := h.do("GET", path+"?cursor="+*first.NextCursor, carol, nil, nil); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_cursor" {
-		t.Fatalf("cursor of another actor = %d %s", rec.Code, rec.Body)
+	second := decode[list](t, h.do("GET", path+"?per_page=10&page=2", alice, nil, nil))
+	if len(second.Data) != 2 || second.Page.Page != 2 || second.Page.TotalItems != 12 {
+		t.Fatalf("second page = %d items, page %+v", len(second.Data), second.Page)
 	}
-	second := decode[list](t, h.do("GET", path+"?cursor="+*first.NextCursor, alice, nil, nil))
-	if len(second.Data) != 2 || second.NextCursor != nil {
-		t.Fatalf("second page = %d items, cursor %v", len(second.Data), second.NextCursor)
+	if past := decode[list](t, h.do("GET", path+"?per_page=10&page=3", alice, nil, nil)); len(past.Data) != 0 || past.Page.TotalItems != 12 {
+		t.Fatalf("past the end = %+v", past)
 	}
 	seen := map[string]bool{}
 	for _, op := range append(first.Data, second.Data...) {
@@ -286,8 +286,9 @@ func TestAdministrationReceiptsListOnlyTheActorsRecentOperations(t *testing.T) {
 	if carolList := decode[list](t, h.do("GET", path, carol, nil, nil)); len(carolList.Data) != 1 || seen[carolList.Data[0].ID] {
 		t.Fatalf("carol sees %d operations", len(carolList.Data))
 	}
+	assertInvalidPages(h, path, alice)
 	if rec := h.do("GET", path+"?cursor=e30", alice, nil, nil); rec.Code != http.StatusBadRequest {
-		t.Fatalf("malformed cursor = %d", rec.Code)
+		t.Fatalf("retired cursor = %d", rec.Code)
 	}
 }
 
@@ -406,6 +407,10 @@ func TestAdministrationDirectoriesArePagedAndScoped(t *testing.T) {
 		Data       []map[string]any `json:"data"`
 		NextCursor *string          `json:"next_cursor"`
 	}
+	type pagedDir struct {
+		Data []map[string]any `json:"data"`
+		Page pageInfo         `json:"page"`
+	}
 	if _, err := h.pool.Exec(context.Background(), `
 		INSERT INTO organization_members (installation_id, github_user_id, login, role)
 		VALUES (10, 101, 'member1', 'admin'), (10, 102, 'member2', 'admin'),
@@ -414,28 +419,24 @@ func TestAdministrationDirectoriesArePagedAndScoped(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	members := decode[dirPage](t, h.do("GET", base+"members?role=admin&limit=1", alice, nil, nil))
-	if len(members.Data) != 1 || members.Data[0]["login"] != "member1" || members.Data[0]["role"] != "admin" || members.NextCursor == nil {
+	members := decode[pagedDir](t, h.do("GET", base+"members?role=admin&per_page=10", alice, nil, nil))
+	if len(members.Data) != 3 || members.Data[0]["login"] != "member1" || members.Data[0]["role"] != "admin" || members.Data[2]["login"] != "member3" ||
+		members.Page != (pageInfo{Page: 1, PerPage: 10, TotalItems: 3, TotalPages: 1}) {
 		t.Fatalf("members = %+v", members)
 	}
-	if rec := h.do("GET", base+"members?role=member&cursor="+*members.NextCursor, alice, nil, nil); rec.Code != http.StatusBadRequest {
-		t.Fatalf("members cursor reused for another role = %d", rec.Code)
+	if found := decode[pagedDir](t, h.do("GET", base+"members?q=ORDINARY", alice, nil, nil)); len(found.Data) != 1 || found.Data[0]["login"] != "ordinary-member" || found.Page.TotalItems != 1 {
+		t.Fatalf("member search = %+v", found)
 	}
-	if rec := h.do("GET", base+"teams?cursor="+*members.NextCursor, alice, nil, nil); rec.Code != http.StatusBadRequest {
-		t.Fatalf("members cursor reused for teams = %d", rec.Code)
+	if past := decode[pagedDir](t, h.do("GET", base+"members?role=admin&page=2", alice, nil, nil)); len(past.Data) != 0 || past.Page.TotalItems != 3 || past.Page.Page != 2 {
+		t.Fatalf("members past the end = %+v", past)
 	}
+	assertInvalidPages(h, base+"members", alice)
+	assertInvalidPages(h, base+"invitations", alice)
 	if rec := h.do("GET", base+"members?role=owner", alice, nil, nil); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_role" {
 		t.Fatalf("invalid role = %d %s", rec.Code, rec.Body)
 	}
-	cursor := *members.NextCursor
-	for range 2 {
-		members = decode[dirPage](t, h.do("GET", base+"members?role=admin&limit=1&cursor="+cursor, alice, nil, nil))
-		if members.NextCursor != nil {
-			cursor = *members.NextCursor
-		}
-	}
-	if members.NextCursor != nil || members.Data[0]["login"] != "member3" {
-		t.Fatalf("last members page = %+v", members)
+	if rec := h.do("GET", base+"members?cursor=x", alice, nil, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("retired members cursor = %d", rec.Code)
 	}
 
 	teams := decode[dirPage](t, h.do("GET", base+"teams", alice, nil, nil))

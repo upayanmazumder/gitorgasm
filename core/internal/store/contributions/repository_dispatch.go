@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions/contributionsdb"
 )
 
 const liveRepositoryJobStates = `('available', 'pending', 'retryable', 'running', 'scheduled')`
@@ -24,29 +25,15 @@ type RepositoryDispatchWindow struct {
 // The caller holds the exclusive installation ingestion lock until the dispatch commits.
 func PlanRepositoryDispatch(ctx context.Context, tx pgx.Tx, run *ContributionRun, coordinatorID int64, limit int, kind, queueName string) (RepositoryDispatchWindow, error) {
 	var window RepositoryDispatchWindow
-	var valid bool
-	err := tx.QueryRow(ctx, `SELECT true FROM contribution_runs cr
-		JOIN installations i ON i.github_id = cr.installation_id
-		WHERE cr.id = $1 AND cr.installation_id = $2 AND cr.input_version = $3
-		AND cr.source_scope IS NULL AND cr.completed_at IS NULL
-		AND cr.started_at >= statement_timestamp() - ($4 * interval '1 second')
-		AND i.deleted_at IS NULL AND i.suspended_at IS NULL FOR SHARE OF i`,
-		run.ID, run.InstallationID, InputVersion, runResumeLimit.Seconds()).Scan(&valid)
-	if err != nil {
+	if _, err := queries.LockOpenFullRun(ctx, tx, contributionsdb.LockOpenFullRunParams{
+		RunID: run.ID, InstallationID: run.InstallationID, InputVersion: InputVersion, ResumeSecs: runResumeLimit.Seconds()}); err != nil {
 		return window, err
 	}
 	// Tombstones are the only scheduler-side reason to drop a repository's staging.
-	if _, err := tx.Exec(ctx, `WITH gone AS (
-		UPDATE contribution_run_repositories rr SET phase = 'skipped', next_url = '', item_id = '',
-			nested_step = '', nested_url = '', nested_state = '{}', completed_scopes = '{}', completed_kinds = '{}',
-			dispatch_not_before = NULL, dispatch_failed_at = NULL
-		FROM repositories r WHERE rr.run_id = $1 AND r.github_id = rr.repository_id
-			AND r.installation_id = $2 AND r.deleted_at IS NOT NULL AND rr.phase NOT IN ('done', 'skipped')
-		RETURNING rr.repository_id
-	) DELETE FROM staged_contributions s USING gone WHERE s.run_id = $1 AND s.repository_id = gone.repository_id`,
-		run.ID, run.InstallationID); err != nil {
+	if err := queries.SkipDeletedRepositories(ctx, tx, contributionsdb.SkipDeletedRepositoriesParams{RunID: run.ID, InstallationID: run.InstallationID}); err != nil {
 		return window, err
 	}
+	// sqlc cannot express: river_job tables are not in the migrations schema.
 	tag, err := tx.Exec(ctx, `UPDATE contribution_run_repositories rr
 		SET dispatch_failed_at = statement_timestamp(), dispatch_not_before = statement_timestamp() + ($3 * interval '1 second')
 		FROM repositories r WHERE rr.run_id = $1 AND r.github_id = rr.repository_id AND r.installation_id = $2
@@ -62,6 +49,7 @@ func PlanRepositoryDispatch(ctx context.Context, tx pgx.Tx, run *ContributionRun
 			return window, err
 		}
 	}
+	// sqlc cannot express: river_job tables are not in the migrations schema.
 	err = tx.QueryRow(ctx, `WITH live AS MATERIALIZED (
 		SELECT j.id,
 			CASE WHEN j.state IN ('retryable', 'scheduled') THEN j.scheduled_at ELSE statement_timestamp() END AS due
@@ -94,15 +82,9 @@ func AssignRepositoryDispatch(ctx context.Context, q store.DBTX, run *Contributi
 	if _, err := ClaimRunRepository(ctx, q, run, repositoryID); err != nil {
 		return err
 	}
-	tag, err := q.Exec(ctx, `UPDATE contribution_run_repositories rr
-		SET river_job_id = $3, dispatch_coordinator_id = $4, dispatch_not_before = NULL, dispatch_failed_at = NULL,
-			collection_started_at = COALESCE(rr.collection_started_at, rr.checkpoint_at, statement_timestamp())
-		FROM contribution_runs cr, repositories r
-		WHERE rr.run_id = $1 AND rr.repository_id = $2 AND cr.id = rr.run_id AND cr.installation_id = $5
-		AND rr.phase NOT IN ('done', 'skipped') AND r.github_id = rr.repository_id AND r.installation_id = cr.installation_id
-		AND cr.source_scope IS NULL AND cr.completed_at IS NULL
-		AND r.deleted_at IS NULL`, run.ID, repositoryID, jobID, coordinatorID, run.InstallationID)
-	if err == nil && tag.RowsAffected() != 1 {
+	affected, err := queries.AssignRepositoryDispatch(ctx, q, contributionsdb.AssignRepositoryDispatchParams{
+		RunID: run.ID, RepositoryID: repositoryID, JobID: jobID, CoordinatorID: coordinatorID, InstallationID: run.InstallationID})
+	if err == nil && affected != 1 {
 		return pgx.ErrNoRows
 	}
 	return err

@@ -15,12 +15,12 @@ interface Props {
 
 // The link stretches over the card so the timestamp tooltip stays its own focus stop.
 export function OrganizationCard({ organization }: Props) {
-  const { login, repository_count: count } = organization;
+  const { login, github_id: githubId, repository_count: count } = organization;
 
   return (
     <Card className="relative h-full transition-shadow focus-within:ring-2 focus-within:ring-ring hover:ring-foreground/20">
       <CardContent className="flex items-start gap-3">
-        <UserAvatar login={login} />
+        <UserAvatar login={login} githubId={githubId} />
         <div className="min-w-0 flex-1 space-y-2">
           <Link
             href={routes.org(login).overview}

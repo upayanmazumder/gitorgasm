@@ -54,9 +54,7 @@ export function NavUser() {
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<SidebarMenuButton size="lg" aria-label={`Account: ${user.login}`} />}
-          >
+          <DropdownMenuTrigger render={<SidebarMenuButton size="lg" />}>
             <UserAvatar login={user.login} src={user.avatar_url} size="sm" />
             <span className="grid min-w-0 flex-1 text-left leading-tight">
               <span className="truncate font-medium">{user.name ?? user.login}</span>
@@ -82,10 +80,12 @@ export function NavUser() {
               </DropdownMenuSubContent>
             </DropdownMenuSub>
             <DropdownMenuSeparator />
+            {/* eslint-disable-next-line jsx-a11y/anchor-has-content -- the menu item renders the children */}
             <DropdownMenuItem render={<a href={routes.auth.install} />}>
               <Download aria-hidden="true" />
               Install GitHub App
             </DropdownMenuItem>
+            {/* eslint-disable-next-line jsx-a11y/anchor-has-content -- the menu item renders the children */}
             <DropdownMenuItem render={<a href={routes.auth.login} />}>
               <RefreshCw aria-hidden="true" />
               Refresh GitHub access

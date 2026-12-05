@@ -1,15 +1,15 @@
 # Kubernetes manifests
 
-- `base/`: environment-neutral resources. Namespace `gitorgasm` (Pod Security `restricted` enforced), ConfigMap `gitorgasm-core` (generated from `config.env`), PostgreSQL StatefulSet, `api` Deployment (runs `migrate` as an init container), `worker` Deployment, NetworkPolicies (default deny).
+- `base/`: environment-neutral resources. Namespace `gitorgasm` (Pod Security `restricted` enforced), ConfigMap `gitorgasm-core` (generated from `config.env`), PostgreSQL StatefulSet (`updateStrategy: OnDelete`), `api` Deployment (runs `migrate` as an init container), `worker` Deployment, `pgbouncer` Deployment (transaction pooler for the api, ADR 0015), NetworkPolicies (default deny).
 - `overlays/production/`: the single-node k3s cluster. It pins pods to node `vps`, binds PostgreSQL to a static Retain PV on `/srv/data/gitorgasm-postgres`, adds the Ingress for `api-gitorgasm.upayan.dev`, and merges the frontend origin from its own `config.env`.
 
-Validate with `make manifests`. CI renders the production overlay and schema-validates it in `.github/workflows/manifests.yml`.
+Validate with `make manifests`. It renders `deploy/argocd` with `scripts/ksops-stub.sh` standing in for ksops (Secrets get `placeholder` values, nothing is decrypted), then runs kubeconform and kube-linter (`deploy/kube-linter.yaml`). CI does the same in `.github/workflows/manifests.yml`.
 
 ## Configuration
 
 Non-secret settings are in `base/config.env` and `overlays/production/config.env`. The variable names are the names that `core/internal/config/config.go` reads. Kustomize adds a content hash to the ConfigMap name, so a changed value rolls the pods that use it.
 
-The worker overrides `DB_MAX_CONNS` in `base/worker.yaml`. The minimum is `WORKER_CONCURRENCY + max(2, WORKER_CONCURRENCY) + 7`. The GitHub queue shares its allocation with repository collection. The repository queue uses at most two slots.
+The api sets `DB_MAX_CONNS=8` in `base/api.yaml`. The worker uses the config default, which is also the minimum: `WORKER_CONCURRENCY + max(2, WORKER_CONCURRENCY) + 7` (15 at concurrency 4). Never put `DB_MAX_CONNS` in `config.env`; the worker would inherit it and refuse to start. The GitHub queue shares its allocation with repository collection. The repository queue uses at most two slots.
 
 The API init container runs goose before River. Existing production databases already have goose version 1 (`core/internal/db/migrations/00001_core.sql`); new releases apply `00002_schema_hardening.sql` and `00003_concurrent_indexes.sql` forward, then later versions in order. Never replace or renumber version 1. If a migration fails, the new API pod does not start and the old replica continues serving; do not run a down migration in production.
 
@@ -73,9 +73,16 @@ The NetworkPolicies allow only these paths. Every other path is denied.
 - Traefik (`kube-system`, label `app.kubernetes.io/name=traefik`) to `api` on TCP 8080.
 - Namespace `monitoring` to `api` and `worker` on TCP 9090.
 - `api` and `worker` to `postgres` on TCP 5432, and to public IPv4 addresses on TCP 443 (GitHub).
+- `api` to `pgbouncer` on TCP 6432, and `pgbouncer` to `postgres` on TCP 5432.
 - Public HTTP ingress exposes `/v1`, `/v2` and exact `/webhooks/github`; probes and metrics remain private.
 
 An OTLP collector inside the cluster is not reachable. Add an egress rule before you set `OTEL_EXPORTER_OTLP_ENDPOINT`.
+
+## PostgreSQL changes and PgBouncer
+
+The StatefulSet uses `updateStrategy: OnDelete`, so a merged change to `postgres.yaml` does not restart the database. In a quiet window an operator runs `kubectl -n gitorgasm delete pod postgres-0` once, then checks the new settings (for example `SHOW max_connections`). Argo CD never deletes or prunes the StatefulSet (`Delete=false,Prune=false`).
+
+PgBouncer reads the api credentials from `API_DATABASE_URL`. The api uses it once that DSN's host is `pgbouncer:6432` (a `sops edit` of `deploy/argocd/secrets.sops.yaml`); until then PgBouncer is idle. The worker always connects to `postgres` directly.
 
 ## Deployment
 

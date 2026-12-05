@@ -50,8 +50,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.AdministerOrgani
 	if err == nil {
 		return nil
 	}
-	var snooze *river.JobSnoozeError
-	if errors.As(err, &snooze) {
+	if snooze, ok := errors.AsType[*river.JobSnoozeError](err); ok {
 		return snooze // No durable claim and no external request has occurred.
 	}
 	// Neither PostgreSQL nor upstream errors (which may contain credentials) enter River logs.
@@ -266,8 +265,7 @@ func wait(ctx context.Context, interval time.Duration) error {
 }
 
 func accessFailureCode(err error) string {
-	var accessErr *administration.AccessError
-	if errors.As(err, &accessErr) {
+	if accessErr, ok := errors.AsType[*administration.AccessError](err); ok {
 		return allowedAccessCode(accessErr.Code)
 	}
 	return "github_unavailable"

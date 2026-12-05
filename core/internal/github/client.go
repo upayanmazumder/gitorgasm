@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 )
@@ -21,6 +22,7 @@ type Client struct {
 
 	mu     sync.Mutex
 	tokens map[int64]installationToken
+	mint   singleflight.Group // one token request per installation at a time
 }
 
 // New builds an OpenTelemetry-instrumented GitHub client.

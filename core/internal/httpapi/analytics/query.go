@@ -1,17 +1,11 @@
 package analytics
 
 import (
-	"bytes"
-	"encoding/base64"
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
-	"strings"
 	"time"
-
-	analyticsstore "github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 )
 
 func queryValues(r *http.Request, allowed ...string) (url.Values, error) {
@@ -20,13 +14,7 @@ func queryValues(r *http.Request, allowed ...string) (url.Values, error) {
 		return nil, errInvalidQuery
 	}
 	for key, entries := range values {
-		known := false
-		for _, candidate := range allowed {
-			if key == candidate {
-				known = true
-				break
-			}
-		}
+		known := slices.Contains(allowed, key)
 		if !known || len(entries) != 1 || entries[0] == "" {
 			return nil, errInvalidQuery
 		}
@@ -91,46 +79,4 @@ func contributorID(r *http.Request) (int64, error) {
 		return 0, errInvalidQuery
 	}
 	return id, nil
-}
-
-type profileCursor struct {
-	InstallationID int64     `json:"installation_id"`
-	ContributorID  int64     `json:"contributor_id"`
-	From           time.Time `json:"from"`
-	To             time.Time `json:"to"`
-	Name           string    `json:"name"`
-	ID             int64     `json:"id"`
-}
-
-func decodeCursor(value string, installationID, contributorID int64, from, to *time.Time) (*analyticsstore.RepositoryCursor, error) {
-	if value == "" {
-		return nil, nil
-	}
-	if len(value) > 2048 || from == nil || to == nil {
-		return nil, errInvalidCursor
-	}
-	data, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil {
-		return nil, errInvalidCursor
-	}
-	var cursor profileCursor
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&cursor); err != nil {
-		return nil, errInvalidCursor
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF || cursor.ID <= 0 || cursor.Name == "" || cursor.Name != strings.ToLower(cursor.Name) ||
-		cursor.InstallationID != installationID || cursor.ContributorID != contributorID || !cursor.From.Equal(*from) || !cursor.To.Equal(*to) {
-		return nil, errInvalidCursor
-	}
-	return &analyticsstore.RepositoryCursor{Name: cursor.Name, ID: cursor.ID}, nil
-}
-
-func encodeCursor(installationID, contributorID int64, from, to time.Time, last analyticsstore.Repository) (string, error) {
-	data, err := json.Marshal(profileCursor{InstallationID: installationID, ContributorID: contributorID,
-		From: from, To: to, Name: strings.ToLower(last.Name), ID: last.RepositoryID})
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(data), nil
 }

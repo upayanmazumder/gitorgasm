@@ -38,11 +38,24 @@ type ContributionCommitDetail struct {
 	Deletions int64  `json:"deletions"`
 }
 
+// HistoryStart predates GitHub; no activity is collected before it.
+var HistoryStart = time.Date(2008, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 // ContributionWindow uses an exclusive end and preserves the commit lookback.
 type ContributionWindow struct {
 	CommitsSince  time.Time
 	ActivitySince time.Time
 	Until         time.Time
+	// HistoryFloor drops activity before it; forks use their creation date.
+	HistoryFloor time.Time
+	// ForkCompare lists only commits ahead of the parent; nil for non-forks.
+	ForkCompare *ForkCompare
+}
+
+// ForkCompare is a cross-network compare basehead: Base "parentOwner:parentBranch", Head "forkOwner:forkBranch".
+type ForkCompare struct {
+	Base string
+	Head string
 }
 
 const (

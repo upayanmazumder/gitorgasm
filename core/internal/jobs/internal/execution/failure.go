@@ -13,8 +13,7 @@ func GitHubFailureCode(err error) string {
 	if err == nil {
 		return ""
 	}
-	var api *github.APIError
-	if errors.As(err, &api) {
+	if api, ok := errors.AsType[*github.APIError](err); ok {
 		switch api.Kind {
 		case github.KindRateLimited:
 			return "github_rate_limited"

@@ -14,7 +14,7 @@ import {
   PopoverTrigger,
   Switch,
 } from '@/components/ui';
-import { useIsMobile } from '@/hooks/use-mobile';
+import { useIsMobile } from '@/hooks';
 import { formatDate, formatInstantRange, localZoneLabel, parseInstant } from '@/utils/time';
 
 import { hasTimes, toInstants, toRangeValue, type RangeValue } from './date-range';

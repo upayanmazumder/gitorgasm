@@ -181,7 +181,7 @@ func TestVersionZeroSameDayBackfillsAndSkipsPreserveHistory(t *testing.T) {
 	}
 	f.publish(t, run.ID)
 	version, err = contributions.IngestionInputVersion(ctx, f.pool, 11)
-	if err != nil || version != 2 {
+	if err != nil || version != contributions.InputVersion {
 		t.Fatalf("complete coverage version=%d err=%v", version, err)
 	}
 }
@@ -237,7 +237,7 @@ func TestNestedCheckpointEventsAndCommitFactsAreAtomic(t *testing.T) {
 func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	f.exec(t, `INSERT INTO scoring_state (installation_id, generation, input_version, last_ingested_at, data_as_of) VALUES (11, 1, 2, $1, $1)`, sourceTime)
+	f.exec(t, `INSERT INTO scoring_state (installation_id, generation, input_version, last_ingested_at, data_as_of) VALUES (11, 1, $2, $1, $1)`, sourceTime, contributions.InputVersion)
 	f.exec(t, `INSERT INTO contribution_events (installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, source_scope)
 		VALUES (11, 101, 'deleted-comment', 1001, 'alice', 'comment', $1, false, 'comment:9'),
 		(11, 101, 'dismissed', 1001, 'alice', 'review', $1, false, 'pull:8'),
@@ -346,7 +346,7 @@ func TestFullHistoryPublishesAllRealKindsAndPreservesWatermarkOverlap(t *testing
 	}
 	next := f.begin(t, sourceTime.Add(24*time.Hour))
 	if next.FullHistory {
-		t.Fatal("complete version-2 coverage unnecessarily restarted historical collection")
+		t.Fatal("complete current-version coverage unnecessarily restarted historical collection")
 	}
 	progress := f.claim(t, next, 101)
 	if !progress.Window.ActivitySince.Equal(sourceTime.Add(-time.Hour)) || !progress.Window.CommitsSince.Equal(sourceTime.Add(-30*24*time.Hour)) {

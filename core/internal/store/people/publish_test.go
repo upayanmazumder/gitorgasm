@@ -124,7 +124,7 @@ func TestPublishPreservesDirectoryOnFailureAndResumesIdempotently(t *testing.T) 
 		t.Fatalf("directory before contribution publication scored generation %d", generation)
 	}
 	f.exec(t, `INSERT INTO scoring_state (installation_id, generation, last_ingested_at, data_as_of, input_version)
-		VALUES (11, 7, $1, $1, 2)`, directoryTime)
+		VALUES (11, 7, $1, $1, 3)`, directoryTime)
 	run = f.start(t)
 	changed := directoryTeams()
 	changed[0].Name = "Changed Core"
@@ -199,11 +199,11 @@ func TestPublishPreservesDirectoryOnFailureAndResumesIdempotently(t *testing.T) 
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM team_repositories WHERE installation_id = 22`).Scan(&foreignAssociations); err != nil || foreignAssociations != 1 {
 		t.Fatalf("publication changed foreign directory: %d, %v", foreignAssociations, err)
 	}
-	got, err := people.ListMembers(ctx, f.pool, f.actor, 11, "admin", 0, 101)
+	got, _, err := people.ListMembers(ctx, f.pool, f.actor, 11, "admin", "", 0, 100)
 	if err != nil || len(got) != 1 || got[0].ID != 1 || got[0].Role != "admin" {
 		t.Fatalf("filtered stable-ID owner derivation = %+v, %v", got, err)
 	}
-	got, err = people.ListMembers(ctx, f.pool, f.actor, 11, "member", 0, 101)
+	got, _, err = people.ListMembers(ctx, f.pool, f.actor, 11, "member", "", 0, 100)
 	if err != nil || len(got) != 1 || got[0].ID != 2 || got[0].Role != "member" {
 		t.Fatalf("untrusted list role was retained = %+v, %v", got, err)
 	}
@@ -211,7 +211,7 @@ func TestPublishPreservesDirectoryOnFailureAndResumesIdempotently(t *testing.T) 
 	if err := f.pool.QueryRow(ctx, `SELECT role FROM team_memberships WHERE installation_id = 11 AND team_id = 1001 AND github_user_id = 1`).Scan(&maintainer); err != nil || maintainer != "maintainer" {
 		t.Fatalf("stable-ID maintainer role = %q, %v", maintainer, err)
 	}
-	invitations, err := people.ListInvitations(ctx, f.pool, f.actor, 11, 0, 101)
+	invitations, _, err := people.ListInvitations(ctx, f.pool, f.actor, 11, 0, 100)
 	if err != nil || len(invitations) != 1 || invitations[0].InviteeID != nil || invitations[0].InviteeLogin != nil {
 		t.Fatalf("unresolved invitation = %+v, %v", invitations, err)
 	}
@@ -261,48 +261,62 @@ func TestPublishCanonicalDigestTracksMembershipAndEmptyRemovedTeams(t *testing.T
 	}
 }
 
-func TestDirectoryReadsRequireGrantAndUseIdentityKeysets(t *testing.T) {
+func TestDirectoryReadsRequireGrantAndPageByLogin(t *testing.T) {
 	f := newDirectoryFixture(t)
 	ctx := context.Background()
 	if _, err := people.State(ctx, f.pool, f.actor, 22); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("foreign freshness = %v", err)
 	}
-	if _, err := people.ListMembers(ctx, f.pool, f.actor, 22, "", 0, 101); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := people.ListMembers(ctx, f.pool, f.actor, 22, "", "", 0, 100); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("foreign members = %v", err)
 	}
-	if _, err := people.ListInvitations(ctx, f.pool, f.actor, 22, 0, 101); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := people.ListInvitations(ctx, f.pool, f.actor, 22, 0, 100); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("foreign invitations = %v", err)
 	}
-	members, err := people.ListMembers(ctx, f.pool, f.actor, 11, "", 0, 101)
-	if err != nil || members == nil || len(members) != 0 {
-		t.Fatalf("never synced members = %#v, %v", members, err)
+	members, total, err := people.ListMembers(ctx, f.pool, f.actor, 11, "", "", 0, 100)
+	if err != nil || members == nil || len(members) != 0 || total != 0 {
+		t.Fatalf("never synced members = %#v total %d, %v", members, total, err)
 	}
-	invitations, err := people.ListInvitations(ctx, f.pool, f.actor, 11, 0, 101)
-	if err != nil || invitations == nil || len(invitations) != 0 {
-		t.Fatalf("never synced invitations = %#v, %v", invitations, err)
+	invitations, total, err := people.ListInvitations(ctx, f.pool, f.actor, 11, 0, 100)
+	if err != nil || invitations == nil || len(invitations) != 0 || total != 0 {
+		t.Fatalf("never synced invitations = %#v total %d, %v", invitations, total, err)
 	}
 	state, err := people.State(ctx, f.pool, f.actor, 11)
 	if err != nil || state.LastSucceededAt != nil {
 		t.Fatalf("never synced freshness = %+v, %v", state, err)
 	}
 	for id := 1; id <= 102; id++ {
-		f.exec(t, `INSERT INTO organization_members (installation_id, github_user_id, login, role) VALUES (11, $1, $2, 'member')`, id, fmt.Sprintf("user-%d", 103-id))
+		f.exec(t, `INSERT INTO organization_members (installation_id, github_user_id, login, role) VALUES (11, $1, $2, 'member')`, id, fmt.Sprintf("User-%03d", 103-id))
 		f.exec(t, `INSERT INTO organization_invitations (installation_id, github_id, role, invited_at, team_count) VALUES (11, $1, 'direct_member', $2, 0)`, id, directoryTime)
 	}
-	members, err = people.ListMembers(ctx, f.pool, f.actor, 11, "all", 0, 101)
-	if err != nil || len(members) != 101 || members[0].ID != 1 || members[100].ID != 101 {
-		t.Fatalf("lookahead members = %d, %v", len(members), err)
+	members, total, err = people.ListMembers(ctx, f.pool, f.actor, 11, "all", "", 0, 100)
+	if err != nil || len(members) != 100 || total != 102 || members[0].ID != 102 || members[99].ID != 3 {
+		t.Fatalf("first members page = %d total %d, %v", len(members), total, err)
 	}
-	members, err = people.ListMembers(ctx, f.pool, f.actor, 11, "all", 101, 101)
-	if err != nil || len(members) != 1 || members[0].ID != 102 {
-		t.Fatalf("next members = %+v, %v", members, err)
+	members, total, err = people.ListMembers(ctx, f.pool, f.actor, 11, "all", "", 100, 100)
+	if err != nil || len(members) != 2 || total != 102 || members[0].ID != 2 || members[1].ID != 1 {
+		t.Fatalf("next members = %+v total %d, %v", members, total, err)
 	}
-	invitations, err = people.ListInvitations(ctx, f.pool, f.actor, 11, 101, 101)
-	if err != nil || len(invitations) != 1 || invitations[0].ID != 102 {
-		t.Fatalf("next invitations = %+v, %v", invitations, err)
+	members, total, err = people.ListMembers(ctx, f.pool, f.actor, 11, "all", "", 200, 100)
+	if err != nil || len(members) != 0 || total != 102 {
+		t.Fatalf("past-end members = %+v total %d, %v", members, total, err)
+	}
+	members, total, err = people.ListMembers(ctx, f.pool, f.actor, 11, "all", "uSeR-00", 0, 25)
+	if err != nil || len(members) != 9 || total != 9 || members[0].ID != 102 {
+		t.Fatalf("searched members = %+v total %d, %v", members, total, err)
+	}
+	if members, total, err = people.ListMembers(ctx, f.pool, f.actor, 11, "all", "%", 0, 25); err != nil || len(members) != 0 || total != 0 {
+		t.Fatalf("wildcard search was not literal = %+v total %d, %v", members, total, err)
+	}
+	invitations, total, err = people.ListInvitations(ctx, f.pool, f.actor, 11, 100, 100)
+	if err != nil || len(invitations) != 2 || total != 102 || invitations[0].ID != 2 || invitations[1].ID != 1 {
+		t.Fatalf("next invitations = %+v total %d, %v", invitations, total, err)
+	}
+	if _, _, err := people.ListMembers(ctx, f.pool, f.actor, 11, "", "", 0, 101); !errors.Is(err, store.ErrInvalidPage) {
+		t.Fatalf("oversized page = %v", err)
 	}
 	f.exec(t, `DELETE FROM user_installations WHERE user_id = $1 AND installation_id = 11`, f.actor)
-	if _, err := people.ListMembers(ctx, f.pool, f.actor, 11, "", 0, 101); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := people.ListMembers(ctx, f.pool, f.actor, 11, "", "", 0, 100); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("revoked grant members = %v", err)
 	}
 }

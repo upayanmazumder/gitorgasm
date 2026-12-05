@@ -1,0 +1,5 @@
+# zizmor configuration (ci.yml "Workflow lint", make lint).
+rules:
+  # actionlint v1.7.12 rejects the `$/...` self-repository syntax; keep `./...` until it supports it.
+  self-repository:
+    disable: true

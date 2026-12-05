@@ -81,10 +81,7 @@ export function SyncPanel({ login, query, size = 'full' }: Props) {
       actions={syncNow}
       footer={
         status && (
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted-foreground tabular">
-              Data version {status.scoring.input_version}
-            </p>
+          <div className="flex w-full justify-end">
             {!syncStatusPending(status) && (
               <Button
                 variant="ghost"
@@ -92,7 +89,7 @@ export function SyncPanel({ login, query, size = 'full' }: Props) {
                 disabled={query.isFetching}
                 onClick={() => void query.refetch()}
               >
-                Check again
+                Refresh status
               </Button>
             )}
           </div>

@@ -1,7 +1,15 @@
 'use client';
 
-import { DataTable, LoadingRows, SectionCard, StatusBadge, Timestamp } from '@/components/common';
-import { Button } from '@/components/ui';
+import {
+  DataTable,
+  LoadingRows,
+  Pagination,
+  SectionCard,
+  StatusLabel,
+  Timestamp,
+  usePageParams,
+} from '@/components/common';
+import { pluralize } from '@/utils/text';
 
 import { ReadError } from '../../feedback';
 import { useRecentOperations, type Operation, type OperationSummary } from '../data';
@@ -20,12 +28,13 @@ const COUNTED_BY_TARGET = ['invitation_cancellation', 'team_create', 'team_updat
 
 function who(row: OperationSummary) {
   if (!COUNTED_BY_TARGET.includes(row.kind)) return people(row.target_count);
-  return `${row.target_count} ${row.target_count === 1 ? 'target' : 'targets'}`;
+  return `${row.target_count} ${pluralize(row.target_count, 'target')}`;
 }
 
 export function RecentRequests({ login, receipt, active, onOpen, register }: Props) {
-  const list = useRecentOperations(login);
-  const rows = list.data?.pages.flatMap(page => page.data) ?? [];
+  const { page, perPage, setPage, setPerPage } = usePageParams();
+  const list = useRecentOperations(login, { page, per_page: perPage });
+  const data = list.data;
   const statusOf = (row: OperationSummary) =>
     active && active.id === row.id ? active.status : row.status;
 
@@ -33,27 +42,15 @@ export function RecentRequests({ login, receipt, active, onOpen, register }: Pro
     <SectionCard
       title="Recent requests"
       description={`Your latest requests in ${login}, newest first. Open one to see its results.`}
-      footer={
-        list.hasNextPage && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void list.fetchNextPage()}
-            disabled={list.isFetchingNextPage}
-          >
-            Show older requests
-          </Button>
-        )
-      }
     >
       <span tabIndex={-1} ref={register('history')} className="sr-only">
         Recent requests
       </span>
       {list.isPending && <LoadingRows rows={3} columns={4} />}
-      {list.data && (
+      {data && (
         <DataTable
           caption="Recent requests"
-          rows={rows}
+          rows={data.data}
           getKey={row => row.id}
           empty={
             <p className="text-muted-foreground">
@@ -76,12 +73,15 @@ export function RecentRequests({ login, receipt, active, onOpen, register }: Pro
               header: 'Status',
               cell: row => {
                 const status = STATUS[statusOf(row)];
-                return <StatusBadge tone={status.tone}>{status.label}</StatusBadge>;
+                return <StatusLabel tone={status.tone}>{status.label}</StatusLabel>;
               },
             },
             { id: 'created', header: 'Sent', cell: row => <Timestamp value={row.created_at} /> },
           ]}
         />
+      )}
+      {data && data.page.total_pages > 0 && (
+        <Pagination info={data.page} onPageChange={setPage} onPerPageChange={setPerPage} />
       )}
       {list.isError && (
         <ReadError
@@ -89,7 +89,7 @@ export function RecentRequests({ login, receipt, active, onOpen, register }: Pro
           subject="recent requests"
           org={login}
           retrying={list.isFetching}
-          onRetry={() => void (list.isFetchNextPageError ? list.fetchNextPage() : list.refetch())}
+          onRetry={() => void list.refetch()}
         />
       )}
     </SectionCard>

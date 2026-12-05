@@ -65,5 +65,5 @@ func (p *contributionPass) commentEvent(events *[]models.Contribution, comment m
 	if comment.ID <= 0 || comment.CreatedAt.IsZero() {
 		return fmt.Errorf("github comments: missing identity or timestamp")
 	}
-	return p.add(events, historyStart, kind, number(comment.ID), kind+":"+number(comment.ID), comment.User, comment.CreatedAt, models.ContributionMetadata{})
+	return p.add(events, p.floor, kind, number(comment.ID), kind+":"+number(comment.ID), comment.User, comment.CreatedAt, models.ContributionMetadata{})
 }

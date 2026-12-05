@@ -107,9 +107,18 @@ describe('organization grid', () => {
   it('links each organization to its overview and shows its sync state', async () => {
     serve([
       organization,
-      { login: 'beta', repository_count: 1, suspended: true, last_synced_at: null },
+      {
+        login: 'beta',
+        github_id: 12,
+        avatar_url: null,
+        repository_count: 1,
+        suspended: true,
+        last_synced_at: null,
+      },
       {
         login: 'gamma',
+        github_id: 13,
+        avatar_url: null,
         repository_count: 1200,
         suspended: false,
         last_synced_at: '2026-12-04T09:00:00Z',

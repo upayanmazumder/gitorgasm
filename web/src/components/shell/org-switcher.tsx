@@ -27,21 +27,16 @@ export function OrgSwitcher({ login }: { login: string | null }) {
   if (signedOut) return null;
   const section = login ? activeSection(pathname, login) : 'overview';
   const label = login ?? 'Choose organization';
+  const current = organizations.data?.find(org => org.login === login);
 
   return (
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={
-              <SidebarMenuButton
-                size="lg"
-                className="data-popup-open:bg-sidebar-accent"
-                aria-label={`Organization: ${label}. Switch organization`}
-              />
-            }
+            render={<SidebarMenuButton size="lg" className="data-popup-open:bg-sidebar-accent" />}
           >
-            <UserAvatar login={login ?? '?'} size="sm" />
+            <UserAvatar login={login ?? '?'} githubId={current?.github_id} size="sm" />
             <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
             <ChevronsUpDown aria-hidden="true" className="ml-auto" />
           </DropdownMenuTrigger>
@@ -56,7 +51,7 @@ export function OrgSwitcher({ login }: { login: string | null }) {
                   key={org.login}
                   render={<Link href={routes.org(org.login)[section]} />}
                 >
-                  <UserAvatar login={org.login} size="sm" />
+                  <UserAvatar login={org.login} githubId={org.github_id} size="sm" />
                   {org.login}
                 </DropdownMenuItem>
               ))}
@@ -66,6 +61,7 @@ export function OrgSwitcher({ login }: { login: string | null }) {
               <LayoutGrid aria-hidden="true" />
               All organizations
             </DropdownMenuItem>
+            {/* eslint-disable-next-line jsx-a11y/anchor-has-content -- the menu item renders the children */}
             <DropdownMenuItem render={<a href={routes.auth.install} />}>
               <Plus aria-hidden="true" />
               Add organization

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,7 +22,7 @@ var (
 
 const (
 	invalidInputExit = 2
-	maxOutputBytes   = 64 << 20
+	maxOutputBytes   = 32 << 20
 	maxDetailBytes   = 300
 )
 
@@ -55,8 +56,8 @@ func (r *Runner) acquire(ctx context.Context, installationID, userID int64) (fun
 	defer timer.Stop()
 	var releases []func()
 	releaseAll := func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
+		for _, release := range slices.Backward(releases) {
+			release()
 		}
 	}
 	if userID != 0 {
@@ -96,13 +97,13 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 	defer release()
 	cmd := exec.CommandContext(ctx, r.bin, "--validate-query") //nolint:gosec // binary path comes from validated config
 	cmd.Stdin = bytes.NewReader(query)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &truncWriter{max: maxStderrBytes}
+	cmd.Stderr = stderr
 	waitErr := cmd.Run()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return exitError("score query validation", waitErr, &stderr)
+	return exitError("score query validation", waitErr, stderr)
 }
 
 // Calculate consumes input after its snapshot transaction closes, releasing it on every outcome.
@@ -111,8 +112,8 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	cmd := exec.CommandContext(ctx, r.bin) //nolint:gosec // binary path comes from validated config
 	cmd.Stdin = input.file
 	stdout := &limitedBuffer{limit: r.maxOutput}
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	stderr := &truncWriter{max: maxStderrBytes}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	waitErr := cmd.Run()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -120,7 +121,7 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	if stdout.exceeded {
 		return nil, fmt.Errorf("score calculation: output exceeds %d bytes", r.maxOutput)
 	}
-	if err := exitError("score calculation", waitErr, &stderr); err != nil {
+	if err := exitError("score calculation", waitErr, stderr); err != nil {
 		return nil, err
 	}
 	output := stdout.buffer.Bytes()
@@ -131,11 +132,11 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 }
 
 // exitError keeps only the first line of stderr, bounded, so logs never carry input payloads.
-func exitError(op string, err error, stderr *bytes.Buffer) error {
+func exitError(op string, err error, stderr *truncWriter) error {
 	if err == nil {
 		return nil
 	}
-	detail, _, _ := strings.Cut(stderr.String(), "\n")
+	detail, _, _ := strings.Cut(stderr.buf.String(), "\n")
 	if len(detail) > maxDetailBytes {
 		detail = detail[:maxDetailBytes]
 	}
@@ -159,4 +160,21 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 		return 0, errors.New("output limit exceeded")
 	}
 	return b.buffer.Write(p)
+}
+
+// maxStderrBytes keeps the start of stderr, where the scorer writes its one-line diagnostic.
+const maxStderrBytes = 64 << 10
+
+// truncWriter keeps the first max bytes and discards the rest without failing, so a noisy
+// child never blocks on or dies from a full stderr pipe.
+type truncWriter struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (w *truncWriter) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); room > 0 {
+		w.buf.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
 }

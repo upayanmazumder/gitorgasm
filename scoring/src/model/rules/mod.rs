@@ -85,6 +85,11 @@ pub enum ZeroPointKind {
     PrClosedNoMerge,
 }
 
+impl ZeroPointKind {
+    /// Number of zero-point condition kinds.
+    pub const COUNT: usize = 5;
+}
+
 /// A zero-point condition and whether it is enabled.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ZeroPointCondition {

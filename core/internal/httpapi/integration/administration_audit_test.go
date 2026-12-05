@@ -20,14 +20,14 @@ type administrationAuditEntry struct {
 }
 
 type administrationAuditPage struct {
-	Data       []administrationAuditEntry `json:"data"`
-	NextCursor *string                    `json:"next_cursor"`
+	Data []administrationAuditEntry `json:"data"`
+	Page pageInfo                   `json:"page"`
 }
 
-func TestAdministrationAuditIsTenantScopedOrderedAndCursorBound(t *testing.T) {
+func TestAdministrationAuditIsTenantScopedOrderedAndPaged(t *testing.T) {
 	h, gh := newAdminHarness(t)
 	alice := h.seedActor(1, "alice", "token-alice")
-	carol := h.seedActor(3, "carol", "token-carol")
+	h.seedActor(3, "carol", "token-carol")
 	h.seedTenant(4, "globex", 200, 20)
 	h.exec(`INSERT INTO user_installations (user_id, installation_id) VALUES ($1,20)`, h.userID(1))
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"], f.roles["token-carol"] = "admin", "admin" })
@@ -38,18 +38,22 @@ func TestAdministrationAuditIsTenantScopedOrderedAndCursorBound(t *testing.T) {
 			'administration_operation:fixture', '2026-01-01T00:00:00Z', '{"kind":"team_delete","status":"completed"}'::jsonb
 		FROM generate_series(1,105) n`, h.userID(3))
 	h.exec(`INSERT INTO audit_events (installation_id, action, metadata) VALUES (20, 'organization.administration_requested', '{"tenant":"other"}'), (NULL, 'organization.administration_requested', '{"tenant":"historical_unscoped"}')`)
-	firstRec := h.do("GET", path, alice, nil, nil)
+	firstRec := h.do("GET", path+"?per_page=50", alice, nil, nil)
 	first := decode[administrationAuditPage](t, firstRec)
-	if firstRec.Code != http.StatusOK || len(first.Data) != 50 || first.NextCursor == nil || first.Data[0].ActorUserID == nil || *first.Data[0].ActorUserID != h.userID(3) {
+	if firstRec.Code != http.StatusOK || len(first.Data) != 50 || first.Page != (pageInfo{Page: 1, PerPage: 50, TotalItems: 105, TotalPages: 3}) || first.Data[0].ActorUserID == nil || *first.Data[0].ActorUserID != h.userID(3) {
 		t.Fatalf("owner tenant audit = %d %s", firstRec.Code, firstRec.Body)
 	}
-	second := decode[administrationAuditPage](t, h.do("GET", path+"?cursor="+*first.NextCursor, alice, nil, nil))
-	if len(second.Data) != 50 || second.NextCursor == nil {
+	second := decode[administrationAuditPage](t, h.do("GET", path+"?per_page=50&page=2", alice, nil, nil))
+	if len(second.Data) != 50 || second.Page.Page != 2 || second.Page.TotalItems != 105 {
 		t.Fatalf("audit second page = %+v", second)
 	}
-	third := decode[administrationAuditPage](t, h.do("GET", path+"?cursor="+*second.NextCursor, alice, nil, nil))
-	if len(third.Data) != 5 || third.NextCursor != nil {
+	third := decode[administrationAuditPage](t, h.do("GET", path+"?per_page=50&page=3", alice, nil, nil))
+	if len(third.Data) != 5 || third.Page.TotalPages != 3 {
 		t.Fatalf("audit third page = %+v", third)
+	}
+	pastEnd := decode[administrationAuditPage](t, h.do("GET", path+"?per_page=50&page=4", alice, nil, nil))
+	if len(pastEnd.Data) != 0 || pastEnd.Page != (pageInfo{Page: 4, PerPage: 50, TotalItems: 105, TotalPages: 3}) {
+		t.Fatalf("audit past the end = %+v", pastEnd)
 	}
 	previous := int64(1<<63 - 1)
 	for _, entry := range append(append(first.Data, second.Data...), third.Data...) {
@@ -58,18 +62,12 @@ func TestAdministrationAuditIsTenantScopedOrderedAndCursorBound(t *testing.T) {
 		}
 		previous = entry.ID
 	}
-	for _, tc := range []struct{ path, session string }{
-		{path + "?cursor=" + *first.NextCursor, carol},
-		{path + "?action=organization.administration_requested&cursor=" + *first.NextCursor, alice},
-		{"/v1/organizations/globex/administration/audit?cursor=" + *first.NextCursor, alice},
-	} {
-		rec := h.do("GET", tc.path, tc.session, nil, nil)
-		if rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_cursor" {
-			t.Fatalf("cross-scope audit cursor = %d %s", rec.Code, rec.Body)
-		}
+	// Other actors and organizations see their own scope, never this one's rows.
+	if rec := h.do("GET", "/v1/organizations/globex/administration/audit", alice, nil, nil); rec.Code != http.StatusOK || decode[administrationAuditPage](t, rec).Page.TotalItems != 1 {
+		t.Fatalf("other tenant audit = %d %s", rec.Code, rec.Body)
 	}
-	filtered := decode[administrationAuditPage](t, h.do("GET", path+"?action=organization.administration_requested&limit=100", alice, nil, nil))
-	if len(filtered.Data) != 52 || filtered.NextCursor != nil {
+	filtered := decode[administrationAuditPage](t, h.do("GET", path+"?action=organization.administration_requested&per_page=100", alice, nil, nil))
+	if len(filtered.Data) != 52 || filtered.Page.TotalItems != 52 || filtered.Page.TotalPages != 1 {
 		t.Fatalf("exact-action audit filter = %+v", filtered)
 	}
 	for _, entry := range filtered.Data {
@@ -77,11 +75,12 @@ func TestAdministrationAuditIsTenantScopedOrderedAndCursorBound(t *testing.T) {
 			t.Fatalf("wrong filtered action = %s", entry.Action)
 		}
 	}
-	for _, query := range []string{"limit=0", "limit=101", "limit=", "action=invalid", "action=a.b&action=c.d", "cursor=e30", "unexpected=1"} {
+	for _, query := range []string{"per_page=0", "per_page=101", "per_page=", "limit=10", "action=invalid", "action=a.b&action=c.d", "cursor=e30", "unexpected=1"} {
 		if rec := h.do("GET", path+"?"+query, alice, nil, nil); rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid audit query %s = %d %s", query, rec.Code, rec.Body)
 		}
 	}
+	assertInvalidPages(h, path, alice)
 	h.exec(`DELETE FROM user_installations WHERE user_id = $1 AND installation_id = 10`, h.userID(1))
 	if rec := h.do("GET", path, alice, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("audit revoked grant = %d %s", rec.Code, rec.Body)

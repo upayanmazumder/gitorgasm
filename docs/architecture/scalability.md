@@ -26,7 +26,7 @@ This document states how each part of Gitorgasm scales, what limits it, and the 
 Consequences:
 
 - Any replica can serve any request. No sticky sessions.
-- Each replica has its normal `DB_MAX_CONNS` pool plus a separate system pool capped at 2. Production uses API 8 and worker 15; worker requires at least `2 * WORKER_CONCURRENCY + 7`. Include both privileged pools, surge pods, migration and operator reserves when comparing with PostgreSQL `max_connections=60`. The current worst-case ceiling is 56; see the [connection budget](deployment-topology.md#3-resource-budget-and-cluster-fit). Do not raise concurrency or replica counts without revisiting it.
+- Each replica has its normal `DB_MAX_CONNS` pool plus a separate system pool capped at 2. Production uses API 8 and worker 15; worker requires at least `2 * WORKER_CONCURRENCY + 7`. Include both privileged pools, surge pods, migration, PgBouncer's 20 server connections and operator reserves when comparing with PostgreSQL `max_connections=80`. The current worst-case ceiling is 43; see the [connection budget](deployment-topology.md#3-resource-budget-and-cluster-fit). Do not raise concurrency or replica counts without revisiting it.
 - One api replica already rolls without downtime: `maxSurge: 1`, `maxUnavailable: 0`, readiness gate (**Verified**: `deploy/kustomize/base/api.yaml`). **Planned**: a second api replica only if load requires it. One replica is enough for load (**Estimate**). Recheck the connection rule above first.
 - KEDA scale-to-zero is not used for the api (**Decision**): webhook acks must stay inside GitHub's 10 s limit, and a cold start adds latency.
 

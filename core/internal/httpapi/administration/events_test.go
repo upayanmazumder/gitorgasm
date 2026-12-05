@@ -35,7 +35,7 @@ func TestStreamReceiptHeartbeatAndLifetime(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), receiptEventsTiming.lifetime)
 		defer cancel()
 		w := &receiptWriter{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan string, 128)}
-		initial := adminstore.Operation{OperationSummary: adminstore.OperationSummary{ID: "receipt", Status: "queued"}}
+		initial := adminstore.Operation{ID: "receipt", Status: "queued"}
 		var loads, checks atomic.Int64
 		done := make(chan struct{})
 		go func() {
@@ -90,7 +90,7 @@ func TestStreamReceiptHeartbeatAndLifetime(t *testing.T) {
 func TestStreamReceiptAuthorizationLossClosesWithoutJSON(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := &receiptWriter{ResponseRecorder: httptest.NewRecorder()}
-		initial := adminstore.Operation{OperationSummary: adminstore.OperationSummary{Status: "running"}}
+		initial := adminstore.Operation{Status: "running"}
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -125,7 +125,7 @@ func TestStreamReceiptTransportChangesEndAndReconnect(t *testing.T) {
 				case 2:
 					status = terminal
 				}
-				return adminstore.Operation{OperationSummary: adminstore.OperationSummary{ID: "receipt", Status: status}}
+				return adminstore.Operation{ID: "receipt", Status: status}
 			}
 			timing := receiptEventTiming{poll: 5 * time.Millisecond, heartbeat: time.Hour, recheck: time.Hour, lifetime: time.Minute, write: time.Second}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

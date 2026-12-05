@@ -54,7 +54,7 @@ func (w *Worker) apply(ctx context.Context, event string, p *webhookPayload, rec
 			return err
 		}
 	}
-	return store.WithWorker(ctx, w.Pool, p.Installation.ID, func(tx pgx.Tx) error {
+	if err := store.WithWorker(ctx, w.Pool, p.Installation.ID, func(tx pgx.Tx) error {
 		client := river.ClientFromContext[pgx.Tx](ctx)
 		enqueueSync := func(id int64) error {
 			if err := tenancy.SyncRequested(ctx, tx, id); err != nil {
@@ -84,5 +84,23 @@ func (w *Worker) apply(ctx context.Context, event string, p *webhookPayload, rec
 		default:
 			return nil // ping and unsubscribed events are acknowledged without action.
 		}
-	})
+	}); err != nil {
+		return err
+	}
+	// The installer's next request re-reads their GitHub grants, so a new org shows without re-login.
+	if p.Sender != nil && p.Sender.ID > 0 && grantsChanged(event, p.Action) {
+		return w.Deliveries.ExpireUserGrants(ctx, p.Sender.ID)
+	}
+	return nil
+}
+
+func grantsChanged(event, action string) bool {
+	switch event {
+	case "installation":
+		return action == "created" || action == "new_permissions_accepted" || action == "unsuspend"
+	case "installation_repositories":
+		return true
+	default:
+		return false
+	}
 }

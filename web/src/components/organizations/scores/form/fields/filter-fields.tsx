@@ -54,7 +54,7 @@ export function FilterFields({ form, set }: FormFieldsProps) {
       <CollapsibleContent className="pt-4">
         <FieldGroup className="grid gap-4 md:grid-cols-2">
           <Field>
-            <FieldLabel htmlFor="score-search">Search people or repositories</FieldLabel>
+            <FieldLabel htmlFor="score-search">Only activity matching</FieldLabel>
             <Input id="score-search" {...text('search')} />
           </Field>
           <Field>

@@ -1,14 +1,20 @@
 package scores
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/access"
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
@@ -18,9 +24,73 @@ import (
 
 type scoreResponse struct {
 	Data        json.RawMessage     `json:"data"`
+	Page        paging.PageInfo     `json:"page"`
+	Totals      scores.BoardCounts  `json:"totals"`
+	Period      periodBounds        `json:"period"`
 	State       scores.ScoringState `json:"state"`
 	Fresh       bool                `json:"fresh"`
 	Provisional bool                `json:"provisional,omitempty"`
+}
+
+// boardParams selects one page of one score board.
+type boardParams struct {
+	View   string
+	Search string
+	Page   paging.Params
+}
+
+// readBoardParams validates the view, page, per_page and q query parameters.
+func readBoardParams(w http.ResponseWriter, r *http.Request) (boardParams, bool) {
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(r.URL.RawQuery) > 4096 {
+		response.Error(w, r, http.StatusBadRequest, "invalid_query", "query parameters are malformed")
+		return boardParams{}, false
+	}
+	for key, values := range params {
+		if (key != "view" && key != "page" && key != "per_page" && key != "q") || len(values) != 1 {
+			response.Error(w, r, http.StatusBadRequest, "invalid_query", "query parameters are unknown or repeated")
+			return boardParams{}, false
+		}
+	}
+	board := boardParams{View: scores.ViewContributors}
+	if params.Has("view") {
+		board.View = params.Get("view")
+	}
+	if board.View != scores.ViewContributors && board.View != scores.ViewRepositories && board.View != scores.ViewTeams {
+		response.Error(w, r, http.StatusBadRequest, "invalid_query", "view must be contributors, repositories or teams")
+		return boardParams{}, false
+	}
+	search := params.Get("q")
+	if !utf8.ValidString(search) || strings.ContainsFunc(search, unicode.IsControl) {
+		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must be valid UTF-8 without control characters")
+		return boardParams{}, false
+	}
+	board.Search = strings.TrimSpace(search)
+	if utf8.RuneCountInString(board.Search) > 100 {
+		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must contain at most 100 characters")
+		return boardParams{}, false
+	}
+	board.Page, err = paging.Parse(params)
+	if err != nil {
+		paging.WriteError(w, r)
+		return boardParams{}, false
+	}
+	return board, true
+}
+
+// loadPage fills one board page from a stored snapshot. A missing snapshot means
+// its generation was replaced after the caller observed it.
+func (out *scoreResponse) loadPage(ctx context.Context, tx pgx.Tx, id, generation, userID int64, key string, board boardParams) error {
+	rows, total, counts, provisional, found, err := scores.LoadSnapshotPage(ctx, tx, id, generation, userID, key,
+		board.View, board.Search, board.Page.Offset(), board.Page.PerPage)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return scores.ErrStaleGeneration
+	}
+	out.Data, out.Page, out.Totals, out.Provisional = rows, paging.Info(board.Page, total), counts, provisional
+	return nil
 }
 
 func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
@@ -28,32 +98,60 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 	if !ok {
 		return
 	}
-	var state scores.ScoringState
-	var result json.RawMessage
-	var provisional bool
+	board, ok := readBoardParams(w, r)
+	if !ok {
+		return
+	}
+	var out scoreResponse
+	var etag string
+	notModified := false
 	err := scorer.ReadOnlyUser(r.Context(), s.Pool, u.UserID, id, scoreStatementLimit, func(tx pgx.Tx) error {
-		var err error
-		state, err = scores.GetScoringState(r.Context(), tx, id, u.UserID)
+		state, err := scores.GetScoringState(r.Context(), tx, id, u.UserID)
 		if err != nil {
 			return err
 		}
 		if state.ScoredGeneration == 0 {
 			return errScoresPending
 		}
-		result, provisional, err = scores.LoadDefaultSnapshot(r.Context(), tx, id, state.ScoredGeneration, u.UserID)
+		fresh := scoreFresh(state, s.Now())
+		etag, err = scoreETag(state, fresh, board)
 		if err != nil {
 			return err
 		}
-		if result == nil {
-			return errors.New("default score snapshot missing")
+		if response.NotModified(r, etag) {
+			notModified = true
+			return nil
 		}
+		if err := out.loadPage(r.Context(), tx, id, state.ScoredGeneration, u.UserID, "default", board); err != nil {
+			return err
+		}
+		out.State, out.Period = state, defaultPeriod(state.DataAsOf)
+		out.Fresh = !out.Provisional && fresh
 		return nil
 	})
 	if err != nil {
 		s.scoreError(w, r, err)
 		return
 	}
-	response.JSON(w, http.StatusOK, scoreResponse{Data: result, State: state, Fresh: !provisional && scoreFresh(state, s.Now()), Provisional: provisional})
+	if response.Cacheable(w, r, etag) || notModified {
+		return
+	}
+	response.JSON(w, http.StatusOK, out)
+}
+
+// scoreETag validates a default board page from scoring state alone: rescoring changes
+// the scored generation or last_scored_at, and freshness can expire without a write.
+func scoreETag(state scores.ScoringState, fresh bool, board boardParams) (string, error) {
+	encoded, err := json.Marshal(state)
+	if err != nil {
+		return "", err
+	}
+	parts := []string{
+		strconv.FormatInt(state.ScoredGeneration, 10), board.View, strconv.Itoa(board.Page.Page),
+		strconv.Itoa(board.Page.PerPage), board.Search, strconv.FormatBool(state.InputProvisional),
+		strconv.FormatBool(fresh), string(encoded),
+	}
+	return response.ETag([]byte(strings.Join(parts, "|"))), nil
 }
 
 func scoreFresh(state scores.ScoringState, now time.Time) bool {

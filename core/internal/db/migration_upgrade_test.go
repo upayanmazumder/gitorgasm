@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net/url"
@@ -118,7 +117,7 @@ func testUpgradeFromVersion(t *testing.T, version int64) {
 			t.Fatal(err)
 		}
 	}
-	if err := Migrate(ctx, pool, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("upgrade deployed schema: %v", err)
 	}
 	if version == 6 {

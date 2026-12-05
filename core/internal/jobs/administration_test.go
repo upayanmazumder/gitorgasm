@@ -291,8 +291,7 @@ func TestAdministrationGlobalLockSerializesDistinctBatches(t *testing.T) {
 	// A separately constructed worker represents another process/replica sharing PostgreSQL.
 	replica := *a.worker
 	err := replica.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: second, InstallationID: instID}})
-	var snooze *river.JobSnoozeError
-	if !errors.As(err, &snooze) {
+	if _, ok := errors.AsType[*river.JobSnoozeError](err); !ok {
 		close(release)
 		t.Fatalf("contending batch = %v; want snooze", err)
 	}
@@ -500,8 +499,7 @@ func TestAdministrationLockDoesNotBlockAnotherInstallation(t *testing.T) {
 	}
 	replica := *a.worker
 	err = replica.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: secondID, InstallationID: other}})
-	var snooze *river.JobSnoozeError
-	if errors.As(err, &snooze) {
+	if _, ok := errors.AsType[*river.JobSnoozeError](err); ok {
 		close(release)
 		t.Fatalf("another installation's batch was snoozed by the lock: %v", err)
 	}
@@ -637,7 +635,7 @@ func TestAdministrationPrechecksNoopsSelfRemovalAndConflicts(t *testing.T) {
 		{"absent team", `{"kind":"team_delete","mode":"execute","targets":[{"kind":"team","slug":"missing"}]}`, "missing=unchanged:team_not_found", nil},
 		{"create conflict", `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"core","privacy":"closed"}}`, "core=failed:team_conflict", nil},
 		{"update conflict", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"name":"Existing People"}}`, "core=failed:team_conflict", func(f *orgGitHub) {
-			f.resources["other"] = models.TeamResource{Team: models.Team{ID: 8, Name: "Existing People", Slug: "other"}}
+			f.resources["other"] = models.TeamResource{ID: 8, Name: "Existing People", Slug: "other"}
 		}},
 		{"update noop", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"privacy":"closed"}}`, "core=unchanged:team_unchanged", nil},
 	} {

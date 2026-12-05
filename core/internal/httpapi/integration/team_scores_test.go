@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -17,22 +18,48 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/people"
 )
 
+// scoreRow is the union of the contributor, repository and team row fields the tests read.
+type scoreRow struct {
+	ID    int64   `json:"userId"`
+	Name  string  `json:"repoName"`
+	Slug  string  `json:"teamSlug"`
+	Count int     `json:"memberCount"`
+	Score float64 `json:"score"`
+}
+
+type scoreBoard struct {
+	Data []scoreRow `json:"data"`
+	Page struct {
+		TotalItems int64 `json:"total_items"`
+	} `json:"page"`
+	Totals struct {
+		Contributors int64 `json:"contributors"`
+		Repositories int64 `json:"repositories"`
+		Teams        int64 `json:"teams"`
+	} `json:"totals"`
+}
+
 type numericalBoards struct {
-	Data struct {
-		Contributors []struct {
-			ID    int64   `json:"userId"`
-			Score float64 `json:"score"`
-		} `json:"contributors"`
-		Repositories []struct {
-			Name  string  `json:"repoName"`
-			Score float64 `json:"score"`
-		} `json:"repositories"`
-		Teams []struct {
-			Slug  string  `json:"teamSlug"`
-			Count int     `json:"memberCount"`
-			Score float64 `json:"score"`
-		} `json:"teams"`
-	} `json:"data"`
+	Contributors, Repositories, Teams []scoreRow
+}
+
+// fetchBoards reads each board's single 100-row page of the default snapshot.
+func fetchBoards(t *testing.T, h *harness, session string) (numericalBoards, *httptest.ResponseRecorder) {
+	t.Helper()
+	var boards numericalBoards
+	var last *httptest.ResponseRecorder
+	for view, target := range map[string]*[]scoreRow{"contributors": &boards.Contributors, "repositories": &boards.Repositories, "teams": &boards.Teams} {
+		last = h.do("GET", "/v1/organizations/acme/scores?per_page=100&view="+view, session, nil, nil)
+		if last.Code != http.StatusOK {
+			t.Fatalf("scores %s = %d %s", view, last.Code, last.Body)
+		}
+		board := decode[scoreBoard](t, last)
+		if int64(len(board.Data)) != board.Page.TotalItems {
+			t.Fatalf("%s page = %s", view, last.Body)
+		}
+		*target = board.Data
+	}
+	return boards, last
 }
 
 func TestCompleteTeamScoresAndMembershipOnlyRescore(t *testing.T) {
@@ -93,26 +120,22 @@ func TestCompleteTeamScoresAndMembershipOnlyRescore(t *testing.T) {
 	if err := worker.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: 10, Generation: generation}}); err != nil {
 		t.Fatal(err)
 	}
-	rec := h.do("GET", "/v1/organizations/acme/scores", session, nil, nil)
-	got := decode[numericalBoards](t, rec)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("scores = %d %s", rec.Code, rec.Body)
-	}
+	got, rec := fetchBoards(t, h, session)
 	users := map[int64]float64{}
-	for _, row := range got.Data.Contributors {
+	for _, row := range got.Contributors {
 		users[row.ID] = row.Score
 	}
-	if users[1] != 9 || users[2] != 6 || users[5] != 0 || len(got.Data.Repositories) != 1 || got.Data.Repositories[0].Name != "acme/api" || got.Data.Repositories[0].Score != 15 {
+	if users[1] != 9 || users[2] != 6 || users[5] != 0 || len(got.Repositories) != 1 || got.Repositories[0].Name != "acme/api" || got.Repositories[0].Score != 15 {
 		t.Fatalf("numerical totals = %s", rec.Body)
 	}
 	want := map[string]struct {
 		score float64
 		count int
 	}{"engineering": {15, 2}, "other-repo": {0, 2}, "no-repos": {0, 2}, "empty": {0, 0}}
-	if len(got.Data.Teams) != len(want) {
+	if len(got.Teams) != len(want) {
 		t.Fatalf("team definitions missing: %s", rec.Body)
 	}
-	for _, row := range got.Data.Teams {
+	for _, row := range got.Teams {
 		expected, ok := want[row.Slug]
 		if !ok || row.Score != expected.score || row.Count != expected.count {
 			t.Fatalf("team restriction/count mismatch: %s", rec.Body)
@@ -164,19 +187,18 @@ func TestCompleteTeamScoresAndMembershipOnlyRescore(t *testing.T) {
 	if err := worker.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: 10, Generation: generation}}); err != nil {
 		t.Fatal(err)
 	}
-	after := h.do("GET", "/v1/organizations/acme/scores", session, nil, nil)
-	changed := decode[numericalBoards](t, after)
-	if len(changed.Data.Contributors) != len(users) || len(changed.Data.Teams) != len(want) {
+	changed, after := fetchBoards(t, h, session)
+	if len(changed.Contributors) != len(users) || len(changed.Teams) != len(want) {
 		t.Fatalf("membership-only publication lost rows: %s", after.Body)
 	}
-	for _, row := range changed.Data.Contributors {
+	for _, row := range changed.Contributors {
 		score, ok := users[row.ID]
 		if !ok || row.Score != score {
 			t.Fatalf("membership-only change modified contributor: %s", after.Body)
 		}
 	}
 	found := false
-	for _, row := range changed.Data.Teams {
+	for _, row := range changed.Teams {
 		if row.Slug == "engineering" {
 			found = true
 			if row.Score != 9 || row.Count != 1 {

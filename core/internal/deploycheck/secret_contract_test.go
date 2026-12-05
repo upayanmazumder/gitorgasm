@@ -121,18 +121,25 @@ func checkContract(documents []document) error {
 	return errors.Join(failures...)
 }
 
-func TestProductionSecretContract(t *testing.T) {
+// repoRoot returns the repository root, located from this source file.
+func repoRoot(t *testing.T) string {
+	t.Helper()
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("cannot locate deployment files")
 	}
-	root := filepath.Join(filepath.Dir(source), "..", "..", "..")
+	return filepath.Join(filepath.Dir(source), "..", "..", "..")
+}
+
+func TestProductionSecretContract(t *testing.T) {
+	root := repoRoot(t)
 	var documents []document
 	for _, name := range []string{
 		"deploy/argocd/secrets.sops.yaml",
 		"deploy/kustomize/base/api.yaml",
 		"deploy/kustomize/base/worker.yaml",
 		"deploy/kustomize/base/postgres.yaml",
+		"deploy/kustomize/base/pgbouncer.yaml",
 	} {
 		file, err := os.Open(filepath.Join(root, name))
 		if err != nil {

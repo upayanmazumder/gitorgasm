@@ -1,4 +1,4 @@
-import { StatusBadge, Timestamp } from '@/components/common';
+import { StatusLabel, Timestamp } from '@/components/common';
 
 import type { Organization } from '../model';
 
@@ -7,13 +7,13 @@ interface Props {
 }
 
 export function SyncState({ organization }: Props) {
-  if (organization.suspended) return <StatusBadge tone="error">Suspended</StatusBadge>;
+  if (organization.suspended) return <StatusLabel tone="error">Suspended</StatusLabel>;
   if (organization.last_synced_at === null)
-    return <StatusBadge tone="working">First sync pending</StatusBadge>;
+    return <StatusLabel tone="working">First sync pending</StatusLabel>;
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-      <StatusBadge tone="success">Synced</StatusBadge>
+      <StatusLabel tone="success">Synced</StatusLabel>
       <Timestamp value={organization.last_synced_at} className="relative z-10" />
     </div>
   );

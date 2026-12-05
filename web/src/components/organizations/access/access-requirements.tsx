@@ -1,7 +1,6 @@
 'use client';
 
-import { DataTable, SectionCard, StatusBadge, type Column } from '@/components/common';
-import { Badge } from '@/components/ui';
+import { DataTable, SectionCard, StatusLabel, type Column } from '@/components/common';
 
 import {
   FEATURE_LABELS,
@@ -21,16 +20,16 @@ const columns: Column<Requirement>[] = [
   {
     id: 'needed',
     header: 'Needed',
-    cell: row => <Badge variant="secondary">{row.required}</Badge>,
+    cell: row => row.required,
   },
   {
     id: 'granted',
     header: 'Granted',
     cell: row => (
       <span className="inline-flex flex-wrap items-center gap-2">
-        <StatusBadge tone={row.satisfied ? 'success' : 'error'}>
+        <StatusLabel tone={row.satisfied ? 'success' : 'error'}>
           {row.satisfied ? 'Granted' : 'Missing'}
-        </StatusBadge>
+        </StatusLabel>
         {!row.satisfied && row.granted && (
           <span className="text-sm text-muted-foreground">Has {row.granted}</span>
         )}

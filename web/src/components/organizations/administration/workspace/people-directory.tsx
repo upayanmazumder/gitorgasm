@@ -1,18 +1,24 @@
 import { useState } from 'react';
+import Link from 'next/link';
 
 import {
   DataTable,
   EmptyState,
   LoadingRows,
+  Pagination,
   SectionCard,
+  usePageParams,
   UserAvatar,
+  useSearchParam,
   type Column,
 } from '@/components/common';
-import { Badge, Button } from '@/components/ui';
+import { routes } from '@/lib';
 
 import { ReadError } from '../../feedback';
 import { useMemberDirectory, type MemberRole } from '../data';
 import { RoleFilter } from '../editor/role-filter';
+import { roleLabel } from '../model';
+import { MemberSearch } from './member-search';
 
 interface Member {
   id: number;
@@ -20,66 +26,68 @@ interface Member {
   role: 'member' | 'admin';
 }
 
-const COLUMNS: Column<Member>[] = [
-  {
-    id: 'member',
-    header: 'Member',
-    cell: row => (
-      <span className="flex items-center gap-3">
-        <UserAvatar login={row.login} size="sm" />
-        <span className="font-medium wrap-anywhere">{row.login}</span>
-      </span>
-    ),
-  },
-  {
-    id: 'role',
-    header: 'Role',
-    cell: row => (
-      <Badge variant={row.role === 'admin' ? 'secondary' : 'outline'}>
-        {row.role === 'admin' ? 'Owner' : 'Member'}
-      </Badge>
-    ),
-  },
-  { id: 'id', header: 'GitHub ID', align: 'end', cell: row => row.id },
-];
+function columns(org: string): Column<Member>[] {
+  return [
+    {
+      id: 'member',
+      header: 'Member',
+      cell: row => (
+        <span className="flex items-center gap-3">
+          <UserAvatar login={row.login} githubId={row.id} size="sm" />
+          <Link
+            href={routes.org(org).contributor(row.id)}
+            className="font-medium wrap-anywhere underline-offset-4 hover:underline"
+          >
+            {row.login}
+          </Link>
+        </span>
+      ),
+    },
+    { id: 'role', header: 'Role', cell: row => roleLabel(row.role) },
+  ];
+}
 
 export function PeopleDirectory({ login }: { login: string }) {
   const [role, setRole] = useState<MemberRole>('all');
-  const query = useMemberDirectory(login, role);
-  const rows = query.data?.pages.flatMap(page => page.data) ?? [];
+  const { page, perPage, setPage, setPerPage } = usePageParams();
+  const search = useSearchParam();
+  const query = useMemberDirectory(login, {
+    role,
+    page,
+    per_page: perPage,
+    ...(search.q ? { q: search.q } : {}),
+  });
+  const data = query.data;
+
   return (
     <SectionCard
       title="Members"
       description="Members from the last sync. Recent changes on GitHub can take a moment to show up."
-      actions={<RoleFilter label="Role" value={role} onChange={setRole} />}
-      footer={
-        query.hasNextPage && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={query.isFetchingNextPage}
-            onClick={() => void query.fetchNextPage()}
-          >
-            Show more members
-          </Button>
-        )
+      actions={
+        <RoleFilter
+          label="Role"
+          value={role}
+          onChange={next => {
+            setRole(next);
+            void setPage(1);
+          }}
+        />
       }
     >
       <div className="space-y-4">
-        {query.isPending ? (
-          <LoadingRows columns={3} />
-        ) : (
-          (rows.length > 0 || !query.isError) && (
-            <DataTable
-              caption={`Members of ${login}`}
-              columns={COLUMNS}
-              rows={rows}
-              getKey={row => String(row.id)}
-              empty={
-                <EmptyState pose="search" title="No members match this role" headingLevel={3} />
-              }
-            />
-          )
+        <MemberSearch value={search.text} onChange={search.setText} onClear={search.clear} />
+        {query.isPending && <LoadingRows columns={2} />}
+        {data && (
+          <DataTable
+            caption={`Members of ${login}`}
+            columns={columns(login)}
+            rows={data.data}
+            getKey={row => String(row.id)}
+            empty={<EmptyState pose="search" title="No members match" headingLevel={3} />}
+          />
+        )}
+        {data && data.page.total_pages > 0 && (
+          <Pagination info={data.page} onPageChange={setPage} onPerPageChange={setPerPage} />
         )}
         {query.isError && (
           <ReadError
@@ -87,9 +95,7 @@ export function PeopleDirectory({ login }: { login: string }) {
             subject="members"
             org={login}
             retrying={query.isFetching}
-            onRetry={() =>
-              void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())
-            }
+            onRetry={() => void query.refetch()}
           />
         )}
       </div>

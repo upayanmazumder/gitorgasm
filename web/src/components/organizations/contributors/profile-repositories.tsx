@@ -1,16 +1,21 @@
-import type { ReactNode } from 'react';
 import { ExternalLink } from 'lucide-react';
 
-import { DataTable, SectionCard, type Column } from '@/components/common';
+import {
+  AFTER_FIRST_SYNC,
+  DataTable,
+  Pagination,
+  SectionCard,
+  usePageParams,
+  type Column,
+} from '@/components/common';
 import { formatCount } from '@/utils/number';
 
 import { eventTotal } from '../analytics';
-import type { Repository } from './data';
+import type { Contributor, Repository } from './data';
 
 interface Props {
-  repositories: Repository[];
+  repositories: Contributor['repositories'];
   collected: boolean;
-  footer?: ReactNode;
 }
 
 function githubUrl(fullName: string) {
@@ -53,22 +58,30 @@ const columns: Column<Repository>[] = [
   },
 ];
 
-export function ProfileRepositories({ repositories, collected, footer }: Props) {
+export function ProfileRepositories({ repositories, collected }: Props) {
+  const { setPage, setPerPage } = usePageParams();
   return (
-    <SectionCard title="Repositories" footer={footer}>
-      <DataTable
-        caption="Events and line changes by repository in this period"
-        columns={columns}
-        rows={repositories}
-        getKey={repository => String(repository.repository_id)}
-        empty={
-          <p className="text-muted-foreground">
-            {collected
-              ? 'No repository activity in this period.'
-              : 'Repository activity shows up after the first sync.'}
-          </p>
-        }
-      />
+    <SectionCard title="Repositories">
+      <div className="space-y-4">
+        <DataTable
+          caption="Events and line changes by repository in this period"
+          columns={columns}
+          rows={repositories.data}
+          getKey={repository => String(repository.repository_id)}
+          empty={
+            <p className="text-muted-foreground">
+              {collected ? 'No repository activity in this period.' : AFTER_FIRST_SYNC}
+            </p>
+          }
+        />
+        {repositories.page.total_pages > 0 && (
+          <Pagination
+            info={repositories.page}
+            onPageChange={setPage}
+            onPerPageChange={setPerPage}
+          />
+        )}
+      </div>
     </SectionCard>
   );
 }

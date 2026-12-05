@@ -1,8 +1,17 @@
 'use client';
 
-import { ErrorState, LoadingCards, PageBody, PageHeader } from '@/components/common';
-import { LinkButton, Skeleton } from '@/components/ui';
+import { isOrganizationMissing } from '@/api';
+import {
+  ErrorState,
+  PageBody,
+  PageHeader,
+  PageSkeleton,
+  PeriodSelect,
+  usePeriod,
+} from '@/components/common';
+import { LinkButton } from '@/components/ui';
 import { routes } from '@/lib/routes';
+import { displayLogin } from '@/utils/text';
 
 import { DataStatus, PeriodLabel } from '../analytics/display';
 import { isReadDenied, ReadError } from '../feedback';
@@ -15,18 +24,22 @@ interface Props {
 }
 
 export function ContributorView({ login, userID }: Props) {
-  const { profile, heatmap, validID } = useContributor(login, userID);
-  const first = isReadDenied(profile.error) ? undefined : profile.data?.pages[0];
+  const [period] = usePeriod();
+  const { profile, heatmap, validID } = useContributor(login, userID, period);
+  const first = isReadDenied(profile.error) ? undefined : profile.data;
 
   return (
     <PageBody>
       <PageHeader
-        title={first ? first.user_login || `User ${first.user_id}` : 'Contributor'}
-        description="Contributor activity"
+        title={first ? displayLogin(first.user_login, first.user_id) : 'Contributor'}
+        description={isOrganizationMissing(profile.error) ? undefined : 'Contributor activity'}
         actions={
-          <LinkButton variant="outline" href={routes.org(login).analytics}>
-            Back to analytics
-          </LinkButton>
+          <>
+            <PeriodSelect />
+            <LinkButton variant="outline" href={routes.org(login).analytics}>
+              Back to analytics
+            </LinkButton>
+          </>
         }
         meta={first && <PeriodLabel from={first.from} to={first.to} />}
       />
@@ -38,13 +51,8 @@ export function ContributorView({ login, userID }: Props) {
         />
       ) : (
         <>
-          {profile.isPending && (
-            <>
-              <LoadingCards />
-              <Skeleton className="h-40" />
-            </>
-          )}
-          {profile.isError && (!profile.isFetchNextPageError || !first) && (
+          {profile.isPending && <PageSkeleton height="h-40" />}
+          {profile.isError && !first && (
             <ReadError
               error={profile.error}
               subject="contributor activity"

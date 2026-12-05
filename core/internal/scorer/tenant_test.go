@@ -17,7 +17,7 @@ func fakeBinary(t *testing.T) (bin string, release func()) {
 	gate := filepath.Join(dir, "release")
 	bin = filepath.Join(dir, "score")
 	script := "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n*hold*) while [ ! -e '" + gate + "' ]; do sleep 0.01; done;;\nesac\n"
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // test helper script
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var once bool
@@ -163,7 +163,7 @@ func TestCalculateReleasesInputAfterEveryOutcome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bin := filepath.Join(t.TempDir(), "score")
-			if err := os.WriteFile(bin, []byte(tc.script), 0o700); err != nil { //nolint:gosec // test executable
+			if err := os.WriteFile(bin, []byte(tc.script), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			runner := New(bin, 1, time.Second)

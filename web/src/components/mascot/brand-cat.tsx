@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { useReducedMotion } from '@/hooks';
+
 import { MascotFigure } from './mascot-figure';
-import { useReducedMotionPreference } from './use-reduced-motion-preference';
 
 const WAVE_MS = 1600;
 
 export function BrandCat({ collapsed }: { collapsed: boolean }) {
-  const reduced = useReducedMotionPreference();
+  const reduced = useReducedMotion();
   const [run, setRun] = useState(0);
   const [waving, setWaving] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);

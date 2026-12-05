@@ -84,8 +84,7 @@ func TestConcurrentSyncOfSameInstallationIsDeferred(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now})
-	var snooze *river.JobSnoozeError
-	if !errors.As(err, &snooze) {
+	if _, ok := errors.AsType[*river.JobSnoozeError](err); !ok {
 		t.Fatalf("err = %v, want snooze while another pass holds the lock", err)
 	}
 	if f.tokenMints.Load() != 0 {

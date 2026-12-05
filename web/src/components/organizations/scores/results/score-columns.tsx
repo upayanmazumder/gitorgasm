@@ -1,9 +1,9 @@
 import Link from 'next/link';
 
 import { UserAvatar, type Column } from '@/components/common';
-import { Badge } from '@/components/ui';
 import { routes } from '@/lib/routes';
-import { formatCount } from '@/utils/number';
+import { formatCount, formatScore } from '@/utils/number';
+import { displayLogin } from '@/utils/text';
 
 import type { ContributorScore, RepositoryScore, ScoreView, TeamScore } from '../data';
 
@@ -16,7 +16,7 @@ const NAME_HEADER: Record<ScoreView, string> = {
 };
 
 export function rowName(row: ScoreRow): string {
-  if ('userId' in row) return row.userLogin || `User ${row.userId}`;
+  if ('userId' in row) return displayLogin(row.userLogin, row.userId);
   return 'repoName' in row ? row.repoName : row.teamName || row.teamSlug;
 }
 
@@ -24,7 +24,7 @@ function Name({ login, row }: { login: string; row: ScoreRow }) {
   if ('userId' in row) {
     return (
       <span className="flex items-center gap-2">
-        <UserAvatar login={rowName(row)} size="sm" />
+        <UserAvatar login={rowName(row)} githubId={row.userId} size="sm" />
         <Link
           className="underline underline-offset-4"
           href={routes.org(login).contributor(row.userId)}
@@ -43,18 +43,11 @@ function Name({ login, row }: { login: string; row: ScoreRow }) {
   );
 }
 
-function Rank({ rank }: { rank: number }) {
-  if (rank > 3) return <span className="tabular">{rank}</span>;
-  return (
-    <Badge className="bg-sidebar-primary text-sidebar-primary-foreground tabular">{rank}</Badge>
-  );
-}
-
 function Score({ score, max }: { score: number; max: number }) {
   const width = max > 0 ? Math.max(0, (score / max) * 100) : 0;
   return (
     <span className="inline-flex items-center gap-2">
-      {Number(score.toFixed(2))}
+      {formatScore(score)}
       <span aria-hidden="true" className="h-1.5 w-16 overflow-hidden rounded-full bg-chart-track">
         <span className="block h-full rounded-full bg-chart-1" style={{ width: `${width}%` }} />
       </span>
@@ -71,7 +64,7 @@ const count = (id: string, header: string, pick: (row: ScoreRow) => number): Col
 
 export function scoreColumns(login: string, view: ScoreView, max: number): Column<ScoreRow>[] {
   return [
-    { id: 'rank', header: 'Rank', cell: row => <Rank rank={row.rank} /> },
+    { id: 'rank', header: 'Rank', cell: row => <span className="tabular">{row.rank}</span> },
     { id: 'name', header: NAME_HEADER[view], cell: row => <Name login={login} row={row} /> },
     {
       id: 'score',

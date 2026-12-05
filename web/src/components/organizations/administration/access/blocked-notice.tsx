@@ -1,4 +1,4 @@
-import { ErrorState } from '@/components/common';
+import { ErrorState, SIGN_IN_WITH_GITHUB } from '@/components/common';
 import { Button, LinkButton } from '@/components/ui';
 import { routes } from '@/lib/routes';
 
@@ -18,7 +18,7 @@ function Action({ kind, login, checking, onCheck }: Omit<Props, 'actorLogin'>) {
     case 'reauthorize':
       return (
         <LinkButton href={routes.auth.login} native>
-          Sign in with GitHub
+          {SIGN_IN_WITH_GITHUB}
         </LinkButton>
       );
     case 'no_access':
@@ -34,7 +34,7 @@ function Action({ kind, login, checking, onCheck }: Omit<Props, 'actorLogin'>) {
     case 'installation_suspended':
       return (
         <Button variant="outline" onClick={onCheck} disabled={checking}>
-          Check again
+          Re-check access
         </Button>
       );
   }

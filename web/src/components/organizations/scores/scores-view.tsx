@@ -3,11 +3,11 @@
 import { useState } from 'react';
 import { Bookmark, Download } from 'lucide-react';
 
+import { isOrganizationMissing } from '@/api';
 import { Notice, PageBody, PageHeader } from '@/components/common';
 import { Button } from '@/components/ui';
 
 import { processingProgress } from '../sync';
-import type { ScoreView } from './data';
 import { ScoreFilters } from './form';
 import { ScoreResults } from './results';
 import { ScoresColdState } from './scores-cold-state';
@@ -21,18 +21,21 @@ interface Props {
 
 export function ScoresView({ login }: Props) {
   const controls = useScoreControls(login);
-  const { daily, calculate, shown, sync } = controls;
-  const [view, setView] = useState<ScoreView>('contributors');
+  const { board, shown, sync, params } = controls;
   const [presetsOpen, setPresetsOpen] = useState(false);
   // A failed status read must not leave stale queue state on screen.
   const processing = processingProgress(sync.isError ? undefined : sync.data);
-  const provisional = daily.data?.provisional === true;
+  const provisional = board.data?.provisional === true;
   const message = controls.message && <Notice>{controls.message}</Notice>;
   return (
     <PageBody>
       <PageHeader
         title="Scores"
-        description="Rank contributors, repositories, and teams for any period."
+        description={
+          isOrganizationMissing(board.error)
+            ? undefined
+            : 'Rank contributors, repositories, and teams for any period.'
+        }
         actions={
           <>
             <Button variant="outline" onClick={() => setPresetsOpen(true)}>
@@ -41,7 +44,7 @@ export function ScoresView({ login }: Props) {
             </Button>
             <Button
               variant="outline"
-              onClick={() => void controls.exportCsv(view)}
+              onClick={() => void controls.exportCsv(params.view)}
               disabled={!shown || controls.exporting || provisional}
             >
               <Download aria-hidden="true" />
@@ -56,9 +59,20 @@ export function ScoresView({ login }: Props) {
         form={controls.form}
         onChange={controls.setForm}
         onSubmit={controls.submit}
-        disabled={!shown || provisional}
-        pending={calculate.isPending}
+        disabled={provisional}
+        pending={controls.calculating}
       />
+      {controls.dirty && !controls.autoPending && (
+        <Notice
+          action={
+            <Button size="sm" onClick={controls.submit}>
+              Apply
+            </Button>
+          }
+        >
+          Filters changed — results show the previous selection.
+        </Notice>
+      )}
       {!presetsOpen && message}
       {shown && (
         <ScoreResults
@@ -66,9 +80,8 @@ export function ScoresView({ login }: Props) {
           result={shown}
           processing={processing}
           stale={controls.stale}
-          pending={calculate.isPending}
-          view={view}
-          onViewChange={setView}
+          pending={controls.calculating}
+          board={controls.tabs}
           onReset={controls.reset}
         />
       )}

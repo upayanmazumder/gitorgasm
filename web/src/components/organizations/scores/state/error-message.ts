@@ -1,4 +1,5 @@
 import { isApiError, isServiceUnavailable, scoreStateMessage } from '@/api';
+import { SERVICE_UNAVAILABLE, SESSION_ENDED } from '@/components/common/copy';
 
 export function errorMessage(error: unknown, fallback: string): string {
   if (!isApiError(error)) return fallback;
@@ -18,10 +19,9 @@ export function errorMessage(error: unknown, fallback: string): string {
     case 'not_owner':
       return 'Only organization owners can change saved views.';
     case 'organization_not_found':
-      return "You don't have access to this organization.";
+      return "We couldn't find this organization, or you don't have access to it.";
   }
-  if (error.status === 401) return 'Your session ended. Sign in again.';
-  if (isServiceUnavailable(error))
-    return 'The service may be temporarily unavailable. Try again in a moment.';
+  if (error.status === 401) return SESSION_ENDED;
+  if (isServiceUnavailable(error)) return SERVICE_UNAVAILABLE;
   return fallback;
 }

@@ -107,8 +107,7 @@ func (s *Handler) reverifyGrants(w http.ResponseWriter, r *http.Request, u *iden
 
 // refreshFailure maps a failed re-verification to a retryable error without upstream detail.
 func (s *Handler) refreshFailure(w http.ResponseWriter, r *http.Request, err error) {
-	var apiErr *github.APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*github.APIError](err); ok {
 		s.Log.WarnContext(r.Context(), "grant re-verification failed", "operation", apiErr.Operation, "status", apiErr.Status, "kind", int(apiErr.Kind))
 		if apiErr.Kind == github.KindRateLimited {
 			w.Header().Set("Retry-After", strconv.Itoa(int(apiErr.RetryAfter.Seconds())))

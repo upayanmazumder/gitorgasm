@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -84,7 +83,7 @@ func TestWorkerSignalShutdown(t *testing.T) {
 			gh := github.New(&config.GitHub{AppID: 42, PrivateKey: key, APIBaseURL: server.URL, RequestTimeout: 10 * time.Second})
 			client, err := jobs.NewWorkerClient(workerPool, gh, jobs.WorkerOptions{
 				Concurrency: 1, ReconcileEvery: time.Hour, SoftStopTimeout: tc.budget,
-				Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+				Logger:      slog.New(slog.DiscardHandler),
 				Deliveries:  webhooks.NewSystem(systemPool),
 				Maintenance: maintenance.NewSystem(systemPool),
 			})

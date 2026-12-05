@@ -1,5 +1,8 @@
 import * as z from 'zod';
 
+import type { components } from '@/api/generated/schema';
+import { pageInfoSchema } from '@/components/common';
+
 export const repositoriesSchema = z.object({
   data: z.array(
     z.object({
@@ -18,7 +21,10 @@ export const repositoriesSchema = z.object({
       synced_at: z.iso.datetime({ offset: true }),
     })
   ),
-  next_cursor: z.string().nullable(),
-});
+  page: pageInfoSchema,
+}) satisfies z.ZodType<{
+  data: components['schemas']['Repository'][];
+  page: components['schemas']['PageInfo'];
+}>;
 
 export type Repository = z.infer<typeof repositoriesSchema>['data'][number];

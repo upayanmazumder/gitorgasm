@@ -56,6 +56,9 @@ func TestRepositoryJobResumesCheckpointAcrossRescueAndFailures(t *testing.T) {
 				case http.StatusBadGateway:
 					http.Error(w, `{"message":"private upstream diagnostic"}`, http.StatusBadGateway)
 					return
+				case http.StatusUnprocessableEntity:
+					http.Error(w, `{"message":"private upstream diagnostic"}`, http.StatusUnprocessableEntity)
+					return
 				}
 			}
 		}
@@ -115,11 +118,30 @@ func TestRepositoryJobResumesCheckpointAcrossRescueAndFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.exec(t, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE id = $1`, job.ID)
-	var code, retained string
+	// A transient failure keeps the checkpoint and the same coordinator retries it after the cooldown.
+	var blocked bool
+	var retained string
+	err = f.owner.QueryRow(t.Context(), `SELECT dispatch_failed_at IS NOT NULL, next_url FROM contribution_run_repositories
+		WHERE run_id = $1 AND repository_id = 30`, f.run.ID).Scan(&blocked, &retained)
+	if err != nil || blocked || retained != next {
+		t.Fatalf("transient checkpoint: blocked = %t, next = %q, err = %v", blocked, retained, err)
+	}
+	if wait, incomplete := f.dispatch(t, coordinatorID); wait <= 0 || !incomplete {
+		t.Fatalf("transient failure did not wait in this run: wait = %s, incomplete = %v", wait, incomplete)
+	}
+	f.exec(t, `UPDATE contribution_run_repositories SET dispatch_not_before = now() WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
+	f.dispatch(t, coordinatorID)
+	status.Store(http.StatusUnprocessableEntity)
+	job = f.job(t, 30)
+	if err := restarted.Work(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE id = $1`, job.ID)
+	var code string
 	err = f.owner.QueryRow(t.Context(), `SELECT s.last_error, rr.next_url FROM scoring_state s
 		JOIN contribution_run_repositories rr ON rr.run_id = $1 AND rr.repository_id = 30
 		WHERE s.installation_id = 11`, f.run.ID).Scan(&code, &retained)
-	if err != nil || code != "github_unavailable" || retained != next {
+	if err != nil || code != "github_invalid" || retained != next {
 		t.Fatalf("failed checkpoint: code = %q, next = %q, err = %v", code, retained, err)
 	}
 	f.exec(t, `UPDATE contribution_run_repositories SET dispatch_not_before = now() WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
@@ -138,8 +160,8 @@ func TestRepositoryJobResumesCheckpointAcrossRescueAndFailures(t *testing.T) {
 	if err != nil || phase != models.PhaseDone || !restartedAt.Equal(started) {
 		t.Fatalf("restarted collection: phase = %q, started = %s (was %s), err = %v", phase, restartedAt, started, err)
 	}
-	if first, second := firstPageCalls.Load(), secondPageCalls.Load(); first != 1 || second != 3 {
-		t.Fatalf("requests = first page %d, second page %d; want 1 and 3", first, second)
+	if first, second := firstPageCalls.Load(), secondPageCalls.Load(); first != 1 || second != 4 {
+		t.Fatalf("requests = first page %d, second page %d; want 1 and 4", first, second)
 	}
 }
 

@@ -19,7 +19,7 @@ func newScoreProcessHarness(t *testing.T, runner *scorer.Runner) (*harness, stri
 	}, runner)
 	session := h.seedTenant(1, "acme", 100, 10, "api")
 	h.exec(`INSERT INTO scoring_state(installation_id,generation,scored_generation,last_ingested_at,data_as_of,input_version)
-		VALUES(10,1,1,now(),now(),2);
+		VALUES(10,1,1,now(),now(),3);
 		INSERT INTO score_snapshots(installation_id,generation,query_key,result)
 		VALUES(10,1,'default','{"contributors":[],"repositories":[],"teams":[]}');`)
 	return h, session
@@ -29,7 +29,7 @@ func TestScorerDeadlineReturnsBusy(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "score")
 	// Leave validation unblocked so the test specifically exercises calculation.
 	script := "#!/bin/sh\nif [ \"$1\" = --validate-query ]; then exit 0; fi\n: > \"$0.started\"\nexec sleep 30\n"
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // test executable
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	h, session := newScoreProcessHarness(t, scorer.New(bin, 1, time.Second))

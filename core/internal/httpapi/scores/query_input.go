@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"time"
 
@@ -44,13 +45,9 @@ func (q scoreQuery) withAsOf(asOf time.Time) scoreQuery {
 		return q
 	}
 	out := make(scoreQuery, len(q))
-	for k, v := range q {
-		out[k] = v
-	}
+	maps.Copy(out, q)
 	anchored := make(map[string]any, len(period)+1)
-	for k, v := range period {
-		anchored[k] = v
-	}
+	maps.Copy(anchored, period)
 	anchored["as_of"] = asOf.UTC().Format(time.RFC3339)
 	out["period"] = anchored
 	return out
@@ -78,7 +75,7 @@ func sameQuery(stored, want json.RawMessage) bool {
 }
 
 func (q scoreQuery) encode() json.RawMessage {
-	data, _ := json.Marshal(q) // Values came from json.Decoder, so encoding cannot fail.
+	data, _ := json.Marshal(q) //nolint:errchkjson // Values came from json.Decoder, so encoding cannot fail.
 	return data
 }
 

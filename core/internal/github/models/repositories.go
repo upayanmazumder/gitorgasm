@@ -25,4 +25,16 @@ type Repository struct {
 	Size            *int64     `json:"size"`
 	PushedAt        *time.Time `json:"pushed_at"`
 	UpdatedAt       *time.Time `json:"updated_at"`
+	CreatedAt       *time.Time `json:"created_at"`
+	// Parent is only present on GET /repos/{owner}/{repo} (full-repository) for forks.
+	Parent *RepositoryParent `json:"parent"`
+}
+
+// RepositoryParent is the subset of full-repository.parent needed to compare a fork with its parent.
+type RepositoryParent struct {
+	FullName      string `json:"full_name"`
+	DefaultBranch string `json:"default_branch"`
+	Owner         struct {
+		Login string `json:"login"`
+	} `json:"owner"`
 }

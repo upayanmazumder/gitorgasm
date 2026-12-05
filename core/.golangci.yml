@@ -3,15 +3,29 @@ linters:
   default: standard
   enable:
     - bodyclose
+    - errchkjson
     - errorlint
+    - exhaustive
     - gosec
     - misspell
+    - modernize
+    - nilerr
+    - nilnesserr
     - noctx
+    - nolintlint
+    - promlinter
     - revive
     - rowserrcheck
+    - sloglint
     - sqlclosecheck
     - unconvert
+    - usestdlibvars
+    - usetesting
   settings:
+    exhaustive:
+      default-signifies-exhaustive: true
+    sloglint:
+      no-mixed-args: true
     gosec:
       excludes:
         - G104 # unchecked errors are already covered by errcheck

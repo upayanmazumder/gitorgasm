@@ -69,11 +69,11 @@ func readAdministrationEvent(t *testing.T, reader *bufio.Reader) (string, string
 			if line == "\n" {
 				break
 			}
-			if strings.HasPrefix(line, "event: ") {
-				event = strings.TrimSpace(strings.TrimPrefix(line, "event: "))
+			if after, ok := strings.CutPrefix(line, "event: "); ok {
+				event = strings.TrimSpace(after)
 			}
-			if strings.HasPrefix(line, "data: ") {
-				data = strings.TrimSpace(strings.TrimPrefix(line, "data: "))
+			if after, ok := strings.CutPrefix(line, "data: "); ok {
+				data = strings.TrimSpace(after)
 			}
 		}
 		if event != "" {
@@ -188,7 +188,7 @@ func TestAdministrationEventsCloseOnAuthorizationLoss(t *testing.T) {
 			if err != nil {
 				t.Fatalf("authorization loss did not close the stream: %v", err)
 			}
-			for _, frame := range strings.Split(strings.TrimSpace(string(remaining)), "\n\n") {
+			for frame := range strings.SplitSeq(strings.TrimSpace(string(remaining)), "\n\n") {
 				if frame != "" && frame != ": heartbeat" {
 					t.Fatalf("post-revocation output = %q", remaining)
 				}

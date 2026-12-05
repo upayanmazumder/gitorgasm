@@ -1,5 +1,3 @@
-export { useBecame } from './use-became';
-export { useIsMobile } from './use-mobile';
-export { useMounted } from './use-mounted';
-export { useNow } from './use-now';
+export { useIsMobile, useMediaQuery, useReducedMotion } from './use-media-query';
+export { usePageVisible } from './use-page-visible';
 export { useZodForm } from './use-zod-form';

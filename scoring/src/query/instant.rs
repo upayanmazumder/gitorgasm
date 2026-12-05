@@ -10,7 +10,7 @@ use crate::ScoringError;
 /// A UTC query boundary, including an explicitly supplied leap second.
 ///
 /// Parse a timestamp with `str::parse`, or convert an ordinary `time::OffsetDateTime`
-/// with `PeriodInstant::from`. Calendar operations are delegated to `time`.
+/// with `PeriodInstant::try_from`, which rejects unsupported years. Calendar operations are delegated to `time`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeriodInstant {
     instant: OffsetDateTime,
@@ -26,15 +26,11 @@ impl PeriodInstant {
         // Subtracting a duration from an explicit leap second counts that extra second.
         let duration = Duration::days(days) - Duration::seconds(i64::from(self.leap_second));
         let instant = self.instant.checked_sub(duration)?;
-        Self::supported(instant).then(|| Self::from(instant))
+        Self::try_from(instant).ok()
     }
 
     fn supported(instant: OffsetDateTime) -> bool {
         (-262_143..=262_142).contains(&instant.year())
-    }
-
-    pub(super) fn in_supported_range(self) -> bool {
-        Self::supported(self.instant)
     }
 
     fn key(self) -> (i64, bool, u32) {
@@ -46,12 +42,20 @@ impl PeriodInstant {
     }
 }
 
-impl From<OffsetDateTime> for PeriodInstant {
-    fn from(instant: OffsetDateTime) -> Self {
-        Self {
-            instant: instant.to_offset(UtcOffset::UTC),
-            leap_second: false,
+impl TryFrom<OffsetDateTime> for PeriodInstant {
+    type Error = ScoringError;
+
+    fn try_from(instant: OffsetDateTime) -> Result<Self, Self::Error> {
+        let instant = instant
+            .checked_to_offset(UtcOffset::UTC)
+            .ok_or(ScoringError::InvalidPeriod)?;
+        if !Self::supported(instant) {
+            return Err(ScoringError::InvalidPeriod);
         }
+        Ok(Self {
+            instant,
+            leap_second: false,
+        })
     }
 }
 

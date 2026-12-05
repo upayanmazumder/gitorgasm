@@ -8,12 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
-	adminstore "github.com/upayanmazumder/gitorgasm/core/internal/store/administration"
 )
 
 const (
@@ -24,13 +22,11 @@ const (
 var operationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
 type cursor struct {
-	Resource     string    `json:"resource"`
-	Actor        int64     `json:"actor"`
-	Organization string    `json:"organization"`
-	Filter       string    `json:"filter"`
-	Page         int       `json:"page,omitempty"`
-	CreatedAt    time.Time `json:"created_at,omitempty"`
-	ID           string    `json:"id,omitempty"`
+	Resource     string `json:"resource"`
+	Actor        int64  `json:"actor"`
+	Organization string `json:"organization"`
+	Filter       string `json:"filter"`
+	Page         int    `json:"page,omitempty"`
 }
 
 func validateQuery(w http.ResponseWriter, r *http.Request, allowed ...string) bool {
@@ -40,13 +36,7 @@ func validateQuery(w http.ResponseWriter, r *http.Request, allowed ...string) bo
 		return false
 	}
 	for key, values := range q {
-		known := false
-		for _, name := range allowed {
-			if key == name {
-				known = true
-				break
-			}
-		}
+		known := slices.Contains(allowed, key)
 		if !known || len(values) != 1 || (key == "cursor" && values[0] == "") {
 			response.Error(w, r, http.StatusBadRequest, "invalid_request", "invalid query parameters")
 			return false
@@ -74,23 +64,14 @@ func decodeCursor(raw string, expected cursor) (cursor, bool) {
 		got.Actor != expected.Actor || got.Organization != expected.Organization || got.Filter != expected.Filter {
 		return cursor{}, false
 	}
-	if got.Resource == "operations" {
-		if got.Page != 0 || got.CreatedAt.IsZero() || !operationIDPattern.MatchString(got.ID) {
-			return cursor{}, false
-		}
-	} else if got.Resource == "mirrored_members" || got.Resource == "invitations" {
-		id, err := strconv.ParseInt(got.ID, 10, 64)
-		if err != nil || id <= 0 || got.Page != 0 || !got.CreatedAt.IsZero() {
-			return cursor{}, false
-		}
-	} else if got.Page < 2 || got.Page > directoryPageLimit(got.Resource) || !got.CreatedAt.IsZero() || got.ID != "" {
+	if got.Page < 2 || got.Page > directoryPageLimit(got.Resource) {
 		return cursor{}, false
 	}
 	return got, true
 }
 
 func encodeCursor(c cursor) *string {
-	data, _ := json.Marshal(c) // This fixed struct contains only JSON-supported values.
+	data, _ := json.Marshal(c) //nolint:errchkjson // This fixed struct contains only JSON-supported values.
 	raw := base64.RawURLEncoding.EncodeToString(data)
 	return &raw
 }
@@ -122,16 +103,4 @@ func nextDirectoryCursor(c cursor, next bool) *string {
 	}
 	c.Page++
 	return encodeCursor(c)
-}
-
-func recentCursor(w http.ResponseWriter, r *http.Request, actor int64) (*adminstore.Cursor, bool) {
-	if raw := r.URL.Query().Get("cursor"); raw != "" {
-		c, ok := decodeCursor(raw, cursorScope(r, actor, "operations", ""))
-		if !ok {
-			response.Error(w, r, http.StatusBadRequest, "invalid_cursor", "the cursor does not match this operation history")
-			return nil, false
-		}
-		return &adminstore.Cursor{CreatedAt: c.CreatedAt, ID: c.ID}, true
-	}
-	return nil, true
 }

@@ -106,7 +106,7 @@ fn calendar_presets_use_utc_across_leap_days_months_and_iso_years() {
         let query = ScoreQuery {
             period: Period::Preset {
                 preset,
-                as_of: end.into(),
+                as_of: end.try_into().unwrap(),
             },
             ..ScoreQuery::default()
         };

@@ -7,7 +7,6 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -103,7 +102,7 @@ func (f *adminGitHub) handler() http.Handler {
 	writeJSON := func(w http.ResponseWriter, status int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(v)
+		_ = json.NewEncoder(w).Encode(v) //nolint:errchkjson // A failed write only fails the test client.
 	}
 	next := func(w http.ResponseWriter, r *http.Request, page int) {
 		q := r.URL.Query()
@@ -397,7 +396,7 @@ func (h *harness) administrationWork(gh *adminGitHub, id string) error {
 	}
 	worker := &adminworker.Worker{
 		Pool: h.worker, GitHub: gh.client, Keyring: keyring, Now: time.Now,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), WriteInterval: time.Nanosecond,
+		Log: slog.New(slog.DiscardHandler), WriteInterval: time.Nanosecond,
 	}
 	return worker.Work(context.Background(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id, InstallationID: installationID}})
 }

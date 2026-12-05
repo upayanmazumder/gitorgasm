@@ -12,10 +12,13 @@ resources:
   - postgres.yaml
   - api.yaml
   - worker.yaml
+  - pgbouncer.yaml
   - networkpolicies.yaml
 configMapGenerator:
   - name: gitorgasm-core
     envs: [config.env]
+  - name: pgbouncer
+    files: [pgbouncer.ini]
 # Argo CD Image Updater sets the digest of `latest` as an Application override.
 images:
   - name: gitorgasm-core

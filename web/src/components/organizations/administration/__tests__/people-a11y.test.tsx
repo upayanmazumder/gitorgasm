@@ -7,6 +7,7 @@ import {
   mockApi,
   operation,
   paste,
+  peoplePage,
   receiptId,
   renderPeople,
   review,
@@ -29,7 +30,7 @@ describe('People workspace accessibility', () => {
     mockApi({
       'GET /members': () => ({
         data: [{ id: 11, login: 'alice', role: 'member' }],
-        next_cursor: null,
+        ...peoplePage(1),
       }),
     });
     const { user } = renderPeople();

@@ -46,8 +46,7 @@ func (h *Handler) authorizeAccess(w http.ResponseWriter, r *http.Request, u *ide
 	}
 	access, err := check(r.Context(), u.UserID, u.SessionHash, r.PathValue("login"))
 	if err != nil {
-		var denied *domain.AccessError
-		if errors.As(err, &denied) {
+		if denied, ok := errors.AsType[*domain.AccessError](err); ok {
 			response.Error(w, r, denied.Status, denied.Code, denied.Message)
 		} else {
 			response.InternalError(h.Log, w, r, errors.New("administration authorization failed"))
@@ -78,8 +77,7 @@ func (h *Handler) Capabilities(w http.ResponseWriter, r *http.Request, u *identi
 
 // githubError exposes only fixed product copy, never an upstream message or token.
 func (h *Handler) githubError(w http.ResponseWriter, r *http.Request, err error) {
-	var upstream *github.APIError
-	if errors.As(err, &upstream) {
+	if upstream, ok := errors.AsType[*github.APIError](err); ok {
 		h.Log.WarnContext(r.Context(), "administration GitHub read failed", "status", upstream.Status, "kind", int(upstream.Kind))
 		switch upstream.Kind {
 		case github.KindRateLimited:
@@ -99,6 +97,7 @@ func (h *Handler) githubError(w http.ResponseWriter, r *http.Request, err error)
 		case github.KindInvalid:
 			response.Error(w, r, http.StatusBadRequest, "github_invalid", "GitHub could not accept this directory request")
 			return
+		default: // Transient failures report the generic upstream error below.
 		}
 	}
 	response.Error(w, r, http.StatusBadGateway, "github_unavailable", "GitHub is unavailable; try again later")

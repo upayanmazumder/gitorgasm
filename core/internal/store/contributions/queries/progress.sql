@@ -1,0 +1,77 @@
+-- name: DeleteStaleRuns :exec
+DELETE FROM contribution_runs WHERE installation_id = sqlc.arg(installation_id)
+AND ((completed_at IS NULL AND (input_version <> sqlc.arg(input_version)::smallint OR started_at < sqlc.arg(resume_cutoff)::timestamptz)) OR started_at < sqlc.arg(retention_cutoff)::timestamptz);
+
+-- name: GetOpenFullRun :one
+SELECT id, installation_id, window_end, input_version, full_history FROM contribution_runs
+WHERE installation_id = sqlc.arg(installation_id) AND completed_at IS NULL AND source_scope IS NULL ORDER BY id DESC LIMIT 1;
+
+-- name: BeginRun :one
+INSERT INTO contribution_runs (installation_id, window_end, input_version, full_history)
+SELECT sqlc.arg(installation_id)::bigint, sqlc.arg(window_end)::timestamptz, sqlc.arg(input_version)::smallint,
+COALESCE((SELECT input_version FROM scoring_state WHERE installation_id = sqlc.arg(installation_id)), 0) < sqlc.arg(input_version)::smallint
+RETURNING id, full_history;
+
+-- name: GetIngestionInputVersion :one
+SELECT COALESCE((SELECT input_version FROM scoring_state WHERE installation_id = sqlc.arg(installation_id)), 0)::smallint AS input_version;
+
+-- name: ClaimRunRepository :one
+WITH claimed AS (
+  INSERT INTO contribution_run_repositories (run_id, repository_id, commits_since, activity_since, phase)
+  SELECT cr.id, r.github_id,
+         LEAST(GREATEST(CASE WHEN cr.full_history THEN sqlc.arg(history_start)::timestamptz ELSE LEAST(COALESCE(s.ingested_until - make_interval(secs => sqlc.arg(commit_lookback_secs)::double precision), sqlc.arg(history_start)::timestamptz), sqlc.arg(window_cap)::timestamptz) END,
+                        GREATEST(sqlc.arg(history_start)::timestamptz, CASE WHEN r.fork THEN r.github_created_at END)), sqlc.arg(window_cap)::timestamptz),
+         LEAST(GREATEST(CASE WHEN cr.full_history OR cr.source_scope IS NOT NULL THEN sqlc.arg(history_start)::timestamptz ELSE LEAST(COALESCE(s.ingested_until - make_interval(secs => sqlc.arg(activity_lookback_secs)::double precision), sqlc.arg(history_start)::timestamptz), sqlc.arg(window_cap)::timestamptz) END,
+                        GREATEST(sqlc.arg(history_start)::timestamptz, CASE WHEN r.fork THEN r.github_created_at END)), sqlc.arg(window_cap)::timestamptz),
+         'commits'
+    FROM contribution_runs cr JOIN repositories r ON r.installation_id = cr.installation_id AND r.github_id = sqlc.arg(repository_id)
+    LEFT JOIN repository_ingest_state s ON s.repository_id = r.github_id
+   WHERE cr.id = sqlc.arg(run_id) AND cr.installation_id = sqlc.arg(installation_id) AND cr.completed_at IS NULL
+     AND (cr.source_repository_id IS NULL OR cr.source_repository_id = r.github_id)
+  ON CONFLICT (run_id, repository_id) DO NOTHING
+  RETURNING repository_id, commits_since, activity_since, phase, next_url, item_id, nested_step, nested_url, nested_state
+), progress AS (
+  SELECT * FROM claimed
+  UNION ALL
+  SELECT rr.repository_id, rr.commits_since, rr.activity_since, rr.phase, rr.next_url, rr.item_id, rr.nested_step, rr.nested_url, rr.nested_state
+    FROM contribution_run_repositories rr JOIN contribution_runs cr ON cr.id = rr.run_id
+   WHERE rr.run_id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND cr.installation_id = sqlc.arg(installation_id)
+  LIMIT 1
+)
+SELECT p.commits_since, p.activity_since, p.phase, p.next_url, p.item_id, p.nested_step, p.nested_url, p.nested_state,
+       GREATEST(sqlc.arg(history_start)::timestamptz, CASE WHEN r.fork THEN r.github_created_at END)::timestamptz AS history_floor,
+       (r.fork AND COALESCE(r.parent_full_name, '') <> '' AND r.parent_default_branch IS NOT NULL AND r.default_branch IS NOT NULL)::boolean AS fork_compare,
+       COALESCE(r.parent_full_name, '')::text AS parent_full_name, COALESCE(r.parent_default_branch, '')::text AS parent_default_branch,
+       COALESCE(r.default_branch, '')::text AS default_branch,
+       split_part(r.full_name, '/', 1)::text AS owner_key
+  FROM progress p JOIN repositories r ON r.github_id = p.repository_id AND r.installation_id = sqlc.arg(installation_id);
+
+-- name: LockRunRepository :one
+SELECT cr.installation_id FROM contribution_runs cr
+JOIN contribution_run_repositories rr ON rr.run_id = cr.id
+JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = cr.installation_id
+WHERE cr.id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND cr.completed_at IS NULL FOR UPDATE OF rr;
+
+-- name: SaveRunRepositoryProgress :exec
+UPDATE contribution_run_repositories SET phase = sqlc.arg(phase)::text, next_url = sqlc.arg(next_url)::text,
+item_id = sqlc.arg(item_id)::text, nested_step = sqlc.arg(nested_step)::text, nested_url = sqlc.arg(nested_url)::text, nested_state = sqlc.arg(nested_state)::jsonb,
+completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || sqlc.arg(completed_scopes)::text[]) scope ORDER BY scope),
+completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || sqlc.arg(completed_kinds)::text[]) kind ORDER BY kind)
+WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
+
+-- name: GetCommitDetail :one
+SELECT sha, additions, deletions FROM contribution_commit_details
+WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id) AND sha = sqlc.arg(sha);
+
+-- name: ResetRunRepository :exec
+UPDATE contribution_run_repositories SET phase = 'skipped', next_url = '',
+item_id = '', nested_step = '', nested_url = '', nested_state = '{}', completed_scopes = '{}', completed_kinds = '{}'
+WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
+
+-- name: DeleteStagedRepository :exec
+DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
+
+-- name: GetPendingRunKind :one
+SELECT (CASE WHEN source_scope IS NULL THEN 'full' ELSE 'scoped' END)::text AS kind
+FROM contribution_runs WHERE installation_id = sqlc.arg(installation_id) AND input_version = sqlc.arg(input_version)::smallint AND completed_at IS NULL
+ORDER BY id LIMIT 1;

@@ -46,14 +46,13 @@ func TestCommentTombstoneCannotDeleteHistoryAfterRepositoryAccessLoss(t *testing
 			h.seedTenant(1, "acme", 100, 10, "api")
 			covered := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 			h.exec(`INSERT INTO contribution_events (installation_id,repository_id,event_id,user_id,user_login,kind,occurred_at,is_bot,source_scope) VALUES (10,10000,'comment-fixture',1,'alice','comment',$1,false,'comment:500')`, covered)
-			h.exec(`INSERT INTO scoring_state (installation_id,generation,scored_generation,last_ingested_at,data_as_of,input_version) VALUES (10,1,1,$1,$1,2)`, covered)
+			h.exec(`INSERT INTO scoring_state (installation_id,generation,scored_generation,last_ingested_at,data_as_of,input_version) VALUES (10,1,1,$1,$1,3)`, covered)
 			ctx := context.Background()
 			if err := contributions.MarkDirtySource(ctx, h.pool, 10, 10000, "comment:500", time.Now().UTC(), true, false); err != nil {
 				t.Fatal(err)
 			}
 			err = (&incremental.Worker{Pool: h.worker, GitHub: github.New(cfg), Now: time.Now}).Work(ctx, &river.Job[queue.IngestIncremental]{Args: queue.IngestIncremental{InstallationID: 10}})
-			var snooze *river.JobSnoozeError
-			if !errors.As(err, &snooze) {
+			if _, ok := errors.AsType[*river.JobSnoozeError](err); !ok {
 				t.Fatalf("access loss must defer without deletion: %v", err)
 			}
 			var events, dirty int

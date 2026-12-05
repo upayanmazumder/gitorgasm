@@ -5,8 +5,10 @@ import {
   DataTable,
   KeyValueList,
   LoadingRows,
+  Pagination,
   SectionCard,
   Timestamp,
+  usePageParams,
 } from '@/components/common';
 import { Button } from '@/components/ui';
 
@@ -28,43 +30,32 @@ function Details({ entry }: { entry: AuditEntry }) {
 }
 
 export function AuditPanel({ login }: { login: string }) {
-  const audit = useAudit(login);
-  const entries = audit.data?.pages.flatMap(page => page.data) ?? [];
+  const { page, perPage, setPage, setPerPage } = usePageParams();
+  const audit = useAudit(login, { page, per_page: perPage });
+  const data = audit.data;
 
   return (
     <SectionCard
       title="Audit history"
       description={`Owner-only history for ${login}, newest first.`}
       footer={
-        <>
-          {audit.hasNextPage && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={audit.isFetching}
-              onClick={() => void audit.fetchNextPage()}
-            >
-              {audit.isFetchingNextPage ? 'Loading older events…' : 'Show older events'}
-            </Button>
-          )}
-          {audit.isSuccess && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={audit.isFetching}
-              onClick={() => void audit.refetch()}
-            >
-              Refresh
-            </Button>
-          )}
-        </>
+        audit.isSuccess && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={audit.isFetching}
+            onClick={() => void audit.refetch()}
+          >
+            Refresh
+          </Button>
+        )
       }
     >
       {audit.isPending && <LoadingRows rows={4} columns={4} />}
-      {audit.data && (
+      {data && (
         <DataTable
           caption="Audit history"
-          rows={entries}
+          rows={data.data}
           getKey={entry => String(entry.id)}
           rowLabel={entry => entry.action}
           empty={<p className="text-muted-foreground">No audit events yet.</p>}
@@ -86,15 +77,16 @@ export function AuditPanel({ login }: { login: string }) {
           ]}
         />
       )}
+      {data && data.page.total_pages > 0 && (
+        <Pagination info={data.page} onPageChange={setPage} onPerPageChange={setPerPage} />
+      )}
       {audit.isError && (
         <ReadError
           error={audit.error}
           subject="audit history"
           org={login}
           retrying={audit.isFetching}
-          onRetry={() =>
-            void (audit.isFetchNextPageError ? audit.fetchNextPage() : audit.refetch())
-          }
+          onRetry={() => void audit.refetch()}
         />
       )}
     </SectionCard>

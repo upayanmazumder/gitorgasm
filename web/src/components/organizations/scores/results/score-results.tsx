@@ -2,19 +2,13 @@
 
 import { RotateCcw } from 'lucide-react';
 
-import { Notice, StatusBadge, Timestamp } from '@/components/common';
-import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
+import { Notice, StatusLabel, Timestamp } from '@/components/common';
+import { Button } from '@/components/ui';
 
 import { ActiveRepositories, ProcessingNotice, type ProcessingProgress } from '../../sync';
-import type { ScoreResult, ScoreView } from '../data';
+import type { ScoreResult } from '../data';
 import { resultsBadge, resultsMessage } from './results-status';
-import { ScoreBoard } from './score-board';
-
-const VIEWS: { value: ScoreView; label: string }[] = [
-  { value: 'contributors', label: 'Contributors' },
-  { value: 'repositories', label: 'Repositories' },
-  { value: 'teams', label: 'Teams' },
-];
+import { ScoreTabs, type BoardControls } from './score-tabs';
 
 interface Props {
   login: string;
@@ -23,20 +17,19 @@ interface Props {
   processing: ProcessingProgress | null;
   stale: boolean;
   pending: boolean;
-  view: ScoreView;
-  onViewChange: (view: ScoreView) => void;
+  board: BoardControls;
   onReset: () => void;
 }
 
 export function ScoreResults(props: Props) {
-  const { login, result, processing, stale, pending, view, onViewChange, onReset } = props;
+  const { login, result, processing, stale, pending, board, onReset } = props;
   const badge = resultsBadge({ result, stale, pending });
   const message = resultsMessage({ result, stale, pending });
   const { data_as_of: asOf, generation, scored_generation: scored } = result.state;
   return (
     <section aria-label="Score results" className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+        <StatusLabel tone={badge.tone}>{badge.label}</StatusLabel>
         {asOf && generation === scored && (
           <span className="text-sm text-muted-foreground">
             Data up to <Timestamp value={asOf} mode="datetime" />
@@ -47,7 +40,7 @@ export function ScoreResults(props: Props) {
           Reset
         </Button>
       </div>
-      {processing && !pending && !stale ? (
+      {processing && !pending ? (
         <ProcessingNotice
           progress={processing}
           subject="scores"
@@ -66,23 +59,7 @@ export function ScoreResults(props: Props) {
           {processing && <ActiveRepositories repositories={processing.activeRepositories} />}
         </>
       )}
-      <Tabs
-        value={view}
-        onValueChange={next => onViewChange(VIEWS.find(v => v.value === next)?.value ?? view)}
-      >
-        <TabsList>
-          {VIEWS.map(item => (
-            <TabsTrigger key={item.value} value={item.value}>
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        {VIEWS.map(item => (
-          <TabsContent key={item.value} value={item.value} className="pt-2">
-            <ScoreBoard login={login} view={item.value} rows={result.data[item.value]} />
-          </TabsContent>
-        ))}
-      </Tabs>
+      <ScoreTabs login={login} result={result} controls={board} />
     </section>
   );
 }

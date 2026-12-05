@@ -55,14 +55,12 @@ func (f fixture) input(n int) adminstore.NewOperation {
 		SessionHash: hash[:], IdempotencyKey: fmt.Sprintf("00000000-0000-4000-8000-%012d", n),
 		Fingerprint: fingerprint[:], Kind: "invite", Mode: "execute",
 		Targets: []adminstore.TargetInput{
-			{Kind: "login", Ref: "first", Login: stringPointer("First")},
-			{Kind: "login", Ref: "second", Login: stringPointer("Second")},
-			{Kind: "login", Ref: "third", Login: stringPointer("Third")},
+			{Kind: "login", Ref: "first", Login: new("First")},
+			{Kind: "login", Ref: "second", Login: new("Second")},
+			{Kind: "login", Ref: "third", Login: new("Third")},
 		},
 	}
 }
-
-func stringPointer(value string) *string { return &value }
 
 func (f fixture) insert(t *testing.T, n int, enqueue bool) adminstore.Operation {
 	t.Helper()
@@ -153,9 +151,9 @@ func TestOperationActorTenantAndGrantIsolation(t *testing.T) {
 		if _, err := adminstore.GetOperation(ctx, f.pool, scope[0], scope[1], op.ID); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("scope %v read = %v", scope, err)
 		}
-		list, err := adminstore.ListOperations(ctx, f.pool, scope[0], scope[1], nil, 11)
-		if err != nil || len(list) != 0 {
-			t.Fatalf("scope %v list = %+v (%v)", scope, list, err)
+		list, total, err := adminstore.ListOperations(ctx, f.pool, scope[0], scope[1], 0, 10)
+		if err != nil || len(list) != 0 || total != 0 {
+			t.Fatalf("scope %v list = %+v total %d (%v)", scope, list, total, err)
 		}
 	}
 	f.exec(t, `DELETE FROM user_installations WHERE user_id = $1 AND installation_id = 10`, f.actor)
@@ -370,21 +368,24 @@ func TestPublicInterruptedViewIsReadOnlyAndKeepsCompletedTargets(t *testing.T) {
 	}
 }
 
-func TestOperationHistoryUsesStrictTimestampAndIDKeyset(t *testing.T) {
+func TestOperationHistoryPagesByTimestampAndID(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	for i := range 12 {
 		f.insert(t, i, false)
 	}
 	f.exec(t, `UPDATE administration_operations SET created_at = '2026-01-01T00:00:00Z'`)
-	first, err := adminstore.ListOperations(ctx, f.pool, f.actor, 10, nil, 10)
-	if err != nil || len(first) != 10 || first[0].ID != "receipt-011" {
-		t.Fatalf("first page = %+v (%v)", first, err)
+	first, total, err := adminstore.ListOperations(ctx, f.pool, f.actor, 10, 0, 10)
+	if err != nil || len(first) != 10 || total != 12 || first[0].ID != "receipt-011" {
+		t.Fatalf("first page = %+v total %d (%v)", first, total, err)
 	}
-	last := first[len(first)-1]
-	second, err := adminstore.ListOperations(ctx, f.pool, f.actor, 10, &adminstore.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}, 10)
-	if err != nil || len(second) != 2 || second[0].ID != "receipt-001" || second[1].ID != "receipt-000" {
-		t.Fatalf("second page = %+v (%v)", second, err)
+	second, total, err := adminstore.ListOperations(ctx, f.pool, f.actor, 10, 10, 10)
+	if err != nil || len(second) != 2 || total != 12 || second[0].ID != "receipt-001" || second[1].ID != "receipt-000" {
+		t.Fatalf("second page = %+v total %d (%v)", second, total, err)
+	}
+	past, total, err := adminstore.ListOperations(ctx, f.pool, f.actor, 10, 20, 10)
+	if err != nil || len(past) != 0 || total != 12 {
+		t.Fatalf("past-end page = %+v total %d (%v)", past, total, err)
 	}
 	if first[0].Status != "interrupted" || first[0].CompletedAt == nil {
 		t.Fatalf("history failed to project missing job: %+v", first[0])

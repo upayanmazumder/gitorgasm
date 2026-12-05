@@ -115,7 +115,7 @@ func TestCheckpointStallIgnoresWaitingJobsAndClearsAfterProgress(t *testing.T) {
 		INSERT INTO installations (github_id,account_id,repository_selection) VALUES (10,100,'all'), (20,200,'all');
 		INSERT INTO repositories (github_id,installation_id,owner_id,name,full_name,private,fork,archived,synced_at)
 		  VALUES (1000,10,100,'api','active/api',false,false,false,now()), (2000,20,200,'api','waiting/api',false,false,false,now());
-		INSERT INTO contribution_runs (installation_id,window_end,input_version) VALUES (10,now(),2), (20,now(),2);
+		INSERT INTO contribution_runs (installation_id,window_end,input_version) VALUES (10,now(),3), (20,now(),3);
 		INSERT INTO contribution_run_repositories (run_id,repository_id,commits_since,activity_since,phase,checkpoint_at)
 		  SELECT id, installation_id*100, now(), now(), 'commits', now()-interval '30 minutes' FROM contribution_runs;
 		INSERT INTO river_job (kind,args,max_attempts,state,attempt,attempted_at)

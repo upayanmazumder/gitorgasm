@@ -20,6 +20,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/webhook"
+	"github.com/upayanmazumder/gitorgasm/core/internal/obs"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
 	storemaintenance "github.com/upayanmazumder/gitorgasm/core/internal/store/maintenance"
@@ -55,9 +56,13 @@ func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) 
 	river.AddWorker(workers, &maintenance.ReconcileWorker{Pool: pool, Maintenance: opts.Maintenance})
 	river.AddWorker(workers, &maintenance.PurgeSessionsWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &maintenance.PurgeWebhookDeliveriesWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
+	var riverLog *slog.Logger
+	if opts.Logger != nil {
+		riverLog = slog.New(obs.QuietRiverHandler(opts.Logger.Handler()))
+	}
 	repositoryWorkers := min(2, max(1, opts.Concurrency-1))
 	return river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Logger:          opts.Logger,
+		Logger:          riverLog,
 		Workers:         workers,
 		SoftStopTimeout: opts.SoftStopTimeout,
 		Queues: map[string]river.QueueConfig{

@@ -8,91 +8,87 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/people/peopledb"
 )
 
 // State returns freshness separately from directory rows, including before the first pass.
 func State(ctx context.Context, q store.DBTX, userID, installationID int64) (SyncState, error) {
-	var state SyncState
-	err := q.QueryRow(ctx, `SELECT s.last_started_at, s.last_succeeded_at, s.last_finished_at, s.last_error_code
-		FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
-		LEFT JOIN people_sync_state s ON s.installation_id = i.github_id
-		WHERE i.github_id = $2 AND i.deleted_at IS NULL`, userID, installationID).
-		Scan(&state.LastStartedAt, &state.LastSucceededAt, &state.LastFinishedAt, &state.LastErrorCode)
+	row, err := queries.GetSyncState(ctx, q, peopledb.GetSyncStateParams{UserID: userID, InstallationID: installationID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SyncState{}, store.ErrNotFound
 	}
 	if err != nil {
 		return SyncState{}, fmt.Errorf("read people freshness: %w", err)
 	}
-	return state, nil
+	return SyncState{
+		LastStartedAt:   row.LastStartedAt,
+		LastSucceededAt: row.LastSucceededAt,
+		LastFinishedAt:  row.LastFinishedAt,
+		LastErrorCode:   row.LastErrorCode,
+	}, nil
 }
 
-// ListMembers uses stable GitHub identity keysets, not mutable usernames.
-func ListMembers(ctx context.Context, q store.DBTX, userID, installationID int64, role string, afterID int64, limit int) ([]Member, error) {
+// ListMembers returns one page of members ordered by login, optionally filtered by role
+// and a case-insensitive literal login substring, with the total matching count.
+func ListMembers(ctx context.Context, q store.DBTX, userID, installationID int64, role, search string, offset, limit int) ([]Member, int64, error) {
 	if role == "all" {
 		role = ""
 	}
 	if role != "" && role != "member" && role != "admin" {
-		return nil, errors.New("invalid directory member role")
-	}
-	if limit < 1 || limit > 101 || afterID < 0 {
-		return nil, errors.New("invalid directory page bounds")
+		return nil, 0, errors.New("invalid directory member role")
 	}
 	if _, err := State(ctx, q, userID, installationID); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	rows, err := q.Query(ctx, `SELECT m.github_user_id, m.login, m.role
-		FROM organization_members m JOIN user_installations ui
-		ON ui.installation_id = m.installation_id AND ui.user_id = $1
-		JOIN installations i ON i.github_id = m.installation_id AND i.deleted_at IS NULL
-		WHERE m.installation_id = $2 AND ($3 = '' OR m.role = $3) AND m.github_user_id > $4
-		ORDER BY m.github_user_id LIMIT $5`, userID, installationID, role, afterID, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list directory members: %w", err)
-	}
-	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
-		var member Member
-		err := row.Scan(&member.ID, &member.Login, &member.Role)
-		return member, err
+	pattern := store.LikePattern(search)
+	members, total, err := store.FetchPage(offset, limit, func(pageOffset, pageLimit int64) ([]Member, int64, error) {
+		rows, err := queries.ListMembers(ctx, q, peopledb.ListMembersParams{
+			UserID: userID, InstallationID: installationID, Role: role, SearchPattern: pattern,
+			PageOffset: pageOffset, PageLimit: pageLimit,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		page := make([]Member, len(rows))
+		var total int64
+		for i, row := range rows {
+			page[i] = Member{ID: row.GithubUserID, Login: row.Login, Role: row.Role}
+			total = row.Total
+		}
+		return page, total, nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("scan directory members: %w", err)
+		return nil, 0, fmt.Errorf("list directory members: %w", err)
 	}
-	if members == nil {
-		members = []Member{}
-	}
-	return members, nil
+	return members, total, nil
 }
 
-// ListInvitations never reads or reconstructs an invitation email address.
-func ListInvitations(ctx context.Context, q store.DBTX, userID, installationID, afterID int64, limit int) ([]Invitation, error) {
-	if limit < 1 || limit > 101 || afterID < 0 {
-		return nil, errors.New("invalid directory page bounds")
-	}
+// ListInvitations returns one page of invitations, newest first, and never reads or
+// reconstructs an invitation email address.
+func ListInvitations(ctx context.Context, q store.DBTX, userID, installationID int64, offset, limit int) ([]Invitation, int64, error) {
 	if _, err := State(ctx, q, userID, installationID); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	rows, err := q.Query(ctx, `SELECT invitation.github_id, invitation.invitee_id, invitation.invitee_login,
-		invitation.role, invitation.invited_at, invitation.team_count
-		FROM organization_invitations invitation JOIN user_installations ui
-		ON ui.installation_id = invitation.installation_id AND ui.user_id = $1
-		JOIN installations i ON i.github_id = invitation.installation_id AND i.deleted_at IS NULL
-		WHERE invitation.installation_id = $2 AND invitation.github_id > $3
-		ORDER BY invitation.github_id LIMIT $4`, userID, installationID, afterID, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list directory invitations: %w", err)
-	}
-	invitations, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Invitation, error) {
-		var invitation Invitation
-		err := row.Scan(&invitation.ID, &invitation.InviteeID, &invitation.InviteeLogin,
-			&invitation.Role, &invitation.InvitedAt, &invitation.TeamCount)
-		return invitation, err
+	invitations, total, err := store.FetchPage(offset, limit, func(pageOffset, pageLimit int64) ([]Invitation, int64, error) {
+		rows, err := queries.ListInvitations(ctx, q, peopledb.ListInvitationsParams{
+			UserID: userID, InstallationID: installationID, PageOffset: pageOffset, PageLimit: pageLimit,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		page := make([]Invitation, len(rows))
+		var total int64
+		for i, row := range rows {
+			page[i] = Invitation{
+				ID: row.GithubID, InviteeID: row.InviteeID, InviteeLogin: row.InviteeLogin,
+				Role: row.Role, InvitedAt: row.InvitedAt, TeamCount: int(row.TeamCount),
+			}
+			total = row.Total
+		}
+		return page, total, nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("scan directory invitations: %w", err)
+		return nil, 0, fmt.Errorf("list directory invitations: %w", err)
 	}
-	if invitations == nil {
-		invitations = []Invitation{}
-	}
-	return invitations, nil
+	return invitations, total, nil
 }

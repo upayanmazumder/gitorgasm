@@ -1,6 +1,16 @@
 package models
 
-import "time"
+import (
+	"regexp"
+	"time"
+)
+
+var botLogin = regexp.MustCompile(`(?i)(\[bot\]$|-bot$|-robot$|^dependabot|^renovate)`)
+
+// IsBotAccount treats GitHub Bot accounts and conventional automation logins as bots.
+func IsBotAccount(userType, login string) bool {
+	return userType == "Bot" || botLogin.MatchString(login)
+}
 
 // User is the subset of GET /user that Gitorgasm stores.
 type User struct {

@@ -2,7 +2,7 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import { act, cleanup, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mockApi, operation, receiptId } from '../../__tests__/people-test-helpers';
+import { mockApi, operation, peoplePage, receiptId } from '../../__tests__/people-test-helpers';
 import { invitationKeys, memberKeys, operationDetailKey, operationKeys, teamKeys } from '../keys';
 import { useInvitations } from '../use-invitations';
 import { ReceiptSource, renderReceipt } from './stream-test-helpers';
@@ -109,7 +109,7 @@ describe('operation receipt stream', () => {
   );
 
   it('stores invitation pages under the shared invitation key', async () => {
-    mockApi({ 'GET /invitations': () => ({ data: [], next_cursor: null }) });
+    mockApi({ 'GET /invitations': () => ({ data: [], ...peoplePage(0) }) });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { result } = renderHook(() => useInvitations('acme'), {
       wrapper: ({ children }) => (

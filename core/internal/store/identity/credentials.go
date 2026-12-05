@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity/identitydb"
 )
 
 // SessionCredential is internal credential material from one exact actor session.
@@ -25,47 +26,57 @@ type SessionCredential struct {
 	SessionExpiresAt time.Time  `json:"-"`
 }
 
+var queries = identitydb.New()
+
 // LookupSessionCredential does not fall back to another session for this user.
 func LookupSessionCredential(ctx context.Context, q store.DBTX, userID int64, sessionHash []byte, now time.Time) (*SessionCredential, error) {
-	return lookupCredential(ctx, q, userID, sessionHash, now, "")
+	row, err := queries.LookupCredential(ctx, q, identitydb.LookupCredentialParams{IDHash: sessionHash, UserID: userID, Now: now})
+	if err != nil {
+		return nil, credentialErr(err)
+	}
+	return credentialFromRow(row.ID, row.GithubID, row.Login, row.KeyVersion, row.GithubTokenSealed, row.GithubTokenExpiresAt,
+		row.GithubRefreshSealed, row.GithubRefreshExpiresAt, row.TokenRefreshedAt, row.ExpiresAt), nil
 }
 
 // LockSessionCredential serializes rotations of this exact live session across processes.
 func LockSessionCredential(ctx context.Context, tx pgx.Tx, userID int64, sessionHash []byte, now time.Time) (*SessionCredential, error) {
+	// sqlc cannot express: SET LOCAL
 	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
 		return nil, err
 	}
-	return lookupCredential(ctx, tx, userID, sessionHash, now, " FOR UPDATE OF s")
+	row, err := queries.LockCredential(ctx, tx, identitydb.LockCredentialParams{IDHash: sessionHash, UserID: userID, Now: now})
+	if err != nil {
+		return nil, credentialErr(err)
+	}
+	return credentialFromRow(row.ID, row.GithubID, row.Login, row.KeyVersion, row.GithubTokenSealed, row.GithubTokenExpiresAt,
+		row.GithubRefreshSealed, row.GithubRefreshExpiresAt, row.TokenRefreshedAt, row.ExpiresAt), nil
 }
 
-func lookupCredential(ctx context.Context, q store.DBTX, userID int64, sessionHash []byte, now time.Time, lock string) (*SessionCredential, error) {
-	var out SessionCredential
-	err := q.QueryRow(ctx, `
-		SELECT u.id,u.github_id,u.login,s.key_version,s.github_token_sealed,s.github_token_expires_at,
-		       s.github_refresh_sealed,s.github_refresh_expires_at,s.token_refreshed_at,s.expires_at
-		  FROM sessions s JOIN users u ON u.id=s.user_id
-		 WHERE s.id_hash=$1 AND s.user_id=$2 AND s.expires_at>$3`+lock, sessionHash, userID, now).
-		Scan(&out.UserID, &out.GitHubID, &out.Login, &out.KeyVersion, &out.TokenSealed, &out.TokenExpiresAt,
-			&out.RefreshSealed, &out.RefreshExpiresAt, &out.TokenRefreshedAt, &out.SessionExpiresAt)
+func credentialErr(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, store.ErrNotFound
+		return store.ErrNotFound
 	}
-	if err != nil {
-		return nil, err
+	return err
+}
+
+func credentialFromRow(userID, githubID int64, login string, keyVersion int16, token []byte, tokenExpires *time.Time,
+	refresh []byte, refreshExpires, refreshedAt *time.Time, expiresAt time.Time) *SessionCredential {
+	return &SessionCredential{
+		UserID: userID, GitHubID: githubID, Login: login, KeyVersion: keyVersion,
+		TokenSealed: token, TokenExpiresAt: tokenExpires, RefreshSealed: refresh,
+		RefreshExpiresAt: refreshExpires, TokenRefreshedAt: refreshedAt, SessionExpiresAt: expiresAt,
 	}
-	return &out, nil
 }
 
 // ReplaceSessionTokens stores both rotated credentials while the caller holds the session lock.
 func ReplaceSessionTokens(ctx context.Context, tx pgx.Tx, userID int64, sessionHash []byte, credential SessionCredential) error {
-	tag, err := tx.Exec(ctx, `
-		UPDATE sessions
-		   SET key_version=$3,github_token_sealed=$4,github_token_expires_at=$5,
-		       github_refresh_sealed=$6,github_refresh_expires_at=$7,token_refreshed_at=$8
-		 WHERE id_hash=$1 AND user_id=$2`, sessionHash, userID, credential.KeyVersion,
-		credential.TokenSealed, credential.TokenExpiresAt, credential.RefreshSealed,
-		credential.RefreshExpiresAt, credential.TokenRefreshedAt)
-	if err == nil && tag.RowsAffected() != 1 {
+	n, err := queries.ReplaceSessionTokens(ctx, tx, identitydb.ReplaceSessionTokensParams{
+		KeyVersion: credential.KeyVersion, GithubTokenSealed: credential.TokenSealed,
+		GithubTokenExpiresAt: credential.TokenExpiresAt, GithubRefreshSealed: credential.RefreshSealed,
+		GithubRefreshExpiresAt: credential.RefreshExpiresAt, TokenRefreshedAt: credential.TokenRefreshedAt,
+		IDHash: sessionHash, UserID: userID,
+	})
+	if err == nil && n != 1 {
 		return store.ErrNotFound
 	}
 	return err
@@ -73,9 +84,5 @@ func ReplaceSessionTokens(ctx context.Context, tx pgx.Tx, userID int64, sessionH
 
 // InvalidateSessionTokens prevents retrying a consumed refresh after an incomplete success.
 func InvalidateSessionTokens(ctx context.Context, tx pgx.Tx, userID int64, sessionHash []byte, now time.Time) error {
-	_, err := tx.Exec(ctx, `
-		UPDATE sessions SET github_token_expires_at=$3,github_refresh_sealed=NULL,
-		       github_refresh_expires_at=NULL
-		 WHERE id_hash=$1 AND user_id=$2`, sessionHash, userID, now)
-	return err
+	return queries.InvalidateSessionTokens(ctx, tx, identitydb.InvalidateSessionTokensParams{Now: now, IDHash: sessionHash, UserID: userID})
 }

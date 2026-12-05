@@ -7,6 +7,12 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 5
+  # One worker at a time: a surge pod would double the River pool on a single node.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: worker
@@ -41,10 +47,7 @@ spec:
                 name: gitorgasm-core
           env:
             - name: GOMEMLIMIT
-              value: 200MiB
-            # The GitHub queue shares its worker allocation with repository collection.
-            - name: DB_MAX_CONNS
-              value: "15"
+              value: 224MiB
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -56,6 +59,14 @@ spec:
           ports:
             - name: metrics
               containerPort: 9090
+          # The metrics port listens before River starts. Allow two minutes for the first ping.
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
           livenessProbe:
             httpGet:
               path: /healthz
@@ -71,10 +82,12 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 192Mi
+              ephemeral-storage: 100Mi
             limits:
               cpu: 500m
-              memory: 256Mi
+              memory: 320Mi
+              ephemeral-storage: 1Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

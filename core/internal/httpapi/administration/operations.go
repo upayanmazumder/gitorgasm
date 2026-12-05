@@ -12,6 +12,7 @@ import (
 
 	domain "github.com/upayanmazumder/gitorgasm/core/internal/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/requestid"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
@@ -48,8 +49,7 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			response.Error(w, r, http.StatusRequestEntityTooLarge, "request_too_large", "administration requests must not exceed 16 KiB")
 		} else {
 			response.Error(w, r, http.StatusBadRequest, "invalid_request", "the request body could not be read")
@@ -58,8 +58,7 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	}
 	input, err := domain.ParseRequest(body)
 	if err != nil {
-		var invalid *domain.InputError
-		if errors.As(err, &invalid) {
+		if invalid, ok := errors.AsType[*domain.InputError](err); ok {
 			response.Error(w, r, http.StatusBadRequest, invalid.Code, invalid.Message)
 		} else {
 			response.Error(w, r, http.StatusBadRequest, "invalid_request", "invalid administration request")
@@ -198,11 +197,12 @@ func (h *Handler) GetOperation(w http.ResponseWriter, r *http.Request, u *identi
 }
 
 func (h *Handler) ListOperations(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
-	if !validateQuery(w, r, "cursor") {
+	if !validateQuery(w, r, "page", "per_page") {
 		return
 	}
-	position, ok := recentCursor(w, r, u.UserID)
-	if !ok {
+	page, err := paging.Parse(r.URL.Query())
+	if err != nil {
+		paging.WriteError(w, r)
 		return
 	}
 	access := h.authorize(w, r, u, true)
@@ -210,28 +210,15 @@ func (h *Handler) ListOperations(w http.ResponseWriter, r *http.Request, u *iden
 		return
 	}
 	var operations []adminstore.OperationSummary
-	err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	var total int64
+	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
 		var err error
-		operations, err = adminstore.ListOperations(r.Context(), tx, u.UserID, access.InstallationID, position, 11)
+		operations, total, err = adminstore.ListOperations(r.Context(), tx, u.UserID, access.InstallationID, page.Offset(), page.PerPage)
 		return err
 	})
 	if err != nil {
 		response.InternalError(h.Log, w, r, errors.New("administration history lookup failed"))
 		return
 	}
-	var next *string
-	if len(operations) > 10 {
-		operations = operations[:10]
-		last := operations[len(operations)-1]
-		c := cursorScope(r, u.UserID, "operations", "")
-		c.CreatedAt, c.ID = last.CreatedAt, last.ID
-		next = encodeCursor(c)
-	}
-	if operations == nil {
-		operations = []adminstore.OperationSummary{}
-	}
-	response.JSON(w, http.StatusOK, struct {
-		Data       []adminstore.OperationSummary `json:"data"`
-		NextCursor *string                       `json:"next_cursor"`
-	}{operations, next})
+	response.JSON(w, http.StatusOK, paging.New(operations, page, total))
 }

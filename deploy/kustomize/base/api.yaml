@@ -21,6 +21,8 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 5
+  minReadySeconds: 10
+  progressDeadlineSeconds: 300
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -88,7 +90,10 @@ spec:
                 name: gitorgasm-core
           env:
             - name: GOMEMLIMIT
-              value: 200MiB
+              value: 256MiB
+            # The worker uses the config default; it needs at least 15 connections.
+            - name: DB_MAX_CONNS
+              value: "8"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -129,10 +134,12 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 192Mi
+              ephemeral-storage: 100Mi
             limits:
               cpu: 500m
-              memory: 256Mi
+              memory: 384Mi
+              ephemeral-storage: 1Gi
           securityContext: *containerSecurity
       volumes:
         - name: scoring-input

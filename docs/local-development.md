@@ -50,6 +50,11 @@ separate DSNs in `.env.example` when launching a binary directly.
 - `MIGRATION_DATABASE_URL` / `TEST_DATABASE_URL`: owner/admin connection for
   schema management and isolated test provisioning, never normal runtime traffic.
 
+Local PostgreSQL runs the same major version (18) and digest as production. Its data
+lives in the Compose volume `pgdata-18`. An older `pgdata` volume was initialized by
+PostgreSQL 19 and does not open under 18; Compose leaves it untouched. Remove it with
+`docker volume rm gitorgasm_pgdata` when you no longer need it.
+
 The Compose passwords are local development defaults only. Custom provisioning
 uses `scripts/bootstrap-database-roles.sql` with the three
 `GITORGASM_{API,WORKER,SYSTEM}_DATABASE_PASSWORD` environment variables. Run it

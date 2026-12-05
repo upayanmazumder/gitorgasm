@@ -73,12 +73,19 @@ spec:
       - { key: app.kubernetes.io/name, operator: In, values: [api, worker] }
   policyTypes: [Egress]
   egress:
+    # PostgreSQL stays reachable for the worker, the system pool and migrations.
     - to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: postgres
       ports:
         - { port: 5432, protocol: TCP }
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: pgbouncer
+      ports:
+        - { port: 6432, protocol: TCP }
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -99,6 +106,40 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - { key: app.kubernetes.io/name, operator: In, values: [api, worker] }
+              - { key: app.kubernetes.io/name, operator: In, values: [api, worker, pgbouncer] }
+      ports:
+        - { port: 5432, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pgbouncer-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pgbouncer
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api
+      ports:
+        - { port: 6432, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pgbouncer-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pgbouncer
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
       ports:
         - { port: 5432, protocol: TCP }

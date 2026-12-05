@@ -36,6 +36,7 @@ type JobMetricsSnapshot struct {
 // jobMetrics is global worker maintenance, not a tenant-facing read.
 func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobMetricsSnapshot, error) {
 	var result JobMetricsSnapshot
+	// sqlc cannot express: river_job tables are not in the migrations schema
 	rows, err := q.Query(ctx, `
 		SELECT CASE WHEN kind = ANY($1::text[]) THEN kind ELSE 'other' END AS metric_kind,
 		       CASE WHEN queue = ANY($2::text[]) THEN queue ELSE 'other' END AS metric_queue,
@@ -58,6 +59,7 @@ func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobM
 		return result, err
 	}
 	rows.Close()
+	// sqlc cannot express: river_job tables are not in the migrations schema
 	rows, err = q.Query(ctx, `
 		SELECT CASE WHEN queue = ANY($1::text[]) THEN queue ELSE 'other' END AS metric_queue,
 		       min(scheduled_at)
@@ -79,6 +81,7 @@ func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobM
 		return result, err
 	}
 	rows.Close()
+	// sqlc cannot express: river_job tables are not in the migrations schema
 	err = q.QueryRow(ctx, `
 		WITH running AS (
 			SELECT j.args->>'installation_id' AS installation_id, j.kind, min(j.attempted_at) AS started
@@ -115,12 +118,20 @@ func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobM
 	if err != nil {
 		return result, err
 	}
-	err = q.QueryRow(ctx, `
-		SELECT min(s.last_succeeded_at), min(coalesce(s.last_succeeded_at, i.created_at)),
-		       count(*) FILTER (WHERE s.last_succeeded_at IS NULL)
-		  FROM installations i
-		  LEFT JOIN sync_state s ON s.installation_id = i.github_id
-		 WHERE i.deleted_at IS NULL AND i.suspended_at IS NULL`).Scan(
-		&result.OldestSyncSuccess, &result.OldestSyncAnchor, &result.NeverSynced)
-	return result, err
+	freshness, err := queries.InstallationSyncFreshness(ctx, q)
+	if err != nil {
+		return result, err
+	}
+	// sqlc types aggregate timestamps as interface{}; pgx yields time.Time or nil.
+	result.OldestSyncSuccess = nullableTime(freshness.OldestSuccess)
+	result.OldestSyncAnchor = nullableTime(freshness.OldestAnchor)
+	result.NeverSynced = freshness.NeverSynced
+	return result, nil
+}
+
+func nullableTime(v any) *time.Time {
+	if t, ok := v.(time.Time); ok {
+		return &t
+	}
+	return nil
 }

@@ -99,7 +99,7 @@ func (p *contributionPass) timeline(ctx context.Context, id int64, pull bool) er
 				if event.ID <= 0 || event.CreatedAt.IsZero() {
 					return false, fmt.Errorf("github timeline: missing close identity")
 				}
-				if err := p.add(&p.state.Events, historyStart, "issue_close", number(event.ID), "issue:"+number(id), event.Actor, event.CreatedAt, models.ContributionMetadata{}); err != nil {
+				if err := p.add(&p.state.Events, p.floor, "issue_close", number(event.ID), "issue:"+number(id), event.Actor, event.CreatedAt, models.ContributionMetadata{}); err != nil {
 					return false, err
 				}
 			}
@@ -125,7 +125,7 @@ func (p *contributionPass) finishIssue(id int64) error {
 		events[i].Metadata = metadata
 		events[i].Metadata.IsBot = bot
 	}
-	if err := p.add(&events, historyStart, "issue_open", number(issue.ID), scope, issue.User, issue.CreatedAt, metadata); err != nil {
+	if err := p.add(&events, p.floor, "issue_open", number(issue.ID), scope, issue.User, issue.CreatedAt, metadata); err != nil {
 		return err
 	}
 	p.resetItem()

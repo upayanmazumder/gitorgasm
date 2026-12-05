@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { request } from '@/api';
-import { createQueryKeys } from '@/lib';
+import { apiRoutes, createQueryKeys } from '@/lib';
 
 import { installationAccessSchema } from './schemas';
 
@@ -14,7 +14,7 @@ export function useInstallationAccess(login: string) {
     queryKey: accessKeys.detail(login),
     queryFn: ({ signal }) =>
       request({
-        url: `/v1/organizations/${encodeURIComponent(login)}/access`,
+        url: `${apiRoutes.org(login)}/access`,
         signal,
         schema: installationAccessSchema,
       }),

@@ -1,7 +1,10 @@
 import * as z from 'zod';
 
+import type { components } from '@/api/generated/schema';
+
 import { scoringStateSchema } from '../../sync';
 import { scoreQuerySchema } from './query-schema';
+import type { ScoreResult, ScoreView } from './types';
 
 const count = z.number().int().nonnegative();
 const categories = {
@@ -40,17 +43,35 @@ export const teamScoreSchema = z.object({
   teamName: z.string(),
   memberCount: count,
 });
-export const scoreResultSchema = z.object({
-  data: z.object({
-    contributors: z.array(contributorScoreSchema),
-    repositories: z.array(repositoryScoreSchema),
-    teams: z.array(teamScoreSchema),
+const pageInfoSchema = z.object({
+  page: z.number().int().positive(),
+  per_page: z.number().int().positive(),
+  total_items: count,
+  total_pages: count,
+});
+const envelope = z.object({
+  page: pageInfoSchema,
+  totals: z.object({ contributors: count, repositories: count, teams: count }),
+  period: z.object({
+    start: z.iso.datetime({ offset: true }).nullable(),
+    end: z.iso.datetime({ offset: true }).nullable(),
   }),
   state: scoringStateSchema,
   fresh: z.boolean(),
   // Optional: only default reads from newer servers say whether the snapshot is partial.
   provisional: z.boolean().optional(),
+}) satisfies z.ZodType<Omit<components['schemas']['Scores'], 'data'>>;
+export const scoreRowSchemas = {
+  contributors: contributorScoreSchema,
+  repositories: repositoryScoreSchema,
+  teams: teamScoreSchema,
+};
+export const scoreResultSchema = envelope.extend({
+  data: z.array(z.union([contributorScoreSchema, repositoryScoreSchema, teamScoreSchema])),
 });
+// The rows array is validated against the requested board only.
+export const scoreResultSchemaFor = (view: ScoreView): z.ZodType<ScoreResult> =>
+  envelope.extend({ data: z.array(scoreRowSchemas[view]) });
 export const presetSchema = z.object({
   name: z.string(),
   query: scoreQuerySchema,

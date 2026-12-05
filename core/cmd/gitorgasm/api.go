@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 	"github.com/upayanmazumder/gitorgasm/core/internal/db"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
@@ -47,6 +49,9 @@ func runAPI(ctx context.Context, log *slog.Logger) error {
 	if err := db.ValidateRuntimeRole(ctx, systemPool, "gitorgasm_system"); err != nil {
 		return err
 	}
+	if err := registerPoolMetrics(map[string]*pgxpool.Pool{"api": pool, "system": systemPool}); err != nil {
+		return err
+	}
 	jobClient, err := queue.NewInsertClient(pool)
 	if err != nil {
 		return err
@@ -76,7 +81,7 @@ func runAPI(ctx context.Context, log *slog.Logger) error {
 		MaxHeaderBytes:    64 << 10,
 	}
 	metrics := obs.MetricsServer(cfg.MetricsAddr, nil)
-	return serve(ctx, log, cfg.ShutdownTimeout, []*http.Server{httpServer, metrics}, func(c context.Context) error {
+	return serve(ctx, log, cfg.ShutdownTimeout, []*http.Server{httpServer, metrics}, nil, func(c context.Context) error {
 		return shutdownTracing(c)
 	})
 }

@@ -1,7 +1,10 @@
+const countFormat = new Intl.NumberFormat('en-US');
+const scoreFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+
 export function formatCount(n: number): string {
-  return new Intl.NumberFormat('en-US').format(n);
+  return countFormat.format(n);
 }
 
-export function formatCompact(n: number): string {
-  return new Intl.NumberFormat('en-US', { notation: 'compact' }).format(n);
+export function formatScore(n: number): string {
+  return scoreFormat.format(n);
 }

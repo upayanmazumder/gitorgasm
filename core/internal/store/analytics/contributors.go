@@ -2,9 +2,12 @@ package analytics
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics/analyticsdb"
 )
 
 type Repository struct {
@@ -14,43 +17,45 @@ type Repository struct {
 	Totals
 }
 
-type RepositoryCursor struct {
-	Name string
-	ID   int64
-}
-
-func ContributorRepositories(ctx context.Context, q store.DBTX, installationID, userID, contributorID int64, from, to time.Time, after *RepositoryCursor, limit int) ([]Repository, error) {
-	name, id := "", int64(0)
-	if after != nil {
-		name, id = after.Name, after.ID
+// ContributorRepositories returns one page of a contributor's repositories, busiest first,
+// with the total number of repositories they touched in the period.
+func ContributorRepositories(ctx context.Context, q store.DBTX, installationID, userID, contributorID int64, from, to time.Time, offset, limit int) ([]Repository, int64, error) {
+	if offset < 0 || limit < 1 || limit > store.MaxPageLimit {
+		return nil, 0, store.ErrInvalidPage
 	}
-	rows, err := q.Query(ctx, `WITH kinds AS (
-		SELECT e.repository_id, r.name, r.full_name, e.kind, count(*) AS event_count,
-		COALESCE(sum((e.metadata->>'additions')::bigint), 0) AS additions,
-		COALESCE(sum((e.metadata->>'deletions')::bigint), 0) AS deletions`+visibleEvents+`
-		AND e.user_id = $3 AND e.occurred_at >= $4 AND e.occurred_at < $5
-		AND ($7::bigint = 0 OR (lower(r.name), r.github_id) > ($6, $7))
-		GROUP BY e.repository_id, r.name, r.full_name, e.kind
-		) SELECT repository_id, name, full_name, jsonb_object_agg(kind, event_count), sum(additions), sum(deletions)
-		FROM kinds GROUP BY repository_id, name, full_name ORDER BY lower(name), repository_id LIMIT $8`,
-		installationID, userID, contributorID, eventBound(from), eventBound(to), name, id, limit)
+	params := analyticsdb.ContributorRepositoriesParams{
+		UserID: userID, InstallationID: installationID, ContributorID: contributorID,
+		FromAt: eventBound(from), ToAt: eventBound(to), PageOffset: int64(offset), PageLimit: int64(limit),
+	}
+	rows, err := queries.ContributorRepositories(ctx, q, params)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	defer rows.Close()
-	out := []Repository{}
-	for rows.Next() {
-		row := Repository{Totals: Totals{Counts: EmptyCounts()}}
+	if len(rows) == 0 && offset > 0 {
+		// A page past the end re-reads the first row so the total stays exact.
+		params.PageOffset, params.PageLimit = 0, 1
+		if rows, err = queries.ContributorRepositories(ctx, q, params); err != nil {
+			return nil, 0, err
+		}
+		if len(rows) == 0 {
+			return []Repository{}, 0, nil
+		}
+		return []Repository{}, rows[0].Total, nil
+	}
+	items := make([]Repository, 0, len(rows))
+	var total int64
+	for _, r := range rows {
+		row := Repository{RepositoryID: r.RepositoryID, Name: r.Name, FullName: r.FullName,
+			Counts: EmptyCounts(), Additions: r.Additions, Deletions: r.Deletions}
 		var counts Counts
-		if err := rows.Scan(&row.RepositoryID, &row.Name, &row.FullName, &counts, &row.Additions, &row.Deletions); err != nil {
-			return nil, err
+		if err := json.Unmarshal(r.Counts, &counts); err != nil {
+			return nil, 0, err
 		}
-		for kind, count := range counts {
-			row.Counts[kind] = count
-		}
-		out = append(out, row)
+		maps.Copy(row.Counts, counts)
+		items = append(items, row)
+		total = r.Total
 	}
-	return out, rows.Err()
+	return items, total, nil
 }
 
 type Day struct {
@@ -60,29 +65,14 @@ type Day struct {
 
 // ContributorHeatmap reads whole UTC days from the atomically published rollups.
 func ContributorHeatmap(ctx context.Context, q store.DBTX, installationID, userID, contributorID int64, from, to time.Time) ([]Day, error) {
-	rows, err := q.Query(ctx, `SELECT d.day, COALESCE(sum(d.event_count), 0)
-		FROM contribution_daily_rollups d
-		JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
-		JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-		JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $2
-		WHERE d.installation_id = $1 AND d.user_id = $3 AND d.day >= ($4::timestamptz AT TIME ZONE 'UTC')::date
-		AND d.day < ($5::timestamptz AT TIME ZONE 'UTC')::date GROUP BY d.day ORDER BY d.day`,
-		installationID, userID, contributorID, from, to)
+	rows, err := queries.ContributorHeatmap(ctx, q, analyticsdb.ContributorHeatmapParams{
+		UserID: userID, InstallationID: installationID, ContributorID: contributorID, FromAt: from, ToAt: to})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	counts := make(map[string]int64)
-	for rows.Next() {
-		var date time.Time
-		var count int64
-		if err := rows.Scan(&date, &count); err != nil {
-			return nil, err
-		}
-		counts[date.Format(time.DateOnly)] = count
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	counts := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		counts[row.Day.Time.Format(time.DateOnly)] = row.EventCount
 	}
 	days := make([]Day, 0, 365)
 	for day := from; day.Before(to); day = day.AddDate(0, 0, 1) {

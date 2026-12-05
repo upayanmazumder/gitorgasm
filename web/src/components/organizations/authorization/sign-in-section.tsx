@@ -1,4 +1,4 @@
-import { EmptyState } from '@/components/common';
+import { EmptyState, SIGN_IN_WITH_GITHUB } from '@/components/common';
 import { LinkButton } from '@/components/ui';
 import { routes } from '@/lib/routes';
 
@@ -10,7 +10,7 @@ export function SignInSection() {
       description="Use your GitHub account. We only read what the app is allowed to see."
       action={
         <LinkButton native href={routes.auth.login}>
-          Sign in with GitHub
+          {SIGN_IN_WITH_GITHUB}
         </LinkButton>
       }
     />

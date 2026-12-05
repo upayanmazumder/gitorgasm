@@ -16,6 +16,7 @@ export function LinkButton({ href, native = false, variant, size, className, ...
   const classes = cn(buttonVariants({ variant, size }), className);
 
   return native ? (
+    // eslint-disable-next-line jsx-a11y/anchor-has-content -- children arrive through props
     <a href={href} className={classes} {...props} />
   ) : (
     <Link href={href} className={classes} {...props} />

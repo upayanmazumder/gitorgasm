@@ -5,21 +5,24 @@ import (
 	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/maintenance/maintenancedb"
 )
 
 // purgeBatch caps the rows one DELETE removes, so a large backlog never holds long locks.
 const purgeBatch = 10_000
 
+var queries = maintenancedb.New()
+
 // purge commits each batch separately so cancellation retains completed deletions.
-func purge(ctx context.Context, q store.DBTX, sql string, args ...any) (int64, error) {
+func purge(ctx context.Context, batch func(context.Context) (int64, error)) (int64, error) {
 	var total int64
 	for {
-		tag, err := q.Exec(ctx, sql, args...)
+		n, err := batch(ctx)
 		if err != nil {
 			return total, err
 		}
-		total += tag.RowsAffected()
-		if tag.RowsAffected() < purgeBatch {
+		total += n
+		if n < purgeBatch {
 			return total, nil
 		}
 	}
@@ -27,16 +30,15 @@ func purge(ctx context.Context, q store.DBTX, sql string, args ...any) (int64, e
 
 // purgeExpiredSessions deletes sessions that expired before now and returns the row count.
 func purgeExpiredSessions(ctx context.Context, q store.DBTX, now time.Time) (int64, error) {
-	return purge(ctx, q, `
-		DELETE FROM sessions WHERE id_hash IN (
-		  SELECT id_hash FROM sessions WHERE expires_at < $1 LIMIT $2)`, now, purgeBatch)
+	return purge(ctx, func(ctx context.Context) (int64, error) {
+		return queries.PurgeExpiredSessions(ctx, q, maintenancedb.PurgeExpiredSessionsParams{Before: now, Batch: purgeBatch})
+	})
 }
 
 // purgeWebhookDeliveries returns the count of old processed and unprocessed deliveries removed.
 func purgeWebhookDeliveries(ctx context.Context, q store.DBTX, processedBefore, unprocessedBefore time.Time) (int64, error) {
-	return purge(ctx, q, `
-		DELETE FROM webhook_deliveries WHERE delivery_id IN (
-		  SELECT delivery_id FROM webhook_deliveries
-		   WHERE received_at < $1 AND (processed_at IS NOT NULL OR received_at < $2)
-		   LIMIT $3)`, processedBefore, unprocessedBefore, purgeBatch)
+	return purge(ctx, func(ctx context.Context) (int64, error) {
+		return queries.PurgeWebhookDeliveries(ctx, q, maintenancedb.PurgeWebhookDeliveriesParams{
+			ProcessedBefore: processedBefore, UnprocessedBefore: unprocessedBefore, Batch: purgeBatch})
+	})
 }

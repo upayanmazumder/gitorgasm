@@ -11,8 +11,9 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/db"
 )
 
-// serve runs servers until ctx is cancelled, then drains them within timeout.
-func serve(ctx context.Context, log *slog.Logger, timeout time.Duration, servers []*http.Server, onStop func(context.Context) error) error {
+// serve starts servers, then runs start (when non-nil) so health endpoints answer while
+// start runs. It waits until ctx is cancelled or a server fails, then drains within timeout.
+func serve(ctx context.Context, log *slog.Logger, timeout time.Duration, servers []*http.Server, start, onStop func(context.Context) error) error {
 	errCh := make(chan error, len(servers))
 	for _, s := range servers {
 		log.Info("listening", "addr", s.Addr)
@@ -23,9 +24,14 @@ func serve(ctx context.Context, log *slog.Logger, timeout time.Duration, servers
 		}()
 	}
 	var runErr error
-	select {
-	case <-ctx.Done():
-	case runErr = <-errCh:
+	if start != nil {
+		runErr = start(ctx)
+	}
+	if runErr == nil {
+		select {
+		case <-ctx.Done():
+		case runErr = <-errCh:
+		}
 	}
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)

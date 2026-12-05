@@ -1,4 +1,4 @@
-import { Button, Skeleton } from '@/components/ui';
+import { Skeleton } from '@/components/ui';
 
 import { isReadDenied, ReadError } from '../feedback';
 import { ActivityHeatmap } from './activity-heatmap';
@@ -13,10 +13,8 @@ interface Props {
 }
 
 export function ContributorProfile({ login, profile, heatmap }: Props) {
-  const pages = profile.data?.pages ?? [];
-  const first = pages[0];
+  const first = profile.data;
   if (!first) return null;
-  const repositories = pages.flatMap(page => page.repositories.data);
 
   return (
     <>
@@ -32,31 +30,7 @@ export function ContributorProfile({ login, profile, heatmap }: Props) {
         />
       )}
       {heatmap.data && !isReadDenied(heatmap.error) && <ActivityHeatmap heatmap={heatmap.data} />}
-      <ProfileRepositories
-        repositories={repositories}
-        collected={!!first.from}
-        footer={
-          profile.hasNextPage && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={profile.isFetching}
-              onClick={() => void profile.fetchNextPage()}
-            >
-              {profile.isFetchingNextPage ? 'Loading…' : 'Load more'}
-            </Button>
-          )
-        }
-      />
-      {profile.isFetchNextPageError && (
-        <ReadError
-          error={profile.error}
-          subject="more repositories"
-          org={login}
-          retrying={profile.isFetching}
-          onRetry={() => void profile.fetchNextPage()}
-        />
-      )}
+      <ProfileRepositories repositories={first.repositories} collected={!!first.from} />
     </>
   );
 }

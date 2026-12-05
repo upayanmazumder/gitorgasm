@@ -10,6 +10,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores/scoresdb"
 )
 
 var ErrStaleGeneration = errors.New("scoring generation changed")
@@ -30,70 +31,55 @@ type ScoringState struct {
 }
 
 func GetScoringState(ctx context.Context, q store.DBTX, installationID, userID int64) (ScoringState, error) {
-	return scanScoringState(q.QueryRow(ctx, scoringStateSelect+`
-		JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
-		WHERE i.github_id = $1 AND i.deleted_at IS NULL`, installationID, userID))
+	row, err := queries.GetScoringState(ctx, q, scoresdb.GetScoringStateParams{UserID: userID, InstallationID: installationID})
+	return scoringState(scoresdb.GetWorkerScoringStateRow(row), err)
 }
 
 // WorkerScoringState reads only the installation bound by the actual worker login.
 func WorkerScoringState(ctx context.Context, q store.DBTX, installationID int64) (ScoringState, error) {
-	return scanScoringState(q.QueryRow(ctx, scoringStateSelect+`
-		WHERE i.github_id = $1 AND i.deleted_at IS NULL`, installationID))
+	row, err := queries.GetWorkerScoringState(ctx, q, installationID)
+	return scoringState(row, err)
 }
 
 // WorkerUnpublishedGeneration returns zero unless a final generation needs scoring.
 func WorkerUnpublishedGeneration(ctx context.Context, q store.DBTX, installationID int64) (int64, error) {
-	var generation int64
-	err := q.QueryRow(ctx, `SELECT COALESCE((SELECT generation FROM scoring_state
-		WHERE installation_id = $1 AND generation > scored_generation AND NOT input_provisional), 0)`, installationID).Scan(&generation)
-	return generation, err
+	return queries.GetUnpublishedGeneration(ctx, q, installationID)
 }
 
-const scoringStateSelect = `SELECT COALESCE(state.generation, 0), COALESCE(state.scored_generation, 0),
-	state.last_ingested_at, state.last_scored_at, state.last_failed_at IS NOT NULL,
-	COALESCE(state.input_version, 0), state.data_as_of,
-	EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL)
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds WHERE ds.installation_id = i.github_id),
-	COALESCE(state.input_provisional, false)
-	FROM installations i
-	LEFT JOIN scoring_state state ON state.installation_id = i.github_id`
-
-func scanScoringState(row pgx.Row) (ScoringState, error) {
-	var s ScoringState
-	err := row.Scan(&s.Generation, &s.ScoredGeneration, &s.LastIngestedAt, &s.LastScoredAt, &s.IngestionFailed,
-		&s.InputVersion, &s.DataAsOf, &s.PendingWork, &s.InputProvisional)
+func scoringState(row scoresdb.GetWorkerScoringStateRow, err error) (ScoringState, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
-		return s, store.ErrNotFound
+		return ScoringState{}, store.ErrNotFound
 	}
-	return s, err
+	return ScoringState{
+		Generation: row.Generation, ScoredGeneration: row.ScoredGeneration,
+		LastIngestedAt: row.LastIngestedAt, LastScoredAt: row.LastScoredAt, IngestionFailed: row.IngestionFailed,
+		InputVersion: row.InputVersion, DataAsOf: row.DataAsOf, PendingWork: row.PendingWork,
+		InputProvisional: row.InputProvisional,
+	}, err
 }
 
 func StoreSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation, userID int64, queryKey string, result json.RawMessage, markScored bool) error {
-	row := tx.QueryRow(ctx, `SELECT state.generation FROM scoring_state state
-		JOIN user_installations ui ON ui.installation_id = state.installation_id AND ui.user_id = $2
-		WHERE state.installation_id = $1 FOR UPDATE OF state`, installationID, userID)
-	return storeSnapshot(ctx, tx, row, installationID, generation, queryKey, result, markScored)
+	current, err := queries.LockScoringGeneration(ctx, tx, scoresdb.LockScoringGenerationParams{UserID: userID, InstallationID: installationID})
+	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored)
 }
 
 // StoreWorkerSnapshot publishes the bound worker's generation with the same CAS fence.
 func StoreWorkerSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
-	row := tx.QueryRow(ctx, `SELECT generation FROM scoring_state WHERE installation_id = $1 FOR UPDATE`, installationID)
-	return storeSnapshot(ctx, tx, row, installationID, generation, queryKey, result, markScored)
+	current, err := queries.LockWorkerScoringGeneration(ctx, tx, installationID)
+	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored)
 }
 
 // ReserveWorkerProvisionalScore reserves one calculation slot across worker replicas.
 // A nonzero retry delay means the same job can try again in the next slot.
 func ReserveWorkerProvisionalScore(ctx context.Context, tx pgx.Tx, installationID int64, bucket, now time.Time) (bool, time.Duration, error) {
-	var newest, claimedUntil *time.Time
-	err := tx.QueryRow(ctx, `SELECT provisional_bucket, provisional_claimed_until FROM scoring_state
-		WHERE installation_id = $1 AND input_provisional AND generation > scored_generation FOR UPDATE`, installationID).
-		Scan(&newest, &claimedUntil)
+	state, err := queries.LockProvisionalScoringState(ctx, tx, installationID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, 0, nil
 	}
 	if err != nil {
 		return false, 0, err
 	}
+	newest, claimedUntil := state.ProvisionalBucket, state.ProvisionalClaimedUntil
 	slotEnd := queue.ProvisionalScoreBucketEnd(now)
 	// The latest due bucket can run while the current one is still collecting.
 	if newest == nil || bucket.After(*newest) ||
@@ -106,16 +92,15 @@ func ReserveWorkerProvisionalScore(ctx context.Context, tx pgx.Tx, installationI
 	if claimedUntil != nil && claimedUntil.After(now) {
 		return false, claimedUntil.Sub(now), nil
 	}
-	_, err = tx.Exec(ctx, `UPDATE scoring_state SET provisional_claimed_until = $2 WHERE installation_id = $1`, installationID, slotEnd)
+	err = queries.ClaimProvisionalScoringSlot(ctx, tx, scoresdb.ClaimProvisionalScoringSlotParams{InstallationID: installationID, ClaimedUntil: slotEnd})
 	return err == nil, 0, err
 }
 
 // StoreWorkerProvisionalSnapshot may advance the displayed generation without
 // waiting for ingestion to stop, but never replaces an equally new or newer result.
 func StoreWorkerProvisionalSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, asOf time.Time, result json.RawMessage) error {
-	var eligible int
-	err := tx.QueryRow(ctx, `SELECT 1 FROM scoring_state
-		WHERE installation_id = $1 AND scored_generation < $2 AND generation >= $2 FOR UPDATE`, installationID, generation).Scan(&eligible)
+	_, err := queries.LockProvisionalEligibleGeneration(ctx, tx, scoresdb.LockProvisionalEligibleGenerationParams{
+		InstallationID: installationID, Generation: generation})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrStaleGeneration
 	}
@@ -125,9 +110,7 @@ func StoreWorkerProvisionalSnapshot(ctx context.Context, tx pgx.Tx, installation
 	return writeSnapshot(ctx, tx, installationID, generation, "default", result, true, &asOf)
 }
 
-func storeSnapshot(ctx context.Context, tx pgx.Tx, row pgx.Row, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
-	var current int64
-	err := row.Scan(&current)
+func storeSnapshot(ctx context.Context, tx pgx.Tx, current int64, err error, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.ErrNotFound
 	}
@@ -141,46 +124,71 @@ func storeSnapshot(ctx context.Context, tx pgx.Tx, row pgx.Row, installationID, 
 }
 
 func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool, provisionalAsOf *time.Time) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO score_snapshots (installation_id, generation, query_key, result, provisional, data_as_of)
-		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (installation_id, generation, query_key)
-		DO UPDATE SET result = EXCLUDED.result, created_at = now(), provisional = EXCLUDED.provisional, data_as_of = EXCLUDED.data_as_of`,
-		installationID, generation, queryKey, result, provisionalAsOf != nil, provisionalAsOf); err != nil {
+	if err := queries.UpsertScoreSnapshot(ctx, tx, scoresdb.UpsertScoreSnapshotParams{
+		InstallationID: installationID, Generation: generation, QueryKey: queryKey, Result: result,
+		Provisional: provisionalAsOf != nil, DataAsOf: provisionalAsOf}); err != nil {
 		return err
 	}
 	if markScored {
-		if _, err := tx.Exec(ctx, `UPDATE scoring_state SET scored_generation = $2, last_scored_at = now()
-			WHERE installation_id = $1`, installationID, generation); err != nil {
+		if err := queries.MarkGenerationScored(ctx, tx, scoresdb.MarkGenerationScoredParams{InstallationID: installationID, Generation: generation}); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM score_snapshots WHERE installation_id = $1 AND generation < $2`, installationID, generation)
-		return err
+		return queries.DeleteOlderScoreSnapshots(ctx, tx, scoresdb.DeleteOlderScoreSnapshotsParams{InstallationID: installationID, Generation: generation})
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM score_snapshots WHERE installation_id = $1 AND generation = $2
-		AND query_key <> 'default' AND query_key NOT IN (
-		  SELECT query_key FROM score_snapshots WHERE installation_id = $1 AND generation = $2 AND query_key <> 'default'
-		   ORDER BY created_at DESC LIMIT $3)`, installationID, generation, MaxQuerySnapshots)
-	return err
+	return queries.TrimQuerySnapshots(ctx, tx, scoresdb.TrimQuerySnapshotsParams{InstallationID: installationID, Generation: generation, Keep: MaxQuerySnapshots})
 }
 
+// LoadSnapshot returns a full authorized snapshot, or nil when it does not exist.
 func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey string) (json.RawMessage, error) {
-	data, _, err := loadSnapshot(ctx, q, installationID, generation, userID, queryKey)
+	data, err := queries.LoadSnapshot(ctx, q, scoresdb.LoadSnapshotParams{
+		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	return data, err
 }
 
-// LoadDefaultSnapshot returns data and the publication label from the same authorized row.
-func LoadDefaultSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID int64) (json.RawMessage, bool, error) {
-	return loadSnapshot(ctx, q, installationID, generation, userID, "default")
+// SnapshotExists reports whether an authorized snapshot exists without loading it.
+func SnapshotExists(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey string) (bool, error) {
+	return queries.SnapshotExists(ctx, q, scoresdb.SnapshotExistsParams{
+		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey})
 }
 
-func loadSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey string) (json.RawMessage, bool, error) {
-	var data json.RawMessage
-	var provisional bool
-	err := q.QueryRow(ctx, `SELECT ss.result, ss.provisional FROM score_snapshots ss
-		JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $4
-		WHERE ss.installation_id = $1 AND ss.generation = $2 AND ss.query_key = $3`,
-		installationID, generation, queryKey, userID).Scan(&data, &provisional)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
+// BoardCounts holds the row count of each board in a snapshot.
+type BoardCounts struct {
+	Contributors int64 `json:"contributors"`
+	Repositories int64 `json:"repositories"`
+	Teams        int64 `json:"teams"`
+}
+
+// Score board names as stored in snapshot results.
+const (
+	ViewContributors = "contributors"
+	ViewRepositories = "repositories"
+	ViewTeams        = "teams"
+)
+
+// LoadSnapshotPage returns one page of a snapshot board in rank order, filtered by a
+// literal case-insensitive substring of its identity, without decoding the snapshot in Go.
+// found is false when the authorized snapshot does not exist.
+func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey, view, search string,
+	offset, limit int,
+) (rows json.RawMessage, total int64, counts BoardCounts, provisional bool, found bool, err error) {
+	if view != ViewContributors && view != ViewRepositories && view != ViewTeams {
+		return nil, 0, BoardCounts{}, false, false, errors.New("invalid score board view")
 	}
-	return data, provisional, err
+	if offset < 0 || limit < 1 || limit > store.MaxPageLimit {
+		return nil, 0, BoardCounts{}, false, false, store.ErrInvalidPage
+	}
+	row, err := queries.LoadSnapshotPage(ctx, q, scoresdb.LoadSnapshotPageParams{
+		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey,
+		View: view, Search: store.LikePattern(search), PageOffset: int64(offset), PageLimit: int64(limit)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, BoardCounts{}, false, false, nil
+	}
+	if err != nil {
+		return nil, 0, BoardCounts{}, false, false, err
+	}
+	counts = BoardCounts{Contributors: row.Contributors, Repositories: row.Repositories, Teams: row.Teams}
+	return row.BoardRows, row.Total, counts, row.Provisional, true, nil
 }

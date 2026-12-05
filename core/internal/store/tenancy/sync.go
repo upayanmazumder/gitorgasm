@@ -12,9 +12,7 @@ import (
 
 // SyncRequested is committed with the matching River job insertion.
 func SyncRequested(ctx context.Context, q store.DBTX, installationID int64) error {
-	_, err := q.Exec(ctx, `INSERT INTO sync_state (installation_id, requested_at) VALUES ($1, now())
-		ON CONFLICT (installation_id) DO UPDATE SET requested_at = EXCLUDED.requested_at`, installationID)
-	return err
+	return queries.RequestSync(ctx, q, installationID)
 }
 
 type SyncStatus struct {
@@ -30,6 +28,7 @@ type SyncStatus struct {
 // GetSyncStatus projects abandoned attempts as failed without repairing state on GET.
 func GetSyncStatus(ctx context.Context, q store.DBTX, userID, installationID int64) (SyncStatus, error) {
 	var out SyncStatus
+	// sqlc cannot express: joins river_job, which is not in the migrations schema
 	err := q.QueryRow(ctx, `SELECT
 		CASE WHEN jobs.running THEN 'running' WHEN jobs.queued THEN 'queued'
 			WHEN (s.last_started_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.last_started_at > s.last_finished_at))

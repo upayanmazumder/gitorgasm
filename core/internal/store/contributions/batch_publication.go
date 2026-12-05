@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions/contributionsdb"
 )
 
 type publicationWindow struct {
@@ -19,11 +20,12 @@ func lockFullRun(ctx context.Context, tx pgx.Tx, runID, installationID int64) (p
 	if err := lockInputs(ctx, tx, installationID); err != nil {
 		return w, err
 	}
-	var version int
-	err := tx.QueryRow(ctx, `SELECT window_end, full_history, input_version FROM contribution_runs
-		WHERE id = $1 AND installation_id = $2 AND source_scope IS NULL AND completed_at IS NULL FOR UPDATE`, runID, installationID).
-		Scan(&w.until, &w.fullHistory, &version)
-	if err == nil && version != InputVersion {
+	row, err := queries.LockFullRun(ctx, tx, contributionsdb.LockFullRunParams{RunID: runID, InstallationID: installationID})
+	if err != nil {
+		return w, err
+	}
+	w = publicationWindow{until: row.WindowEnd, fullHistory: row.FullHistory}
+	if int(row.InputVersion) != InputVersion {
 		err = ErrIncomplete
 	}
 	return w, err
@@ -40,59 +42,51 @@ func PublishContributionBatch(ctx context.Context, tx pgx.Tx, runID, installatio
 	if err != nil || published == 0 {
 		return published, nil, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, data_as_of, input_provisional)
-		VALUES ($1, 1, $2, true)
-		ON CONFLICT (installation_id) DO UPDATE SET generation = scoring_state.generation + 1,
-		data_as_of = GREATEST(scoring_state.data_as_of, EXCLUDED.data_as_of), input_provisional = true`, installationID, window.until); err != nil {
+	if err := queries.UpsertProvisionalScoringState(ctx, tx, contributionsdb.UpsertProvisionalScoringStateParams{
+		InstallationID: installationID, DataAsOf: window.until}); err != nil {
 		return 0, nil, err
 	}
 	// A scorer may have read the previous generation while replacement was running.
 	// Select only after the generation update holds the scoring row lock.
 	bucket := nextBucket()
-	tag, err := tx.Exec(ctx, `UPDATE scoring_state SET provisional_bucket = $2 WHERE installation_id = $1
-		AND (provisional_bucket IS NULL OR provisional_bucket < $2)`, installationID, bucket)
-	if err != nil || tag.RowsAffected() == 0 {
+	affected, err := queries.AdvanceProvisionalBucket(ctx, tx, contributionsdb.AdvanceProvisionalBucketParams{
+		Bucket: bucket, InstallationID: installationID})
+	if err != nil || affected == 0 {
 		return published, nil, err
 	}
 	return published, &bucket, nil
 }
 
 func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installationID int64, window publicationWindow, limit *int) (int, error) {
-	rows, err := tx.Query(ctx, `SELECT rr.repository_id FROM contribution_run_repositories rr
-		JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = $2
-		WHERE rr.run_id = $1 AND rr.phase = 'done' AND rr.published_at IS NULL
-		ORDER BY rr.repository_id LIMIT $3 FOR UPDATE OF rr`, runID, installationID, limit)
-	if err != nil {
-		return 0, err
+	var batchLimit *int64
+	if limit != nil {
+		n := int64(*limit)
+		batchLimit = &n
 	}
-	repositories, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	repositories, err := queries.ListReadyRepositories(ctx, tx, contributionsdb.ListReadyRepositoriesParams{
+		InstallationID: installationID, RunID: runID, BatchLimit: batchLimit})
 	if err != nil || len(repositories) == 0 {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM contribution_events e USING contribution_run_repositories rr
-		WHERE rr.run_id = $1 AND e.installation_id = $2 AND e.repository_id = rr.repository_id
-		AND rr.repository_id = ANY($5::bigint[])
-		AND ($4 OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $3)
-		     OR e.source_scope = ANY(rr.completed_scopes) OR e.kind = ANY(rr.completed_kinds))`,
-		runID, installationID, window.until, window.fullHistory, repositories); err != nil {
+	if err := queries.DeleteReplacedEvents(ctx, tx, contributionsdb.DeleteReplacedEventsParams{
+		RunID: runID, InstallationID: installationID, RepositoryIds: repositories,
+		FullHistory: window.fullHistory, Until: window.until}); err != nil {
 		return 0, err
 	}
 	if err := insertStaged(ctx, tx, runID, installationID, repositories...); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO repository_ingest_state (repository_id, ingested_until)
-		SELECT repository_id, $2 FROM unnest($1::bigint[]) AS repo(repository_id)
-		ON CONFLICT (repository_id) DO UPDATE SET ingested_until = GREATEST(repository_ingest_state.ingested_until, EXCLUDED.ingested_until)`,
-		repositories, window.until); err != nil {
+	if err := queries.AdvanceIngestState(ctx, tx, contributionsdb.AdvanceIngestStateParams{
+		IngestedUntil: window.until, RepositoryIds: repositories}); err != nil {
 		return 0, err
 	}
 	if err := analytics.RebuildRepositories(ctx, tx, installationID, repositories); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE contribution_run_repositories SET published_at = clock_timestamp()
-		WHERE run_id = $1 AND repository_id = ANY($2::bigint[])`, runID, repositories); err != nil {
+	if err := queries.MarkRepositoriesPublished(ctx, tx, contributionsdb.MarkRepositoriesPublishedParams{
+		RunID: runID, RepositoryIds: repositories}); err != nil {
 		return 0, err
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM staged_contributions WHERE run_id = $1 AND repository_id = ANY($2::bigint[])`, runID, repositories)
+	err = queries.DeleteStagedRepositories(ctx, tx, contributionsdb.DeleteStagedRepositoriesParams{RunID: runID, RepositoryIds: repositories})
 	return len(repositories), err
 }

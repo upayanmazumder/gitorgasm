@@ -3,7 +3,7 @@ import { Notice } from '@/components/common';
 import { contributionWorkPending, processingProgress } from './processing';
 import { ProcessingNotice } from './processing-notice';
 import type { SyncStatus } from './schemas';
-import { scoringNote, syncErrorReason } from './sync-copy';
+import { peopleErrorReason, scoringNote, syncErrorReason } from './sync-copy';
 import { peopleSyncPending } from './use-sync-status';
 
 // Work in progress and failures, below the summary. Only queue work speaks in the live region.
@@ -23,7 +23,7 @@ export function SyncActivity({ status }: { status: SyncStatus }) {
       )}
       {peopleError && (
         <Notice tone="warning" title="People sync failed" live="off">
-          GitHub reported: {peopleError.replaceAll('_', ' ')}.
+          {peopleErrorReason(peopleError)}
         </Notice>
       )}
       {progress ? (

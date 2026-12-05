@@ -87,34 +87,37 @@ flowchart TB
 
 Source for capacity: `docs/architecture/cluster-audit.md` §2 and §8 (**Verified** on 2026-10-26). Values below are **Verified** in the manifests.
 
-| Workload       | Replicas          | CPU req  | CPU limit | Mem req   | Mem limit | Notes                                                                                              |
-| -------------- | ----------------- | -------- | --------- | --------- | --------- | -------------------------------------------------------------------------------------------------- |
-| api            | 1                 | 50m      | 500m      | 128Mi     | 256Mi     | `GOMEMLIMIT=200MiB`, `DB_MAX_CONNS=8`                                                              |
-| migrate (init) | per api pod start | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` starts. Lower than app requests, so it adds nothing to the pod sum |
-| worker         | 1                 | 50m      | 500m      | 128Mi     | 256Mi     | `GOMEMLIMIT=200MiB`, `DB_MAX_CONNS=15`, `WORKER_CONCURRENCY=4`                                     |
-| postgres       | 1                 | 100m     | 1000m     | 256Mi     | 512Mi     | `shared_buffers=64MB`, `max_connections=60`, `work_mem=4MB`, `log_min_duration_statement=500ms`    |
-| **Total**      |                   | **200m** | 2000m     | **512Mi** | 1024Mi    |                                                                                                    |
+| Workload       | Replicas          | CPU req  | CPU limit | Mem req   | Mem limit | Notes                                                                                                         |
+| -------------- | ----------------- | -------- | --------- | --------- | --------- | ------------------------------------------------------------------------------------------------------------- |
+| api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=256MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                          |
+| migrate (init) | per api pod start | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` starts. Lower than app requests, so it adds nothing to the pod sum            |
+| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=224MiB`, config default pool 15, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi            |
+| pgbouncer      | 1                 | 10m      | 250m      | 16Mi      | 64Mi      | transaction pooling for the api pool only (ADR 0015), `default_pool_size=20`                                  |
+| postgres       | 1                 | 100m     | 1000m     | 256Mi     | 512Mi     | `shared_buffers=64MB`, `max_connections=80`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `updateStrategy: OnDelete` |
+| **Total**      |                   | **210m** | 2250m     | **656Mi** | 1280Mi    |                                                                                                               |
 
 Fit (**Verified** inputs, arithmetic here):
 
 - Free requests before Gitorgasm: 1120m CPU, 1508Mi memory.
-- After Gitorgasm: 920m CPU and 996Mi memory free (87% memory requested).
-- During a rollout, the surge pod adds 128Mi for a short time.
-- If all five KEDA scale-to-zero apps wake, free memory requests fall to about 360Mi (**Assumption** from `cluster-audit.md` §2: 128Mi each).
+- After Gitorgasm: 910m CPU and 852Mi memory free (about 89% memory requested).
+- During an api rollout, the surge pod adds 192Mi for a short time. The worker does not surge (`maxSurge: 0`, `maxUnavailable: 1`).
+- If all five KEDA scale-to-zero apps wake, free memory requests fall to about 212Mi (**Assumption** from `cluster-audit.md` §2: 128Mi each).
 
 **Decision**: memory is the binding constraint. Do not add replicas, Redis, or NATS. Reclaim memory from other apps first if requests stay above 85% (`cluster-audit.md` §8 Proposal).
 
 Connection budget (repository configuration, not a live deployment check): the API runtime pool has 8 connections and worker has 15. Each process has a separate system pool capped at 2; never duplicate `DB_MAX_CONNS` for the privileged pool.
 The worker minimum is `2 * WORKER_CONCURRENCY + 7`. It covers both ordinary queues, scoring, administration authorization and its lock, and River.
 The worker rejects a smaller pool. Sync jobs use their advisory-lock connection for SQL. River shares the worker pool.
+Once `API_DATABASE_URL` points at `pgbouncer:6432`, api runtime connections share PgBouncer's 20 server connections however many api pods run.
 
-| Mode                                              | Calculation                    | Connection ceiling |
-| ------------------------------------------------- | ------------------------------ | ------------------ |
-| Steady state                                      | `(8 + 2) + (15 + 2)`           | 27                 |
-| One surge pod per Deployment, including migration | `2 * ((8 + 2) + (15 + 2)) + 2` | 56                 |
-| PostgreSQL limit                                  | `max_connections`              | 60                 |
+| Mode                                                 | Calculation                   | Connection ceiling |
+| ---------------------------------------------------- | ----------------------------- | ------------------ |
+| Steady state, api direct                             | `(8 + 2) + (15 + 2)`          | 27                 |
+| api surge pod with migration, api direct             | `2 * (8 + 2) + (15 + 2) + 2`  | 39                 |
+| api surge pod with migration, api through PgBouncer  | `20 + 2 * 2 + (15 + 2) + 2`   | 43                 |
+| PostgreSQL limit                                     | `max_connections`             | 80                 |
 
-The worst-case rollout leaves only four PostgreSQL slots, including reserved/operator capacity; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`.
+The worst case leaves at least 37 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`.
 
 ## 4. Argo CD and change path
 

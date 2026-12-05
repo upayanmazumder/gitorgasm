@@ -45,6 +45,8 @@ export function Timestamp({ value, mode = 'relative', className, fallback = 'Nev
         render={
           <time
             dateTime={toServerInstant(date)}
+            // Keyboard users need focus to open the exact-time tooltip.
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
             tabIndex={0}
             className={cn(
               'cursor-help tabular underline decoration-muted-foreground/60 decoration-dotted underline-offset-4',

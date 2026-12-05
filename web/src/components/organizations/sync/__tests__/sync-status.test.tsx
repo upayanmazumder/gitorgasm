@@ -26,7 +26,7 @@ const complete: SyncStatus = {
     last_ingested_at: '2026-12-01T00:00:02Z',
     last_scored_at: '2026-12-01T00:00:03Z',
     ingestion_failed: false,
-    input_version: 2,
+    input_version: 3,
     data_as_of: '2026-12-01T00:00:00Z',
     pending_work: false,
   },

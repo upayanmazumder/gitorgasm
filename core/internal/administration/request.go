@@ -298,7 +298,7 @@ func (r Request) Fingerprint() []byte {
 	for _, target := range r.Targets {
 		canonical.Targets = append(canonical.Targets, identity{target.Kind, target.Ref})
 	}
-	body, _ := json.Marshal(canonical)
+	body, _ := json.Marshal(canonical) //nolint:errchkjson // Plain strings and fixed structs always encode.
 	sum := sha256.Sum256(body)
 	return sum[:]
 }

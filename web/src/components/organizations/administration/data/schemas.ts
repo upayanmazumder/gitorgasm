@@ -1,5 +1,8 @@
 import * as z from 'zod';
 
+import type { components } from '@/api/generated/schema';
+import { pageInfoSchema } from '@/components/common';
+
 import { roleSchema } from './request-schema';
 
 const kindSchema = z.enum([
@@ -38,10 +41,18 @@ export const usersPageSchema = z.object({
   incomplete_results: z.boolean(),
 });
 
+export const peopleStateSchema = z.object({
+  last_started_at: z.string().nullable(),
+  last_succeeded_at: z.string().nullable(),
+  last_finished_at: z.string().nullable(),
+  last_error_code: z.string().nullable(),
+}) satisfies z.ZodType<components['schemas']['PeopleSyncState']>;
+
 export const membersPageSchema = z.object({
   data: z.array(identitySchema.extend({ role: roleSchema })),
-  next_cursor: z.string().nullable(),
-});
+  page: pageInfoSchema,
+  state: peopleStateSchema,
+}) satisfies z.ZodType<components['schemas']['AdministrationUserPage']>;
 
 export const teamsPageSchema = z.object({
   data: z.array(z.object({ id: z.number(), name: z.string(), slug: z.string() })),
@@ -100,8 +111,8 @@ export const operationSchema = z.object({ data: operationReceiptSchema });
 
 export const operationsPageSchema = z.object({
   data: z.array(summarySchema),
-  next_cursor: z.string().nullable(),
-});
+  page: pageInfoSchema,
+}) satisfies z.ZodType<components['schemas']['AdministrationOperationPage']>;
 
 export const invitationsPageSchema = z.object({
   data: z.array(
@@ -114,8 +125,9 @@ export const invitationsPageSchema = z.object({
       team_count: z.number().int(),
     })
   ),
-  next_cursor: z.string().nullable(),
-});
+  page: pageInfoSchema,
+  state: peopleStateSchema,
+}) satisfies z.ZodType<components['schemas']['AdministrationInvitationPage']>;
 
 export type Invitation = z.infer<typeof invitationsPageSchema>['data'][number];
 

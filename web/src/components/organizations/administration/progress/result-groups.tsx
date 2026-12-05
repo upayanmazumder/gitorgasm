@@ -1,4 +1,4 @@
-import { StatusBadge, type StatusTone } from '@/components/common';
+import { StatusLabel, type StatusTone } from '@/components/common';
 
 import type { Operation, ResultStatus, TargetResult } from '../data';
 import { groupResults } from './result-copy';
@@ -46,7 +46,7 @@ export function ResultGroups({ operation }: { operation: Operation }) {
       {groups.map(group => (
         <div key={group.status} className="space-y-1 border-t pt-3">
           <h5 id={`people-result-${group.status}`} className="flex items-center gap-2">
-            <StatusBadge tone={TONES[group.status]}>{group.label}</StatusBadge>
+            <StatusLabel tone={TONES[group.status]}>{group.label}</StatusLabel>
             <span className="text-sm text-muted-foreground tabular">{group.results.length}</span>
           </h5>
           <ul aria-labelledby={`people-result-${group.status}`} className="divide-y">

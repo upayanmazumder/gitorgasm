@@ -1,0 +1,1 @@
+# One literal per line, matched after whitespace normalisation. Only add copy that cannot be shared.

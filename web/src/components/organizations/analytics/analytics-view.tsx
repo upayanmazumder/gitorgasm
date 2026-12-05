@@ -1,14 +1,21 @@
 'use client';
 
-import { LoadingCards, PageBody, PageHeader, SectionCard } from '@/components/common';
-import { Skeleton } from '@/components/ui';
+import { isOrganizationMissing } from '@/api';
+import {
+  PageBody,
+  PageHeader,
+  PageSkeleton,
+  PeriodSelect,
+  SectionCard,
+  usePeriod,
+} from '@/components/common';
 
 import { isReadDenied, ReadError } from '../feedback';
 import { processingProgress, usePublicationRefetch, useSyncStatus } from '../sync';
-import { ActivityChart } from './activity-chart';
 import { AnalyticsStats } from './analytics-stats';
 import { useOverview } from './data';
 import { DataStatus, PeriodLabel } from './display';
+import { PeriodActivity } from './period-activity';
 import { TopContributors } from './top-contributors';
 
 interface Props {
@@ -16,7 +23,8 @@ interface Props {
 }
 
 export function AnalyticsView({ login }: Props) {
-  const overview = useOverview(login);
+  const [period] = usePeriod();
+  const overview = useOverview(login, period);
   const sync = useSyncStatus(login);
   usePublicationRefetch(sync.isError ? undefined : sync.data, overview.refetch);
   // A failed status read must not leave stale queue state on screen.
@@ -27,15 +35,13 @@ export function AnalyticsView({ login }: Props) {
     <PageBody>
       <PageHeader
         title="Analytics"
-        description="Activity across your organization."
+        description={
+          isOrganizationMissing(overview.error) ? undefined : 'Activity across your organization.'
+        }
+        actions={<PeriodSelect />}
         meta={data && <PeriodLabel from={data.from} to={data.to} />}
       />
-      {overview.isPending && (
-        <>
-          <LoadingCards />
-          <Skeleton className="h-64" />
-        </>
-      )}
+      {overview.isPending && <PageSkeleton />}
       {overview.isError && (
         <ReadError
           error={overview.error}
@@ -64,7 +70,7 @@ export function AnalyticsView({ login }: Props) {
               description="Events by type in this period. Bots are included."
               className="lg:col-span-2"
             >
-              <ActivityChart counts={data.counts} />
+              <PeriodActivity overview={data} period={period} />
             </SectionCard>
             <TopContributors login={login} overview={data} />
           </div>

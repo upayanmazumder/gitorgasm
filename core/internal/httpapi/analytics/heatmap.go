@@ -68,7 +68,9 @@ func (s *Handler) Heatmap(w http.ResponseWriter, r *http.Request, u *identity.Se
 		s.readError(w, r, err)
 		return
 	}
-	response.JSON(w, http.StatusOK, out)
+	if err := response.CachedJSON(w, r, out); err != nil {
+		response.InternalError(s.Log, w, r, err)
+	}
 }
 
 func utcDate(t time.Time) time.Time {

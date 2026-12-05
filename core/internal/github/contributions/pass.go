@@ -11,8 +11,6 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
-var historyStart = time.Date(2008, time.January, 1, 0, 0, 0, 0, time.UTC)
-
 // nestedState contains normalized facts only, and survives every nested page.
 type nestedState struct {
 	Parent         *parentPage                      `json:"parent,omitempty"`
@@ -51,6 +49,7 @@ type contributionPass struct {
 	scope          string
 	cache          map[string]models.ContributionCommitDetail
 	facts          map[string]commitFacts // GraphQL answers for the current commit page, in memory only.
+	floor          time.Time              // earliest kept activity: HistoryStart or a fork's creation
 }
 
 func (p *contributionPass) add(batch *[]models.Contribution, since time.Time, kind, source, scope string, user *models.ContributionUser, at time.Time, metadata models.ContributionMetadata) error {
@@ -60,7 +59,7 @@ func (p *contributionPass) add(batch *[]models.Contribution, since time.Time, ki
 	if user.ID <= 0 || user.Login == "" || source == "" {
 		return fmt.Errorf("github contributions: invalid %s identity", kind)
 	}
-	metadata.IsBot = user.Type == "Bot"
+	metadata.IsBot = models.IsBotAccount(user.Type, user.Login)
 	*batch = append(*batch, models.Contribution{
 		EventID: strconv.FormatInt(p.repoID, 10) + ":" + kind + ":" + source, RepositoryID: p.repoID,
 		UserID: user.ID, Login: user.Login, Kind: kind, OccurredAt: at, IsBot: metadata.IsBot,

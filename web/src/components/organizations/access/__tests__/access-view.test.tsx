@@ -65,8 +65,9 @@ describe('AccessView', () => {
     expect(within(permissions).getByRole('row', { name: /Contents/ })).toHaveTextContent('Granted');
 
     const events = screen.getByRole('region', { name: 'Events' });
-    expect(events).toHaveTextContent('pull_request: missing');
-    expect(events).toHaveTextContent('push');
+    expect(events).toHaveTextContent('Pull requests');
+    expect(events).toHaveTextContent('Not subscribed');
+    expect(events).toHaveTextContent('Pushes');
 
     const capabilities = screen.getByRole('region', { name: 'What you can do' });
     expect(capabilities).toHaveTextContent('Needs Issues (read), has none.');

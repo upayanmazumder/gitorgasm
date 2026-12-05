@@ -14,7 +14,7 @@ import (
 func writeScript(t *testing.T, body string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "score")
-	if err := os.WriteFile(bin, []byte(body), 0o700); err != nil { //nolint:gosec // test executable
+	if err := os.WriteFile(bin, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return bin

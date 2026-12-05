@@ -11,8 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertest"
+
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/webhook"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 )
 
 // fakeGitHub serves the user-token endpoints that decide installation grants.
@@ -239,6 +247,55 @@ func TestStaleGrantsAreReverifiedWithinTheDocumentedBound(t *testing.T) {
 	h.ageGrants(session)
 	if rec := h.do("GET", "/v1/organizations", session, nil, nil); rec.Code != http.StatusOK || len(decode[page](t, rec).Data) != 0 {
 		t.Fatalf("organizations after losing access = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestInstallationWebhookRefreshesGrants(t *testing.T) {
+	gh := &fakeGitHub{token: "alice-token", installs: "[" + orgInstallation(10, "acme", 100) + "]",
+		memberships: map[string]string{
+			"acme":   membershipJSON("acme", 100, "active", "member"),
+			"globex": membershipJSON("globex", 200, "active", "member"),
+		}}
+	h := newGrantHarness(t, gh)
+	session := h.seedTenant(1, "acme", 100, 10, "repo")
+	h.sealSessionToken(session, "alice-token", nil)
+	if rec := h.do("GET", "/v1/organizations", session, nil, nil); rec.Code != http.StatusOK || gh.calls() != 0 {
+		t.Fatalf("fresh grants = %d with %d GitHub calls", rec.Code, gh.calls())
+	}
+	gh.set(func() {
+		gh.installs = "[" + orgInstallation(10, "acme", 100) + "," + orgInstallation(20, "globex", 200) + "]"
+	})
+
+	ctx := context.Background()
+	payload := `{"action":"created","sender":{"id":1},"installation":{"id":20,"repository_selection":"all",` +
+		`"account":{"id":200,"login":"globex","type":"Organization"}}}`
+	if _, err := webhooks.InsertWebhookDelivery(ctx, h.pool, webhooks.WebhookDelivery{DeliveryID: "install-globex", Event: "installation", Payload: []byte(payload)}); err != nil {
+		t.Fatal(err)
+	}
+	tw := rivertest.NewWorker(t, riverpgxv5.New(h.worker), &river.Config{},
+		&webhook.Worker{Pool: h.worker, Deliveries: webhooks.NewSystem(h.system), GitHub: github.New(&config.GitHub{RequestTimeout: time.Second})})
+	tx, err := h.worker.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tw.Work(ctx, t, tx, queue.ProcessWebhook{DeliveryID: "install-globex"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := h.do("GET", "/v1/organizations", session, nil, nil)
+	if rec.Code != http.StatusOK || gh.calls() != 1 {
+		t.Fatalf("organizations after install = %d with %d GitHub calls, want one re-verification", rec.Code, gh.calls())
+	}
+	listed := false
+	for _, org := range decode[page](t, rec).Data {
+		listed = listed || org.Login == "globex"
+	}
+	if !listed {
+		t.Fatalf("new installation not listed: %s", rec.Body)
 	}
 }
 

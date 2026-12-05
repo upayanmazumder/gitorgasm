@@ -11,8 +11,7 @@ import (
 
 // githubError maps upstream failures to stable API errors without leaking upstream bodies.
 func (s *Handler) githubError(w http.ResponseWriter, r *http.Request, err error) {
-	var apiErr *github.APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*github.APIError](err); ok {
 		s.Log.WarnContext(r.Context(), "github call failed", "operation", apiErr.Operation, "status", apiErr.Status, "kind", int(apiErr.Kind))
 		switch apiErr.Kind {
 		case github.KindRateLimited:
@@ -22,6 +21,7 @@ func (s *Handler) githubError(w http.ResponseWriter, r *http.Request, err error)
 		case github.KindInvalid, github.KindUnauthorized:
 			response.Error(w, r, http.StatusBadRequest, "github_auth_failed", "GitHub rejected the authorization; start again")
 			return
+		default: // Other failures report the generic upstream error below.
 		}
 	}
 	s.Log.ErrorContext(r.Context(), "github call failed", "error", err)

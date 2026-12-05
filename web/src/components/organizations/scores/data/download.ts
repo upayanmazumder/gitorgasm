@@ -1,10 +1,11 @@
 import * as z from 'zod';
 
 import { request } from '@/api';
+import type { QueryParams } from '@/api/transport';
+import { apiRoutes } from '@/lib';
 
 import { parseScoreQuery } from './query-schema';
 import type { ScoreQuery, ScoreView } from './types';
-import { scoresPath } from './use-scores';
 
 export function downloadBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
@@ -24,8 +25,8 @@ export async function exportScores(
 ): Promise<void> {
   const blob = await request({
     method: 'POST',
-    url: `${scoresPath(login)}/export`,
-    params: { view },
+    url: `${apiRoutes.org(login)}/scores/export`,
+    params: { view } satisfies QueryParams<'/v1/organizations/{login}/scores/export', 'post'>,
     data: parseScoreQuery(JSON.stringify(query)),
     responseType: 'blob',
     schema: z.instanceof(Blob),

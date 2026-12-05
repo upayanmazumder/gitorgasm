@@ -1,6 +1,7 @@
+import type { ComponentProps } from 'react';
 import { ExternalLink } from 'lucide-react';
 
-import { DataTable, Timestamp, type Column } from '@/components/common';
+import { DataTable, Pagination, Timestamp, type Column, type PerPage } from '@/components/common';
 
 import type { Repository } from './schemas';
 
@@ -41,13 +42,23 @@ const COLUMNS: Column<Repository>[] = [
   },
 ];
 
-export function RepositoryTable({ repositories }: { repositories: Repository[] }) {
+interface Props {
+  repositories: Repository[];
+  info: ComponentProps<typeof Pagination>['info'];
+  onPageChange: (page: number) => void;
+  onPerPageChange: (perPage: PerPage) => void;
+}
+
+export function RepositoryTable({ repositories, info, onPageChange, onPerPageChange }: Props) {
   return (
-    <DataTable
-      caption="Repositories, sorted by name"
-      columns={COLUMNS}
-      rows={repositories}
-      getKey={repository => String(repository.github_id)}
-    />
+    <div className="space-y-4">
+      <DataTable
+        caption="Repositories, sorted by name"
+        columns={COLUMNS}
+        rows={repositories}
+        getKey={repository => String(repository.github_id)}
+      />
+      <Pagination info={info} onPageChange={onPageChange} onPerPageChange={onPerPageChange} />
+    </div>
   );
 }

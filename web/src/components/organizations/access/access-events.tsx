@@ -1,6 +1,6 @@
-import { SectionCard, StatusBadge } from '@/components/common';
+import { SectionCard, StatusLabel } from '@/components/common';
 
-import { isEventRequirement } from './access-labels';
+import { eventLabel, isEventRequirement } from './access-labels';
 import type { InstallationAccess } from './schemas';
 
 function missingEvents(access: InstallationAccess): string[] {
@@ -8,6 +8,17 @@ function missingEvents(access: InstallationAccess): string[] {
     .filter(requirement => isEventRequirement(requirement) && !requirement.satisfied)
     .map(requirement => requirement.key);
   return [...new Set(missing)].filter(event => !access.events.includes(event));
+}
+
+function EventRow({ event, subscribed }: { event: string; subscribed: boolean }) {
+  return (
+    <li className="flex items-center justify-between gap-3 py-2">
+      <span className="font-medium">{eventLabel(event)}</span>
+      <StatusLabel tone={subscribed ? 'success' : 'warning'}>
+        {subscribed ? 'Subscribed' : 'Not subscribed'}
+      </StatusLabel>
+    </li>
+  );
 }
 
 export function AccessEvents({ access }: { access: InstallationAccess }) {
@@ -18,16 +29,12 @@ export function AccessEvents({ access }: { access: InstallationAccess }) {
       {empty ? (
         <p className="text-sm text-muted-foreground">The app gets no events.</p>
       ) : (
-        <ul className="flex flex-wrap gap-2">
+        <ul className="divide-y divide-border">
           {missing.map(event => (
-            <li key={`missing:${event}`}>
-              <StatusBadge tone="error">{event}: missing</StatusBadge>
-            </li>
+            <EventRow key={`missing:${event}`} event={event} subscribed={false} />
           ))}
           {access.events.map(event => (
-            <li key={event}>
-              <StatusBadge tone="success">{event}</StatusBadge>
-            </li>
+            <EventRow key={event} event={event} subscribed />
           ))}
         </ul>
       )}

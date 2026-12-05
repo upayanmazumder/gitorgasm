@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -94,9 +95,12 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 	}
 	err = w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
 		seen += len(page)
-		return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 			return tenancy.UpsertRepositories(ctx, tx, id, page, started)
-		})
+		}); err != nil {
+			return err
+		}
+		return w.resolveForkParents(ctx, conn, id, page)
 	})
 	if err != nil {
 		code = execution.GitHubFailureCode(err)
@@ -146,4 +150,46 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 	})
 	finished = result == nil
 	return result
+}
+
+// resolveForkParents looks up each newly seen fork's parent once; an inaccessible parent is stored as "".
+func (w *Worker) resolveForkParents(ctx context.Context, conn *pgxpool.Conn, id int64, page []models.Repository) error {
+	ids := make([]int64, 0, len(page))
+	for _, r := range page {
+		if r.Fork {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var forks []tenancy.ForkWithoutParent
+	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		var err error
+		forks, err = tenancy.ForksWithoutParent(ctx, tx, id, ids)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, fork := range forks {
+		owner, name, ok := strings.Cut(fork.FullName, "/")
+		if !ok {
+			continue
+		}
+		parentName, parentBranch := "", ""
+		repo, err := w.GitHub.GetRepository(ctx, id, owner, name)
+		switch {
+		case github.IsKind(err, github.KindNotFound), github.IsKind(err, github.KindForbidden):
+		case err != nil:
+			return err
+		case repo.Parent != nil:
+			parentName, parentBranch = repo.Parent.FullName, repo.Parent.DefaultBranch
+		}
+		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+			return tenancy.SetRepositoryParent(ctx, tx, id, fork.ID, parentName, parentBranch)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

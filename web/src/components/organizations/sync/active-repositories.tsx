@@ -1,7 +1,6 @@
 import { useId } from 'react';
 
 import { DataTable, Timestamp, type Column } from '@/components/common';
-import { Badge } from '@/components/ui';
 import { formatCount } from '@/utils/number';
 
 import type { ActiveRepository } from './schemas';
@@ -23,7 +22,7 @@ const columns: Column<ActiveRepository>[] = [
   {
     id: 'phase',
     header: 'Collecting',
-    cell: item => <Badge variant="outline">{phaseLabel[item.phase]}</Badge>,
+    cell: item => phaseLabel[item.phase],
   },
   {
     id: 'events',

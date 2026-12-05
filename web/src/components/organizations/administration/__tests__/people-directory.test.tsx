@@ -1,0 +1,48 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { mockApi, peoplePage, renderPeople } from './people-test-helpers';
+
+afterEach(() => vi.restoreAllMocks());
+
+const members = [
+  { id: 11, login: 'alice', role: 'member' },
+  { id: 21, login: 'zed', role: 'admin' },
+];
+
+function directory() {
+  return screen.getByRole('table', { name: 'Members of acme' });
+}
+
+describe('members directory', () => {
+  it('links each login to its contributor profile and shows plain-text roles', async () => {
+    mockApi({ 'GET /members': () => ({ data: members, ...peoplePage(2) }) });
+    renderPeople();
+    const link = await within(await screen.findByRole('table')).findByRole('link', {
+      name: 'alice',
+    });
+    expect(link).toHaveAttribute('href', '/organizations/acme/contributors/11');
+    expect(within(directory()).getByText('Owner')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'GitHub ID' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more members' })).not.toBeInTheDocument();
+  });
+
+  it('pages through the server and resets to page one when searching', async () => {
+    const api = mockApi({
+      'GET /members': ({ params }) => ({
+        data: members,
+        ...peoplePage(2),
+        page: { page: Number(params.page ?? 1), per_page: 25, total_items: 60, total_pages: 3 },
+      }),
+    });
+    const { user } = renderPeople({ search: '?page=2' });
+    await screen.findByRole('link', { name: 'alice' });
+    expect(api.to('GET', '/members')[0].params).toMatchObject({ page: 2, per_page: 25 });
+
+    await user.type(screen.getByRole('searchbox', { name: 'Find a member' }), 'al');
+    expect(api.to('GET', '/members')).toHaveLength(1);
+    await waitFor(() =>
+      expect(api.to('GET', '/members').at(-1)?.params).toMatchObject({ q: 'al', page: 1 })
+    );
+  });
+});

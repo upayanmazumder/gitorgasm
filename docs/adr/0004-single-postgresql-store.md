@@ -13,7 +13,7 @@ The legacy app used Supabase Postgres and Upstash Redis. Only the dev Supabase p
 - Store data on a static hostPath PV at `/srv/data/gitorgasm-postgres` with reclaim policy `Retain`, pinned to node `vps`.
 - Back up with the cluster restic mechanism: class A logical `pg_dump` every 30 minutes, hourly copy to Cloudflare R2 (`cluster-audit.md` §6).
 - Keep sessions, locks, the job queue (River), webhook deliveries, and caches in Postgres.
-- Budget: 100m / 256Mi requests, 1000m / 512Mi limits, `shared_buffers=64MB`, `max_connections=60`, `work_mem=4MB` (**Verified** manifest). The api opens at most `DB_MAX_CONNS=8` connections (ConfigMap `gitorgasm-core`). The worker opens at most 12 (`deploy/kustomize/base/worker.yaml`).
+- Budget: 100m / 256Mi requests, 1000m / 512Mi limits, `shared_buffers=64MB`, `max_connections=80`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `effective_cache_size=384MB`, `temp_file_limit=512MB` (**Verified** manifest). The api opens at most `DB_MAX_CONNS=8` connections (`deploy/kustomize/base/api.yaml`). The worker uses the config default of 15 (`WORKER_CONCURRENCY + max(2, WORKER_CONCURRENCY) + 7`). PgBouncer holds at most 20 server connections for the api (ADR 0015). The StatefulSet uses `updateStrategy: OnDelete`, so an operator restarts `postgres-0` to apply a change.
 - Not now: CNPG, Redis/Valkey, NATS, Temporal, ClickHouse. Search uses `pg_trgm` later. R2 is used for backups only.
 
 ## Consequences

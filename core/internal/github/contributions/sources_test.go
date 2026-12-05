@@ -203,7 +203,7 @@ func TestCollectRefreshesOldCommitAssociationsOnceAfterUpdatedPulls(t *testing.T
 func TestCollectFullCommitSourceMarksReplacement(t *testing.T) {
 	c, _ := contributionClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, `[]`) })
 	window := testWindow(t)
-	window.CommitsSince = historyStart
+	window.CommitsSince = models.HistoryStart
 	complete := false
 	err := CollectSource(t.Context(), c, 42, 99, "org", "repo", window, models.ContributionCursor{}, "commits", Options{}, func(page models.ContributionPage) error {
 		for _, scope := range page.CompletedScopes {

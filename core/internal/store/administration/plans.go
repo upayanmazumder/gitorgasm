@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/administration/administrationdb"
 )
 
 var (
@@ -32,29 +33,26 @@ type Confirmation struct {
 // becomes an error merely because its immutable source plan subsequently expires.
 func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bool, error) {
 	// Match InsertOperation's lock order before locking a plan row.
+	// sqlc cannot express: pg_advisory_xact_lock calls.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('gitorgasm:administration:submit:actor:' || $1::bigint::text, 0)),
 		pg_advisory_xact_lock(hashtextextended('gitorgasm:administration:submit:installation:' || $2::bigint::text, 0))`,
 		in.ActorUserID, in.InstallationID); err != nil {
 		return Operation{}, false, err
 	}
-	var mode, status string
-	var expired bool
-	err := tx.QueryRow(ctx, `SELECT o.mode, o.status,
-		COALESCE(o.plan_expires_at <= clock_timestamp(), false)
-		FROM administration_operations o`+publicScope+`
-		WHERE o.id = $1 AND o.actor_user_id = $2 AND o.installation_id = $3 AND o.account_id = $4
-		FOR UPDATE OF o`, in.PlanID, in.ActorUserID, in.InstallationID, in.AccountID).
-		Scan(&mode, &status, &expired)
+	locked, err := queries.LockPlanForConfirmation(ctx, tx, administrationdb.LockPlanForConfirmationParams{
+		ID: in.PlanID, ActorUserID: in.ActorUserID, InstallationID: in.InstallationID, AccountID: in.AccountID,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Operation{}, false, store.ErrNotFound
 	}
 	if err != nil {
 		return Operation{}, false, err
 	}
+	mode, status, expired := locked.Mode, locked.Status, locked.Expired
 	if mode != "plan" {
 		return Operation{}, false, ErrPlanNotReady
 	}
-	plan, err := readOperation(ctx, tx, rawView, `o.id = $1`, []any{in.PlanID}, false)
+	plan, err := readOperation(ctx, tx, in.PlanID)
 	if err != nil {
 		return Operation{}, false, err
 	}
@@ -77,17 +75,15 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 		return Operation{}, false, err
 	}
 	fingerprint := sha256.Sum256(canonical)
-	var existingID string
-	var existingFingerprint []byte
-	err = tx.QueryRow(ctx, `SELECT o.id, o.fingerprint FROM administration_operations o`+publicScope+`
-		WHERE o.actor_user_id = $1 AND o.installation_id = $2 AND o.account_id = $3
-			AND o.idempotency_key = $4 FOR UPDATE OF o`, in.ActorUserID, in.InstallationID,
-		in.AccountID, strings.ToLower(in.IdempotencyKey)).Scan(&existingID, &existingFingerprint)
+	existing, err := queries.LockConfirmationByIdempotencyKey(ctx, tx, administrationdb.LockConfirmationByIdempotencyKeyParams{
+		ActorUserID: in.ActorUserID, InstallationID: in.InstallationID, AccountID: in.AccountID,
+		IdempotencyKey: strings.ToLower(in.IdempotencyKey),
+	})
 	if err == nil {
-		if !bytes.Equal(existingFingerprint, fingerprint[:]) {
+		if !bytes.Equal(existing.Fingerprint, fingerprint[:]) {
 			return Operation{}, false, ErrIdempotencyConflict
 		}
-		op, err := readOperation(ctx, tx, rawView, `o.id = $1`, []any{existingID}, false)
+		op, err := readOperation(ctx, tx, existing.ID)
 		return op, false, err
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -117,10 +113,9 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 // CancelOperation serializes with StartTarget. A cancellation that wins the row
 // lock prevents the next write; a write already marked running remains unknown-safe.
 func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int64, id, requestID string) (Operation, error) {
-	var status string
-	err := tx.QueryRow(ctx, `SELECT o.status FROM administration_operations o`+publicScope+`
-		WHERE o.id = $1 AND o.actor_user_id = $2 AND o.installation_id = $3 FOR UPDATE OF o`,
-		id, userID, installationID).Scan(&status)
+	status, err := queries.LockOperationForCancel(ctx, tx, administrationdb.LockOperationForCancelParams{
+		ID: id, ActorUserID: userID, InstallationID: installationID,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Operation{}, store.ErrNotFound
 	}
@@ -128,17 +123,9 @@ func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int6
 		return Operation{}, err
 	}
 	if status == "completed" || status == "interrupted" {
-		return readOperation(ctx, tx, rawView, `o.id = $1`, []any{id}, false)
+		return readOperation(ctx, tx, id)
 	}
-	if _, err := tx.Exec(ctx, `WITH cancelled AS (
-		UPDATE administration_operations SET cancel_requested_at = now()
-		WHERE id = $1 AND cancel_requested_at IS NULL
-		RETURNING id, actor_user_id, installation_id, kind, status
-	)
-	INSERT INTO audit_events (actor_user_id, installation_id, action, target, request_id, metadata)
-	SELECT actor_user_id, installation_id, 'organization.administration_cancelled',
-		'administration_operation:' || id, NULLIF($2, ''), jsonb_build_object('kind', kind, 'status', status)
-	FROM cancelled`, id, requestID); err != nil {
+	if err := queries.RequestCancellation(ctx, tx, administrationdb.RequestCancellationParams{ID: id, RequestID: requestID}); err != nil {
 		return Operation{}, err
 	}
 	if status == "queued" || status == "ready" {
@@ -146,5 +133,5 @@ func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int6
 			return Operation{}, err
 		}
 	}
-	return readOperation(ctx, tx, rawView, `o.id = $1`, []any{id}, false)
+	return readOperation(ctx, tx, id)
 }

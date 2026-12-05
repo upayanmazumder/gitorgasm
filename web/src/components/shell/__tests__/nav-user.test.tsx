@@ -15,7 +15,14 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('sonner', () => ({ toast: { error: (message: string) => toastError(message) } }));
 
 const user = { github_id: 7, login: 'alice', name: 'Alice', avatar_url: null };
-const organization = { login: 'acme', repository_count: 2, suspended: false, last_synced_at: null };
+const organization = {
+  login: 'acme',
+  github_id: 11,
+  avatar_url: null,
+  repository_count: 2,
+  suspended: false,
+  last_synced_at: null,
+};
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({
@@ -47,7 +54,7 @@ function setup() {
 
 async function openMenu() {
   const events = userEvent.setup();
-  await events.click(await screen.findByRole('button', { name: 'Account: alice' }));
+  await events.click(await screen.findByRole('button', { name: /Alice\s*@alice/ }));
   return events;
 }
 
@@ -94,7 +101,7 @@ describe('NavUser sign-out', () => {
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Could not sign out. Try again.'));
     expect(push).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Account: alice' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Alice\s*@alice/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
   });
 });

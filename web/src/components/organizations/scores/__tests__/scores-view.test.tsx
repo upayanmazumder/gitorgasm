@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
 
 import { ScoresView } from '../scores-view';
-import { daily } from './fixtures';
+import { boardFor, daily } from './fixtures';
 
 vi.mock('../../authorization', () => ({ useOwnerAccess: () => ({ data: false, isError: false }) }));
 vi.mock('../../sync/use-sync-status', () => ({
@@ -18,15 +19,17 @@ afterEach(() => vi.restoreAllMocks());
 function renderScores() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <ScoresView login="acme" />
-    </QueryClientProvider>
+    <NuqsTestingAdapter hasMemory>
+      <QueryClientProvider client={client}>
+        <ScoresView login="acme" />
+      </QueryClientProvider>
+    </NuqsTestingAdapter>
   );
   return client;
 }
 
 describe('ScoresView', () => {
-  it('offers explicit retry when daily scores are unreachable', async () => {
+  it('offers explicit retry when scores are unreachable', async () => {
     const retried = Promise.withResolvers<{ data: typeof daily }>();
     let scoreCalls = 0;
     vi.spyOn(api, 'request').mockImplementation(async config => {
@@ -36,11 +39,11 @@ describe('ScoresView', () => {
     });
     renderScores();
     const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.getByRole('button', { name: 'Show scores' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Apply' })[0]!).toBeEnabled();
     await userEvent.setup().click(retry);
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     retried.resolve({ data: daily });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Show scores' })).toBeEnabled());
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Apply' })[0]!).toBeEnabled());
   });
 
   it('keeps the score-specific copy when the organization has not been scored', async () => {
@@ -55,7 +58,7 @@ describe('ScoresView', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
-  it('classifies daily transport failures with the shared panel', async () => {
+  it('classifies transport failures with the shared panel', async () => {
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
       throw new ApiError({
@@ -119,19 +122,22 @@ describe('ScoresView', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
     await user.type(screen.getByLabelText('Scoring rules (JSON)'), 'nope');
-    await user.click(screen.getByRole('button', { name: 'Show scores' }));
+    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
     expect(await screen.findByText('Scoring rules must be valid JSON.')).toBeInTheDocument();
     await user.clear(screen.getByLabelText('Scoring rules (JSON)'));
-    await user.click(screen.getByRole('button', { name: 'Show scores' }));
+    await user.type(screen.getByLabelText('Repository'), 'acme/api');
+    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Couldn't calculate scores. Choose Show scores to try again."
+      "Couldn't calculate scores. Choose Apply to try again."
     );
     expect(screen.queryByText(/socket hang up/)).not.toBeInTheDocument();
   });
 
   it('exposes all boards, stable contributor links, details, and no nonowner mutations', async () => {
     vi.spyOn(api, 'request').mockImplementation(async config => ({
-      data: config.url?.endsWith('/presets') ? { data: [] } : daily,
+      data: config.url?.endsWith('/presets')
+        ? { data: [] }
+        : boardFor((config.params as { view?: string } | undefined)?.view),
     }));
     renderScores();
     expect(await screen.findByRole('link', { name: 'alice' })).toHaveAttribute(
@@ -142,26 +148,20 @@ describe('ScoresView', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Show details for alice' }));
     expect(screen.getByText('Penalties')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Teams' }));
+    await user.click(screen.getByRole('tab', { name: /^Teams/ }));
     expect(screen.getByText('Empty team')).toBeInTheDocument();
     expect(screen.getByText('0 members')).toBeInTheDocument();
     expect(screen.getByText('+12')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Repositories' }));
+    await user.click(screen.getByRole('tab', { name: /^Repositories/ }));
     expect(screen.getByText('acme/api')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Saved views' }));
     expect(await screen.findByRole('button', { name: 'Export JSON' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Save current filters' })).not.toBeInTheDocument();
   });
 
-  it('keeps a custom result during another calculation and after it fails', async () => {
+  it('keeps the previous board while a custom query calculates, then reports its failure', async () => {
     const pending = Promise.withResolvers<never>();
-    const custom = {
-      ...daily,
-      data: {
-        ...daily.data,
-        contributors: [{ ...daily.data.contributors[0]!, userId: 6, userLogin: 'bob' }],
-      },
-    };
+    const custom = { ...daily, data: [{ ...daily.data[0]!, userId: 6, userLogin: 'bob' }] };
     let calculations = 0;
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
@@ -172,28 +172,33 @@ describe('ScoresView', () => {
     renderScores();
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Show scores' }));
+    await user.click(screen.getByRole('button', { name: 'More filters' }));
+    await user.type(screen.getByLabelText('Repository'), 'acme/a');
+    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
     await screen.findByRole('link', { name: 'bob' });
-    await user.click(screen.getByRole('button', { name: 'Show scores' }));
+    await user.type(screen.getByLabelText('Repository'), 'p');
+    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
     expect(screen.getByRole('link', { name: 'bob' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Calculating…' })).toBeDisabled();
     pending.reject(new ApiError({ message: 'pending', code: 'scores_pending', status: 503 }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/not ready yet/);
-    expect(screen.getByRole('link', { name: 'bob' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Apply' })[0]!).toBeEnabled();
   });
 
-  it('uses current form query and selected board for server CSV and surfaces its error', async () => {
+  it('uses the applied query and selected board for server CSV and surfaces its error', async () => {
     const spy = vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
       if (config.url?.endsWith('/export'))
         throw new ApiError({ message: 'busy', code: 'scores_busy', status: 503 });
-      return { data: daily };
+      return { data: boardFor((config.params as { view?: string } | undefined)?.view) };
     });
     renderScores();
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
     await user.type(screen.getByLabelText('Repository'), 'acme/frontend');
-    await user.click(screen.getByRole('tab', { name: 'Teams' }));
+    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
+    await user.click(screen.getByRole('tab', { name: /^Teams/ }));
     await user.click(screen.getByRole('button', { name: 'Export CSV' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Scoring is busy/);
     expect(spy).toHaveBeenCalledWith(

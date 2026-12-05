@@ -1,0 +1,7 @@
+# gitleaks configuration (ci.yml "Secret scan"). Default rules plus repository allowlists.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "SOPS-encrypted Secrets hold only ENC[...] ciphertext (deploy/argocd/check-encrypted.sh)"
+paths = ['''deploy/argocd/.*\.sops\.yaml''']

@@ -190,7 +190,7 @@ snapshots remain. Only completely fetched repositories are replaced. Skipped
 repositories preserve their events/watermarks and keep coverage incomplete and
 scores stale. A successful whole-installation pass advances `last_ingested_at`
 and `data_as_of`; a scoped refresh advances only `data_as_of`. Relative periods
-anchor to the latter. Freshness also requires input version 2, recent complete
+anchor to the latter. Freshness also requires input version 3, recent complete
 coverage, no pending dirty/backfill work, and matching scored generation.
 
 Contribution webhooks are hints, not event copies. Active installation/repository

@@ -21,6 +21,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
@@ -158,7 +159,7 @@ func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testi
 		t.Fatalf("contributors = %s, %v", original, err)
 	}
 
-	// Incomplete version-2 coverage must retry history even on the same day.
+	// Incomplete current-version coverage must retry history even on the same day.
 	if err := drainRepositoryJobs(t, pool, ingester, collector, 2); err != nil {
 		t.Fatalf("same-day historical retry: %v", err)
 	}
@@ -178,8 +179,7 @@ func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testi
 	f.setRepoStatus("infra", http.StatusForbidden)
 	apiCalls := f.calls("api")
 	err = drainRepositoryJobs(t, pool, ingester, collector, 3)
-	var snooze *river.JobSnoozeError
-	if !errors.As(err, &snooze) {
+	if _, ok := errors.AsType[*river.JobSnoozeError](err); !ok {
 		t.Fatalf("rate limit: err = %v, want snooze", err)
 	}
 	partial := scoringState(t, pool)
@@ -187,14 +187,14 @@ func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testi
 		t.Fatalf("rate-limited run did not expose other finished repositories: state=%+v events=%d", partial, eventCount(t, pool))
 	}
 
-	// A server error is recorded; published scores stay unchanged.
-	f.setRepoStatus("infra", http.StatusBadGateway)
+	// A permanent GitHub error is recorded; published scores stay unchanged.
+	f.setRepoStatus("infra", http.StatusUnprocessableEntity)
 	expireRepositoryDeferrals(t, pool)
 	if err := drainRepositoryJobs(t, pool, ingester, collector, 4); err != nil {
-		t.Fatalf("collecting another repository after GitHub 502: %v", err)
+		t.Fatalf("collecting another repository after GitHub 422: %v", err)
 	}
 	var code string
-	if err := pool.QueryRow(ctx, `SELECT last_error FROM scoring_state WHERE installation_id=$1`, instID).Scan(&code); err != nil || code != "github_unavailable" {
+	if err := pool.QueryRow(ctx, `SELECT last_error FROM scoring_state WHERE installation_id=$1`, instID).Scan(&code); err != nil || code != "github_invalid" {
 		t.Fatalf("last failure code = %q, %v", code, err)
 	}
 	if state := scoringState(t, pool); state.Generation != partial.Generation || !state.InputProvisional || !state.IngestionFailed {
@@ -214,7 +214,7 @@ func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testi
 		t.Fatalf("api fetched %d times across resumed attempts, want 1", got)
 	}
 	state := scoringState(t, pool)
-	if state.Generation <= partial.Generation || state.InputProvisional || state.IngestionFailed || state.InputVersion != 2 {
+	if state.Generation <= partial.Generation || state.InputProvisional || state.IngestionFailed || state.InputVersion != contributions.InputVersion {
 		t.Fatalf("after resume: %+v", state)
 	}
 	var finalScheduled bool
@@ -232,5 +232,41 @@ func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testi
 	}
 	if state := scoringState(t, pool); state.ScoredGeneration != state.Generation {
 		t.Fatalf("scored generation = %d", state.ScoredGeneration)
+	}
+}
+
+func TestTransientRepositoryFailuresRetryWithinRun(t *testing.T) {
+	f := &fakeGitHub{contributions: true}
+	pool, gh := setup(t, f)
+	worker := testdb.Worker(t, pool)
+	seedStale(t, pool)
+	if err := work(t, &sync.Worker{Pool: worker, GitHub: gh, Now: time.Now, Revocations: webhooks.NewSystem(testdb.System(t, pool))}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	ingester := &ingest.Worker{Pool: worker, Now: func() time.Time { return at }}
+	collector := &ingest.RepositoryWorker{Pool: worker, GitHub: gh, Now: func() time.Time { return at }}
+	const coordinatorID = 1
+	f.setRepoStatus("api", http.StatusBadGateway)
+	for attempt := range 2 {
+		err := drainRepositoryJobs(t, pool, ingester, collector, coordinatorID)
+		if _, ok := errors.AsType[*river.JobSnoozeError](err); !ok {
+			t.Fatalf("502 attempt %d: err = %v, want the coordinator to snooze and retry", attempt, err)
+		}
+		var blocked bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM contribution_run_repositories WHERE dispatch_failed_at IS NOT NULL)`).Scan(&blocked); err != nil || blocked {
+			t.Fatalf("transient failure blocked the repository: %t, %v", blocked, err)
+		}
+		expireRepositoryDeferrals(t, pool)
+	}
+	f.setRepoStatus("api", 0)
+	if err := drainRepositoryJobs(t, pool, ingester, collector, coordinatorID); err != nil {
+		t.Fatalf("run after recovery: %v", err)
+	}
+	if state := scoringState(t, pool); state.Generation == 0 || state.InputProvisional || state.IngestionFailed {
+		t.Fatalf("run did not complete: %+v", state)
+	}
+	if calls := f.calls("api"); calls != 3 {
+		t.Fatalf("api fetched %d times, want 3", calls)
 	}
 }

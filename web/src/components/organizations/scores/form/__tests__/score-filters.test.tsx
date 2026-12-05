@@ -20,10 +20,10 @@ function setup(props: { disabled?: boolean; pending?: boolean } = {}) {
 }
 
 describe('ScoreFilters', () => {
-  it('calls onSubmit once when Show scores is pressed', async () => {
+  it('calls onSubmit once when Apply is pressed', async () => {
     const onSubmit = setup();
 
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Show scores' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Apply' }));
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });

@@ -16,3 +16,7 @@ export const routes = {
   },
   auth: { login: '/api/v1/auth/login', install: '/api/v1/auth/install' },
 } as const;
+
+export const apiRoutes = {
+  org: (login: string) => `/v1/organizations/${encodeURIComponent(login)}`,
+} as const;

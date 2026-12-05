@@ -89,7 +89,8 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 	var data struct {
 		Repository map[string]*graphQLCommit `json:"repository"`
 	}
-	if err := p.client.QueryInstallation(ctx, p.installationID, commitFactsOperation, commitFactsQuery(len(shas)), variables, &data); err != nil {
+	// A missing object fails only its own alias; that commit falls back to REST below.
+	if err := p.client.QueryInstallationPartial(ctx, p.installationID, commitFactsOperation, commitFactsQuery(len(shas)), variables, &data, missingCommitAlias); err != nil {
 		return err
 	}
 	if data.Repository == nil {
@@ -117,6 +118,15 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 		}
 	}
 	return nil
+}
+
+// missingCommitAlias matches a NOT_FOUND error on exactly one aliased commit, path ["repository", "cN"].
+func missingCommitAlias(errType string, path []any) bool {
+	if errType != "NOT_FOUND" || len(path) != 2 || path[0] != "repository" {
+		return false
+	}
+	alias, ok := path[1].(string)
+	return ok && len(alias) > 1 && alias[0] == 'c'
 }
 
 // commitFactsQuery selects the same immutable statistics and merged associations as repos/get-commit and

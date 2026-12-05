@@ -15,8 +15,7 @@ const startupWait = 30 * time.Second
 // transientStartupError reports failures that clear once PostgreSQL finishes starting.
 // Authentication, DSN, and TLS errors are not transient and must fail fast.
 func transientStartupError(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return pgErr.Code == "57P03"
 	}
 	var netErr net.Error

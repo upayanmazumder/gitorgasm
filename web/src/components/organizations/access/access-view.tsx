@@ -1,5 +1,6 @@
 'use client';
 
+import { isOrganizationMissing } from '@/api';
 import { LoadingRows, PageBody, PageHeader, SectionCard, Timestamp } from '@/components/common';
 
 import { ReadError } from '../feedback';
@@ -14,11 +15,14 @@ export function AccessView({ login }: { login: string }) {
   const query = useInstallationAccess(login);
   const access = !query.isError ? query.data : undefined;
   const refetch = () => void query.refetch();
+  const missing = isOrganizationMissing(query.error);
   return (
     <PageBody>
       <PageHeader
         title="Access"
-        description="What the Gitorgasm app can see and do in this organization."
+        description={
+          missing ? undefined : 'What the Gitorgasm app can see and do in this organization.'
+        }
         actions={<AccessLinks />}
         meta={
           access && (

@@ -106,7 +106,7 @@ func (m *Manager) Valid(ctx context.Context, userID int64, sessionHash []byte) (
 		refreshToken, err := m.open(current, current.RefreshSealed)
 		if err != nil {
 			resultErr = err
-			return nil
+			return nil //nolint:nilerr // The failure is reported through resultErr after the transaction commits.
 		}
 		if m.GitHub == nil {
 			resultErr = &TokenError{Status: http.StatusServiceUnavailable, Code: "github_not_configured", Message: "The GitHub App is not configured on this deployment."}
@@ -116,8 +116,7 @@ func (m *Manager) Valid(ctx context.Context, userID int64, sessionHash []byte) (
 		rotated, err := m.GitHub.RefreshUserToken(callCtx, refreshToken)
 		stop()
 		if err != nil {
-			var api *github.APIError
-			if errors.As(err, &api) {
+			if api, ok := errors.AsType[*github.APIError](err); ok {
 				if api.OAuthCode == "bad_refresh_token" && api.Kind == github.KindUnauthorized {
 					resultErr = reauthenticationRequired()
 					return nil

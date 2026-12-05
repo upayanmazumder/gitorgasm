@@ -1,6 +1,15 @@
 import * as z from 'zod';
 
-import { analyticsStateSchema, countSchema, periodShape, totalsShape } from '../../analytics/data';
+import type { components } from '@/api/generated/schema';
+import { pageInfoSchema } from '@/components/common';
+
+import {
+  analyticsStateSchema,
+  countSchema,
+  lastActivityShape,
+  periodShape,
+  totalsShape,
+} from '../../analytics/data';
 
 export const contributorIDSchema = z
   .string()
@@ -24,9 +33,10 @@ export const contributorSchema = z.object({
   state: analyticsStateSchema,
   repositories: z.object({
     data: z.array(repositorySchema),
-    next_cursor: z.string().nullable(),
+    page: pageInfoSchema,
   }),
-});
+  ...lastActivityShape,
+}) satisfies z.ZodType<components['schemas']['ContributorAnalytics']>;
 
 export const heatmapSchema = z
   .object({
@@ -45,7 +55,9 @@ export const heatmapSchema = z
         (day, index) => day.date === new Date(start + index * 86_400_000).toISOString().slice(0, 10)
       )
     );
-  }, 'Expected 365 consecutive server-provided UTC days.');
+  }, 'Expected 365 consecutive server-provided UTC days.') satisfies z.ZodType<
+  components['schemas']['ContributorHeatmap']
+>;
 
 export type Contributor = z.infer<typeof contributorSchema>;
 export type Repository = z.infer<typeof repositorySchema>;

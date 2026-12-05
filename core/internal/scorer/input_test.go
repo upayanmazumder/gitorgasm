@@ -141,7 +141,7 @@ func TestPreparedInputSurvivesTransactionAndRetainsItsGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "score")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat\n"), 0o700); err != nil { //nolint:gosec // test executable
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	runner := scorer.New(bin, 1, time.Second)

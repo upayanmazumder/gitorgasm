@@ -11,9 +11,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
-type listResponse[T any] struct {
-	Data       []T     `json:"data"`
-	NextCursor *string `json:"next_cursor"`
+type organizationList struct {
+	Data []tenancy.Organization `json:"data"`
 }
 
 func (s *Handler) List(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
@@ -27,5 +26,8 @@ func (s *Handler) List(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 		response.InternalError(s.Log, w, r, err)
 		return
 	}
-	response.JSON(w, http.StatusOK, listResponse[tenancy.Organization]{Data: orgs})
+	if orgs == nil {
+		orgs = []tenancy.Organization{}
+	}
+	response.JSON(w, http.StatusOK, organizationList{Data: orgs})
 }

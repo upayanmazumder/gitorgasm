@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
 
-import { mockApi } from '../__tests__/people-test-helpers';
+import { mockApi, pageOf } from '../__tests__/people-test-helpers';
 import { AuditPanel } from './audit-panel';
 
 const entry = {
@@ -21,9 +22,11 @@ const entry = {
 function renderAudit() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <AuditPanel login="acme" />
-    </QueryClientProvider>
+    <NuqsTestingAdapter hasMemory>
+      <QueryClientProvider client={client}>
+        <AuditPanel login="acme" />
+      </QueryClientProvider>
+    </NuqsTestingAdapter>
   );
   return userEvent.setup();
 }
@@ -34,37 +37,40 @@ afterEach(() => {
 });
 
 describe('owner audit history', () => {
-  it('uses the v1 server cursor, preserves loaded entries, and explicitly retries a failed page', async () => {
-    let nextAttempts = 0;
+  it('sends page params, pages on request, and explicitly retries a failed page', async () => {
+    let secondAttempts = 0;
     const api = mockApi({
       'GET /audit': ({ params }) => {
-        if (!params.cursor) return { data: [entry], next_cursor: 'opaque-next' };
-        nextAttempts += 1;
-        if (nextAttempts === 1) throw new ApiError({ message: 'raw', status: 502 });
+        if (params.page !== 2) {
+          return {
+            data: [entry],
+            page: { page: 1, per_page: 25, total_items: 26, total_pages: 2 },
+          };
+        }
+        secondAttempts += 1;
+        if (secondAttempts === 1) throw new ApiError({ message: 'raw', status: 502 });
         return {
           data: [{ ...entry, id: 3, action: 'organization.administration_confirmed' }],
-          next_cursor: null,
+          page: { page: 2, per_page: 25, total_items: 26, total_pages: 2 },
         };
       },
     });
     const user = renderAudit();
     expect(await screen.findByText(entry.action)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Show older events' }));
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByRole('alert');
-    expect(screen.getByText(entry.action)).toBeInTheDocument();
-    expect(nextAttempts).toBe(1);
+    expect(secondAttempts).toBe(1);
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('organization.administration_confirmed')).toBeInTheDocument();
-    expect(api.to('GET', '/audit').map(call => call.params.cursor)).toEqual([
-      undefined,
-      'opaque-next',
-      'opaque-next',
+    expect(api.to('GET', '/audit').map(call => call.params)).toEqual([
+      { page: 1, per_page: 25 },
+      { page: 2, per_page: 25 },
+      { page: 2, per_page: 25 },
     ]);
-    expect(screen.queryByRole('button', { name: 'Show older events' })).not.toBeInTheDocument();
   });
 
   it('shows a distinct empty audit history', async () => {
-    mockApi({ 'GET /audit': () => ({ data: [], next_cursor: null }) });
+    mockApi({ 'GET /audit': () => ({ data: [], ...pageOf(0) }) });
     renderAudit();
     expect(await screen.findByText('No audit events yet.')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -84,7 +90,7 @@ describe('owner audit history', () => {
 
   it('rejects malformed audit responses before rendering entries', async () => {
     mockApi({
-      'GET /audit': () => ({ data: [{ ...entry, actor_user_id: 'owner' }], next_cursor: null }),
+      'GET /audit': () => ({ data: [{ ...entry, actor_user_id: 'owner' }], ...pageOf(1) }),
     });
     renderAudit();
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load audit history.');

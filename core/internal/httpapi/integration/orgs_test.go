@@ -2,6 +2,8 @@ package integration_test
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -11,7 +13,7 @@ type page struct {
 		Name            string `json:"name"`
 		RepositoryCount int    `json:"repository_count"`
 	} `json:"data"`
-	NextCursor *string `json:"next_cursor"`
+	Page pageInfo `json:"page"`
 }
 
 func TestOrganizationsAreTenantScoped(t *testing.T) {
@@ -69,40 +71,35 @@ func TestReusedLoginResolvesToNewestAccount(t *testing.T) {
 func TestRepositoryPagination(t *testing.T) {
 	h := newHarness(t)
 	// "API" and "api" sort equal under lower(name), so only github_id orders them across the page boundary.
-	s := h.seedTenant(1, "acme", 100, 10, "Charlie", "alpha", "bravo", "delta", "echo", "API", "api")
+	s := h.seedTenant(1, "acme", 100, 10, "Charlie", "alpha", "bravo", "delta", "echo", "API", "api", "kilo", "lima", "mike", "oscar", "papa", "quebec")
 	h.exec(`UPDATE repositories SET deleted_at = now() WHERE name = 'delta'`)
 
 	var names []string
-	cursor := ""
-	for range 6 {
-		path := "/v1/organizations/ACME/repositories?limit=2"
-		if cursor != "" {
-			path += "&cursor=" + cursor
-		}
-		rec := h.do("GET", path, s, nil, nil)
+	for n := int64(1); n <= 3; n++ {
+		rec := h.do("GET", "/v1/organizations/ACME/repositories?per_page=10&page="+strconv.FormatInt(n, 10), s, nil, nil)
 		if rec.Code != 200 {
 			t.Fatalf("page = %d %s", rec.Code, rec.Body)
 		}
 		p := decode[page](t, rec)
+		if p.Page != (pageInfo{Page: n, PerPage: 10, TotalItems: 12, TotalPages: 2}) {
+			t.Fatalf("page %d info = %+v", n, p.Page)
+		}
+		if n == 3 && len(p.Data) != 0 {
+			t.Fatalf("page past the end = %s", rec.Body)
+		}
 		for _, r := range p.Data {
 			names = append(names, r.Name)
 		}
-		if p.NextCursor == nil {
-			break
-		}
-		cursor = *p.NextCursor
 	}
-	want := []string{"alpha", "API", "api", "bravo", "Charlie", "echo"}
-	if len(names) != len(want) {
+	want := []string{"alpha", "API", "api", "bravo", "Charlie", "echo", "kilo", "lima", "mike", "oscar", "papa", "quebec"}
+	if !slices.Equal(names, want) {
 		t.Fatalf("names = %v, want %v", names, want)
 	}
-	for i := range want {
-		if names[i] != want[i] {
-			t.Fatalf("names = %v, want %v", names, want)
-		}
+	if p := decode[page](t, h.do("GET", "/v1/organizations/acme/repositories", s, nil, nil)); p.Page.PerPage != 25 || p.Page.Page != 1 || len(p.Data) != 12 {
+		t.Fatalf("default page = %+v", p.Page)
 	}
-
-	for _, bad := range []string{"limit=0", "limit=101", "limit=x", "cursor=!!!", "cursor=e30"} {
+	assertInvalidPages(h, "/v1/organizations/acme/repositories", s)
+	for _, bad := range []string{"limit=10", "cursor=e30", "page=1&page=2"} {
 		if rec := h.do("GET", "/v1/organizations/acme/repositories?"+bad, s, nil, nil); rec.Code != 400 {
 			t.Errorf("%s = %d, want 400", bad, rec.Code)
 		}

@@ -24,7 +24,7 @@ func (c *Config) loadTokenKeys(get func(string, string) string, req func(string)
 	}
 	c.TokenKeyPrevious = make(map[int16][]byte)
 	if raw := get("TOKEN_ENCRYPTION_KEY_PREVIOUS", ""); raw != "" {
-		for _, entry := range strings.Split(raw, ",") {
+		for entry := range strings.SplitSeq(raw, ",") {
 			v, encoded, ok := strings.Cut(strings.TrimSpace(entry), ":")
 			version, versionErr := strconv.ParseInt(v, 10, 16)
 			key, keyErr := decodeTokenKey(encoded)

@@ -20,9 +20,15 @@ metadata:
   name: postgres
   labels:
     app.kubernetes.io/name: postgres
+  annotations:
+    # Never let Argo CD delete or prune the database.
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
 spec:
   serviceName: postgres
   replicas: 1
+  # A template change waits for an operator to delete postgres-0 in a quiet window.
+  updateStrategy:
+    type: OnDelete
   selector:
     matchLabels:
       app.kubernetes.io/name: postgres
@@ -50,10 +56,18 @@ spec:
             - -c
             - shared_buffers=64MB
             - -c
-            # Allow rollout pools, migrations, backups, and admin connections.
-            - max_connections=60
+            # Allow rollout pools, PgBouncer, migrations, backups, and admin connections.
+            - max_connections=80
             - -c
-            - work_mem=4MB
+            - work_mem=2MB
+            - -c
+            - maintenance_work_mem=32MB
+            - -c
+            - effective_cache_size=384MB
+            - -c
+            - random_page_cost=1.1
+            - -c
+            - temp_file_limit=512MB
             - -c
             - log_min_duration_statement=500ms
             - -c
@@ -115,9 +129,11 @@ spec:
               mountPath: /tmp
       volumes:
         - name: run
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 16Mi
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 1Gi
   volumeClaimTemplates:
     - apiVersion: v1
       kind: PersistentVolumeClaim

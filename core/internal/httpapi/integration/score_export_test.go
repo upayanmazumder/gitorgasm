@@ -40,8 +40,8 @@ func TestScoreCSVUsesSameQueryAndNeutralizesTextNotNumbers(t *testing.T) {
 	if query.Code != http.StatusOK {
 		t.Fatalf("query=%d %s", query.Code, query.Body)
 	}
-	jsonBoards := decode[numericalBoards](t, query)
-	if jsonBoards.Data.Contributors[0].Score != 6 {
+	jsonBoards := decode[scoreBoard](t, query)
+	if jsonBoards.Data[0].Score != 6 {
 		t.Fatalf("custom rules fixture=%s", query.Body)
 	}
 	for _, view := range []string{"contributors", "repositories", "teams"} {
@@ -94,7 +94,7 @@ func TestScoreCSVExportsEverySelectedContributorBeyondOneThousand(t *testing.T) 
 	session := h.seedTenant(1, "acme", 100, 10, "api")
 	h.exec(`INSERT INTO contribution_events(installation_id,repository_id,event_id,user_id,user_login,kind,occurred_at,is_bot,source_scope)
 		SELECT 10,10000,'commit-'||id,id,'user-'||id,'commit','2026-10-01T12:00:00Z',false,'commits' FROM generate_series(1000,2000)id;
-		INSERT INTO scoring_state(installation_id,generation,input_version,last_ingested_at,data_as_of) VALUES(10,1,2,'2026-10-02T00:00:00Z','2026-10-02T00:00:00Z');`)
+		INSERT INTO scoring_state(installation_id,generation,input_version,last_ingested_at,data_as_of) VALUES(10,1,3,'2026-10-02T00:00:00Z','2026-10-02T00:00:00Z');`)
 	if err := (&scoring.Worker{Pool: h.worker, Scorer: testScorer()}).Work(context.Background(), &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: 10, Generation: 1}}); err != nil {
 		t.Fatal(err)
 	}

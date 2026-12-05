@@ -5,21 +5,34 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
-// listCommits uses repos/list-commits on the default branch; 409 means empty.
+// listCommits uses repos/list-commits on the default branch; 409 means empty. A fork with an
+// accessible parent lists only commits ahead of the parent through repos/compare-commits-with-basehead.
 func (p *contributionPass) listCommits(ctx context.Context) error {
 	since := p.window.CommitsSince
 	if p.state.CommitRefresh {
-		since = historyStart
+		since = p.floor
 	}
-	q := url.Values{"per_page": {"100"}, "since": {sinceParam(since)}, "until": {p.window.Until.UTC().Format(time.RFC3339)}}
+	compare := p.window.ForkCompare
+	operation := "repos/list-commits"
 	path := p.cursor.Next
 	if path == "" {
-		path = p.base + "/commits?" + q.Encode()
+		if compare != nil {
+			path = p.comparePath(1)
+		} else {
+			q := url.Values{"per_page": {"100"}, "since": {sinceParam(since)}, "until": {p.window.Until.UTC().Format(time.RFC3339)}}
+			path = p.base + "/commits?" + q.Encode()
+		}
+	}
+	if compare != nil {
+		operation = "repos/compare-commits-with-basehead"
+		since = p.window.CommitsSince
 	}
 	pagePath := path
 	var saved []models.ContributionCommit
@@ -27,7 +40,11 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 	if p.state.Parent != nil {
 		saved, savedNext = p.state.Parent.Commits, p.state.Parent.Next
 	}
-	err := contributionParentPages(ctx, p.client, p.installationID, path, "repos/list-commits", saved, savedNext, func(commits []models.ContributionCommit, next string) (bool, error) {
+	pages := contributionParentPages[models.ContributionCommit]
+	if compare != nil {
+		pages = p.comparePages
+	}
+	err := pages(ctx, p.client, p.installationID, path, operation, saved, savedNext, func(commits []models.ContributionCommit, next string) (bool, error) {
 		p.cursor.Next = pagePath
 		p.state.Parent = &parentPage{Commits: commits, Next: next}
 		start, err := resumeIndex(commits, p.cursor, func(c models.ContributionCommit) string { return c.SHA })
@@ -55,16 +72,66 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 		}
 		return true, p.finishCommits()
 	})
-	if hasStatus(err, http.StatusConflict, "repos/list-commits") {
+	if hasStatus(err, http.StatusConflict, "repos/list-commits") ||
+		hasStatus(err, http.StatusNotFound, "repos/compare-commits-with-basehead") ||
+		hasStatus(err, http.StatusUnprocessableEntity, "repos/compare-commits-with-basehead") {
 		return p.finishCommits()
 	}
 	return err
 }
 
+const comparePageSize = 100
+
+func (p *contributionPass) comparePath(page int) string {
+	c := p.window.ForkCompare
+	return p.base + "/compare/" + url.PathEscape(c.Base) + "..." + url.PathEscape(c.Head) +
+		"?per_page=" + strconv.Itoa(comparePageSize) + "&page=" + strconv.Itoa(page)
+}
+
+// comparePages pages a compare response by page number; a short page is the last one.
+func (p *contributionPass) comparePages(ctx context.Context, c *github.Client, installationID int64, path, operation string, saved []models.ContributionCommit, savedNext string, visit func([]models.ContributionCommit, string) (bool, error)) error {
+	if saved != nil {
+		stop, err := visit(saved, savedNext)
+		if err != nil || stop {
+			return err
+		}
+		path = savedNext
+	}
+	for path != "" {
+		u, err := url.Parse(path)
+		if err != nil {
+			return fmt.Errorf("github %s: invalid page", operation)
+		}
+		page, err := strconv.Atoi(u.Query().Get("page"))
+		if err != nil || page < 1 {
+			return fmt.Errorf("github %s: invalid page", operation)
+		}
+		var body struct {
+			Commits []models.ContributionCommit `json:"commits"`
+		}
+		if _, err := c.GetInstallationPage(ctx, installationID, path, operation, &body); err != nil {
+			return err
+		}
+		if body.Commits == nil {
+			body.Commits = []models.ContributionCommit{}
+		}
+		next := ""
+		if len(body.Commits) >= comparePageSize {
+			next = p.comparePath(page + 1)
+		}
+		stop, err := visit(body.Commits, next)
+		if err != nil || stop {
+			return err
+		}
+		path = next
+	}
+	return nil
+}
+
 func (p *contributionPass) finishCommits() error {
 	refresh := p.state.CommitRefresh
 	var scopes []string
-	if p.scope == "commits" && !p.window.CommitsSince.After(historyStart) {
+	if p.scope == "commits" && !p.window.CommitsSince.After(p.floor) {
 		scopes = []string{"commits"}
 	}
 	p.state = nestedState{}

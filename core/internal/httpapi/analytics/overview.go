@@ -38,6 +38,10 @@ func (s *Handler) Overview(w http.ResponseWriter, r *http.Request, u *identity.S
 			return err
 		}
 		out.State = s.state(raw)
+		out.LastActivityAt, err = analyticsstore.LastActivity(r.Context(), tx, id, u.UserID, 0)
+		if err != nil {
+			return err
+		}
 		out.From, out.To, err = anchoredBounds(from, to, raw.LastIngestedAt)
 		if err != nil {
 			return err
@@ -49,5 +53,7 @@ func (s *Handler) Overview(w http.ResponseWriter, r *http.Request, u *identity.S
 		s.readError(w, r, err)
 		return
 	}
-	response.JSON(w, http.StatusOK, out)
+	if err := response.CachedJSON(w, r, out); err != nil {
+		response.InternalError(s.Log, w, r, err)
+	}
 }

@@ -2,11 +2,11 @@ package analytics
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/access"
+	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	analyticsstore "github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Handler) Contributor(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
-	query, err := queryValues(r, "from", "to", "cursor", "limit")
+	query, err := queryValues(r, "from", "to", "page", "per_page")
 	if err != nil {
 		s.readError(w, r, err)
 		return
@@ -30,20 +30,17 @@ func (s *Handler) Contributor(w http.ResponseWriter, r *http.Request, u *identit
 		s.readError(w, r, err)
 		return
 	}
-	limit := 50
-	if query.Has("limit") {
-		limit, err = strconv.Atoi(query.Get("limit"))
-		if err != nil || limit < 1 || limit > 100 {
-			s.readError(w, r, errInvalidQuery)
-			return
-		}
+	page, err := paging.Parse(query)
+	if err != nil {
+		s.readError(w, r, err)
+		return
 	}
 	id, ok := access.ResolveOrganization(s.Pool, s.Log, w, r, u)
 	if !ok {
 		return
 	}
-	out := ContributorResponse{UserID: contributor, Totals: analyticsstore.Totals{Counts: analyticsstore.EmptyCounts()},
-		Repositories: RepositoryPage{Data: []analyticsstore.Repository{}}}
+	out := ContributorResponse{UserID: contributor, Counts: analyticsstore.EmptyCounts(),
+		Repositories: paging.New([]analyticsstore.Repository{}, page, 0)}
 	err = pgx.BeginTxFunc(r.Context(), s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if err := store.BindInstallation(r.Context(), tx, u.UserID, id); err != nil {
 			return err
@@ -57,11 +54,11 @@ func (s *Handler) Contributor(w http.ResponseWriter, r *http.Request, u *identit
 		if err != nil {
 			return err
 		}
-		out.From, out.To, err = anchoredBounds(from, to, raw.LastIngestedAt)
+		out.LastActivityAt, err = analyticsstore.LastActivity(r.Context(), tx, id, u.UserID, contributor)
 		if err != nil {
 			return err
 		}
-		after, err := decodeCursor(query.Get("cursor"), id, contributor, out.From, out.To)
+		out.From, out.To, err = anchoredBounds(from, to, raw.LastIngestedAt)
 		if err != nil || out.From == nil || out.To == nil {
 			return err
 		}
@@ -69,24 +66,18 @@ func (s *Handler) Contributor(w http.ResponseWriter, r *http.Request, u *identit
 		if err != nil {
 			return err
 		}
-		repositories, err := analyticsstore.ContributorRepositories(r.Context(), tx, id, u.UserID, contributor, *out.From, *out.To, after, limit+1)
+		repositories, total, err := analyticsstore.ContributorRepositories(r.Context(), tx, id, u.UserID, contributor, *out.From, *out.To, page.Offset(), page.PerPage)
 		if err != nil {
 			return err
 		}
-		out.Repositories.Data = repositories
-		if len(repositories) > limit {
-			out.Repositories.Data = repositories[:limit]
-			next, err := encodeCursor(id, contributor, *out.From, *out.To, repositories[limit-1])
-			if err != nil {
-				return err
-			}
-			out.Repositories.NextCursor = &next
-		}
+		out.Repositories = paging.New(repositories, page, total)
 		return nil
 	})
 	if err != nil {
 		s.readError(w, r, err)
 		return
 	}
-	response.JSON(w, http.StatusOK, out)
+	if err := response.CachedJSON(w, r, out); err != nil {
+		response.InternalError(s.Log, w, r, err)
+	}
 }

@@ -41,6 +41,7 @@ func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, user
 	var out ProcessingStatus
 	var progress RepositoryProgress
 	var hasFullRun bool
+	// sqlc cannot express: joins river_job, which is not in the migrations schema.
 	err := q.QueryRow(ctx, processingStatusSQL, installationID, userID,
 		queue.IngestionTimeout.Seconds(), queue.ScoringTimeout.Seconds(),
 		queue.IngestContributions{}.Kind(), queue.IngestIncremental{}.Kind(), queue.ScoreOrganization{}.Kind(),

@@ -1,8 +1,12 @@
-import { BarList, SectionCard } from '@/components/common';
-import { routes } from '@/lib/routes';
-import { formatCount } from '@/utils/number';
+import {
+  AFTER_FIRST_SYNC,
+  BarList,
+  NO_ACTIVITY_THIS_PERIOD,
+  SectionCard,
+} from '@/components/common';
 
 import type { Overview } from './data';
+import { eventsLabel, toTopContributorItems } from './model';
 
 interface Props {
   login: string;
@@ -10,26 +14,15 @@ interface Props {
 }
 
 export function TopContributors({ login, overview }: Props) {
-  const org = routes.org(login);
-  const items = overview.top_contributors.map(contributor => ({
-    key: String(contributor.user_id),
-    label: contributor.user_login || `User ${contributor.user_id}`,
-    value: contributor.event_count,
-    href: org.contributor(contributor.user_id),
-  }));
+  const items = toTopContributorItems(login, overview);
 
   return (
     <SectionCard title="Top contributors" description="Ranked by events in this period.">
       {items.length ? (
-        <BarList
-          items={items}
-          valueLabel={value => `${formatCount(value)} ${value === 1 ? 'event' : 'events'}`}
-        />
+        <BarList items={items} valueLabel={eventsLabel} />
       ) : (
         <p className="text-muted-foreground">
-          {overview.from
-            ? 'No activity in this period.'
-            : 'Contributors show up after the first sync.'}
+          {overview.from ? NO_ACTIVITY_THIS_PERIOD : AFTER_FIRST_SYNC}
         </p>
       )}
     </SectionCard>

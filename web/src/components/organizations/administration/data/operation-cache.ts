@@ -12,7 +12,7 @@ export function invalidateSettledOperation(
 ) {
   if (isActive(current) || (previous && !isActive(previous))) return;
   void client.invalidateQueries({ queryKey: operationKeys.list({ login }) });
-  void client.invalidateQueries({ queryKey: auditKeys.detail(login) });
+  void client.invalidateQueries({ queryKey: auditKeys.list({ login }) });
   for (const queryKey of [memberKeys.lists(), teamKeys.lists(), invitationKeys.list({ login })]) {
     void client.invalidateQueries({ queryKey, refetchType: 'none' });
   }

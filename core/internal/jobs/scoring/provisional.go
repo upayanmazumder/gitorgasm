@@ -61,7 +61,7 @@ func (w *ProvisionalWorker) Work(ctx context.Context, job *river.Job[queue.Score
 			return errAlreadyScored
 		}
 		generation, asOf = state.Generation, *state.DataAsOf
-		input, err = prepareDefaultInput(ctx, tx, w.Scorer, id)
+		input, err = prepareDefaultInput(ctx, tx, w.Scorer, id, asOf)
 		return err
 	})
 	if errors.Is(err, errAlreadyScored) {

@@ -42,8 +42,8 @@ const rulesSchema = z.strictObject({
       enabled: z.boolean(),
     })
   ),
-  spamPenalty: finite,
-  prClosedNoMergePenalty: finite,
+  spamPenalty: finite.max(0),
+  prClosedNoMergePenalty: finite.max(0),
 });
 const instant = z.iso.datetime({ offset: true });
 export const scoreQuerySchema = z.strictObject({

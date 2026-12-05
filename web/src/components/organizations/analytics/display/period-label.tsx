@@ -20,6 +20,8 @@ export function PeriodLabel({ from, to }: Props) {
       <TooltipTrigger
         render={
           <span
+            // Keyboard users need focus to open the tooltip.
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
             tabIndex={0}
             className="cursor-help tabular underline decoration-muted-foreground/60 decoration-dotted underline-offset-4"
           />

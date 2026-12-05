@@ -92,7 +92,7 @@ func TestSyncStatusProcessingFullRun(t *testing.T) {
 	}
 
 	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version)
-		VALUES (10, now(), 2)`)
+		VALUES (10, now(), 3)`)
 	h.exec(`UPDATE repositories SET deleted_at = now() WHERE github_id = 10003`)
 	h.exec(`INSERT INTO contribution_run_repositories (run_id, repository_id, commits_since, activity_since, phase)
 		SELECT cr.id, v.repository_id, now(), now(), v.phase
@@ -181,7 +181,7 @@ func TestSyncStatusProcessingScoresAndTenantIsolation(t *testing.T) {
 	ingested := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
 	scored := ingested.Add(time.Minute)
 	h.exec(`INSERT INTO scoring_state (installation_id, generation, scored_generation, last_ingested_at, last_scored_at, data_as_of, input_version)
-		VALUES (10, 3, 2, $1, $2, $1, 2), (20, 3, 0, $1, NULL, $1, 2)`, ingested, scored)
+		VALUES (10, 3, 2, $1, $2, $1, 3), (20, 3, 0, $1, NULL, $1, 3)`, ingested, scored)
 	h.exec(`INSERT INTO river_job (kind, args, max_attempts, state, attempt, attempted_at) VALUES
 		('score_organization', '{"installation_id":10,"generation":2}', 8, 'running', 1, now()),
 		('score_organization', '{"installation_id":20,"generation":3}', 8, 'running', 1, now()),
@@ -239,7 +239,7 @@ func TestSyncStatusProcessingIncrementalWork(t *testing.T) {
 	h.exec(`DELETE FROM river_job WHERE kind='ingest_incremental'`)
 	h.exec(`DELETE FROM contribution_dirty_sources WHERE installation_id=10`)
 	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version, source_repository_id, source_scope, dirty_revision)
-		VALUES (10, now(), 2, 10000, 'commits', 1)`)
+		VALUES (10, now(), 3, 10000, 'commits', 1)`)
 	ctx := t.Context()
 	if err := store.WithWorker(ctx, h.worker, 10, func(tx pgx.Tx) error {
 		run := &contributions.ContributionRun{InstallationID: 10}
@@ -283,7 +283,7 @@ func TestSyncStatusRepositoryCheckpoints(t *testing.T) {
 		"older-c", "older-d", "older-e", "done", "skipped", "removed", "claimed", "next", "incompatible", "closed")
 	h.seedTenant(2, "globex", 200, 20, "private")
 	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version, completed_at) VALUES
-		(10, now(), 1, NULL), (10, now(), 2, now()), (10, now(), 2, NULL), (10, now(), 2, NULL), (20, now(), 2, NULL)`)
+		(10, now(), 1, NULL), (10, now(), 3, now()), (10, now(), 3, NULL), (10, now(), 3, NULL), (20, now(), 3, NULL)`)
 	h.exec(`INSERT INTO contribution_run_repositories
 		(run_id, repository_id, commits_since, activity_since, phase, next_url, item_id, events_collected, checkpoint_at)
 		SELECT v.run_id, v.repository_id, now(), now(), v.phase, '/private-cursor', 'private-item', v.events, v.checkpoint

@@ -202,6 +202,7 @@ fn equal_timestamp_quotas_and_equal_scores_retain_input_and_definition_order() {
     assert_eq!(first.teams[1].team_slug, "a");
     assert_eq!(first.teams[0].totals.score, 1.0);
     assert_eq!(first.teams[1].totals.score, 1.0);
+    assert_eq!([first.teams[0].rank, first.teams[1].rank], [1, 1]);
     catalog.clear_cache("org").unwrap();
     assert_eq!(catalog.query("org", &query).unwrap(), &first);
 }

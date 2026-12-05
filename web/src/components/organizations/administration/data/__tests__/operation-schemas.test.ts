@@ -19,7 +19,12 @@ describe('v2 receipt boundaries', () => {
   it.each(kinds)('reads %s receipts and their history summaries', kind => {
     const data = operation({ kind });
     expect(operationSchema.safeParse({ data }).success).toBe(true);
-    expect(operationsPageSchema.safeParse({ data: [data], next_cursor: null }).success).toBe(true);
+    expect(
+      operationsPageSchema.safeParse({
+        data: [data],
+        page: { page: 1, per_page: 25, total_items: 1, total_pages: 1 },
+      }).success
+    ).toBe(true);
   });
 
   it.each(['planning', 'ready'] as const)('reads %s plans without claiming a write', status => {

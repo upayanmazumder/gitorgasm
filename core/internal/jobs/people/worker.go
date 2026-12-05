@@ -43,7 +43,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.SyncPeople]) err
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if ferr := execution.WithWorkerConn(cleanup, conn, id, func(tx pgx.Tx) error {
-			return peoplestore.RecordFailure(cleanup, tx, id, failureCode(err), w.Now().UTC())
+			return peoplestore.RecordFailure(cleanup, tx, id, execution.GitHubFailureCode(err), w.Now().UTC())
 		}); ferr != nil {
 			return errors.Join(execution.RetryDecision(err), ferr)
 		}
@@ -128,25 +128,4 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) error {
 		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)
 		return err
 	})
-}
-
-func failureCode(err error) string {
-	switch {
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return "interrupted"
-	case github.IsKind(err, github.KindRateLimited):
-		return "github_rate_limited"
-	case github.IsKind(err, github.KindUnauthorized):
-		return "github_unauthorized"
-	case github.IsKind(err, github.KindForbidden):
-		return "github_forbidden"
-	case github.IsKind(err, github.KindNotFound):
-		return "github_not_found"
-	case github.IsKind(err, github.KindInvalid):
-		return "github_invalid_request"
-	case github.IsKind(err, github.KindTransient):
-		return "github_unavailable"
-	default:
-		return "sync_failed"
-	}
 }

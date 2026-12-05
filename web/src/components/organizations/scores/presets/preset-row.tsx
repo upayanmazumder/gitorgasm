@@ -2,7 +2,7 @@
 
 import { ChevronDown, Ellipsis } from 'lucide-react';
 
-import { CopyButton, StatusBadge } from '@/components/common';
+import { CopyButton, StatusLabel } from '@/components/common';
 import {
   Button,
   Collapsible,
@@ -34,7 +34,7 @@ export function PresetRow({ preset, canManage, busy, onLoad, onActivate, onDelet
     <li className="space-y-2 py-3">
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 font-medium wrap-anywhere">{preset.name}</span>
-        {preset.is_active && <StatusBadge tone="success">Active</StatusBadge>}
+        {preset.is_active && <StatusLabel tone="success">Active</StatusLabel>}
         <DropdownMenu>
           <DropdownMenuTrigger
             render={

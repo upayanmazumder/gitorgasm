@@ -355,7 +355,7 @@ func TestTypedResourcesAndHistoricalNullableReferences(t *testing.T) {
 			var resultSlug *string
 			if tc.kind == "team_create" || tc.kind == "team_update" {
 				id := int64(9876)
-				resultID, resultSlug = &id, stringPointer("actual-github-slug")
+				resultID, resultSlug = &id, new("actual-github-slug")
 			}
 			if err := adminstore.FinishTarget(ctx, f.pool, op.ID, 0, "succeeded", tc.code, resultID, resultSlug); err != nil {
 				t.Fatal(err)

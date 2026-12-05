@@ -80,4 +80,3 @@ export const syncAcceptedSchema = z.object({
 export type SyncStatus = z.infer<typeof syncStatusSchema>;
 export type Processing = z.infer<typeof processingSchema>;
 export type ActiveRepository = z.infer<typeof activeRepositorySchema>;
-export type ScoringState = z.infer<typeof scoringStateSchema>;

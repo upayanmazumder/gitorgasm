@@ -43,9 +43,7 @@ export function Crumbs({ login }: { login: string | null }) {
           const last = index === items.length - 1;
           return (
             <Fragment key={`${index}-${item.label}`}>
-              {index > 0 && (
-                <BreadcrumbSeparator className={index < items.length - 1 ? 'max-md:hidden' : ''} />
-              )}
+              {index > 0 && <BreadcrumbSeparator className="max-md:hidden" />}
               <BreadcrumbItem className={last ? 'min-w-0' : 'max-md:hidden'}>
                 {last ? (
                   <BreadcrumbPage className="truncate">{item.label}</BreadcrumbPage>

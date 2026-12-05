@@ -1,23 +1,18 @@
-import { BarList, SectionCard } from '@/components/common';
+import { BarList, NO_ACTIVITY_THIS_PERIOD, SectionCard, type Period } from '@/components/common';
 import { LinkButton } from '@/components/ui';
 import { routes } from '@/lib/routes';
-import { formatCount } from '@/utils/number';
 
-import { ActivityChart, type Overview } from '../analytics';
+import { eventsLabel, PeriodActivity, toTopContributorItems, type Overview } from '../analytics';
 
 interface Props {
   login: string;
   overview: Overview;
+  period: Period;
 }
 
-export function OverviewActivity({ login, overview }: Props) {
+export function OverviewActivity({ login, overview, period }: Props) {
   const org = routes.org(login);
-  const top = overview.top_contributors.slice(0, 5).map(contributor => ({
-    key: String(contributor.user_id),
-    label: contributor.user_login || `User ${contributor.user_id}`,
-    value: contributor.event_count,
-    href: org.contributor(contributor.user_id),
-  }));
+  const top = toTopContributorItems(login, overview, 5);
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
@@ -30,7 +25,7 @@ export function OverviewActivity({ login, overview }: Props) {
           </LinkButton>
         }
       >
-        <ActivityChart counts={overview.counts} />
+        <PeriodActivity overview={overview} period={period} />
       </SectionCard>
       <SectionCard
         title="Top contributors"
@@ -42,9 +37,9 @@ export function OverviewActivity({ login, overview }: Props) {
         }
       >
         {top.length ? (
-          <BarList items={top} valueLabel={value => `${formatCount(value)} events`} />
+          <BarList items={top} valueLabel={eventsLabel} />
         ) : (
-          <p className="text-sm text-muted-foreground">No activity in this period.</p>
+          <p className="text-sm text-muted-foreground">{NO_ACTIVITY_THIS_PERIOD}</p>
         )}
       </SectionCard>
     </div>

@@ -18,6 +18,8 @@ export function HeatmapGrid({ days, maximum, selected, onSelect }: Props) {
       className="max-w-full overflow-x-auto"
       role="region"
       aria-label="Activity heatmap. Use Pick a day to read dates and counts."
+      // A scrollable region must be focusable so keyboard users can scroll it.
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
     >
       <div aria-hidden="true" className="w-max space-y-1 p-1">

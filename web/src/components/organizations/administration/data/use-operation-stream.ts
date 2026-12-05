@@ -1,16 +1,9 @@
-import { useEffect, useSyncExternalStore } from 'react';
-import { focusManager, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+
+import { usePageVisible } from '@/hooks';
 
 import { subscribeToOperation } from './operation-stream';
-
-function subscribeVisibility(notify: () => void) {
-  document.addEventListener('visibilitychange', notify);
-  const unsubscribe = focusManager.subscribe(notify);
-  return () => {
-    document.removeEventListener('visibilitychange', notify);
-    unsubscribe();
-  };
-}
 
 export function useOperationStream(
   login: string,
@@ -19,11 +12,7 @@ export function useOperationStream(
   onHealthy: (key: string | null) => void
 ) {
   const client = useQueryClient();
-  const visible = useSyncExternalStore(
-    subscribeVisibility,
-    () => document.visibilityState !== 'hidden' && focusManager.isFocused(),
-    () => false
-  );
+  const visible = usePageVisible();
   useEffect(() => {
     if (!enabled || !id || !visible) return;
     return subscribeToOperation(client, login, id, healthy =>

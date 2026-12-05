@@ -12,7 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/administration/administrationdb"
 )
+
+var queries = administrationdb.New()
 
 var ErrIdempotencyConflict = errors.New("idempotency key already used for another request")
 
@@ -85,11 +88,6 @@ type Operation struct {
 	Results []TargetResult  `json:"results"`
 }
 
-type Cursor struct {
-	CreatedAt time.Time
-	ID        string
-}
-
 const publicScope = `
 	JOIN installations i ON i.github_id = o.installation_id
 		AND i.account_id = o.account_id AND i.deleted_at IS NULL
@@ -116,10 +114,6 @@ const interruptedView = `
 			ELSE o.completed_at END AS completed_at
 	) receipt`
 
-const rawView = `
-	CROSS JOIN LATERAL (SELECT false AS interrupted) stopped
-	CROSS JOIN LATERAL (SELECT o.status, o.completed_at) receipt`
-
 const summaryColumns = `o.id, o.kind, receipt.status, o.team_slug, o.role,
 	o.target_count, o.created_at, receipt.completed_at, o.mode, o.plan_of,
 	o.plan_expires_at, o.cancel_requested_at`
@@ -144,42 +138,33 @@ func InsertOperation(ctx context.Context, tx pgx.Tx, in NewOperation) (Operation
 	}
 	// Serialize submissions per actor and per installation so the cap check below cannot race.
 	// Fixed order (actor, then installation) rules out lock cycles between submitters.
+	// sqlc cannot express: pg_advisory_xact_lock calls.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('gitorgasm:administration:submit:actor:' || $1::bigint::text, 0)),
 		pg_advisory_xact_lock(hashtextextended('gitorgasm:administration:submit:installation:' || $2::bigint::text, 0))`,
 		in.ActorUserID, in.InstallationID); err != nil {
 		return Operation{}, false, err
 	}
-	var id string
-	err := tx.QueryRow(ctx, `
-		INSERT INTO administration_operations
-			(id, installation_id, account_id, actor_user_id, session_hash, idempotency_key,
-			 fingerprint, kind, team_slug, role, target_count, mode, plan_of, payload)
-		SELECT $1, i.github_id, i.account_id, ui.user_id, $5, $6, $7, $8,
-			CASE WHEN $8 IN ('team_membership', 'team_member_removal') THEN $9::text ELSE NULL END,
-			CASE WHEN $8 = 'organization_role' THEN $10::text ELSE NULL END, $11, $12, $13, $14
-		FROM installations i
-		JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $4
-		WHERE i.github_id = $2 AND i.account_id = $3 AND i.deleted_at IS NULL
-		ON CONFLICT (actor_user_id, installation_id, idempotency_key) DO NOTHING
-		RETURNING id`, in.ID, in.InstallationID, in.AccountID, in.ActorUserID,
-		in.SessionHash, key, in.Fingerprint, in.Kind, in.TeamSlug, in.Role, len(in.Targets),
-		in.Mode, in.PlanOf, in.Payload).Scan(&id)
+	id, err := queries.InsertOperation(ctx, tx, administrationdb.InsertOperationParams{
+		ID: in.ID, SessionHash: in.SessionHash, IdempotencyKey: key, Fingerprint: in.Fingerprint,
+		Kind: in.Kind, TeamSlug: in.TeamSlug, Role: in.Role, TargetCount: position32(len(in.Targets)),
+		Mode: in.Mode, PlanOf: in.PlanOf, Payload: in.Payload,
+		ActorUserID: in.ActorUserID, InstallationID: in.InstallationID, AccountID: in.AccountID,
+	})
 	created := err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
-		var fingerprint []byte
-		err = tx.QueryRow(ctx, `SELECT o.id, o.fingerprint FROM administration_operations o`+publicScope+`
-			WHERE o.actor_user_id = $1 AND o.installation_id = $2 AND o.idempotency_key = $3
-			AND o.account_id = $4 FOR UPDATE OF o`, in.ActorUserID, in.InstallationID, key, in.AccountID).
-			Scan(&id, &fingerprint)
+		existing, err := queries.LockOperationByIdempotencyKey(ctx, tx, administrationdb.LockOperationByIdempotencyKeyParams{
+			ActorUserID: in.ActorUserID, InstallationID: in.InstallationID, IdempotencyKey: key, AccountID: in.AccountID,
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Operation{}, false, store.ErrNotFound
 		}
 		if err != nil {
 			return Operation{}, false, err
 		}
-		if !bytes.Equal(fingerprint, in.Fingerprint) {
+		if !bytes.Equal(existing.Fingerprint, in.Fingerprint) {
 			return Operation{}, false, ErrIdempotencyConflict
 		}
+		id = existing.ID
 	} else if err != nil {
 		return Operation{}, false, err
 	}
@@ -188,14 +173,14 @@ func InsertOperation(ctx context.Context, tx pgx.Tx, in NewOperation) (Operation
 			return Operation{}, false, err
 		}
 		for position, target := range in.Targets {
-			if _, err := tx.Exec(ctx, `INSERT INTO administration_targets
-				(operation_id, position, target_kind, target_ref, login)
-				VALUES ($1, $2, $3, $4, $5)`, id, position, target.Kind, target.Ref, target.Login); err != nil {
+			if err := queries.InsertTarget(ctx, tx, administrationdb.InsertTargetParams{
+				OperationID: id, Position: int32(position), TargetKind: target.Kind, TargetRef: &target.Ref, Login: target.Login,
+			}); err != nil {
 				return Operation{}, false, err
 			}
 		}
 	}
-	op, err := readOperation(ctx, tx, rawView, `o.id = $1`, []any{id}, false)
+	op, err := readOperation(ctx, tx, id)
 	return op, created, err
 }
 
@@ -203,9 +188,9 @@ func InsertOperation(ctx context.Context, tx pgx.Tx, in NewOperation) (Operation
 // hides other actors, but their live jobs must still consume installation slots.
 // InsertOperation already holds the actor/installation submission locks.
 func checkOutstanding(ctx context.Context, q store.DBTX, actorUserID, installationID int64, self string) error {
-	var allowed bool
-	err := q.QueryRow(ctx, `SELECT public.app_administration_has_capacity($1, $2, $3)`,
-		actorUserID, installationID, self).Scan(&allowed)
+	allowed, err := queries.HasCapacity(ctx, q, administrationdb.HasCapacityParams{
+		ActorUserID: actorUserID, InstallationID: installationID, Self: self,
+	})
 	if err != nil {
 		return err
 	}
@@ -217,12 +202,11 @@ func checkOutstanding(ctx context.Context, q store.DBTX, actorUserID, installati
 
 // SetJobID is called after InsertTx and before the submission transaction commits.
 func SetJobID(ctx context.Context, q store.DBTX, id string, jobID int64) error {
-	tag, err := q.Exec(ctx, `UPDATE administration_operations SET river_job_id = $2
-		WHERE id = $1 AND status = 'queued' AND (river_job_id IS NULL OR river_job_id = $2)`, id, jobID)
+	n, err := queries.SetJobID(ctx, q, administrationdb.SetJobIDParams{ID: id, JobID: jobID})
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
+	if n != 1 {
 		return errInvalidTransition
 	}
 	return nil
@@ -231,27 +215,16 @@ func SetJobID(ctx context.Context, q store.DBTX, id string, jobID int64) error {
 // HasIdempotencyKey avoids upstream resource revalidation for an existing receipt.
 // InsertOperation still owns atomic fingerprint comparison and enqueue uniqueness.
 func HasIdempotencyKey(ctx context.Context, q store.DBTX, actorUserID, installationID int64, key string) (bool, error) {
-	var exists bool
-	err := q.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM administration_operations o`+publicScope+`
-		WHERE o.actor_user_id = $1 AND o.installation_id = $2 AND o.idempotency_key = $3
-	)`, actorUserID, installationID, strings.ToLower(key)).Scan(&exists)
-	return exists, err
+	return queries.HasIdempotencyKey(ctx, q, administrationdb.HasIdempotencyKeyParams{
+		ActorUserID: actorUserID, InstallationID: installationID, IdempotencyKey: strings.ToLower(key),
+	})
 }
 
+// GetOperation reads one actor-scoped receipt with the interrupted projection.
+// One statement covers the summary and targets, so progress cannot produce a completed
+// summary paired with an older, unfinished result snapshot.
 func GetOperation(ctx context.Context, q store.DBTX, actorUserID, installationID int64, id string) (Operation, error) {
-	return readOperation(ctx, q, interruptedView, `o.actor_user_id = $1 AND o.installation_id = $2 AND o.id = $3`,
-		[]any{actorUserID, installationID, id}, true)
-}
-
-// readOperation uses one statement for the summary and targets, so progress cannot
-// produce a completed summary paired with an older, unfinished result snapshot.
-// view and predicate are private SQL constants, never caller-supplied strings.
-func readOperation(ctx context.Context, q store.DBTX, view, predicate string, args []any, scoped bool) (Operation, error) {
-	scope := ""
-	if scoped {
-		scope = publicScope
-	}
+	// sqlc cannot express: river_job is not in the migrations schema.
 	rows, err := q.Query(ctx, `SELECT `+summaryColumns+`, o.payload,
 		t.target_kind, COALESCE(t.target_ref, lower(t.login)), t.login,
 		CASE WHEN stopped.interrupted AND t.status = 'running' THEN 'unknown'
@@ -259,9 +232,10 @@ func readOperation(ctx context.Context, q store.DBTX, view, predicate string, ar
 		CASE WHEN stopped.interrupted AND t.status = 'running' THEN 'outcome_unknown'
 			WHEN stopped.interrupted AND t.status = 'queued' THEN 'interrupted' ELSE t.code END,
 		t.predicted_status, t.predicted_code, t.result_id, t.result_slug
-		FROM administration_operations o`+scope+view+`
+		FROM administration_operations o`+publicScope+interruptedView+`
 		JOIN administration_targets t ON t.operation_id = o.id
-		WHERE `+predicate+` ORDER BY t.position`, args...)
+		WHERE o.actor_user_id = $1 AND o.installation_id = $2 AND o.id = $3 ORDER BY t.position`,
+		actorUserID, installationID, id)
 	if err != nil {
 		return Operation{}, err
 	}
@@ -276,11 +250,7 @@ func readOperation(ctx context.Context, q store.DBTX, view, predicate string, ar
 			&target.PredictedStatus, &target.PredictedCode, &target.ResultID, &target.ResultSlug); err != nil {
 			return Operation{}, err
 		}
-		if target.Code != nil {
-			message := OutcomeMessage(*target.Code)
-			target.Message = &message
-		}
-		op.Results = append(op.Results, target)
+		op.Results = append(op.Results, withMessage(target))
 	}
 	if err := rows.Err(); err != nil {
 		return Operation{}, err
@@ -291,33 +261,64 @@ func readOperation(ctx context.Context, q store.DBTX, view, predicate string, ar
 	return op, nil
 }
 
-// ListOperations returns bounded summaries with strict descending timestamp/ID keysets.
-func ListOperations(ctx context.Context, q store.DBTX, actorUserID, installationID int64, cursor *Cursor, limit int) ([]OperationSummary, error) {
-	if limit < 1 || limit > 51 {
-		return nil, errors.New("invalid administration history limit")
-	}
-	var at *time.Time
-	var id string
-	if cursor != nil {
-		at, id = &cursor.CreatedAt, cursor.ID
-	}
-	rows, err := q.Query(ctx, `SELECT `+summaryColumns+` FROM administration_operations o`+publicScope+interruptedView+`
-		WHERE o.actor_user_id = $1 AND o.installation_id = $2
-		AND ($3::timestamptz IS NULL OR (o.created_at, o.id) < ($3::timestamptz, $4::text))
-		ORDER BY o.created_at DESC, o.id DESC LIMIT $5`, actorUserID, installationID, at, id, limit)
+// readOperation reads the durable receipt without the interrupted projection, in one
+// statement for the same snapshot reason as GetOperation.
+func readOperation(ctx context.Context, q store.DBTX, id string) (Operation, error) {
+	rows, err := queries.ReadRawOperation(ctx, q, id)
 	if err != nil {
-		return nil, err
+		return Operation{}, err
 	}
-	defer rows.Close()
-	operations := make([]OperationSummary, 0, limit)
-	for rows.Next() {
-		var op OperationSummary
-		if err := rows.Scan(&op.ID, &op.Kind, &op.Status, &op.TeamSlug, &op.Role,
-			&op.TargetCount, &op.CreatedAt, &op.CompletedAt, &op.Mode, &op.PlanOf,
-			&op.PlanExpiresAt, &op.CancelRequestedAt); err != nil {
-			return nil, err
-		}
-		operations = append(operations, op)
+	if len(rows) == 0 {
+		return Operation{}, store.ErrNotFound
 	}
-	return operations, rows.Err()
+	first := rows[0]
+	op := Operation{
+		ID: first.ID, Kind: first.Kind, Mode: first.Mode, PlanOf: first.PlanOf,
+		PlanExpiresAt: first.PlanExpiresAt, CancelRequestedAt: first.CancelRequestedAt,
+		Status: first.Status, TeamSlug: first.TeamSlug, Role: first.Role,
+		TargetCount: int(first.TargetCount), CreatedAt: first.CreatedAt, CompletedAt: first.CompletedAt,
+		Payload: first.Payload,
+		Results: make([]TargetResult, 0, len(rows)),
+	}
+	for _, row := range rows {
+		op.Results = append(op.Results, withMessage(TargetResult{
+			TargetKind: row.TargetKind, TargetRef: row.TargetRef, Login: row.Login,
+			Status: row.TargetStatus, Code: row.TargetCode,
+			PredictedStatus: row.PredictedStatus, PredictedCode: row.PredictedCode,
+			ResultID: row.ResultID, ResultSlug: row.ResultSlug,
+		}))
+	}
+	return op, nil
+}
+
+func withMessage(target TargetResult) TargetResult {
+	if target.Code != nil {
+		message := OutcomeMessage(*target.Code)
+		target.Message = &message
+	}
+	return target
+}
+
+// ListOperations returns one page of the actor's summaries, newest first, with the total count.
+func ListOperations(ctx context.Context, q store.DBTX, actorUserID, installationID int64, offset, limit int) ([]OperationSummary, int64, error) {
+	// sqlc cannot express: river_job is not in the migrations schema.
+	operations, total, err := store.QueryPage(ctx, q, `SELECT `+summaryColumns+`, count(*) OVER ()
+		FROM administration_operations o`+publicScope+interruptedView+`
+		WHERE o.actor_user_id = $1 AND o.installation_id = $2
+		ORDER BY o.created_at DESC, o.id DESC OFFSET $3 LIMIT $4`, offset, limit,
+		func(row pgx.CollectableRow) (OperationSummary, int64, error) {
+			var op OperationSummary
+			var total int64
+			err := row.Scan(&op.ID, &op.Kind, &op.Status, &op.TeamSlug, &op.Role,
+				&op.TargetCount, &op.CreatedAt, &op.CompletedAt, &op.Mode, &op.PlanOf,
+				&op.PlanExpiresAt, &op.CancelRequestedAt, &total)
+			return op, total, err
+		}, actorUserID, installationID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if operations == nil {
+		operations = []OperationSummary{}
+	}
+	return operations, total, nil
 }

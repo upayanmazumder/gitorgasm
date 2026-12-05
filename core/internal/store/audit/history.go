@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/audit/auditdb"
 )
 
 // Entry is the public, tenant-scoped audit representation.
@@ -22,46 +23,44 @@ type Entry struct {
 	RequestID   *string         `json:"request_id"`
 }
 
-type Cursor struct {
-	OccurredAt time.Time
-	ID         int64
-}
-
-// List returns newest-first entries only for a currently granted installation.
-func List(ctx context.Context, q store.DBTX, actorUserID, installationID int64, action string, after *Cursor, limit int) ([]Entry, error) {
-	var granted bool
-	err := q.QueryRow(ctx, `SELECT true FROM installations i
-		JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
-		WHERE i.github_id = $2 AND i.deleted_at IS NULL`, actorUserID, installationID).Scan(&granted)
+// List returns one newest-first page of entries for a currently granted installation,
+// with the total matching count.
+func List(ctx context.Context, q store.DBTX, actorUserID, installationID int64, action string, offset, limit int) ([]Entry, int64, error) {
+	_, err := queries.HasAuditAccess(ctx, q, auditdb.HasAuditAccessParams{ActorUserID: actorUserID, InstallationID: installationID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, store.ErrNotFound
+		return nil, 0, store.ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	var at *time.Time
-	var id int64
-	if after != nil {
-		at, id = &after.OccurredAt, after.ID
+	if offset < 0 || limit < 1 || limit > store.MaxPageLimit {
+		return nil, 0, store.ErrInvalidPage
 	}
-	rows, err := q.Query(ctx, `SELECT e.id, e.occurred_at, e.actor_user_id, e.action, e.target, e.metadata, e.request_id
-		FROM audit_events e
-		JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-		JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
-		WHERE e.installation_id = $2 AND ($3 = '' OR e.action = $3)
-			AND ($4::timestamptz IS NULL OR (e.occurred_at, e.id) < ($4, $5))
-		ORDER BY e.occurred_at DESC, e.id DESC LIMIT $6`, actorUserID, installationID, action, at, id, limit)
+	params := auditdb.ListAuditEntriesParams{
+		ActorUserID: actorUserID, InstallationID: &installationID, Action: action,
+		PageOffset: int64(offset), PageLimit: int64(limit),
+	}
+	rows, err := queries.ListAuditEntries(ctx, q, params)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	defer rows.Close()
-	entries := make([]Entry, 0)
-	for rows.Next() {
-		var entry Entry
-		if err := rows.Scan(&entry.ID, &entry.OccurredAt, &entry.ActorUserID, &entry.Action, &entry.Target, &entry.Metadata, &entry.RequestID); err != nil {
-			return nil, err
+	if len(rows) == 0 && offset > 0 {
+		// A page past the end re-reads the first row so the total stays exact.
+		params.PageOffset, params.PageLimit = 0, 1
+		if rows, err = queries.ListAuditEntries(ctx, q, params); err != nil {
+			return nil, 0, err
 		}
-		entries = append(entries, entry)
+		if len(rows) == 0 {
+			return []Entry{}, 0, nil
+		}
+		return []Entry{}, rows[0].Total, nil
 	}
-	return entries, rows.Err()
+	entries := make([]Entry, 0, len(rows))
+	var total int64
+	for _, r := range rows {
+		total = r.Total
+		entries = append(entries, Entry{ID: r.ID, OccurredAt: r.OccurredAt, ActorUserID: r.ActorUserID, Action: r.Action,
+			Target: r.Target, Metadata: r.Metadata, RequestID: r.RequestID})
+	}
+	return entries, total, nil
 }

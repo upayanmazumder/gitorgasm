@@ -88,7 +88,7 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(models.Membership{State: state, Role: role, Organization: &models.Account{ID: membershipID, Login: "acme"}, User: &models.User{ID: 42, Login: "owner"}})
 		default:
 			t.Errorf("unexpected endpoint: %s", r.URL.Path)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()

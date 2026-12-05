@@ -9,7 +9,10 @@ BENCH := tests/performance/lang-bench
 GOBIN := $(shell go env GOPATH)/bin
 GOLANGCI := $(GOBIN)/golangci-lint
 KUBECONFORM := $(GOBIN)/kubeconform
+KUSTOMIZE := $(GOBIN)/kustomize
+KUBE_LINTER := $(GOBIN)/kube-linter
 GOVULNCHECK := $(GOBIN)/govulncheck
+SQLC := $(GOBIN)/sqlc
 TEST_DATABASE_URL ?= postgres://gitorgasm:gitorgasm@127.0.0.1:55432/gitorgasm?sslmode=disable
 export TEST_DATABASE_URL
 
@@ -18,10 +21,15 @@ help: ## Show targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
 
 .PHONY: tools
-tools: ## Install pinned tools (golangci-lint, kubeconform, govulncheck, cargo-deny)
+tools: ## Install pinned tools (golangci-lint, kubeconform, kustomize, kube-linter, gitleaks, govulncheck, sqlc, cargo-deny)
 	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 	go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+	go install sigs.k8s.io/kustomize/kustomize/v5@v5.7.1
+	go install golang.stackrox.io/kube-linter/cmd/kube-linter@v0.8.3
+	go install github.com/zricethezav/gitleaks/v8@v8.30.1
 	go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+	# sqlc needs cgo (gcc) to build its PostgreSQL parser.
+	go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 	cargo install --locked cargo-deny@0.20.2
 
 .env.local:
@@ -77,6 +85,10 @@ smoke: up ## Start the stack and check health, readiness, and an authenticated r
 	test "$$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/v1/organizations)" = 401
 	@echo "smoke: ok"
 
+.PHONY: generate
+generate: ## Regenerate sqlc store code from core/sqlc.yaml
+	cd $(CORE) && $(SQLC) generate
+
 .PHONY: fmt
 fmt: ## Format all code (each language with the config next to its code)
 	cd $(CORE) && $(GOLANGCI) fmt ./...
@@ -91,8 +103,9 @@ lint: ## Lint and format-check all code
 	cd $(BENCH)/go && $(GOLANGCI) fmt --diff ./... && go vet ./...
 	cd $(BENCH)/rust && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings
 	cd $(SCORING) && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings
-	cd $(WEB) && pnpm lint && pnpm typecheck && pnpm format:check
+	cd $(WEB) && pnpm gen:api && git diff --exit-code src/api/generated && pnpm lint && pnpm knip && pnpm typecheck && pnpm format:check
 	go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+	pipx run zizmor==1.33.1 .github/workflows
 
 .PHONY: test-go
 test-go: db score-bin ## Go tests against an isolated database per test
@@ -120,9 +133,13 @@ score-bench: ## Measure 100,000 scored contributions within 60 seconds
 	cd $(SCORING) && cargo run --release --locked --bin score-bench -- --limit-seconds 60
 
 .PHONY: manifests
-manifests: ## Render and schema-validate Kubernetes manifests; check that Secrets stay encrypted
+manifests: ## Render deploy/argocd (stub ksops), schema-validate and lint it; check that Secrets stay encrypted
 	deploy/argocd/check-encrypted.sh
-	kustomize build deploy/kustomize/overlays/production | $(KUBECONFORM) -strict -summary -kubernetes-version 1.34.0 -
+	@bin="$$(mktemp -d)" && trap 'rm -rf "$$bin"' EXIT && \
+	  ln -s "$(abspath scripts/ksops-stub.sh)" "$$bin/ksops" && \
+	  PATH="$$bin:$$PATH" $(KUSTOMIZE) build --enable-alpha-plugins --enable-exec deploy/argocd > "$$bin/rendered.yaml" && \
+	  $(KUBECONFORM) -strict -summary -kubernetes-version 1.34.0 "$$bin/rendered.yaml" && \
+	  $(KUBE_LINTER) lint --config deploy/kube-linter.yaml "$$bin/rendered.yaml"
 	cd $(CORE) && go test -count=1 ./internal/deploycheck
 
 .PHONY: vuln

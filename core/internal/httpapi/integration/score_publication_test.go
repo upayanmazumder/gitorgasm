@@ -13,7 +13,7 @@ func TestScoresLabelOnlyDisplayedProvisionalSnapshot(t *testing.T) {
 	alice := h.seedTenant(1, "acme", 100, 10, "api")
 	const path = "/v1/organizations/acme/scores"
 	h.exec(`INSERT INTO scoring_state (installation_id, generation, scored_generation, last_ingested_at, input_version, data_as_of)
-		VALUES (10, 1, 1, now(), 2, now());
+		VALUES (10, 1, 1, now(), 3, now());
 		INSERT INTO score_snapshots (installation_id, generation, query_key, result)
 		VALUES (10, 1, 'default', '{"contributors":[],"repositories":[],"teams":[]}');
 		UPDATE scoring_state SET generation=2, input_provisional=true WHERE installation_id=10;`)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -130,7 +131,7 @@ func TestJobMetricsBoundLabelsAndEmptySamples(t *testing.T) {
 		t.Fatalf("stalled ingestions = %v", got)
 	}
 	r := httptest.NewRecorder()
-	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(r, httptest.NewRequest("GET", "/metrics", nil))
+	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	for _, secret := range []string{"private-tenant", "user-456", "another-secret", "another-queue", "tenant-private-due-queue"} {
 		if strings.Contains(r.Body.String(), secret) {
 			t.Fatalf("unbounded label leaked: %s", secret)

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 
 import { LoadingRows } from '@/components/common';
-import { Badge, Button, ScrollArea } from '@/components/ui';
+import { Button, ScrollArea } from '@/components/ui';
 
 import { ReadError } from '../../feedback';
-import { useMemberDirectory, type Kind, type MemberRole } from '../data';
+import { useMemberPicker, type Kind, type MemberRole } from '../data';
 import { blockedReason, togglePerson, type Actor, type Person } from '../draft';
+import { roleLabel } from '../model';
 import { LimitNotice } from './limit-notice';
 import { PersonCheckRow } from './person-check-row';
 import { RoleFilter } from './role-filter';
@@ -21,7 +22,7 @@ interface Props {
 
 export function MemberDirectory({ login, kind, actor, people, max, onChange }: Props) {
   const [role, setRole] = useState<MemberRole>('all');
-  const members = useMemberDirectory(login, role);
+  const members = useMemberPicker(login, role);
   const rows = members.data?.pages.flatMap(page => page.data) ?? [];
   const full = people.length >= max;
 
@@ -49,12 +50,13 @@ export function MemberDirectory({ login, kind, actor, people, max, onChange }: P
                 <PersonCheckRow
                   key={row.id}
                   login={row.login}
+                  githubId={row.id}
                   label={row.id === actor.github_id ? `${row.login} (you)` : row.login}
                   checked={checked}
                   disabled={isSelf || (!checked && full)}
                   help={isSelf ? 'You cannot change your own role or remove yourself.' : undefined}
                   meta={
-                    <Badge variant="outline">{row.role === 'admin' ? 'Owner' : 'Member'}</Badge>
+                    <span className="text-sm text-muted-foreground">{roleLabel(row.role)}</span>
                   }
                   onCheckedChange={next => onChange(togglePerson(people, incoming, next, max))}
                 />

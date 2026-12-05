@@ -51,6 +51,9 @@ export function ActivityChart({ counts }: { counts: Counts }) {
     count: counts[kind],
   }));
 
+  // With nothing to measure, a 0-0 scale and empty ticks are noise.
+  const empty = eventTotal(counts) === 0;
+
   return (
     <div className="min-w-0">
       {/* The table below carries the same numbers for assistive tech. */}
@@ -62,8 +65,10 @@ export function ActivityChart({ counts }: { counts: Counts }) {
           margin={{ left: 4, right: 16 }}
         >
           <CartesianGrid horizontal={false} />
-          <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={112} />
-          <XAxis dataKey="count" type="number" allowDecimals={false} tickLine={false} />
+          {!empty && (
+            <YAxis dataKey="label" type="category" tickLine={false} axisLine={false} width={112} />
+          )}
+          {!empty && <XAxis dataKey="count" type="number" allowDecimals={false} tickLine={false} />}
           <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
           <Bar dataKey="count" fill="var(--color-count)" radius={4} />
         </BarChart>

@@ -49,11 +49,11 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 	}
 	mux.HandleFunc("GET /app/installations/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !appAuth(r) {
-			w.WriteHeader(401)
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		if f.gone {
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
 			return
 		}
@@ -67,7 +67,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 	})
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, r *http.Request) {
 		if !appAuth(r) {
-			w.WriteHeader(401)
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		f.tokenMints.Add(1)
@@ -75,7 +75,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 	})
 	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer ghs_test" || r.Header.Get("X-GitHub-Api-Version") != github.APIVersion {
-			w.WriteHeader(401)
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		pageNo, _ := strconv.Atoi(r.URL.Query().Get("page"))
@@ -85,7 +85,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		if pageNo == f.rateLimitPage {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(2*time.Minute).Unix(), 10))
-			w.WriteHeader(403)
+			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
 			return
 		}
@@ -145,14 +145,14 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		})
 		mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer ghs_test" {
-				w.WriteHeader(401)
+				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			var query struct {
 				Variables map[string]any `json:"variables"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
-				w.WriteHeader(400)
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			// Every commit has no change and no associated pull request, as the REST fixtures above report.

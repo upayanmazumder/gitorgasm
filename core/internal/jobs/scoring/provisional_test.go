@@ -109,10 +109,14 @@ func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
 		t.Helper()
 		var data json.RawMessage
 		err := store.WithInstallation(ctx, api, userID, installationID, func(tx pgx.Tx) error {
-			var provisional bool
 			var err error
-			data, provisional, err = scores.LoadDefaultSnapshot(ctx, tx, installationID, generation, userID)
-			if err == nil && provisional != wantProvisional {
+			data, err = scores.LoadSnapshot(ctx, tx, installationID, generation, userID, "default")
+			if err != nil {
+				return err
+			}
+			_, _, _, provisional, found, err := scores.LoadSnapshotPage(ctx, tx, installationID, generation, userID,
+				"default", scores.ViewContributors, "", 0, 1)
+			if err == nil && found && provisional != wantProvisional {
 				return errors.New("snapshot publication label was incorrect")
 			}
 			return err

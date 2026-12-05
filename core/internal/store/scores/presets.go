@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores/scoresdb"
 )
 
 var (
@@ -19,6 +20,8 @@ var (
 // MaxScoringPresets bounds saved presets per installation, including Default.
 const MaxScoringPresets = 50
 
+var queries = scoresdb.New()
+
 type ScoringPreset struct {
 	Name     string          `json:"name"`
 	Query    json.RawMessage `json:"query"`
@@ -26,25 +29,20 @@ type ScoringPreset struct {
 }
 
 func ListScoringPresets(ctx context.Context, q store.DBTX, installationID, userID int64) ([]ScoringPreset, error) {
-	rows, err := q.Query(ctx, `SELECT p.name, p.query, p.is_active FROM scoring_presets p
-		JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $2
-		WHERE p.installation_id = $1 ORDER BY lower(p.name), p.name`, installationID, userID)
+	rows, err := queries.ListScoringPresets(ctx, q, scoresdb.ListScoringPresetsParams{UserID: userID, InstallationID: installationID})
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ScoringPreset, error) {
-		var preset ScoringPreset
-		err := row.Scan(&preset.Name, &preset.Query, &preset.IsActive)
-		return preset, err
-	})
+	presets := make([]ScoringPreset, 0, len(rows))
+	for _, row := range rows {
+		presets = append(presets, ScoringPreset(row))
+	}
+	return presets, nil
 }
 
 // GetScoringPresetQuery returns the saved body, or nil for a missing or inaccessible preset.
 func GetScoringPresetQuery(ctx context.Context, q store.DBTX, installationID, userID int64, name string) (json.RawMessage, error) {
-	var query json.RawMessage
-	err := q.QueryRow(ctx, `SELECT p.query FROM scoring_presets p
-		JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $2
-		WHERE p.installation_id = $1 AND p.name = $3`, installationID, userID, name).Scan(&query)
+	query, err := queries.GetScoringPresetQuery(ctx, q, scoresdb.GetScoringPresetQueryParams{UserID: userID, InstallationID: installationID, Name: name})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -53,10 +51,7 @@ func GetScoringPresetQuery(ctx context.Context, q store.DBTX, installationID, us
 
 // ActiveRules reads only global scoring rules; saved period and filter are view options.
 func ActiveRules(ctx context.Context, q store.DBTX, installationID, userID int64) (json.RawMessage, error) {
-	var rules json.RawMessage
-	err := q.QueryRow(ctx, `SELECT NULLIF(p.query->'rules', 'null'::jsonb) FROM scoring_presets p
-		JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $2
-		WHERE p.installation_id = $1 AND p.is_active`, installationID, userID).Scan(&rules)
+	rules, err := queries.ActiveRules(ctx, q, scoresdb.ActiveRulesParams{UserID: userID, InstallationID: installationID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -65,10 +60,7 @@ func ActiveRules(ctx context.Context, q store.DBTX, installationID, userID int64
 
 // WorkerActiveRules is the installation-bound worker equivalent of ActiveRules.
 func WorkerActiveRules(ctx context.Context, q store.DBTX, installationID int64) (json.RawMessage, error) {
-	var rules json.RawMessage
-	err := q.QueryRow(ctx, `SELECT NULLIF(p.query->'rules', 'null'::jsonb) FROM scoring_presets p
-		JOIN installations i ON i.github_id = p.installation_id AND i.deleted_at IS NULL
-		WHERE p.installation_id = $1 AND p.is_active`, installationID).Scan(&rules)
+	rules, err := queries.WorkerActiveRules(ctx, q, installationID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -77,13 +69,11 @@ func WorkerActiveRules(ctx context.Context, q store.DBTX, installationID int64) 
 
 // lockPresets serializes rules changes with contribution and membership publication.
 func lockPresets(ctx context.Context, tx pgx.Tx, installationID, userID int64) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('gitorgasm:scoring_input:' || $1::bigint::text, 0))`, installationID); err != nil {
+	if err := store.LockScoringInput(ctx, tx, installationID); err != nil {
 		return err
 	}
-	var granted bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_installations ui
-		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
-		WHERE ui.installation_id = $1 AND ui.user_id = $2)`, installationID, userID).Scan(&granted); err != nil {
+	granted, err := queries.HasPresetAccess(ctx, tx, scoresdb.HasPresetAccessParams{InstallationID: installationID, UserID: userID})
+	if err != nil {
 		return err
 	}
 	if !granted {
@@ -94,12 +84,7 @@ func lockPresets(ctx context.Context, tx pgx.Tx, installationID, userID int64) e
 
 // changedRulesGeneration never scores before the first contribution publication.
 func changedRulesGeneration(ctx context.Context, tx pgx.Tx, installationID int64, before json.RawMessage) (int64, error) {
-	var generation int64
-	err := tx.QueryRow(ctx, `UPDATE scoring_state SET generation = generation + 1
-		WHERE installation_id = $1 AND generation > 0
-		AND $2::jsonb IS DISTINCT FROM (SELECT NULLIF(query->'rules', 'null'::jsonb)
-			FROM scoring_presets WHERE installation_id = $1 AND is_active)
-		RETURNING generation`, installationID, before).Scan(&generation)
+	generation, err := queries.BumpChangedRulesGeneration(ctx, tx, scoresdb.BumpChangedRulesGenerationParams{InstallationID: installationID, Before: before})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
@@ -116,18 +101,15 @@ func UpsertScoringPreset(ctx context.Context, tx pgx.Tx, installationID, userID 
 	if err != nil {
 		return preset, 0, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO scoring_presets (installation_id, name, query)
-		SELECT $1, $2, $3 WHERE (SELECT count(*) FROM scoring_presets WHERE installation_id = $1) < $4
-			OR EXISTS (SELECT 1 FROM scoring_presets WHERE installation_id = $1 AND name = $2)
-		ON CONFLICT (installation_id, name) DO UPDATE SET query = EXCLUDED.query, updated_at = now()
-		RETURNING name, query, is_active`, installationID, name, query, MaxScoringPresets).
-		Scan(&preset.Name, &preset.Query, &preset.IsActive)
+	saved, err := queries.UpsertScoringPreset(ctx, tx, scoresdb.UpsertScoringPresetParams{
+		InstallationID: installationID, Name: name, Query: query, MaxPresets: MaxScoringPresets})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return preset, 0, ErrPresetLimit
 	}
 	if err != nil {
 		return preset, 0, err
 	}
+	preset = ScoringPreset(saved)
 	generation, err := changedRulesGeneration(ctx, tx, installationID, before)
 	return preset, generation, err
 }
@@ -136,8 +118,7 @@ func DeleteScoringPreset(ctx context.Context, tx pgx.Tx, installationID, userID 
 	if err := lockPresets(ctx, tx, installationID, userID); err != nil {
 		return err
 	}
-	var active bool
-	err := tx.QueryRow(ctx, `SELECT is_active FROM scoring_presets WHERE installation_id = $1 AND name = $2`, installationID, name).Scan(&active)
+	active, err := queries.GetScoringPresetActive(ctx, tx, scoresdb.GetScoringPresetActiveParams{InstallationID: installationID, Name: name})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrPresetNotFound
 	}
@@ -147,8 +128,7 @@ func DeleteScoringPreset(ctx context.Context, tx pgx.Tx, installationID, userID 
 	if active {
 		return ErrPresetActive
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM scoring_presets WHERE installation_id = $1 AND name = $2`, installationID, name)
-	return err
+	return queries.DeleteScoringPreset(ctx, tx, scoresdb.DeleteScoringPresetParams{InstallationID: installationID, Name: name})
 }
 
 func ActivateScoringPreset(ctx context.Context, tx pgx.Tx, installationID, userID int64, name string) (ScoringPreset, int64, error) {
@@ -156,22 +136,25 @@ func ActivateScoringPreset(ctx context.Context, tx pgx.Tx, installationID, userI
 	if err := lockPresets(ctx, tx, installationID, userID); err != nil {
 		return preset, 0, err
 	}
-	err := tx.QueryRow(ctx, `SELECT name, query, is_active FROM scoring_presets WHERE installation_id = $1 AND name = $2`, installationID, name).
-		Scan(&preset.Name, &preset.Query, &preset.IsActive)
+	found, err := queries.GetScoringPreset(ctx, tx, scoresdb.GetScoringPresetParams{InstallationID: installationID, Name: name})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return preset, 0, ErrPresetNotFound
 	}
-	if err != nil || preset.IsActive {
+	if err != nil {
 		return preset, 0, err
+	}
+	preset = ScoringPreset(found)
+	if preset.IsActive {
+		return preset, 0, nil
 	}
 	before, err := ActiveRules(ctx, tx, installationID, userID)
 	if err != nil {
 		return preset, 0, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE scoring_presets SET is_active = false, updated_at = now() WHERE installation_id = $1 AND is_active`, installationID); err != nil {
+	if err := queries.DeactivateScoringPresets(ctx, tx, installationID); err != nil {
 		return preset, 0, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE scoring_presets SET is_active = true, updated_at = now() WHERE installation_id = $1 AND name = $2`, installationID, name); err != nil {
+	if err := queries.ActivateScoringPreset(ctx, tx, scoresdb.ActivateScoringPresetParams{InstallationID: installationID, Name: name}); err != nil {
 		return preset, 0, err
 	}
 	preset.IsActive = true
