@@ -19,8 +19,7 @@
     accent-color: var(--foreground);
   }
   /* Tailwind's preflight resets buttons to the default cursor. */
-  button:not(:disabled),
-  [role='button']:not([aria-disabled='true']) {
+  :is(button, [role='button']):not(:disabled, [aria-disabled='true'], [data-disabled]) {
     cursor: pointer;
   }
   summary {
