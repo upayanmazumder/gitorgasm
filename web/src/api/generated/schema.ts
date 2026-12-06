@@ -500,10 +500,12 @@ export interface paths {
         put?: never;
         /**
          * Queue a repository sync. Pending syncs for the same organization are deduplicated.
-         * @description After a successful sync, the organization cannot be synced for 24 hours. 429 `sync_cooldown` with
-         *     `Retry-After` reports the wait, and `next_sync_at` in the sync status shows when it ends. A failed
-         *     or interrupted sync does not start the gap. The reconcile job follows the same rule. A request made
-         *     while a sync is queued or running joins it and returns `duplicate: true` with that job's id.
+         * @description After a successful sync, the organization cannot be synced for 24 hours, counted from the success or
+         *     from the start of its latest full contribution collection, whichever is later. 429 `sync_cooldown`
+         *     with `Retry-After` reports the wait, and `next_sync_at` in the sync status shows when it ends. A failed
+         *     or interrupted sync does not start the gap. The reconcile job follows the same rule, and a queued
+         *     request that a recent sync already covers is skipped. Each organization has its own gap. A request
+         *     made while a sync is queued or running joins it and returns `duplicate: true` with that job's id.
          */
         post: {
             parameters: {
@@ -2077,7 +2079,7 @@ export interface components {
             succeeded_at: string | null;
             /**
              * Format: date-time
-             * @description When a sync may be requested again. Null when the last attempt did not succeed or its 24-hour gap has passed.
+             * @description When a sync may be requested again, 24 hours after the last success or after the latest full collection started. Null when the last attempt did not succeed or the gap has passed.
              */
             next_sync_at: string | null;
             repositories_seen: number;

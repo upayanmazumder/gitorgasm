@@ -104,17 +104,6 @@ func (q *Queries) IsRunCoverageComplete(ctx context.Context, db DBTX, arg IsRunC
 	return column_1, err
 }
 
-const lastIngestion = `-- name: LastIngestion :one
-SELECT last_ingested_at FROM scoring_state WHERE installation_id = $1
-`
-
-func (q *Queries) LastIngestion(ctx context.Context, db DBTX, installationID int64) (*time.Time, error) {
-	row := db.QueryRow(ctx, lastIngestion, installationID)
-	var last_ingested_at *time.Time
-	err := row.Scan(&last_ingested_at)
-	return last_ingested_at, err
-}
-
 const recordIngestionFailure = `-- name: RecordIngestionFailure :exec
 INSERT INTO scoring_state (installation_id, last_failed_at, last_error)
 VALUES ($1, now(), left($2::text, $3::integer))

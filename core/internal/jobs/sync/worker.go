@@ -38,8 +38,30 @@ const syncLockKey = `hashtextextended('gitorgasm:sync_installation:' || $1::bigi
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.SyncInstallation]) error {
 	// One connection holds the session lock for the full pass to prevent out-of-order tombstones.
 	return execution.WithSessionLock(ctx, w.Pool, syncLockKey, job.Args.InstallationID, func(conn *pgxpool.Conn) error {
+		if job.Args.Refresh {
+			covered, err := w.refreshCovered(ctx, conn, job.Args.InstallationID)
+			if err != nil || covered {
+				return err
+			}
+		}
 		return w.sync(ctx, conn, job.Args.InstallationID)
 	})
+}
+
+// refreshCovered reports whether a sync that finished while this refresh waited already covers it,
+// and settles the request if so. The API and the reconcile job check the gap when they queue a
+// refresh, but a pass can end in between. Without this, two refreshes would run inside store.SyncGap.
+func (w *Worker) refreshCovered(ctx context.Context, conn *pgxpool.Conn, id int64) (bool, error) {
+	covered := false
+	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		until, err := tenancy.RefreshGapUntil(ctx, tx, id, contributions.InputVersion, true)
+		if err != nil || until == nil {
+			return err
+		}
+		covered = true
+		return tenancy.SettleSyncRequest(ctx, tx, id)
+	})
+	return covered, err
 }
 
 func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result error) {

@@ -9,6 +9,10 @@ import (
 // SyncInstallation requests a full repository sync of one installation.
 type SyncInstallation struct {
 	InstallationID int64 `json:"installation_id"`
+	// Refresh marks a request that store.SyncGap limits: Sync now and the reconcile job. The worker
+	// skips it when a recent sync already covers it. Events that change what GitHub reports, such as
+	// a webhook or a sign-in, leave it false and always run.
+	Refresh bool `json:"refresh,omitempty"`
 }
 
 func (SyncInstallation) Kind() string { return "sync_installation" }

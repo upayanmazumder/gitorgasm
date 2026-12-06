@@ -70,6 +70,32 @@ func BeginContributionRun(ctx context.Context, q store.DBTX, installationID int6
 	return &run, err
 }
 
+// Collection is the latest finished full pass of one installation.
+type Collection struct {
+	WindowEnd    time.Time
+	InputVersion int
+}
+
+// LastFullCollection returns the latest finished full pass, or nil when none finished. A pass counts
+// whatever its coverage, because starting another one within store.SyncGap would collect the same
+// repositories again.
+func LastFullCollection(ctx context.Context, q store.DBTX, installationID int64) (*Collection, error) {
+	row, err := queries.LastFullCollection(ctx, q, installationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Collection{WindowEnd: row.WindowEnd, InputVersion: int(row.InputVersion)}, nil
+}
+
+// CollectionGapOpen reports whether a full pass that starts at now would repeat the latest one. It
+// would not when that pass used an older input version, which must be rebuilt.
+func CollectionGapOpen(last *Collection, now time.Time) bool {
+	return last != nil && last.InputVersion == InputVersion && last.WindowEnd.After(now.Add(-store.SyncGap))
+}
+
 // IngestionInputVersion reports the last complete installation input version.
 func IngestionInputVersion(ctx context.Context, q store.DBTX, installationID int64) (int, error) {
 	version, err := queries.GetIngestionInputVersion(ctx, q, installationID)

@@ -159,13 +159,13 @@ func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testi
 		t.Fatalf("contributors = %s, %v", original, err)
 	}
 
-	// Incomplete current-version coverage must retry history even on the same day.
+	// Incomplete coverage does not reopen the pass: the next full pass waits for the gap like any other.
 	if err := drainRepositoryJobs(t, pool, ingester, collector, 2); err != nil {
-		t.Fatalf("same-day historical retry: %v", err)
+		t.Fatalf("retry inside the gap: %v", err)
 	}
 	retried := scoringState(t, pool)
-	if retried.Generation <= initial.Generation || retried.InputProvisional || retried.InputVersion != 0 {
-		t.Fatalf("same-day historical retry: %+v", retried)
+	if retried.Generation != initial.Generation || retried.InputVersion != 0 || eventCount(t, pool) != 2 {
+		t.Fatalf("a full pass started inside the gap: %+v events=%d", retried, eventCount(t, pool))
 	}
 
 	// Next day: "web" is back, "infra" hits a rate limit. The run snoozes while

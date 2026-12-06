@@ -24,7 +24,7 @@ type syncAccepted struct {
 	Duplicate bool  `json:"duplicate"`
 }
 
-// cooldownError means the organization synced successfully within tenancy.SyncCooldown.
+// cooldownError means the organization synced successfully within store.SyncGap.
 type cooldownError struct{ until time.Time }
 
 func (e *cooldownError) Error() string { return "sync cooldown until " + e.until.Format(time.RFC3339) }
@@ -80,7 +80,7 @@ func decideSync(ctx context.Context, reads syncReads) (syncDecision, error) {
 }
 
 // Sync deduplicates pending syncs for the same installation. A sync that succeeded within
-// tenancy.SyncCooldown blocks the next request with 429; a failed one does not.
+// store.SyncGap blocks the next request with 429; a failed one does not.
 func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
 	instID, ok := access.ResolveOrganization(s.Pool, s.Log, w, r, u)
 	if !ok {
@@ -103,7 +103,7 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 			if err := tenancy.SyncRequested(r.Context(), tx, instID); err != nil {
 				return err
 			}
-			ins, err := s.Jobs.InsertTx(r.Context(), tx, queue.SyncInstallation{InstallationID: instID}, nil)
+			ins, err := s.Jobs.InsertTx(r.Context(), tx, queue.SyncInstallation{InstallationID: instID, Refresh: true}, nil)
 			if err != nil {
 				return err
 			}

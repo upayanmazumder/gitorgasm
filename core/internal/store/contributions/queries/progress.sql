@@ -12,6 +12,12 @@ SELECT sqlc.arg(installation_id)::bigint, sqlc.arg(window_end)::timestamptz, sql
 COALESCE((SELECT input_version FROM scoring_state WHERE installation_id = sqlc.arg(installation_id)), 0) < sqlc.arg(input_version)::smallint
 RETURNING id, full_history;
 
+-- name: LastFullCollection :one
+-- The latest finished full pass, whatever its coverage. Scoped and unfinished passes do not count.
+SELECT window_end, input_version FROM contribution_runs
+WHERE installation_id = sqlc.arg(installation_id) AND source_scope IS NULL AND completed_at IS NOT NULL
+ORDER BY window_end DESC LIMIT 1;
+
 -- name: GetIngestionInputVersion :one
 SELECT COALESCE((SELECT input_version FROM scoring_state WHERE installation_id = sqlc.arg(installation_id)), 0)::smallint AS input_version;
 

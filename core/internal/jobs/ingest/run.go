@@ -47,16 +47,13 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		if err != nil || run != nil {
 			return err
 		}
-		last, err := contributions.LastIngestion(ctx, tx, id)
+		// One full pass per organization in any store.SyncGap, counted from the start of the last
+		// finished pass, so no repository is collected twice inside it. Other organizations are unaffected.
+		last, err := contributions.LastFullCollection(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		version, err := contributions.IngestionInputVersion(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		dayStart := started.Truncate(24 * time.Hour)
-		if version == contributions.InputVersion && last != nil && !last.Before(dayStart) {
+		if contributions.CollectionGapOpen(last, started) {
 			return nil
 		}
 		run, err = contributions.BeginContributionRun(ctx, tx, id, started)

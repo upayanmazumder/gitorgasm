@@ -48,6 +48,3 @@ DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id);
 INSERT INTO scoring_state (installation_id, last_failed_at, last_error)
 VALUES (sqlc.arg(installation_id), now(), left(sqlc.arg(code)::text, sqlc.arg(max_length)::integer))
 ON CONFLICT (installation_id) DO UPDATE SET last_failed_at = EXCLUDED.last_failed_at, last_error = EXCLUDED.last_error;
-
--- name: LastIngestion :one
-SELECT last_ingested_at FROM scoring_state WHERE installation_id = sqlc.arg(installation_id);

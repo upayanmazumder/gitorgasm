@@ -18,3 +18,12 @@ func (q *Queries) RequestSync(ctx context.Context, db DBTX, installationID int64
 	_, err := db.Exec(ctx, requestSync, installationID)
 	return err
 }
+
+const settleSyncRequest = `-- name: SettleSyncRequest :exec
+UPDATE sync_state SET requested_at = NULL WHERE installation_id = $1::bigint
+`
+
+func (q *Queries) SettleSyncRequest(ctx context.Context, db DBTX, installationID int64) error {
+	_, err := db.Exec(ctx, settleSyncRequest, installationID)
+	return err
+}

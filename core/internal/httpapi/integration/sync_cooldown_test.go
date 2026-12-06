@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
@@ -42,7 +43,7 @@ func TestSyncIsGatedForADayAfterASuccessfulSync(t *testing.T) {
 		t.Fatalf("a refused sync queued %d jobs", n)
 	}
 	status := decode[tenancy.SyncStatus](t, h.do("GET", "/v1/organizations/acme/sync", session, nil, nil))
-	if status.NextSyncAt == nil || status.SucceededAt == nil || !status.NextSyncAt.Equal(status.SucceededAt.Add(tenancy.SyncCooldown)) {
+	if status.NextSyncAt == nil || status.SucceededAt == nil || !status.NextSyncAt.Equal(status.SucceededAt.Add(store.SyncGap)) {
 		t.Fatalf("next_sync_at = %v, want succeeded_at + 24h (%v)", status.NextSyncAt, status.SucceededAt)
 	}
 
@@ -86,5 +87,50 @@ func TestSyncRequestJoinsAPassThatIsStillLive(t *testing.T) {
 	}
 	if jobs != 1 || audits != 2 {
 		t.Fatalf("jobs=%d audits=%d, want 1 job and both requests audited", jobs, audits)
+	}
+}
+
+// The latest full collection keeps the gap open too, counted from when it started.
+func TestSyncGapCountsFromTheLatestCollection(t *testing.T) {
+	h := newHarness(t)
+	session := h.seedTenant(1, "acme", 100, 10)
+	h.exec(`INSERT INTO sync_state(installation_id, requested_at, last_started_at, last_finished_at, last_succeeded_at, repositories_seen)
+		VALUES (10, now() - interval '25 hours', now() - interval '25 hours', now() - interval '25 hours', now() - interval '25 hours', 3)`)
+	h.exec(`INSERT INTO contribution_runs(installation_id, window_end, started_at, completed_at, input_version)
+		VALUES (10, now() - interval '2 hours', now() - interval '2 hours', now() - interval '2 hours', 3)`)
+	status := decode[tenancy.SyncStatus](t, h.do("GET", "/v1/organizations/acme/sync", session, nil, nil))
+	var collected time.Time
+	if err := h.pool.QueryRow(t.Context(), `SELECT window_end FROM contribution_runs WHERE installation_id = 10`).Scan(&collected); err != nil {
+		t.Fatal(err)
+	}
+	if status.NextSyncAt == nil || !status.NextSyncAt.Equal(collected.Add(store.SyncGap)) {
+		t.Fatalf("next_sync_at = %v, want the collection start + 24h (%v)", status.NextSyncAt, collected.Add(store.SyncGap))
+	}
+	if rec := h.do("POST", "/v1/organizations/acme/sync", session, nil, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("sync while the collection gap is open = %d, want 429", rec.Code)
+	}
+}
+
+// Each organization has its own clock: one in its gap never blocks another.
+func TestSyncGapOfOneOrganizationDoesNotAffectAnother(t *testing.T) {
+	h := newHarness(t)
+	acme := h.seedTenant(1, "acme", 100, 10)
+	globex := h.seedTenant(2, "globex", 200, 20)
+	origin := map[string]string{"Origin": appOrigin}
+	h.exec(`INSERT INTO sync_state(installation_id, requested_at, last_started_at, last_finished_at, last_succeeded_at, repositories_seen)
+		VALUES (10, now() - interval '1 hour', now() - interval '1 hour', now() - interval '1 hour', now() - interval '1 hour', 3)`)
+	if rec := h.do("POST", "/v1/organizations/acme/sync", acme, nil, origin); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("acme inside its gap = %d, want 429", rec.Code)
+	}
+	if rec := h.do("POST", "/v1/organizations/globex/sync", globex, nil, origin); rec.Code != http.StatusAccepted {
+		t.Fatalf("globex while acme is in its gap = %d %s, want 202", rec.Code, rec.Body)
+	}
+	if got := decode[tenancy.SyncStatus](t, h.do("GET", "/v1/organizations/globex/sync", globex, nil, nil)); got.NextSyncAt != nil {
+		t.Fatalf("globex next_sync_at = %v, want null: acme's gap must not leak", got.NextSyncAt)
+	}
+	var queued int
+	if err := h.pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'sync_installation' AND (args->>'refresh')::boolean
+		AND args->>'installation_id' = '20'`).Scan(&queued); err != nil || queued != 1 {
+		t.Fatalf("globex refresh jobs = %d, %v, want 1", queued, err)
 	}
 }

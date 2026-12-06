@@ -240,6 +240,25 @@ func (q *Queries) GetPendingRunKind(ctx context.Context, db DBTX, arg GetPending
 	return kind, err
 }
 
+const lastFullCollection = `-- name: LastFullCollection :one
+SELECT window_end, input_version FROM contribution_runs
+WHERE installation_id = $1 AND source_scope IS NULL AND completed_at IS NOT NULL
+ORDER BY window_end DESC LIMIT 1
+`
+
+type LastFullCollectionRow struct {
+	WindowEnd    time.Time
+	InputVersion int16
+}
+
+// The latest finished full pass, whatever its coverage. Scoped and unfinished passes do not count.
+func (q *Queries) LastFullCollection(ctx context.Context, db DBTX, installationID int64) (LastFullCollectionRow, error) {
+	row := db.QueryRow(ctx, lastFullCollection, installationID)
+	var i LastFullCollectionRow
+	err := row.Scan(&i.WindowEnd, &i.InputVersion)
+	return i, err
+}
+
 const lockRunRepository = `-- name: LockRunRepository :one
 SELECT cr.installation_id FROM contribution_runs cr
 JOIN contribution_run_repositories rr ON rr.run_id = cr.id

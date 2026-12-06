@@ -3,7 +3,6 @@ package contributions
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -70,14 +69,6 @@ func finishRun(ctx context.Context, tx pgx.Tx, runID, installationID int64) erro
 func RecordIngestionFailure(ctx context.Context, q store.DBTX, installationID int64, code string) error {
 	return queries.RecordIngestionFailure(ctx, q, contributionsdb.RecordIngestionFailureParams{
 		InstallationID: installationID, Code: code, MaxLength: store.MaxErrorText})
-}
-
-func LastIngestion(ctx context.Context, q store.DBTX, installationID int64) (*time.Time, error) {
-	at, err := queries.LastIngestion(ctx, q, installationID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	return at, err
 }
 
 // ContributionRows is an API-authorized deterministic stream; workers use WorkerContributionRows.
