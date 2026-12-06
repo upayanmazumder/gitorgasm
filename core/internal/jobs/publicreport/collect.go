@@ -51,12 +51,15 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 	budget := &requestBudget{limit: reportRequestBudget}
 	results := make([]repositoryResult, len(targets))
 
-	group, groupCtx := errgroup.WithContext(ctx)
+	// A safety net behind the request budget: slow responses must still leave time to score inside the job timeout.
+	deadlineCtx, stop := context.WithTimeout(ctx, collectionDeadline)
+	defer stop()
+	group, groupCtx := errgroup.WithContext(deadlineCtx)
 	group.SetLimit(collectConcurrency)
 	for i, t := range targets {
 		group.Go(func() error {
-			if budget.exhausted() {
-				return nil
+			if budget.exhausted() || deadlineCtx.Err() != nil {
+				return nil //nolint:nilerr // the deadline ended collection; unstarted repositories are simply left out
 			}
 			metered := &meteredAPI{api: api, report: budget, allowance: repositoryRequestAllowance}
 			var found []models.Contribution
@@ -68,7 +71,7 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 			switch {
 			case err == nil:
 				results[i] = repositoryResult{events: found, complete: true}
-			case errors.Is(err, errRequestBudget):
+			case errors.Is(err, errRequestBudget), deadlineCtx.Err() != nil && ctx.Err() == nil:
 				results[i] = repositoryResult{events: found}
 			case github.IsKind(err, github.KindNotFound), github.IsKind(err, github.KindForbidden):
 			default:

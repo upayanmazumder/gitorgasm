@@ -65,6 +65,10 @@ unchanged PVC UID/PV binding, and application `401 unauthenticated` from both pu
 `/v1/me` paths. Then verify a fresh complete class-A snapshot locally and offsite and run
 the existing scratch restore drill. See the [StatefulSet rollback guidance](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback).
 
+## Changing a Secret value
+
+`api` and `worker` read `gitorgasm-core` through `envFrom`, which is read once at start. A merge that only changes `deploy/argocd/secrets.sops.yaml` syncs the Secret but does not restart them, so the new value is not seen. After Argo CD reports the sync, an operator runs `kubectl -n gitorgasm rollout restart deploy/api deploy/worker` and waits for both rollouts. Verify the change took effect, for example `reports_enabled` in `GET /v1/public/organizations/{login}` after changing `GITHUB_PUBLIC_TOKEN`.
+
 ## Network
 
 The NetworkPolicies allow only these paths. Every other path is denied.

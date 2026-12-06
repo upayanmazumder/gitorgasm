@@ -150,6 +150,12 @@ func (w *Worker) cancel(ctx context.Context, key, code string, cause error) erro
 // abort snoozes on a rate limit and otherwise records a retryable failure.
 func (w *Worker) abort(ctx context.Context, key string, cause error) error {
 	if ctx.Err() != nil {
+		// A job that ran out of time must not leave the report collecting for good; a shutdown just retries.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if err := w.fail(ctx, key, codeCollectFailure); err != nil {
+				return errors.Join(ctx.Err(), err)
+			}
+		}
 		return ctx.Err()
 	}
 	if apiErr, ok := errors.AsType[*github.APIError](cause); ok && apiErr.Kind == github.KindRateLimited {

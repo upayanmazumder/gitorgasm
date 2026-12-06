@@ -16,6 +16,7 @@ const (
 	reportRequestBudget        = 2000
 	repositoryRequestAllowance = 500
 	collectConcurrency         = 4
+	collectionDeadline         = 10 * time.Minute
 	transientRetries           = 2
 	transientPause             = 2 * time.Second
 )
