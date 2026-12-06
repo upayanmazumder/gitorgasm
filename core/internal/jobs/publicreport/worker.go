@@ -82,7 +82,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.CollectPublicRep
 		return w.abort(ctx, key, err)
 	}
 	targets := collectionTargets(repositories, now)
-	events, targets, err := collectEvents(ctx, api, targets, now)
+	events, scanned, err := collectEvents(ctx, api, targets, now)
 	if err != nil {
 		return w.abort(ctx, key, err)
 	}
@@ -90,7 +90,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.CollectPublicRep
 	if err != nil {
 		return w.abort(ctx, key, err)
 	}
-	overview, err := json.Marshal(buildOverview(org, len(targets), members, capped, events))
+	overview, err := json.Marshal(buildOverview(org, len(scanned), members, capped, events))
 	if err != nil {
 		return w.abort(ctx, key, err)
 	}

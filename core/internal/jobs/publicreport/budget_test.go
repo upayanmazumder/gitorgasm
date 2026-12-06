@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 )
 
 type countingAPI struct{ calls int }
@@ -53,5 +55,37 @@ func TestMeteredAPIStopsWhenTheReportBudgetIsSpent(t *testing.T) {
 	}
 	if !report.exhausted() {
 		t.Fatal("report budget should be exhausted")
+	}
+}
+
+type flakyAPI struct{ failures, calls int }
+
+func (f *flakyAPI) GetPage(context.Context, string, string, any) (string, error) {
+	f.calls++
+	if f.calls <= f.failures {
+		return "", &github.APIError{Operation: "op", Status: 502, Kind: github.KindTransient}
+	}
+	return "next", nil
+}
+
+func (f *flakyAPI) QueryPartial(context.Context, string, string, map[string]any, any, func(string, []any) bool) error {
+	return nil
+}
+
+func TestMeteredAPIRetriesTransientFailures(t *testing.T) {
+	flaky := &flakyAPI{failures: 2}
+	report := &requestBudget{limit: 100}
+	m := &meteredAPI{api: flaky, report: report, allowance: 10}
+	next, err := m.GetPage(t.Context(), "/x", "op", nil)
+	if err != nil || next != "next" {
+		t.Fatalf("GetPage = %q, %v; want success after two retries", next, err)
+	}
+	if report.spent.Load() != 3 {
+		t.Fatalf("charged %d requests, want 3", report.spent.Load())
+	}
+	flaky = &flakyAPI{failures: 10}
+	m = &meteredAPI{api: flaky, report: &requestBudget{limit: 100}, allowance: 10}
+	if _, err := m.GetPage(t.Context(), "/x", "op", nil); !github.IsKind(err, github.KindTransient) || flaky.calls != 3 {
+		t.Fatalf("err = %v after %d calls; want the transient error after 3", err, flaky.calls)
 	}
 }

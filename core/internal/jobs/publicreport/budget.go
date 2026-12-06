@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
+	"time"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/contributions"
 )
 
@@ -14,6 +16,8 @@ const (
 	reportRequestBudget        = 2000
 	repositoryRequestAllowance = 500
 	collectConcurrency         = 4
+	transientRetries           = 2
+	transientPause             = 2 * time.Second
 )
 
 // errRequestBudget ends one repository's collection early; the events it already read are kept.
@@ -42,16 +46,36 @@ func (m *meteredAPI) charge() error {
 	return nil
 }
 
-func (m *meteredAPI) GetPage(ctx context.Context, path, operation string, dst any) (string, error) {
-	if err := m.charge(); err != nil {
-		return "", err
-	}
-	return m.api.GetPage(ctx, path, operation, dst)
+func (m *meteredAPI) GetPage(ctx context.Context, path, operation string, dst any) (next string, err error) {
+	err = m.attempt(ctx, func() error {
+		var callErr error
+		next, callErr = m.api.GetPage(ctx, path, operation, dst)
+		return callErr
+	})
+	return next, err
 }
 
 func (m *meteredAPI) QueryPartial(ctx context.Context, operation, query string, variables map[string]any, data any, ignore func(string, []any) bool) error {
-	if err := m.charge(); err != nil {
-		return err
+	return m.attempt(ctx, func() error {
+		return m.api.QueryPartial(ctx, operation, query, variables, data, ignore)
+	})
+}
+
+// attempt charges and runs one request, repeating it after a short pause when GitHub answers with a transient
+// failure, so one 502 does not throw away a repository's progress. Every try is charged.
+func (m *meteredAPI) attempt(ctx context.Context, call func() error) error {
+	for try := 0; ; try++ {
+		if err := m.charge(); err != nil {
+			return err
+		}
+		err := call()
+		if err == nil || !github.IsKind(err, github.KindTransient) || try == transientRetries {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(try+1) * transientPause):
+		}
 	}
-	return m.api.QueryPartial(ctx, operation, query, variables, data, ignore)
 }
