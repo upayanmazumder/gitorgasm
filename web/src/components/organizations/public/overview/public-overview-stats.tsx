@@ -6,9 +6,8 @@ import { formatCount } from '@/utils/number';
 
 import type { PublicOverview } from '../data';
 
-function memberValue(overview: PublicOverview): string {
-  if (overview.member_count === null) return 'Hidden';
-  return `${formatCount(overview.member_count)}${overview.member_count_capped ? '+' : ''}`;
+function memberValue(count: number, capped: boolean): string {
+  return `${formatCount(count)}${capped ? '+' : ''}`;
 }
 
 export function PublicOverviewStats({ overview }: { overview: PublicOverview }) {
@@ -27,12 +26,14 @@ export function PublicOverviewStats({ overview }: { overview: PublicOverview }) 
         icon={FolderGit2}
         href={org.repositories}
       />
-      <StatCard
-        label="Public members"
-        value={memberValue(overview)}
-        icon={UserRound}
-        hint="Public members only"
-      />
+      {overview.member_count !== null && (
+        <StatCard
+          label="Public members"
+          value={memberValue(overview.member_count, overview.member_count_capped)}
+          icon={UserRound}
+          hint="Public members only"
+        />
+      )}
       {overview.repositories_scanned !== null && (
         <StatCard
           label="Repositories read in full"

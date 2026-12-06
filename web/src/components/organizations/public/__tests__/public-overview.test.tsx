@@ -44,7 +44,8 @@ describe('PublicOverviewView', () => {
     renderPublic(<PublicOverviewView login="globex" />);
 
     expect(await screen.findByText('Public repositories only')).toBeInTheDocument();
-    expect(screen.getByText('Hidden')).toBeInTheDocument();
+    expect(screen.queryByText('Public members')).not.toBeInTheDocument();
+    expect(screen.queryByText('Hidden')).not.toBeInTheDocument();
     expect(screen.queryByText('Repositories read in full')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Refresh report' })).not.toBeInTheDocument();
   });
