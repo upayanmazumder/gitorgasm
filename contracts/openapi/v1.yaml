@@ -927,8 +927,9 @@ paths:
         Returns 202 with the queued or collecting report, 200 when a report finished within 24 hours,
         409 `organization_installed` when Gitorgasm is installed (use the public data routes),
         503 `public_reports_disabled` when the server has no public GitHub token, and
-        429 `public_report_rate_limited` with `Retry-After` when the allowance of 5 requests per hour per network source
-        or of 30 requests per hour per process is spent.
+        429 `public_report_rate_limited` with `Retry-After` when the allowance of 5 requests per hour per visitor
+        or of 30 requests per hour per process is spent. The per-visitor allowance applies only when the
+        deployment can identify the visitor from the forwarded address.
       security: []
       parameters:
         - { $ref: '#/components/parameters/PublicLogin' }

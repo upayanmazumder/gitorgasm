@@ -739,6 +739,30 @@ func (q *Queries) UpsertScoringPreset(ctx context.Context, db DBTX, arg UpsertSc
 	return i, err
 }
 
+const visibleTeamsDigest = `-- name: VisibleTeamsDigest :one
+SELECT COALESCE(md5(string_agg(t.slug, ',' ORDER BY t.slug)), '')::text AS digest
+FROM teams t
+JOIN user_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = $1
+WHERE t.installation_id = $2 AND (t.privacy <> 'secret'
+	OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+		AND m.team_id = t.github_id AND m.github_user_id = $3)
+	OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+		AND o.github_user_id = $3 AND o.role = 'admin'))
+`
+
+type VisibleTeamsDigestParams struct {
+	UserID         int64
+	InstallationID int64
+	ViewerGithubID int64
+}
+
+func (q *Queries) VisibleTeamsDigest(ctx context.Context, db DBTX, arg VisibleTeamsDigestParams) (string, error) {
+	row := db.QueryRow(ctx, visibleTeamsDigest, arg.UserID, arg.InstallationID, arg.ViewerGithubID)
+	var digest string
+	err := row.Scan(&digest)
+	return digest, err
+}
+
 const workerActiveRules = `-- name: WorkerActiveRules :one
 SELECT NULLIF(p.query->'rules', 'null'::jsonb)::jsonb AS rules FROM scoring_presets p
 JOIN installations i ON i.github_id = p.installation_id AND i.deleted_at IS NULL

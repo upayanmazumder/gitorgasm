@@ -33,10 +33,10 @@ func (s *Server) routes() *http.ServeMux {
 
 	public := &publicdata.Handler{
 		Pool: s.Pool, SystemPool: s.SystemPool, Jobs: s.Jobs, ReportsEnabled: s.Cfg.GitHubPublicToken != "",
-		Limiter:           admission.NewWindowLimiter(publicdata.ReportLimit, publicdata.ReportWindow, s.Now),
-		Sources:           admission.NewWindowLimiter(publicdata.ReportSourceLimit, publicdata.ReportWindow, s.Now),
-		TrustCloudflareIP: s.Cfg.TrustCloudflareClientIP,
-		Log:               s.Log, Now: s.Now,
+		Limiter:          admission.NewWindowLimiter(publicdata.ReportLimit, publicdata.ReportWindow, s.Now),
+		Sources:          admission.NewWindowLimiter(publicdata.ReportSourceLimit, publicdata.ReportWindow, s.Now),
+		TrustForwardedIP: s.Cfg.TrustForwardedClientIP,
+		Log:              s.Log, Now: s.Now,
 	}
 
 	mux := http.NewServeMux()

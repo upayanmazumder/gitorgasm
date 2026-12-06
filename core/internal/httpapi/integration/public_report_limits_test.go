@@ -6,24 +6,44 @@ import (
 	"testing"
 )
 
-func TestPublicReportLimitIsPerNetworkSource(t *testing.T) {
+func newReportHarness(t *testing.T, trustForwarded bool) func(login, forwardedFor string) (int, string) {
+	t.Helper()
 	h := newHarness(t)
 	h.server.Cfg.GitHubPublicToken = "token"
-	h.server.Cfg.TrustCloudflareClientIP = true
+	h.server.Cfg.TrustForwardedClientIP = trustForwarded
 	h.srv = h.server.Handler()
-	post := func(login, ip string) (int, string) {
-		rec := h.do("POST", "/v1/public/organizations/"+login+"/report", "", nil, map[string]string{"Origin": appOrigin, "CF-Connecting-IP": ip})
+	return func(login, forwardedFor string) (int, string) {
+		hdr := map[string]string{"Origin": appOrigin}
+		if forwardedFor != "" {
+			hdr["X-Forwarded-For"] = forwardedFor
+		}
+		rec := h.do("POST", "/v1/public/organizations/"+login+"/report", "", nil, hdr)
 		return rec.Code, rec.Header().Get("Retry-After")
 	}
+}
+
+func TestPublicReportLimitIsPerVisitor(t *testing.T) {
+	post := newReportHarness(t, true)
+	// Vercel puts the browser first. Later entries are proxies.
 	for i := range 5 {
-		if code, _ := post("ghost"+strconv.Itoa(i), "203.0.113.10"); code != http.StatusAccepted {
+		if code, _ := post("ghost"+strconv.Itoa(i), "203.0.113.10, 198.51.100.7"); code != http.StatusAccepted {
 			t.Fatalf("request %d = %d, want 202", i+1, code)
 		}
 	}
-	if code, retry := post("ghost5", "203.0.113.10"); code != http.StatusTooManyRequests || retry == "" {
-		t.Fatalf("sixth request from one source = %d Retry-After %q, want 429 with Retry-After", code, retry)
+	if code, retry := post("ghost5", "203.0.113.10, 198.51.100.8"); code != http.StatusTooManyRequests || retry == "" {
+		t.Fatalf("sixth request from one visitor = %d Retry-After %q, want 429 with Retry-After", code, retry)
 	}
-	if code, _ := post("ghost6", "203.0.113.11"); code != http.StatusAccepted {
-		t.Fatalf("request from another source = %d, want 202", code)
+	if code, _ := post("ghost6", "203.0.113.11, 198.51.100.7"); code != http.StatusAccepted {
+		t.Fatalf("request from another visitor = %d, want 202", code)
+	}
+}
+
+// Without a trusted client address every visitor would share one bucket, so only the global limit applies.
+func TestPublicReportLimitIsGlobalWhenVisitorIsUnknown(t *testing.T) {
+	post := newReportHarness(t, false)
+	for i := range 6 {
+		if code, _ := post("ghost"+strconv.Itoa(i), "203.0.113.10"); code != http.StatusAccepted {
+			t.Fatalf("request %d = %d, want 202: the header must be ignored when it is not trusted", i+1, code)
+		}
 	}
 }

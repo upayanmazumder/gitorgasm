@@ -72,10 +72,11 @@ func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded 
 	var ref snapshotRef
 	var input *scorer.Input
 	// A charge is kept only when a scorer process ran: a failed run still cost the slot.
-	var charged, ran bool
+	var charge *scoreCharge
+	var ran bool
 	defer func() {
-		if charged && !ran {
-			s.Runs.refund(id, userID)
+		if charge != nil && !ran {
+			s.Runs.refund(charge)
 		}
 	}()
 	err := scorer.ReadOnlyUser(ctx, s.Pool, userID, id, scoreStatementLimit, func(tx pgx.Tx) error {
@@ -108,11 +109,11 @@ func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded 
 			return err
 		}
 		if !exists {
-			retry, ok := s.Runs.allow(id, userID)
+			reserved, retry, ok := s.Runs.allow(id, userID)
 			if !ok {
 				return &rateLimitedError{retry: retry}
 			}
-			charged = true
+			charge = reserved
 			login, err := tenancy.InstallationLogin(ctx, tx, id, userID)
 			if err != nil {
 				return err

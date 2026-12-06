@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -38,14 +39,8 @@ func (h *Handler) RequestReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	source := clientip.Key(r, h.TrustCloudflareIP)
-	allowed, retry := h.Sources.Allow(source)
-	if allowed {
-		if allowed, retry = h.Limiter.Allow(globalKey); !allowed {
-			h.Sources.Refund(source)
-		}
-	}
-	if !allowed {
+	source := clientip.Key(r, h.TrustForwardedIP)
+	if allowed, retry := h.charge(source); !allowed {
 		seconds := max(int64(retry.Seconds())+1, 1)
 		w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
 		response.Error(w, r, http.StatusTooManyRequests, "public_report_rate_limited", "too many report requests; try again later")
@@ -62,10 +57,31 @@ func (h *Handler) RequestReport(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		h.Limiter.Refund(globalKey)
-		h.Sources.Refund(source)
+		h.refund(source)
 		response.InternalError(h.Log, w, r, err)
 		return
 	}
 	response.JSON(w, http.StatusAccepted, statusOf(report))
+}
+
+// charge spends one global report and, when the visitor is known, one report of that visitor.
+func (h *Handler) charge(source string) (bool, time.Duration) {
+	if source != "" {
+		if ok, retry := h.Sources.Allow(source); !ok {
+			return false, retry
+		}
+	}
+	ok, retry := h.Limiter.Allow(globalKey)
+	if !ok && source != "" {
+		h.Sources.Refund(source)
+	}
+	return ok, retry
+}
+
+// refund returns the charge of a request that queued no report.
+func (h *Handler) refund(source string) {
+	h.Limiter.Refund(globalKey)
+	if source != "" {
+		h.Sources.Refund(source)
+	}
 }

@@ -1,6 +1,7 @@
 package admission
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -21,6 +22,13 @@ func NewWindowLimiter(limit int, window time.Duration, now func() time.Time) *Wi
 
 // Allow records one event for key. When refused, retryAfter is the wait until a slot frees.
 func (l *WindowLimiter) Allow(key string) (ok bool, retryAfter time.Duration) {
+	_, ok, retryAfter = l.Reserve(key)
+	return ok, retryAfter
+}
+
+// Reserve records one event for key like Allow and returns the event's timestamp, which
+// RefundAt accepts to remove exactly this event.
+func (l *WindowLimiter) Reserve(key string) (at time.Time, ok bool, retryAfter time.Duration) {
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -35,10 +43,24 @@ func (l *WindowLimiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 	}
 	if len(times) >= l.limit {
 		l.events[key] = times
-		return false, l.window - now.Sub(times[0])
+		return time.Time{}, false, l.window - now.Sub(times[0])
 	}
 	l.events[key] = append(times, now)
-	return true, 0
+	return now, true, 0
+}
+
+// RefundAt removes the event Reserve recorded at at. It does nothing once that event has
+// left the window, so a later event's charge is never removed in its place.
+func (l *WindowLimiter) RefundAt(key string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	times := l.events[key]
+	for i, t := range slices.Backward(times) {
+		if t.Equal(at) {
+			l.events[key] = append(times[:i], times[i+1:]...)
+			return
+		}
+	}
 }
 
 // Refund removes the most recent event for key, e.g. after a failed upstream call that

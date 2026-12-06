@@ -124,7 +124,11 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 			return errScoresPending
 		}
 		fresh := scoreFresh(state, s.Now())
-		etag, err = scoreETag(state, fresh, u.GitHubID, board)
+		visible, err := scores.VisibleTeamsDigest(r.Context(), tx, id, u.UserID, u.GitHubID)
+		if err != nil {
+			return err
+		}
+		etag, err = scoreETag(state, fresh, u.GitHubID, visible, board)
 		if err != nil {
 			return err
 		}
@@ -149,9 +153,10 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 	response.JSON(w, http.StatusOK, out)
 }
 
-// scoreETag validates a default board page from scoring state alone: rescoring changes
-// the scored generation or last_scored_at, and freshness can expire without a write.
-func scoreETag(state scores.ScoringState, fresh bool, viewerGitHubID int64, board boardParams) (string, error) {
+// scoreETag validates a default board page from scoring state and the viewer's visible teams:
+// rescoring changes the scored generation or last_scored_at, freshness can expire without a write,
+// and a privacy or membership change alters the board without touching scoring state.
+func scoreETag(state scores.ScoringState, fresh bool, viewerGitHubID int64, visibleTeams string, board boardParams) (string, error) {
 	encoded, err := json.Marshal(state)
 	if err != nil {
 		return "", err
@@ -160,7 +165,7 @@ func scoreETag(state scores.ScoringState, fresh bool, viewerGitHubID int64, boar
 		strconv.FormatInt(state.ScoredGeneration, 10), board.View, strconv.Itoa(board.Page.Page),
 		strconv.Itoa(board.Page.PerPage), board.Search, board.Sort.Key, board.Sort.Direction(),
 		strconv.FormatBool(state.InputProvisional),
-		strconv.FormatBool(fresh), strconv.FormatInt(viewerGitHubID, 10), string(encoded),
+		strconv.FormatBool(fresh), strconv.FormatInt(viewerGitHubID, 10), visibleTeams, string(encoded),
 	}
 	return response.ETag([]byte(strings.Join(parts, "|"))), nil
 }

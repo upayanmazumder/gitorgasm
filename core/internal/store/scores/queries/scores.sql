@@ -137,6 +137,16 @@ SELECT jsonb_set(snap.result, '{teams}', COALESCE((
 	WHERE v.value->>'teamSlug' IN (SELECT slug FROM visible_teams)), '[]'::jsonb))::jsonb AS result
 FROM snap;
 
+-- name: VisibleTeamsDigest :one
+SELECT COALESCE(md5(string_agg(t.slug, ',' ORDER BY t.slug)), '')::text AS digest
+FROM teams t
+JOIN user_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE t.installation_id = sqlc.arg(installation_id) AND (t.privacy <> 'secret'
+	OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+		AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
+	OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+		AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin'));
+
 -- name: SnapshotExists :one
 SELECT EXISTS (SELECT FROM score_snapshots ss
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)

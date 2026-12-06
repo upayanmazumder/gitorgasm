@@ -48,7 +48,7 @@ type Config struct {
 	GitHub             *GitHub // nil when the integration is not configured
 	GitHubPublicToken  string  // fine-grained PAT with read-only public access; empty disables public reports
 
-	TrustCloudflareClientIP bool // CF-Connecting-IP is authoritative; set only when the origin accepts Cloudflare traffic alone
+	TrustForwardedClientIP bool // leftmost X-Forwarded-For is the visitor; set only when every proxy in front of the API overwrites it
 }
 
 // Mode selects which settings are required.

@@ -47,10 +47,10 @@ type Handler struct {
 	ReportsEnabled bool
 	Limiter        *admission.WindowLimiter
 	Sources        *admission.WindowLimiter
-	// TrustCloudflareIP makes CF-Connecting-IP the caller's address; set only when the origin accepts Cloudflare alone.
-	TrustCloudflareIP bool
-	Log               *slog.Logger
-	Now               func() time.Time
+	// TrustForwardedIP makes the leftmost X-Forwarded-For entry the visitor. Without it the per-source limit is off.
+	TrustForwardedIP bool
+	Log              *slog.Logger
+	Now              func() time.Time
 }
 
 // subject is the resolved data source of one requested organization.

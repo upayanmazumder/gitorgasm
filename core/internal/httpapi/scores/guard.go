@@ -36,24 +36,38 @@ func installationKey(installationID int64) string {
 	return "installation:" + strconv.FormatInt(installationID, 10)
 }
 
-// allow charges one calculation. It returns the wait until a slot frees when it refuses.
-func (g *ScoreGuard) allow(installationID, userID int64) (time.Duration, bool) {
-	if userID != 0 {
-		if ok, wait := g.users.Allow(userKey(userID)); !ok {
-			return wait, false
-		}
-	}
-	ok, wait := g.installations.Allow(installationKey(installationID))
-	if !ok && userID != 0 {
-		g.users.Refund(userKey(userID))
-	}
-	return wait, ok
+// scoreCharge identifies the exact events one calculation reserved, so a refund never
+// removes a later calculation's charge.
+type scoreCharge struct {
+	installationID, userID int64
+	user, installation     time.Time
 }
 
-// refund returns a charge whose calculation never started.
-func (g *ScoreGuard) refund(installationID, userID int64) {
+// allow charges one calculation. It returns the wait until a slot frees when it refuses.
+func (g *ScoreGuard) allow(installationID, userID int64) (*scoreCharge, time.Duration, bool) {
+	c := &scoreCharge{installationID: installationID, userID: userID}
 	if userID != 0 {
-		g.users.Refund(userKey(userID))
+		at, ok, wait := g.users.Reserve(userKey(userID))
+		if !ok {
+			return nil, wait, false
+		}
+		c.user = at
 	}
-	g.installations.Refund(installationKey(installationID))
+	at, ok, wait := g.installations.Reserve(installationKey(installationID))
+	if !ok {
+		g.refund(&scoreCharge{userID: userID, user: c.user})
+		return nil, wait, false
+	}
+	c.installation = at
+	return c, 0, true
+}
+
+// refund returns the charge of a calculation that never started.
+func (g *ScoreGuard) refund(c *scoreCharge) {
+	if c.userID != 0 {
+		g.users.RefundAt(userKey(c.userID), c.user)
+	}
+	if !c.installation.IsZero() {
+		g.installations.RefundAt(installationKey(c.installationID), c.installation)
+	}
 }

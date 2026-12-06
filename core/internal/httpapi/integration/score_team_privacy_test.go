@@ -100,4 +100,14 @@ func TestSecretTeamsAreVisibleOnlyToTheirMembersAndOwners(t *testing.T) {
 	if got := overview(owner); got != 2 {
 		t.Fatalf("owner team_count = %d, want 2", got)
 	}
+
+	// A privacy change advances no scoring state, but the same viewer must not revalidate a stale board.
+	h.exec(`UPDATE teams SET privacy='secret' WHERE installation_id=10 AND github_id=50`)
+	rec := h.do("GET", "/v1/organizations/acme/scores?view=teams", outsider, nil, map[string]string{"If-None-Match": etag})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a cached board survived a team turning secret: %d %s", rec.Code, rec.Body)
+	}
+	if board := decode[scoreBoard](t, rec); len(board.Data) != 0 || board.Totals.Teams != 0 {
+		t.Fatalf("non-member still sees a team that turned secret: %s", rec.Body)
+	}
 }
