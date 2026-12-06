@@ -29,6 +29,7 @@ export function ScoresColdState({ login, controls, processing }: Props) {
           pose="sleep"
           title="Scores aren't ready yet"
           description="We're still collecting activity."
+          compact
           action={
             <Button
               variant="outline"

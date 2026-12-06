@@ -46,8 +46,8 @@ export function OverviewView({ login }: Props) {
       {data &&
         (data.from === null ? (
           <>
-            <OverviewEmpty login={login} />
             <SyncPanel login={login} query={sync} size="full" />
+            <OverviewEmpty login={login} />
           </>
         ) : (
           <>

@@ -9,6 +9,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty';
+import { cn } from '@/lib/utils';
 
 interface Props {
   pose: MascotPose;
@@ -16,16 +17,25 @@ interface Props {
   description?: ReactNode;
   action?: ReactNode;
   headingLevel?: 2 | 3;
+  // A short block for pages whose main content sits below it, such as a progress panel.
+  compact?: boolean;
 }
 
-export function EmptyState({ pose, title, description, action, headingLevel = 2 }: Props) {
+export function EmptyState({
+  pose,
+  title,
+  description,
+  action,
+  headingLevel = 2,
+  compact = false,
+}: Props) {
   const Heading = headingLevel === 2 ? 'h2' : 'h3';
 
   return (
-    <Empty className="border">
+    <Empty className={cn('border', compact && 'gap-3 p-6')}>
       <EmptyHeader>
         <EmptyMedia>
-          <MascotScene pose={pose} size={112} />
+          <MascotScene pose={pose} size={compact ? 64 : 112} />
         </EmptyMedia>
         <EmptyTitle>
           <Heading>{title}</Heading>
