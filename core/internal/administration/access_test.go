@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,9 +63,9 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 	accountLogin, accountType, permission, role, state := "acme", "Organization", "write", "admin", "active"
 	membershipID := int64(100)
 	suspended, fail := false, 0
-	calls := 0
+	var calls atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		calls.Add(1)
 		if fail != 0 {
 			w.WriteHeader(fail)
 			_, _ = w.Write([]byte(`{"message":"private-secret"}`))
@@ -109,10 +110,10 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 	if err != nil || strings.Contains(string(encoded), "token") || strings.Contains(string(encoded), "SessionHash") {
 		t.Fatalf("credential leak: %s %v", encoded, err)
 	}
-	calls = 0
+	calls.Store(0)
 	_, err = check("actor", "other")
 	assertCode(err, "organization_not_found", 404)
-	if calls != 0 {
+	if calls.Load() != 0 {
 		t.Fatal("cross-tenant request reached GitHub")
 	}
 	configured := a.GitHub
@@ -134,14 +135,14 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 	}
 	permission = "write"
 	for _, session := range []string{"missing", "expired-session", "expired-token"} {
-		calls = 0
+		calls.Store(0)
 		_, err := check(session, "acme")
 		if session == "expired-token" {
 			assertCode(err, "github_reauthentication_required", 401)
 		} else {
 			assertCode(err, "session_expired", 401)
 		}
-		if calls != 0 {
+		if calls.Load() != 0 {
 			t.Fatalf("unusable %s reached GitHub", session)
 		}
 	}
@@ -190,10 +191,10 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 	if err := tenancy.ReplaceUserInstallations(ctx, pool, userID, nil); err != nil {
 		t.Fatal(err)
 	}
-	calls = 0
+	calls.Store(0)
 	_, err = check("actor", "acme")
 	assertCode(err, "organization_not_found", 404)
-	if calls != 0 {
+	if calls.Load() != 0 {
 		t.Fatal("revoked tenant grant reached GitHub")
 	}
 }
