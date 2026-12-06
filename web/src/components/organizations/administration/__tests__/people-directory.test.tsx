@@ -37,7 +37,12 @@ describe('members directory', () => {
     });
     const { user } = renderPeople({ search: '?page=2' });
     await screen.findByRole('link', { name: 'alice' });
-    expect(api.to('GET', '/members')[0].params).toMatchObject({ page: 2, per_page: 25 });
+    expect(api.to('GET', '/members')[0].params).toMatchObject({
+      sort: 'role',
+      order: 'asc',
+      page: 2,
+      per_page: 25,
+    });
 
     await user.type(screen.getByRole('searchbox', { name: 'Search members' }), 'al');
     expect(api.to('GET', '/members')).toHaveLength(1);
@@ -56,19 +61,28 @@ describe('members directory', () => {
     });
     const { user } = renderPeople({ search: '?page=2&role=admin' });
     await screen.findByRole('link', { name: 'alice' });
-    expect(api.to('GET', '/members')[0].params).toMatchObject({ role: 'admin', page: 2 });
+    expect(api.to('GET', '/members')[0].params).toMatchObject({
+      role: 'admin',
+      sort: 'role',
+      order: 'asc',
+      page: 2,
+    });
+    expect(screen.getByRole('columnheader', { name: 'Role' })).toHaveAttribute(
+      'aria-sort',
+      'ascending'
+    );
 
-    await user.click(screen.getByRole('button', { name: 'Role' }));
+    await user.click(screen.getByRole('button', { name: 'Member' }));
     await waitFor(() =>
       expect(api.to('GET', '/members').at(-1)?.params).toEqual({
         role: 'admin',
-        sort: 'role',
+        sort: 'login',
         order: 'asc',
         page: 1,
         per_page: 25,
       })
     );
-    expect(screen.getByRole('columnheader', { name: 'Role' })).toHaveAttribute(
+    expect(screen.getByRole('columnheader', { name: 'Member' })).toHaveAttribute(
       'aria-sort',
       'ascending'
     );
@@ -76,7 +90,7 @@ describe('members directory', () => {
     await selectOption(user, 'Role', 'All roles');
     await waitFor(() =>
       expect(api.to('GET', '/members').at(-1)?.params).toEqual({
-        sort: 'role',
+        sort: 'login',
         order: 'asc',
         page: 1,
         per_page: 25,

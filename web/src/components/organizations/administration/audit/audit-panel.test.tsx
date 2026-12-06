@@ -104,6 +104,26 @@ describe('owner audit history', () => {
     );
   });
 
+  it('omits the details block when an event recorded no metadata', async () => {
+    mockApi({
+      'GET /audit': () => ({
+        data: [
+          { ...entry, metadata: {} },
+          { ...entry, id: 5 },
+        ],
+        ...pageOf(2),
+      }),
+    });
+    const user = renderAudit();
+    const buttons = await screen.findAllByRole('button', { name: /Show details for/ });
+    await user.click(buttons[0]);
+    expect(await screen.findByText('request-4')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy event details' })).not.toBeInTheDocument();
+    expect(screen.queryByText('{}')).not.toBeInTheDocument();
+    await user.click(buttons[1]);
+    expect(await screen.findByRole('button', { name: 'Copy event details' })).toBeInTheDocument();
+  });
+
   it('shows a distinct empty audit history', async () => {
     mockApi({ 'GET /audit': () => ({ data: [], ...pageOf(0) }) });
     renderAudit();

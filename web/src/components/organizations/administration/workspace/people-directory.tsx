@@ -28,7 +28,8 @@ interface Member {
   role: 'member' | 'admin';
 }
 
-const MEMBER_SORTS = ['login', 'role'] as const;
+// Owners sort before members. The server breaks ties by login.
+const MEMBER_SORTS = ['role', 'login'] as const;
 const ROLES = ['all', 'member', 'admin'] as const satisfies readonly MemberRole[];
 
 function columns(org: string): Column<Member>[] {
@@ -61,10 +62,11 @@ export function PeopleDirectory({ login }: { login: string }) {
   const { role } = filters;
   const { page, perPage, setPage, setPerPage } = usePageParams();
   const search = useSearchParam();
-  const { sort, order, setSort } = useSortParam(MEMBER_SORTS, { key: 'login', order: 'asc' });
+  const { sort, order, setSort } = useSortParam(MEMBER_SORTS, { key: 'role', order: 'asc' });
   const query = useMemberDirectory(login, {
     ...(role !== 'all' ? { role } : {}),
-    ...(sort !== 'login' || order !== 'asc' ? { sort, order } : {}),
+    sort,
+    order,
     page,
     per_page: perPage,
     ...(search.q ? { q: search.q } : {}),

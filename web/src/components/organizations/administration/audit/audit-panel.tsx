@@ -21,14 +21,19 @@ import { ACTION_OPTIONS } from './audit-actions';
 import { useAuditFilters } from './use-audit-filters';
 
 function Details({ entry }: { entry: AuditEntry }) {
+  const hasMetadata = Object.keys(entry.metadata).length > 0;
   const json = JSON.stringify(entry.metadata, null, 2);
   return (
     <div className="space-y-3">
       <KeyValueList items={[{ label: 'Request ID', value: entry.request_id ?? 'Not recorded' }]} />
-      <div className="flex items-start gap-2">
-        <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-muted p-4 text-sm">{json}</pre>
-        <CopyButton value={json} label="Copy event details" />
-      </div>
+      {hasMetadata && (
+        <div className="flex items-start gap-2">
+          <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-muted p-4 text-sm">
+            {json}
+          </pre>
+          <CopyButton value={json} label="Copy event details" />
+        </div>
+      )}
     </div>
   );
 }
