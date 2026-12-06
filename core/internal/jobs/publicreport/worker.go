@@ -25,8 +25,10 @@ const (
 	reportWindow          = 30 * 24 * time.Hour
 	publicReportRepoLimit = 20
 	memberPages           = 10
-	minSnooze             = time.Minute
-	failureWriteTimeout   = 10 * time.Second
+	// collectionBudget leaves the rest of the job timeout for scoring on large organizations.
+	collectionBudget    = 8 * time.Minute
+	minSnooze           = time.Minute
+	failureWriteTimeout = 10 * time.Second
 )
 
 // Stable error codes stored on a failed report; the web client maps them to messages.
@@ -80,7 +82,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.CollectPublicRep
 		return w.abort(ctx, key, err)
 	}
 	targets := collectionTargets(repositories, now)
-	events, err := collectEvents(ctx, api, targets, now)
+	events, targets, err := collectEvents(ctx, api, targets, now)
 	if err != nil {
 		return w.abort(ctx, key, err)
 	}

@@ -37,15 +37,21 @@ func collectionTargets(repositories []models.Repository, now time.Time) []target
 	return targets
 }
 
-// collectEvents reads each target's last 30 days. A repository the token cannot read is skipped, a rate limit
-// is returned for the caller to snooze on, and any other failure aborts the report.
-func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, now time.Time) ([]models.Contribution, error) {
+// collectEvents reads each target's last 30 days within collectionBudget. A repository the token cannot read is
+// skipped, a rate limit is returned for the caller to snooze on, and any other failure aborts the report. When the
+// budget runs out the events gathered so far are the report, and scanned lists the repositories it reached.
+func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, now time.Time) (events []models.Contribution, scanned []target, err error) {
 	since := now.Add(-reportWindow)
+	budgetCtx, stop := context.WithTimeout(ctx, collectionBudget)
+	defer stop()
 	window := models.ContributionWindow{CommitsSince: since, ActivitySince: since, Until: now}
 	seen := make(map[string]struct{})
-	var events []models.Contribution
 	for _, t := range targets {
-		err := contributions.Collect(ctx, api, t.ID, t.Owner, t.Name, window, models.ContributionCursor{}, contributions.Options{},
+		if budgetCtx.Err() != nil {
+			break
+		}
+		scanned = append(scanned, t)
+		err := contributions.Collect(budgetCtx, api, t.ID, t.Owner, t.Name, window, models.ContributionCursor{}, contributions.Options{},
 			func(page models.ContributionPage) error {
 				for _, e := range page.Events {
 					// The collector keeps older pull and issue facts; the report covers its window only.
@@ -60,8 +66,11 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 		if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) {
 			continue
 		}
+		if err != nil && budgetCtx.Err() != nil && ctx.Err() == nil {
+			break
+		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	// The scorer reads the stored order: time, repository, event.
@@ -74,5 +83,5 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 		}
 		return cmp.Compare(a.EventID, b.EventID)
 	})
-	return events, nil
+	return events, scanned, nil
 }
