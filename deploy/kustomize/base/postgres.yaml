@@ -22,9 +22,7 @@ metadata:
     app.kubernetes.io/name: postgres
   annotations:
     # Never let Argo CD delete or prune the database.
-    # Replace sends the whole object. The live object kept rollingUpdate from the old RollingUpdate
-    # strategy, so a patch to OnDelete fails validation. Remove Replace once the sync succeeds.
-    argocd.argoproj.io/sync-options: Delete=false,Prune=false,Replace=true
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
 spec:
   serviceName: postgres
   replicas: 1
