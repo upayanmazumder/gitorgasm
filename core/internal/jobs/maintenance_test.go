@@ -108,3 +108,52 @@ func TestReconcilePublishesRequestStateWithSyncJobs(t *testing.T) {
 		t.Fatalf("reconcile request=%v job=%v", requested, enqueued)
 	}
 }
+
+func TestReconcileSkipsInstallationsThatSyncedWithinADay(t *testing.T) {
+	pool, _ := setup(t, &fakeGitHub{})
+	seedStale(t, pool)
+	ctx := t.Context()
+	worker := testdb.Worker(t, pool)
+	tw := rivertest.NewWorker(t, riverpgxv5.New(worker), &river.Config{}, &maintenance.ReconcileWorker{Pool: worker, Maintenance: storemaintenance.NewSystem(testdb.System(t, pool))})
+	reconcile := func() int {
+		t.Helper()
+		tx, err := worker.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tw.Work(ctx, t, tx, queue.Reconcile{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind='sync_installation'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// Reconcile queues a sync for a sync that failed, but not for one that succeeded an hour ago.
+	for _, tc := range []struct {
+		name    string
+		ago     string
+		errCode *string
+		want    int
+	}{
+		{"succeeded an hour ago", "1 hour", nil, 0},
+		{"failed an hour ago", "1 hour", new("github_unavailable"), 1},
+		{"succeeded 25 hours ago", "25 hours", nil, 1},
+	} {
+		if _, err := pool.Exec(ctx, `DELETE FROM river_job WHERE kind='sync_installation'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM sync_state WHERE installation_id=$1`, instID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO sync_state(installation_id, requested_at, last_started_at, last_finished_at, last_succeeded_at, last_error_code)
+			VALUES ($1, now() - $2::interval, now() - $2::interval, now() - $2::interval, now() - $2::interval, $3)`, instID, tc.ago, tc.errCode); err != nil {
+			t.Fatal(err)
+		}
+		if got := reconcile(); got != tc.want {
+			t.Fatalf("%s: %d sync jobs, want %d", tc.name, got, tc.want)
+		}
+	}
+}

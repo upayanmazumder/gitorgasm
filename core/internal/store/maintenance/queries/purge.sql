@@ -9,8 +9,17 @@ DELETE FROM webhook_deliveries WHERE delivery_id IN (
      AND (processed_at IS NOT NULL OR received_at < sqlc.arg(unprocessed_before)::timestamptz)
    LIMIT sqlc.arg(batch)::bigint);
 
--- name: ActiveInstallationIDs :many
-SELECT github_id FROM installations WHERE deleted_at IS NULL AND suspended_at IS NULL ORDER BY github_id;
+-- name: InstallationIDsDueForSync :many
+-- Skips an installation whose last sync attempt succeeded within the cooldown. Failed, interrupted and
+-- never-synced installations stay due. This mirrors the succeeded state of tenancy.GetSyncStatus.
+SELECT i.github_id FROM installations i LEFT JOIN sync_state s ON s.installation_id = i.github_id
+WHERE i.deleted_at IS NULL AND i.suspended_at IS NULL
+  AND NOT (s.last_succeeded_at IS NOT NULL
+    AND s.last_succeeded_at > now() - make_interval(secs => sqlc.arg(cooldown_secs)::double precision)
+    AND s.last_error_code IS NULL
+    AND NOT (s.last_started_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.last_started_at > s.last_finished_at))
+    AND NOT (s.requested_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.requested_at > s.last_finished_at)))
+ORDER BY i.github_id;
 
 -- name: InstallationSyncFreshness :one
 -- sqlc types aggregate timestamps as interface{}: min() over no rows is NULL.

@@ -1,7 +1,9 @@
 'use client';
 
-import { LoadingRows, Notice, SectionCard } from '@/components/common';
+import { LoadingRows, Notice, SectionCard, Timestamp } from '@/components/common';
 import { Button } from '@/components/ui';
+import { useNow } from '@/hooks/use-now';
+import { parseInstant } from '@/utils/time';
 
 import { ReadError } from '../feedback';
 import { SyncActivity } from './sync-activity';
@@ -22,13 +24,17 @@ export function SyncPanel({ login, query, size = 'full' }: Props) {
   const status = query.isError ? undefined : query.data;
   const compact = size === 'compact';
   const running = status?.state === 'queued' || status?.state === 'running';
+  // A finished sync blocks the next one for 24 hours. The shared clock re-enables the button.
+  const now = useNow();
+  const nextSyncAt = parseInstant(status?.next_sync_at);
+  const coolingDown = nextSyncAt !== null && now !== null && nextSyncAt > now;
 
   const syncNow = (
     <SyncNowButton
       compact={compact}
       requesting={sync.isPending}
       running={running}
-      disabled={!status}
+      disabled={!status || coolingDown}
       onClick={() => sync.mutate()}
     />
   );
@@ -47,6 +53,12 @@ export function SyncPanel({ login, query, size = 'full' }: Props) {
       )}
       {status && compact && <SyncCompactProgress status={status} />}
       {status && <SyncSummary status={status} columns={compact ? 1 : 2} />}
+      {coolingDown && (
+        <p className="text-sm text-muted-foreground">
+          Synced recently. You can sync again{' '}
+          <Timestamp value={status?.next_sync_at} mode="datetime" />.
+        </p>
+      )}
       {status && !compact && <SyncActivity status={status} />}
       {sync.isError && (
         <ReadError

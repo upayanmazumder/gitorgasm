@@ -17,6 +17,7 @@ export function useSyncNow(login: string) {
         url: `${apiRoutes.org(login)}/sync`,
         schema: syncAcceptedSchema,
       }),
-    onSuccess: () => client.invalidateQueries({ queryKey: syncKeys.detail(login) }),
+    // A refused request, such as one inside the 24-hour gap, still changes what the status reports.
+    onSettled: () => client.invalidateQueries({ queryKey: syncKeys.detail(login) }),
   });
 }

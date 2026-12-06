@@ -13,7 +13,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
-// ReconcileWorker enqueues a sync for every active installation.
+// ReconcileWorker enqueues a sync for every active installation that has not synced within tenancy.SyncCooldown.
 type ReconcileWorker struct {
 	river.WorkerDefaults[queue.Reconcile]
 	Pool        *pgxpool.Pool
@@ -21,7 +21,7 @@ type ReconcileWorker struct {
 }
 
 func (w *ReconcileWorker) Work(ctx context.Context, _ *river.Job[queue.Reconcile]) error {
-	ids, err := w.Maintenance.ActiveInstallationIDs(ctx)
+	ids, err := w.Maintenance.InstallationIDsDueForSync(ctx, tenancy.SyncCooldown)
 	if err != nil {
 		return err
 	}

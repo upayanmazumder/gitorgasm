@@ -10,12 +10,21 @@ import (
 	"time"
 )
 
-const activeInstallationIDs = `-- name: ActiveInstallationIDs :many
-SELECT github_id FROM installations WHERE deleted_at IS NULL AND suspended_at IS NULL ORDER BY github_id
+const installationIDsDueForSync = `-- name: InstallationIDsDueForSync :many
+SELECT i.github_id FROM installations i LEFT JOIN sync_state s ON s.installation_id = i.github_id
+WHERE i.deleted_at IS NULL AND i.suspended_at IS NULL
+  AND NOT (s.last_succeeded_at IS NOT NULL
+    AND s.last_succeeded_at > now() - make_interval(secs => $1::double precision)
+    AND s.last_error_code IS NULL
+    AND NOT (s.last_started_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.last_started_at > s.last_finished_at))
+    AND NOT (s.requested_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.requested_at > s.last_finished_at)))
+ORDER BY i.github_id
 `
 
-func (q *Queries) ActiveInstallationIDs(ctx context.Context, db DBTX) ([]int64, error) {
-	rows, err := db.Query(ctx, activeInstallationIDs)
+// Skips an installation whose last sync attempt succeeded within the cooldown. Failed, interrupted and
+// never-synced installations stay due. This mirrors the succeeded state of tenancy.GetSyncStatus.
+func (q *Queries) InstallationIDsDueForSync(ctx context.Context, db DBTX, cooldownSecs float64) ([]int64, error) {
+	rows, err := db.Query(ctx, installationIDsDueForSync, cooldownSecs)
 	if err != nil {
 		return nil, err
 	}

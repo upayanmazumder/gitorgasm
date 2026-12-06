@@ -26,6 +26,7 @@ func (s *System) JobMetrics(ctx context.Context, kinds, queues []string) (JobMet
 	return jobMetrics(ctx, s.pool, kinds, queues)
 }
 
-func (s *System) ActiveInstallationIDs(ctx context.Context) ([]int64, error) {
-	return queries.ActiveInstallationIDs(ctx, s.pool)
+// InstallationIDsDueForSync lists active installations that did not sync successfully within cooldown.
+func (s *System) InstallationIDsDueForSync(ctx context.Context, cooldown time.Duration) ([]int64, error) {
+	return queries.InstallationIDsDueForSync(ctx, s.pool, cooldown.Seconds())
 }

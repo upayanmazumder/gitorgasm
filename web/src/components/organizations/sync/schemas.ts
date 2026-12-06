@@ -49,6 +49,8 @@ export const syncStatusSchema = z.object({
   started_at: timestamp,
   finished_at: timestamp,
   succeeded_at: timestamp,
+  // Optional: servers from before the sync gap omit it. Null means a sync may start now.
+  next_sync_at: timestamp.optional(),
   repositories_seen: z.number().int().nonnegative(),
   error: z
     .enum([

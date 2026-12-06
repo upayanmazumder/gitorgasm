@@ -67,6 +67,18 @@ describe('SyncPanel', () => {
     expect(await screen.findByText('Sync queued.')).toBeInTheDocument();
   });
 
+  it('disables Sync now inside the 24-hour gap and says when it ends', () => {
+    show(syncStatus({ next_sync_at: '2099-01-02T00:00:00Z' }));
+    expect(screen.getByRole('button', { name: 'Sync now' })).toBeDisabled();
+    expect(screen.getByText(/Synced recently\. You can sync again/)).toBeInTheDocument();
+  });
+
+  it('allows Sync now once the gap has passed or no gap is reported', () => {
+    show(syncStatus({ next_sync_at: '2020-01-02T00:00:00Z' }));
+    expect(screen.getByRole('button', { name: 'Sync now' })).toBeEnabled();
+    expect(screen.queryByText(/Synced recently/)).not.toBeInTheDocument();
+  });
+
   it('disables Sync now while a sync runs', () => {
     show(syncStatus({ state: 'running' }));
     expect(screen.getByRole('button', { name: 'Syncing…' })).toBeDisabled();

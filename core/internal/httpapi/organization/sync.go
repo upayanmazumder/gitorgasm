@@ -1,8 +1,10 @@
 package organization
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -21,7 +23,13 @@ type syncAccepted struct {
 	Duplicate bool  `json:"duplicate"`
 }
 
-// Sync deduplicates pending syncs for the same installation.
+// cooldownError means the organization synced successfully within tenancy.SyncCooldown.
+type cooldownError struct{ until time.Time }
+
+func (e *cooldownError) Error() string { return "sync cooldown until " + e.until.Format(time.RFC3339) }
+
+// Sync deduplicates pending syncs for the same installation. A sync that succeeded within
+// tenancy.SyncCooldown blocks the next request with 429; a failed one does not.
 func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
 	instID, ok := access.ResolveOrganization(s.Pool, s.Log, w, r, u)
 	if !ok {
@@ -29,6 +37,13 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 	}
 	var res syncAccepted
 	err := store.WithInstallation(r.Context(), s.Pool, u.UserID, instID, func(tx pgx.Tx) error {
+		status, err := tenancy.GetSyncStatus(r.Context(), tx, u.UserID, instID)
+		if err != nil {
+			return err
+		}
+		if status.NextSyncAt != nil {
+			return &cooldownError{until: *status.NextSyncAt}
+		}
 		if err := tenancy.SyncRequested(r.Context(), tx, instID); err != nil {
 			return err
 		}
@@ -42,6 +57,12 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 			Target: "installation:" + strconv.FormatInt(instID, 10),
 		})
 	})
+	if cooldown, ok := errors.AsType[*cooldownError](err); ok {
+		seconds := max(int64(time.Until(cooldown.until).Seconds())+1, 1)
+		w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+		response.Error(w, r, http.StatusTooManyRequests, "sync_cooldown", "this organization synced in the last 24 hours; try again later")
+		return
+	}
 	if err != nil {
 		response.InternalError(s.Log, w, r, err)
 		return

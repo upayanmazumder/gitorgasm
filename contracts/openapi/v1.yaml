@@ -211,6 +211,10 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
     post:
       summary: Queue a repository sync. Pending syncs for the same organization are deduplicated.
+      description: |
+        After a successful sync, the organization cannot be synced for 24 hours. 429 `sync_cooldown` with
+        `Retry-After` reports the wait, and `next_sync_at` in the sync status shows when it ends. A failed
+        or interrupted sync does not start the gap. The reconcile job follows the same rule.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
       responses:
@@ -229,6 +233,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
   /v1/organizations/{login}/scores:
     get:
       summary: Get one page of the latest daily organization scores and their freshness.
@@ -1655,13 +1660,18 @@ components:
     InstallationSyncStatus:
       type: object
       additionalProperties: false
-      required: [state, requested_at, started_at, finished_at, succeeded_at, repositories_seen, error, people, scoring]
+      required: [state, requested_at, started_at, finished_at, succeeded_at, next_sync_at, repositories_seen, error, people, scoring]
       properties:
         state: { type: string, enum: [never, queued, running, succeeded, failed] }
         requested_at: { type: string, format: date-time, nullable: true }
         started_at: { type: string, format: date-time, nullable: true }
         finished_at: { type: string, format: date-time, nullable: true }
         succeeded_at: { type: string, format: date-time, nullable: true }
+        next_sync_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When a sync may be requested again. Null when the last attempt did not succeed or its 24-hour gap has passed.
         repositories_seen: { type: integer, minimum: 0 }
         error:
           type: string

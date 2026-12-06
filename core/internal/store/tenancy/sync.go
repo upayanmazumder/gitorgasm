@@ -10,6 +10,9 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
+// SyncCooldown is the gap after a successful sync before the organization may be synced again.
+const SyncCooldown = 24 * time.Hour
+
 // SyncRequested is committed with the matching River job insertion.
 func SyncRequested(ctx context.Context, q store.DBTX, installationID int64) error {
 	return queries.RequestSync(ctx, q, installationID)
@@ -23,12 +26,16 @@ type SyncStatus struct {
 	SucceededAt      *time.Time `json:"succeeded_at"`
 	RepositoriesSeen int        `json:"repositories_seen"`
 	Error            *string    `json:"error"`
+	// NextSyncAt is when a sync may be requested again. It is set only while the last attempt
+	// succeeded and its gap has not passed, so a failed sync can be retried at once.
+	NextSyncAt *time.Time `json:"next_sync_at"`
 }
 
 // GetSyncStatus projects abandoned attempts as failed without repairing state on GET.
 func GetSyncStatus(ctx context.Context, q store.DBTX, userID, installationID int64) (SyncStatus, error) {
 	var out SyncStatus
 	// sqlc cannot express: joins river_job, which is not in the migrations schema
+	var dbNow time.Time
 	err := q.QueryRow(ctx, `SELECT
 		CASE WHEN jobs.running THEN 'running' WHEN jobs.queued THEN 'queued'
 			WHEN (s.last_started_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.last_started_at > s.last_finished_at))
@@ -41,6 +48,7 @@ func GetSyncStatus(ctx context.Context, q store.DBTX, userID, installationID int
 			(s.last_started_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.last_started_at > s.last_finished_at))
 			OR (s.requested_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.requested_at > s.last_finished_at)))
 			THEN 'interrupted' ELSE s.last_error_code END
+		, now()
 		FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 		LEFT JOIN sync_state s ON s.installation_id = i.github_id
 		CROSS JOIN LATERAL (SELECT
@@ -50,9 +58,14 @@ func GetSyncStatus(ctx context.Context, q store.DBTX, userID, installationID int
 			AND j.args->>'installation_id' = i.github_id::text
 			AND j.state IN ('available', 'pending', 'retryable', 'scheduled', 'running')) jobs
 		WHERE i.github_id = $2 AND i.deleted_at IS NULL`, userID, installationID).
-		Scan(&out.State, &out.RequestedAt, &out.StartedAt, &out.FinishedAt, &out.SucceededAt, &out.RepositoriesSeen, &out.Error)
+		Scan(&out.State, &out.RequestedAt, &out.StartedAt, &out.FinishedAt, &out.SucceededAt, &out.RepositoriesSeen, &out.Error, &dbNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, store.ErrNotFound
+	}
+	if err == nil && out.State == "succeeded" && out.SucceededAt != nil {
+		if next := out.SucceededAt.Add(SyncCooldown); next.After(dbNow) {
+			out.NextSyncAt = &next
+		}
 	}
 	return out, err
 }

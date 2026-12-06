@@ -498,7 +498,12 @@ export interface paths {
             };
         };
         put?: never;
-        /** Queue a repository sync. Pending syncs for the same organization are deduplicated. */
+        /**
+         * Queue a repository sync. Pending syncs for the same organization are deduplicated.
+         * @description After a successful sync, the organization cannot be synced for 24 hours. 429 `sync_cooldown` with
+         *     `Retry-After` reports the wait, and `next_sync_at` in the sync status shows when it ends. A failed
+         *     or interrupted sync does not start the gap. The reconcile job follows the same rule.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -526,6 +531,7 @@ export interface paths {
                 401: components["responses"]["Error"];
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                429: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -2068,6 +2074,11 @@ export interface components {
             finished_at: string | null;
             /** Format: date-time */
             succeeded_at: string | null;
+            /**
+             * Format: date-time
+             * @description When a sync may be requested again. Null when the last attempt did not succeed or its 24-hour gap has passed.
+             */
+            next_sync_at: string | null;
             repositories_seen: number;
             /** @enum {string|null} */
             error: "github_rate_limited" | "github_unavailable" | "github_forbidden" | "installation_not_found" | "installation_suspended" | "github_invalid" | "interrupted" | "internal_error" | null;
