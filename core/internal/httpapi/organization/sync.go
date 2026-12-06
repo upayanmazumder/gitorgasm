@@ -1,6 +1,7 @@
 package organization
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -28,6 +29,56 @@ type cooldownError struct{ until time.Time }
 
 func (e *cooldownError) Error() string { return "sync cooldown until " + e.until.Format(time.RFC3339) }
 
+// syncReads is what a sync request reads before it queues anything.
+type syncReads interface {
+	status(ctx context.Context) (tenancy.SyncStatus, error)
+	liveJob(ctx context.Context) (id int64, found bool, err error)
+}
+
+type txReads struct {
+	tx                     pgx.Tx
+	userID, installationID int64
+}
+
+func (r txReads) status(ctx context.Context) (tenancy.SyncStatus, error) {
+	return tenancy.GetSyncStatus(ctx, r.tx, r.userID, r.installationID)
+}
+
+func (r txReads) liveJob(ctx context.Context) (int64, bool, error) {
+	return tenancy.LiveSyncJobID(ctx, r.tx, r.installationID)
+}
+
+// syncDecision is what a sync request does: refuse inside the gap, join a live pass, or queue one.
+type syncDecision struct {
+	cooldownUntil *time.Time
+	joinJobID     int64
+}
+
+// decideSync refuses a request inside the 24-hour gap and joins a pass that is still queued or
+// running, because job uniqueness covers only one minute. A pass can finish between the two
+// reads, and a success starts the gap, so a missing live job sends the request back to the status.
+func decideSync(ctx context.Context, reads syncReads) (syncDecision, error) {
+	status, err := reads.status(ctx)
+	if err != nil {
+		return syncDecision{}, err
+	}
+	if status.NextSyncAt != nil {
+		return syncDecision{cooldownUntil: status.NextSyncAt}, nil
+	}
+	if status.State != "queued" && status.State != "running" {
+		return syncDecision{}, nil
+	}
+	id, found, err := reads.liveJob(ctx)
+	if err != nil || found {
+		return syncDecision{joinJobID: id}, err
+	}
+	status, err = reads.status(ctx)
+	if err != nil {
+		return syncDecision{}, err
+	}
+	return syncDecision{cooldownUntil: status.NextSyncAt}, nil
+}
+
 // Sync deduplicates pending syncs for the same installation. A sync that succeeded within
 // tenancy.SyncCooldown blocks the next request with 429; a failed one does not.
 func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
@@ -37,22 +88,16 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 	}
 	var res syncAccepted
 	err := store.WithInstallation(r.Context(), s.Pool, u.UserID, instID, func(tx pgx.Tx) error {
-		status, err := tenancy.GetSyncStatus(r.Context(), tx, u.UserID, instID)
+		decision, err := decideSync(r.Context(), txReads{tx: tx, userID: u.UserID, installationID: instID})
 		if err != nil {
 			return err
 		}
-		if status.NextSyncAt != nil {
-			return &cooldownError{until: *status.NextSyncAt}
+		if decision.cooldownUntil != nil {
+			return &cooldownError{until: *decision.cooldownUntil}
 		}
-		// A pass that is still queued or running absorbs the request. Job uniqueness covers
-		// only one minute, so without this a second pass would follow the first inside the gap.
-		joined := false
-		if status.State == "queued" || status.State == "running" {
-			if id, found, err := tenancy.LiveSyncJobID(r.Context(), tx, instID); err != nil {
-				return err
-			} else if found {
-				res, joined = syncAccepted{JobID: id, Duplicate: true}, true
-			}
+		joined := decision.joinJobID != 0
+		if joined {
+			res = syncAccepted{JobID: decision.joinJobID, Duplicate: true}
 		}
 		if !joined {
 			if err := tenancy.SyncRequested(r.Context(), tx, instID); err != nil {
