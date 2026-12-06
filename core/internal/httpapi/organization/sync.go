@@ -44,14 +44,26 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 		if status.NextSyncAt != nil {
 			return &cooldownError{until: *status.NextSyncAt}
 		}
-		if err := tenancy.SyncRequested(r.Context(), tx, instID); err != nil {
-			return err
+		// A pass that is still queued or running absorbs the request. Job uniqueness covers
+		// only one minute, so without this a second pass would follow the first inside the gap.
+		joined := false
+		if status.State == "queued" || status.State == "running" {
+			if id, found, err := tenancy.LiveSyncJobID(r.Context(), tx, instID); err != nil {
+				return err
+			} else if found {
+				res, joined = syncAccepted{JobID: id, Duplicate: true}, true
+			}
 		}
-		ins, err := s.Jobs.InsertTx(r.Context(), tx, queue.SyncInstallation{InstallationID: instID}, nil)
-		if err != nil {
-			return err
+		if !joined {
+			if err := tenancy.SyncRequested(r.Context(), tx, instID); err != nil {
+				return err
+			}
+			ins, err := s.Jobs.InsertTx(r.Context(), tx, queue.SyncInstallation{InstallationID: instID}, nil)
+			if err != nil {
+				return err
+			}
+			res = syncAccepted{JobID: ins.Job.ID, Duplicate: ins.UniqueSkippedAsDuplicate}
 		}
-		res = syncAccepted{JobID: ins.Job.ID, Duplicate: ins.UniqueSkippedAsDuplicate}
 		return audit.Audit(r.Context(), tx, audit.AuditEvent{
 			ActorUserID: &u.UserID, InstallationID: &instID, Action: "installation.sync_requested", RequestID: requestid.From(r.Context()),
 			Target: "installation:" + strconv.FormatInt(instID, 10),

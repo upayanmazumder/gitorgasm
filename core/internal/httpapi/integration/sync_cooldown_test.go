@@ -65,3 +65,26 @@ func TestSyncIsGatedForADayAfterASuccessfulSync(t *testing.T) {
 		t.Fatalf("sync after 25 hours = %d, want 202", code)
 	}
 }
+
+// River deduplicates sync jobs only inside one minute. A request that arrives later, while the
+// first pass still runs, must join it, or a second pass would follow inside the 24-hour gap.
+func TestSyncRequestJoinsAPassThatIsStillLive(t *testing.T) {
+	h := newHarness(t)
+	session := h.seedTenant(1, "acme", 100, 10)
+	origin := map[string]string{"Origin": appOrigin}
+	first := decode[map[string]any](t, h.do("POST", "/v1/organizations/acme/sync", session, nil, origin))
+	// Simulate a first job older than the uniqueness window.
+	h.exec(`UPDATE river_job SET unique_key = NULL WHERE kind = 'sync_installation'`)
+	second := decode[map[string]any](t, h.do("POST", "/v1/organizations/acme/sync", session, nil, origin))
+	if second["duplicate"] != true || second["job_id"] != first["job_id"] {
+		t.Fatalf("first=%v second=%v, want the second request to join the first job", first, second)
+	}
+	var jobs, audits int
+	if err := h.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM river_job WHERE kind = 'sync_installation'),
+		(SELECT count(*) FROM audit_events WHERE action = 'installation.sync_requested')`).Scan(&jobs, &audits); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 || audits != 2 {
+		t.Fatalf("jobs=%d audits=%d, want 1 job and both requests audited", jobs, audits)
+	}
+}

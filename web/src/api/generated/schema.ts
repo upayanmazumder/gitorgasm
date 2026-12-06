@@ -502,7 +502,8 @@ export interface paths {
          * Queue a repository sync. Pending syncs for the same organization are deduplicated.
          * @description After a successful sync, the organization cannot be synced for 24 hours. 429 `sync_cooldown` with
          *     `Retry-After` reports the wait, and `next_sync_at` in the sync status shows when it ends. A failed
-         *     or interrupted sync does not start the gap. The reconcile job follows the same rule.
+         *     or interrupted sync does not start the gap. The reconcile job follows the same rule. A request made
+         *     while a sync is queued or running joins it and returns `duplicate: true` with that job's id.
          */
         post: {
             parameters: {

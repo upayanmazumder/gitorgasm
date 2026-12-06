@@ -18,6 +18,20 @@ func SyncRequested(ctx context.Context, q store.DBTX, installationID int64) erro
 	return queries.RequestSync(ctx, q, installationID)
 }
 
+// LiveSyncJobID returns the oldest sync_installation job that has not finished, so a new request
+// can join it instead of queuing a second pass behind it.
+func LiveSyncJobID(ctx context.Context, q store.DBTX, installationID int64) (int64, bool, error) {
+	var id int64
+	// sqlc cannot express: river_job is not in the migrations schema.
+	err := q.QueryRow(ctx, `SELECT id FROM river_job WHERE kind = 'sync_installation'
+		AND args->>'installation_id' = $1::bigint::text
+		AND state IN ('available', 'pending', 'retryable', 'scheduled', 'running') ORDER BY id LIMIT 1`, installationID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return id, err == nil, err
+}
+
 type SyncStatus struct {
 	State            string     `json:"state"`
 	RequestedAt      *time.Time `json:"requested_at"`

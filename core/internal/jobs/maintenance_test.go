@@ -156,4 +156,11 @@ func TestReconcileSkipsInstallationsThatSyncedWithinADay(t *testing.T) {
 			t.Fatalf("%s: %d sync jobs, want %d", tc.name, got, tc.want)
 		}
 	}
+	// A pass that is still live covers the next reconcile, even past River's one-minute uniqueness window.
+	if _, err := pool.Exec(ctx, `UPDATE river_job SET unique_key = NULL WHERE kind='sync_installation'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := reconcile(); got != 1 {
+		t.Fatalf("reconcile with a live sync job left %d sync jobs, want 1", got)
+	}
 }
