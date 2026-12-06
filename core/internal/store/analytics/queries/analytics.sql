@@ -49,7 +49,11 @@ GROUP BY e.installation_id, e.repository_id, e.user_id, (e.occurred_at AT TIME Z
 SELECT
 	(SELECT count(*) FROM repositories r WHERE r.installation_id = i.github_id AND r.deleted_at IS NULL)::bigint AS repository_count,
 	(SELECT count(*) FROM organization_members m WHERE m.installation_id = i.github_id)::bigint AS member_count,
-	(SELECT count(*) FROM teams t WHERE t.installation_id = i.github_id)::bigint AS team_count
+	(SELECT count(*) FROM teams t WHERE t.installation_id = i.github_id AND (t.privacy <> 'secret'
+		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+			AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
+		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+			AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin')))::bigint AS team_count
 FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)
 WHERE i.github_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL;
 

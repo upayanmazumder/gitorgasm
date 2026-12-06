@@ -418,9 +418,23 @@ func (q *Queries) LoadPublicSnapshotPage(ctx context.Context, db DBTX, arg LoadP
 }
 
 const loadSnapshot = `-- name: LoadSnapshot :one
-SELECT ss.result FROM score_snapshots ss
-JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
-WHERE ss.installation_id = $2 AND ss.generation = $3 AND ss.query_key = $4
+WITH snap AS (
+	SELECT ss.result FROM score_snapshots ss
+	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
+	WHERE ss.installation_id = $2 AND ss.generation = $3 AND ss.query_key = $4
+), visible_teams AS (
+	SELECT t.slug FROM teams t
+	WHERE t.installation_id = $2 AND (t.privacy <> 'secret'
+		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+			AND m.team_id = t.github_id AND m.github_user_id = $5)
+		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+			AND o.github_user_id = $5 AND o.role = 'admin'))
+)
+SELECT jsonb_set(snap.result, '{teams}', COALESCE((
+	SELECT jsonb_agg(v.value ORDER BY v.ord)
+	FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
+	WHERE v.value->>'teamSlug' IN (SELECT slug FROM visible_teams)), '[]'::jsonb))::jsonb AS result
+FROM snap
 `
 
 type LoadSnapshotParams struct {
@@ -428,6 +442,7 @@ type LoadSnapshotParams struct {
 	InstallationID int64
 	Generation     int64
 	QueryKey       string
+	ViewerGithubID int64
 }
 
 func (q *Queries) LoadSnapshot(ctx context.Context, db DBTX, arg LoadSnapshotParams) (json.RawMessage, error) {
@@ -436,6 +451,7 @@ func (q *Queries) LoadSnapshot(ctx context.Context, db DBTX, arg LoadSnapshotPar
 		arg.InstallationID,
 		arg.Generation,
 		arg.QueryKey,
+		arg.ViewerGithubID,
 	)
 	var result json.RawMessage
 	err := row.Scan(&result)
@@ -447,9 +463,16 @@ WITH snap AS (
 	SELECT ss.result, ss.provisional FROM score_snapshots ss
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
 	WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
+), visible_teams AS (
+	SELECT t.slug FROM teams t
+	WHERE t.installation_id = $4 AND (t.privacy <> 'secret'
+		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+			AND m.team_id = t.github_id AND m.github_user_id = $7)
+		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+			AND o.github_user_id = $7 AND o.role = 'admin'))
 ), matched AS (
 	SELECT a.value, a.ord, count(*) OVER () AS total,
-		CASE $7::text
+		CASE $8::text
 			WHEN 'commits' THEN (a.value->'counts'->>'commits')::numeric
 			WHEN 'pull_requests' THEN (a.value->'counts'->>'pullRequests')::numeric
 			WHEN 'reviews' THEN (a.value->'counts'->>'reviews')::numeric
@@ -457,18 +480,19 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
-	FROM snap, jsonb_array_elements(snap.result -> $8::text) WITH ORDINALITY AS a(value, ord)
-	WHERE $9::text = '' OR CASE $8::text
-		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $9 ESCAPE '\'
-		WHEN 'repositories' THEN a.value->>'repoName' ILIKE $9 ESCAPE '\'
-		ELSE a.value->>'teamName' ILIKE $9 ESCAPE '\' OR a.value->>'teamSlug' ILIKE $9 ESCAPE '\' END
+	FROM snap, jsonb_array_elements(snap.result -> $9::text) WITH ORDINALITY AS a(value, ord)
+	WHERE ($9::text <> 'teams' OR a.value->>'teamSlug' IN (SELECT slug FROM visible_teams))
+		AND ($10::text = '' OR CASE $9::text
+		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $10 ESCAPE '\'
+		WHEN 'repositories' THEN a.value->>'repoName' ILIKE $10 ESCAPE '\'
+		ELSE a.value->>'teamName' ILIKE $10 ESCAPE '\' OR a.value->>'teamSlug' ILIKE $10 ESCAPE '\' END)
 ), ordered AS (
 	SELECT m.value, m.total, row_number() OVER (ORDER BY
-		CASE WHEN $10::boolean THEN m.sort_num END DESC NULLS LAST,
-		CASE WHEN NOT $10::boolean THEN m.sort_num END ASC NULLS LAST,
-		CASE WHEN $7::text = 'name' AND $10::boolean THEN m.sort_text END DESC,
-		CASE WHEN $7::text = 'name' AND NOT $10::boolean THEN m.sort_text END ASC,
-		CASE WHEN $7::text = 'rank' AND $10::boolean THEN m.ord END DESC,
+		CASE WHEN $11::boolean THEN m.sort_num END DESC NULLS LAST,
+		CASE WHEN NOT $11::boolean THEN m.sort_num END ASC NULLS LAST,
+		CASE WHEN $8::text = 'name' AND $11::boolean THEN m.sort_text END DESC,
+		CASE WHEN $8::text = 'name' AND NOT $11::boolean THEN m.sort_text END ASC,
+		CASE WHEN $8::text = 'rank' AND $11::boolean THEN m.ord END DESC,
 		m.ord) AS pos
 	FROM matched m
 )
@@ -477,7 +501,8 @@ SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
 	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
 	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
 	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
-	COALESCE(jsonb_array_length(snap.result->'teams'), 0)::bigint AS teams,
+	(SELECT count(*) FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) AS v(value)
+		WHERE v.value->>'teamSlug' IN (SELECT slug FROM visible_teams))::bigint AS teams,
 	snap.provisional
 FROM snap
 `
@@ -489,6 +514,7 @@ type LoadSnapshotPageParams struct {
 	InstallationID int64
 	Generation     int64
 	QueryKey       string
+	ViewerGithubID int64
 	Sort           string
 	View           string
 	Search         string
@@ -512,6 +538,7 @@ func (q *Queries) LoadSnapshotPage(ctx context.Context, db DBTX, arg LoadSnapsho
 		arg.InstallationID,
 		arg.Generation,
 		arg.QueryKey,
+		arg.ViewerGithubID,
 		arg.Sort,
 		arg.View,
 		arg.Search,

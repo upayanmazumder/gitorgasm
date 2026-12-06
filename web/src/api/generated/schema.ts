@@ -550,6 +550,8 @@ export interface paths {
          *     Last successful results remain available while stale. 503 `scores_pending` means none exist yet.
          *     `q` filters the snapshot's rows by login, repository name or team name/slug.
          *     Responses carry a weak ETag; If-None-Match returns 304 while nothing changed.
+         *     The teams board and `totals.teams` omit secret teams unless the caller is a member of the
+         *     team or an organization owner.
          */
         get: {
             parameters: {
@@ -625,7 +627,10 @@ export interface paths {
          *     bounded scorer is busy. Concurrent input publication returns 409 `scores_changed`;
          *     retry against the new generation. The query string selects the returned board
          *     page; `q` filters the snapshot's rows, unlike `filter.search`, which filters
-         *     signals before scoring.
+         *     signals before scoring. The teams board and `totals.teams` omit secret teams unless the
+         *     caller is a member of the team or an organization owner. 429 `score_rate_limited` with
+         *     `Retry-After` means this user or organization spent its allowance of new calculations;
+         *     a cached result is never charged.
          */
         post: {
             parameters: {
@@ -669,6 +674,7 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                429: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -693,6 +699,9 @@ export interface paths {
          * @description Uses the same snapshot, readiness, active rules, timeouts and generation guard
          *     as scores/query. Text formula prefixes are neutralized; numeric scores are not.
          *     Category columns are breakdown points, not event counts. No silent row cap.
+         *     The teams board omits secret teams unless the caller is a member of the team or an organization owner.
+         *     429 `score_rate_limited` with `Retry-After` means this user or organization spent its allowance
+         *     of new calculations; a cached result is never charged.
          */
         post: operations["exportOrganizationScores"];
         delete?: never;
@@ -1389,7 +1398,8 @@ export interface paths {
          *     Returns 202 with the queued or collecting report, 200 when a report finished within 24 hours,
          *     409 `organization_installed` when Gitorgasm is installed (use the public data routes),
          *     503 `public_reports_disabled` when the server has no public GitHub token, and
-         *     429 `public_report_rate_limited` with `Retry-After` when the server-wide request limit is reached.
+         *     429 `public_report_rate_limited` with `Retry-After` when the allowance of 5 requests per hour per network source
+         *     or of 30 requests per hour per process is spent.
          */
         post: {
             parameters: {
@@ -2268,7 +2278,10 @@ export interface components {
             repository_count: number;
             /** Format: int64 */
             member_count: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Secret teams are counted only when the caller is a member of the team or an organization owner.
+             */
             team_count: number;
             /** Format: int64 */
             active_contributors: number;
@@ -2402,6 +2415,7 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            429: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };

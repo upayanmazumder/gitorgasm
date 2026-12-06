@@ -46,7 +46,7 @@ func (s *Handler) Overview(w http.ResponseWriter, r *http.Request, u *identity.S
 		if err != nil {
 			return err
 		}
-		out.Overview, err = analyticsstore.ReadOverview(r.Context(), tx, id, u.UserID, out.From, out.To)
+		out.Overview, err = analyticsstore.ReadOverview(r.Context(), tx, id, u.UserID, u.GitHubID, out.From, out.To)
 		return err
 	})
 	if err != nil {

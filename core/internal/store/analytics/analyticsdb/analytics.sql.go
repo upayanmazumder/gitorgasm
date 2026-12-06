@@ -267,12 +267,17 @@ const overviewCounts = `-- name: OverviewCounts :one
 SELECT
 	(SELECT count(*) FROM repositories r WHERE r.installation_id = i.github_id AND r.deleted_at IS NULL)::bigint AS repository_count,
 	(SELECT count(*) FROM organization_members m WHERE m.installation_id = i.github_id)::bigint AS member_count,
-	(SELECT count(*) FROM teams t WHERE t.installation_id = i.github_id)::bigint AS team_count
-FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
-WHERE i.github_id = $2 AND i.deleted_at IS NULL
+	(SELECT count(*) FROM teams t WHERE t.installation_id = i.github_id AND (t.privacy <> 'secret'
+		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+			AND m.team_id = t.github_id AND m.github_user_id = $1)
+		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+			AND o.github_user_id = $1 AND o.role = 'admin')))::bigint AS team_count
+FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
+WHERE i.github_id = $3 AND i.deleted_at IS NULL
 `
 
 type OverviewCountsParams struct {
+	ViewerGithubID int64
 	UserID         int64
 	InstallationID int64
 }
@@ -284,7 +289,7 @@ type OverviewCountsRow struct {
 }
 
 func (q *Queries) OverviewCounts(ctx context.Context, db DBTX, arg OverviewCountsParams) (OverviewCountsRow, error) {
-	row := db.QueryRow(ctx, overviewCounts, arg.UserID, arg.InstallationID)
+	row := db.QueryRow(ctx, overviewCounts, arg.ViewerGithubID, arg.UserID, arg.InstallationID)
 	var i OverviewCountsRow
 	err := row.Scan(&i.RepositoryCount, &i.MemberCount, &i.TeamCount)
 	return i, err

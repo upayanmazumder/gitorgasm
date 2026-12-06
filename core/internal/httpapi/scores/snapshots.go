@@ -90,8 +90,8 @@ func readBoardParams(w http.ResponseWriter, r *http.Request) (boardParams, bool)
 
 // loadPage fills one board page from a stored snapshot. A missing snapshot means
 // its generation was replaced after the caller observed it.
-func (out *scoreResponse) loadPage(ctx context.Context, tx pgx.Tx, id, generation, userID int64, key string, board boardParams) error {
-	rows, total, counts, provisional, found, err := scores.LoadSnapshotPage(ctx, tx, id, generation, userID, key,
+func (out *scoreResponse) loadPage(ctx context.Context, tx pgx.Tx, id, generation, userID, viewerGitHubID int64, key string, board boardParams) error {
+	rows, total, counts, provisional, found, err := scores.LoadSnapshotPage(ctx, tx, id, generation, userID, viewerGitHubID, key,
 		board.View, board.Search, board.Sort.Key, board.Sort.Descending, board.Page.Offset(), board.Page.PerPage)
 	if err != nil {
 		return err
@@ -124,7 +124,7 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 			return errScoresPending
 		}
 		fresh := scoreFresh(state, s.Now())
-		etag, err = scoreETag(state, fresh, board)
+		etag, err = scoreETag(state, fresh, u.GitHubID, board)
 		if err != nil {
 			return err
 		}
@@ -132,7 +132,7 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 			notModified = true
 			return nil
 		}
-		if err := out.loadPage(r.Context(), tx, id, state.ScoredGeneration, u.UserID, "default", board); err != nil {
+		if err := out.loadPage(r.Context(), tx, id, state.ScoredGeneration, u.UserID, u.GitHubID, "default", board); err != nil {
 			return err
 		}
 		out.State, out.Period = state, defaultPeriod(state.DataAsOf)
@@ -151,7 +151,7 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 
 // scoreETag validates a default board page from scoring state alone: rescoring changes
 // the scored generation or last_scored_at, and freshness can expire without a write.
-func scoreETag(state scores.ScoringState, fresh bool, board boardParams) (string, error) {
+func scoreETag(state scores.ScoringState, fresh bool, viewerGitHubID int64, board boardParams) (string, error) {
 	encoded, err := json.Marshal(state)
 	if err != nil {
 		return "", err
@@ -160,7 +160,7 @@ func scoreETag(state scores.ScoringState, fresh bool, board boardParams) (string
 		strconv.FormatInt(state.ScoredGeneration, 10), board.View, strconv.Itoa(board.Page.Page),
 		strconv.Itoa(board.Page.PerPage), board.Search, board.Sort.Key, board.Sort.Direction(),
 		strconv.FormatBool(state.InputProvisional),
-		strconv.FormatBool(fresh), string(encoded),
+		strconv.FormatBool(fresh), strconv.FormatInt(viewerGitHubID, 10), string(encoded),
 	}
 	return response.ETag([]byte(strings.Join(parts, "|"))), nil
 }

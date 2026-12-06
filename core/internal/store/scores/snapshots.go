@@ -139,9 +139,9 @@ func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation in
 }
 
 // LoadSnapshot returns a full authorized snapshot, or nil when it does not exist.
-func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey string) (json.RawMessage, error) {
+func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey string) (json.RawMessage, error) {
 	data, err := queries.LoadSnapshot(ctx, q, scoresdb.LoadSnapshotParams{
-		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey})
+		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey, ViewerGithubID: viewerGitHubID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -172,7 +172,7 @@ const (
 // pull_requests, reviews, issues or lines) and direction, filtered by a literal
 // case-insensitive substring of its identity, without decoding the snapshot in Go.
 // found is false when the authorized snapshot does not exist.
-func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generation, userID int64, queryKey, view, search, sort string,
+func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey, view, search, sort string,
 	descending bool, offset, limit int,
 ) (rows json.RawMessage, total int64, counts BoardCounts, provisional bool, found bool, err error) {
 	if view != ViewContributors && view != ViewRepositories && view != ViewTeams {
@@ -184,7 +184,7 @@ func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generat
 	row, err := queries.LoadSnapshotPage(ctx, q, scoresdb.LoadSnapshotPageParams{
 		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey,
 		View: view, Search: store.LikePattern(search), Sort: sort, Descending: descending,
-		PageOffset: int64(offset), PageLimit: int64(limit)})
+		PageOffset: int64(offset), PageLimit: int64(limit), ViewerGithubID: viewerGitHubID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, BoardCounts{}, false, false, nil
 	}

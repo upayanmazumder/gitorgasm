@@ -40,9 +40,9 @@ type Totals struct {
 	Deletions int64  `json:"deletions"`
 }
 
-func ReadOverview(ctx context.Context, q store.DBTX, installationID, userID int64, from, to *time.Time) (Overview, error) {
+func ReadOverview(ctx context.Context, q store.DBTX, installationID, userID, viewerGitHubID int64, from, to *time.Time) (Overview, error) {
 	out := Overview{Counts: EmptyCounts(), TopContributors: []TopContributor{}}
-	counts, err := queries.OverviewCounts(ctx, q, analyticsdb.OverviewCountsParams{UserID: userID, InstallationID: installationID})
+	counts, err := queries.OverviewCounts(ctx, q, analyticsdb.OverviewCountsParams{UserID: userID, InstallationID: installationID, ViewerGithubID: viewerGitHubID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, store.ErrNotFound
 	}

@@ -138,7 +138,10 @@ manifests: ## Render deploy/argocd (stub ksops), schema-validate and lint it; ch
 	@bin="$$(mktemp -d)" && trap 'rm -rf "$$bin"' EXIT && \
 	  ln -s "$(abspath scripts/ksops-stub.sh)" "$$bin/ksops" && \
 	  PATH="$$bin:$$PATH" $(KUSTOMIZE) build --enable-alpha-plugins --enable-exec deploy/argocd > "$$bin/rendered.yaml" && \
-	  $(KUBECONFORM) -strict -summary -kubernetes-version 1.34.0 "$$bin/rendered.yaml" && \
+	  $(KUBECONFORM) -strict -summary -kubernetes-version 1.34.0 \
+	    -schema-location default \
+	    -schema-location '$(abspath deploy/schemas)/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+	    "$$bin/rendered.yaml" && \
 	  $(KUBE_LINTER) lint --config deploy/kube-linter.yaml "$$bin/rendered.yaml"
 	cd $(CORE) && go test -count=1 ./internal/deploycheck
 

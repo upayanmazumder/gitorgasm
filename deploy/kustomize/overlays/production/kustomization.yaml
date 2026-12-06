@@ -9,6 +9,7 @@ labels:
 resources:
   - ../../base
   - ingress.yaml
+  - webhook.yaml
   - persistentvolume.yaml
 configMapGenerator:
   - name: gitorgasm-core

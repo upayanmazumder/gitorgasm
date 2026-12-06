@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
@@ -13,7 +15,17 @@ import (
 
 var errScoresPending = errors.New("current score snapshot is pending")
 
+// rateLimitedError means the caller spent its allowance of new score calculations.
+type rateLimitedError struct{ retry time.Duration }
+
+func (e *rateLimitedError) Error() string { return "score calculation rate limited" }
+
 func (s *Handler) scoreError(w http.ResponseWriter, r *http.Request, err error) {
+	if limited, ok := errors.AsType[*rateLimitedError](err); ok {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int((limited.retry+time.Second-1)/time.Second))))
+		response.Error(w, r, http.StatusTooManyRequests, "score_rate_limited", "too many score calculations; retry shortly")
+		return
+	}
 	switch {
 	case errors.Is(err, errScoresPending):
 		response.Error(w, r, http.StatusServiceUnavailable, "scores_pending", "the current scores are not ready")

@@ -14,7 +14,7 @@ Labels:
 **Verified** (`kubectl get nodes -o wide`):
 
 - One node, `vps`. Roles `control-plane,etcd`. k3s `v1.34.4+k3s1`. Ubuntu 24.04.5. containerd 2.1.5.
-- Public IP `138.201.157.147`. Tailscale IP `100.96.250.81`.
+- Public IP: see the cluster repository. Tailscale IP `100.96.250.81`.
 - Age 239 days.
 
 **Verified** (`AGENTS.md`, `k8s/bootstrap/root-app.yaml`): GitOps flow.
@@ -135,7 +135,7 @@ The ApplicationSet template carries exactly one image. **Verified** `k8s/argocd/
    - Add `ignoreDifferences` on `/spec/replicas` only if KEDA scales a Deployment.
 5. Add the namespace to `k8s/argocd/projects/apps.yaml` under `destinations`. Without it, sync fails with "namespace gitorgasm is not permitted in project apps".
 6. Add a backup target to `ansible/files/backup-targets.yaml` (section 6) and run the Ansible `backup` role.
-7. Add Cloudflare DNS manually: `A <host> 138.201.157.147`, proxied. **Verified** skill step 5.
+7. Add Cloudflare DNS manually: `A <host> <origin-ip>`, proxied. **Verified** skill step 5. Take the address from the cluster repository; it is deliberately not written here.
 8. Add an entry to `changelog/2026-10.md` (or the current month) in the same commit. **Verified** `AGENTS.md` hard rule 4.
 9. Open a PR. After merge, ArgoCD syncs within about 3 minutes.
 

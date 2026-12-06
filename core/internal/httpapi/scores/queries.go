@@ -57,7 +57,7 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	}
 	out := scoreResponse{Period: ref.Period, State: ref.State, Fresh: ref.Fresh}
 	err = store.WithInstallation(ctx, s.Pool, u.UserID, id, func(tx pgx.Tx) error {
-		return out.loadPage(ctx, tx, id, ref.Generation, u.UserID, ref.Key, board)
+		return out.loadPage(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key, board)
 	})
 	if err != nil {
 		s.scoreError(w, r, err)
@@ -71,6 +71,13 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded scoreQuery) (snapshotRef, error) {
 	var ref snapshotRef
 	var input *scorer.Input
+	// A charge is kept only when a scorer process ran: a failed run still cost the slot.
+	var charged, ran bool
+	defer func() {
+		if charged && !ran {
+			s.Runs.refund(id, userID)
+		}
+	}()
 	err := scorer.ReadOnlyUser(ctx, s.Pool, userID, id, scoreStatementLimit, func(tx pgx.Tx) error {
 		state, err := scores.GetScoringState(ctx, tx, id, userID)
 		if err != nil {
@@ -101,6 +108,11 @@ func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded 
 			return err
 		}
 		if !exists {
+			retry, ok := s.Runs.allow(id, userID)
+			if !ok {
+				return &rateLimitedError{retry: retry}
+			}
+			charged = true
 			login, err := tenancy.InstallationLogin(ctx, tx, id, userID)
 			if err != nil {
 				return err
@@ -124,6 +136,7 @@ func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded 
 	}
 	var data []byte
 	if input != nil {
+		ran = true
 		data, err = s.Scorer.Calculate(ctx, input)
 		if err != nil {
 			return snapshotRef{}, err

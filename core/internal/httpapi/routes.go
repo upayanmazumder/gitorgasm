@@ -22,7 +22,7 @@ func (s *Server) routes() *http.ServeMux {
 	organizations := &organization.Handler{Pool: s.Pool, Jobs: s.Jobs, GitHub: s.GitHub, Log: s.Log}
 	scoring := &scores.Handler{
 		Pool: s.Pool, Jobs: s.Jobs, GitHub: s.GitHub, Keyring: s.Keyring, TokenRefreshSkew: s.Cfg.TokenRefreshSkew,
-		Scorer: s.Scorer, Log: s.Log, Now: s.Now,
+		Scorer: s.Scorer, Runs: scores.NewScoreGuard(s.Now), Log: s.Log, Now: s.Now,
 	}
 	activity := &analytics.Handler{Pool: s.Pool, Log: s.Log, Now: s.Now}
 	webhooks := &webhook.Handler{Deliveries: s.Deliveries, Jobs: s.Jobs, Cfg: s.Cfg, Log: s.Log}
@@ -33,7 +33,10 @@ func (s *Server) routes() *http.ServeMux {
 
 	public := &publicdata.Handler{
 		Pool: s.Pool, SystemPool: s.SystemPool, Jobs: s.Jobs, ReportsEnabled: s.Cfg.GitHubPublicToken != "",
-		Limiter: admission.NewWindowLimiter(publicdata.ReportLimit, publicdata.ReportWindow, s.Now), Log: s.Log, Now: s.Now,
+		Limiter:           admission.NewWindowLimiter(publicdata.ReportLimit, publicdata.ReportWindow, s.Now),
+		Sources:           admission.NewWindowLimiter(publicdata.ReportSourceLimit, publicdata.ReportWindow, s.Now),
+		TrustCloudflareIP: s.Cfg.TrustCloudflareClientIP,
+		Log:               s.Log, Now: s.Now,
 	}
 
 	mux := http.NewServeMux()

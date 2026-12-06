@@ -119,9 +119,23 @@ DELETE FROM score_snapshots AS ss WHERE ss.installation_id = sqlc.arg(installati
 	   ORDER BY k.created_at DESC LIMIT sqlc.arg(keep)::bigint);
 
 -- name: LoadSnapshot :one
-SELECT ss.result FROM score_snapshots ss
-JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
-WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key);
+WITH snap AS (
+	SELECT ss.result FROM score_snapshots ss
+	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
+	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key)
+), visible_teams AS (
+	SELECT t.slug FROM teams t
+	WHERE t.installation_id = sqlc.arg(installation_id) AND (t.privacy <> 'secret'
+		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+			AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
+		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+			AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin'))
+)
+SELECT jsonb_set(snap.result, '{teams}', COALESCE((
+	SELECT jsonb_agg(v.value ORDER BY v.ord)
+	FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
+	WHERE v.value->>'teamSlug' IN (SELECT slug FROM visible_teams)), '[]'::jsonb))::jsonb AS result
+FROM snap;
 
 -- name: SnapshotExists :one
 SELECT EXISTS (SELECT FROM score_snapshots ss
@@ -133,6 +147,13 @@ WITH snap AS (
 	SELECT ss.result, ss.provisional FROM score_snapshots ss
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key)
+), visible_teams AS (
+	SELECT t.slug FROM teams t
+	WHERE t.installation_id = sqlc.arg(installation_id) AND (t.privacy <> 'secret'
+		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+			AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
+		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+			AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin'))
 ), matched AS (
 	SELECT a.value, a.ord, count(*) OVER () AS total,
 		CASE sqlc.arg(sort)::text
@@ -144,10 +165,11 @@ WITH snap AS (
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
 	FROM snap, jsonb_array_elements(snap.result -> sqlc.arg(view)::text) WITH ORDINALITY AS a(value, ord)
-	WHERE sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
+	WHERE (sqlc.arg(view)::text <> 'teams' OR a.value->>'teamSlug' IN (SELECT slug FROM visible_teams))
+		AND (sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE sqlc.arg(search) ESCAPE '\'
 		WHEN 'repositories' THEN a.value->>'repoName' ILIKE sqlc.arg(search) ESCAPE '\'
-		ELSE a.value->>'teamName' ILIKE sqlc.arg(search) ESCAPE '\' OR a.value->>'teamSlug' ILIKE sqlc.arg(search) ESCAPE '\' END
+		ELSE a.value->>'teamName' ILIKE sqlc.arg(search) ESCAPE '\' OR a.value->>'teamSlug' ILIKE sqlc.arg(search) ESCAPE '\' END)
 ), ordered AS (
 	SELECT m.value, m.total, row_number() OVER (ORDER BY
 		CASE WHEN sqlc.arg(descending)::boolean THEN m.sort_num END DESC NULLS LAST,
@@ -163,7 +185,8 @@ SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
 	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
 	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
 	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
-	COALESCE(jsonb_array_length(snap.result->'teams'), 0)::bigint AS teams,
+	(SELECT count(*) FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) AS v(value)
+		WHERE v.value->>'teamSlug' IN (SELECT slug FROM visible_teams))::bigint AS teams,
 	snap.provisional
 FROM snap;
 

@@ -20,6 +20,7 @@ type Handler struct {
 	Keyring          *secure.Keyring
 	TokenRefreshSkew time.Duration
 	Scorer           *scorer.Runner
+	Runs             *ScoreGuard
 	Log              *slog.Logger
 	Now              func() time.Time
 }

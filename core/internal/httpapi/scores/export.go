@@ -79,7 +79,7 @@ func (s *Handler) Export(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	var data json.RawMessage
 	err = store.WithInstallation(ctx, s.Pool, u.UserID, id, func(tx pgx.Tx) error {
 		var err error
-		data, err = scores.LoadSnapshot(ctx, tx, id, ref.Generation, u.UserID, ref.Key)
+		data, err = scores.LoadSnapshot(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key)
 		if err == nil && data == nil {
 			err = scores.ErrStaleGeneration
 		}

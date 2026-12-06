@@ -19,18 +19,12 @@ jobs:
         with:
           go-version-file: core/go.mod
           cache: false
-      - run: deploy/argocd/check-encrypted.sh
       - name: Install pinned tools
         run: |
           go install sigs.k8s.io/kustomize/kustomize/v5@v5.7.1
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
           go install golang.stackrox.io/kube-linter/cmd/kube-linter@v0.8.3
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      # The stub replaces ksops: Secrets render with placeholder values and nothing is decrypted.
-      - name: Install ksops stub
-        run: mkdir -p "$RUNNER_TEMP/bin" && ln -s "$PWD/scripts/ksops-stub.sh" "$RUNNER_TEMP/bin/ksops" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: kustomize build --enable-alpha-plugins --enable-exec deploy/argocd > rendered.yaml
-      - run: kubeconform -strict -summary -kubernetes-version 1.34.0 rendered.yaml
-      - run: kube-linter lint --config deploy/kube-linter.yaml rendered.yaml
-      - run: go test -count=1 ./internal/deploycheck
-        working-directory: core
+      # The target installs the ksops stub itself: Secrets render with placeholder values and nothing is decrypted.
+      # It also validates with the schemas in deploy/schemas, so CRD kinds such as Traefik's Middleware pass.
+      - run: make manifests

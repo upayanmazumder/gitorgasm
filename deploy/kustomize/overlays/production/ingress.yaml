@@ -25,10 +25,3 @@ spec:
                 name: api
                 port:
                   name: http
-          - path: /webhooks/github
-            pathType: Exact
-            backend:
-              service:
-                name: api
-                port:
-                  name: http

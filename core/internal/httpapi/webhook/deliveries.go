@@ -18,6 +18,9 @@ import (
 const maxWebhookBytes = 25 << 20
 
 // maxWebhookReads caps memory pinned by unsigned bodies at maxWebhookReads × maxWebhookBytes.
+// The signature is a MAC over the body, so a slot is held before the sender is known. Deployments
+// must buffer the request at the edge (deploy/kustomize/overlays/production/webhook.yaml), so that
+// a slot covers a local read only; without that, two slow senders can hold both slots.
 const maxWebhookReads = 2
 
 // webhookBodyTimeout bounds how long an unsigned body may take to arrive while it holds a read slot.

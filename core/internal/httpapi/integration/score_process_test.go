@@ -3,8 +3,10 @@ package integration_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -67,5 +69,30 @@ func TestScorerSingleCalculationPerColdQueryAndExport(t *testing.T) {
 		if calculations, validations := after.calculations-before.calculations, after.validations-before.validations; calculations != 1 || validations != 0 {
 			t.Fatalf("%s launched %d calculations and %d validations; want 1 calculation only", tc.endpoint, calculations, validations)
 		}
+	}
+}
+
+func TestScoreCalculationsAreRateLimitedPerUser(t *testing.T) {
+	runner, calls := countingScorer(t)
+	h, session := newScoreProcessHarness(t, runner)
+	post := func(search string) *httptest.ResponseRecorder {
+		t.Helper()
+		return h.do(http.MethodPost, "/v1/organizations/acme/scores/query", session, []byte(`{"filter":{"search":"`+search+`"}}`), map[string]string{"Origin": appOrigin})
+	}
+	for i := range 6 {
+		if rec := post("user" + strconv.Itoa(i)); rec.Code != http.StatusOK {
+			t.Fatalf("calculation %d returned %d %s", i+1, rec.Code, rec.Body)
+		}
+	}
+	rec := post("user6")
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || decode[adminError](t, rec).Error.Code != "score_rate_limited" {
+		t.Fatalf("seventh calculation returned %d %s Retry-After %q, want 429 score_rate_limited", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+	}
+	if got := calls().calculations; got != 6 {
+		t.Fatalf("scorer ran %d times, want 6: a refused request must not start a process", got)
+	}
+	// A cached result is never charged.
+	if rec := post("user0"); rec.Code != http.StatusOK {
+		t.Fatalf("cached query returned %d %s", rec.Code, rec.Body)
 	}
 }

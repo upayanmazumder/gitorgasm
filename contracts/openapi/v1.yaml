@@ -239,6 +239,8 @@ paths:
         Last successful results remain available while stale. 503 `scores_pending` means none exist yet.
         `q` filters the snapshot's rows by login, repository name or team name/slug.
         Responses carry a weak ETag; If-None-Match returns 304 while nothing changed.
+        The teams board and `totals.teams` omit secret teams unless the caller is a member of the
+        team or an organization owner.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
         - { $ref: '#/components/parameters/ScoreView' }
@@ -271,7 +273,10 @@ paths:
         bounded scorer is busy. Concurrent input publication returns 409 `scores_changed`;
         retry against the new generation. The query string selects the returned board
         page; `q` filters the snapshot's rows, unlike `filter.search`, which filters
-        signals before scoring.
+        signals before scoring. The teams board and `totals.teams` omit secret teams unless the
+        caller is a member of the team or an organization owner. 429 `score_rate_limited` with
+        `Retry-After` means this user or organization spent its allowance of new calculations;
+        a cached result is never charged.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
         - { $ref: '#/components/parameters/ScoreView' }
@@ -297,6 +302,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
   /v1/organizations/{login}/scores/export:
     post:
@@ -306,6 +312,9 @@ paths:
         Uses the same snapshot, readiness, active rules, timeouts and generation guard
         as scores/query. Text formula prefixes are neutralized; numeric scores are not.
         Category columns are breakdown points, not event counts. No silent row cap.
+        The teams board omits secret teams unless the caller is a member of the team or an organization owner.
+        429 `score_rate_limited` with `Retry-After` means this user or organization spent its allowance
+        of new calculations; a cached result is never charged.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
         - { name: view, in: query, schema: { type: string, enum: [contributors, repositories, teams], default: contributors } }
@@ -327,6 +336,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
   /v1/organizations/{login}/analytics/overview:
@@ -917,7 +927,8 @@ paths:
         Returns 202 with the queued or collecting report, 200 when a report finished within 24 hours,
         409 `organization_installed` when Gitorgasm is installed (use the public data routes),
         503 `public_reports_disabled` when the server has no public GitHub token, and
-        429 `public_report_rate_limited` with `Retry-After` when the server-wide request limit is reached.
+        429 `public_report_rate_limited` with `Retry-After` when the allowance of 5 requests per hour per network source
+        or of 30 requests per hour per process is spent.
       security: []
       parameters:
         - { $ref: '#/components/parameters/PublicLogin' }
@@ -1848,7 +1859,11 @@ components:
         to: { type: string, format: date-time, nullable: true }
         repository_count: { type: integer, format: int64, minimum: 0 }
         member_count: { type: integer, format: int64, minimum: 0 }
-        team_count: { type: integer, format: int64, minimum: 0 }
+        team_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Secret teams are counted only when the caller is a member of the team or an organization owner.
         active_contributors: { type: integer, format: int64, minimum: 0 }
         counts: { $ref: '#/components/schemas/ContributionKindCounts' }
         top_contributors:

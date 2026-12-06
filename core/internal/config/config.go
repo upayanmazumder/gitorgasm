@@ -90,6 +90,7 @@ func Load(mode Mode) (*Config, error) {
 		if c.Env == "production" && !c.CookieSecure {
 			errs = append(errs, errors.New("COOKIE_SECURE must be true when GITORGASM_ENV=production"))
 		}
+		c.TrustCloudflareClientIP = get("TRUST_CLOUDFLARE_CLIENT_IP", "false") == "true"
 	}
 	errs = append(errs, c.loadTokenKeys(get, req)...)
 	if err := c.loadTokenRefreshSkew(get); err != nil {

@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "spec"],
+  "properties": {
+    "apiVersion": { "type": "string" },
+    "kind": { "type": "string" },
+    "metadata": { "type": "object" },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "buffering": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxRequestBodyBytes": { "type": "integer" },
+            "memRequestBodyBytes": { "type": "integer" },
+            "maxResponseBodyBytes": { "type": "integer" },
+            "memResponseBodyBytes": { "type": "integer" },
+            "retryExpression": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}
