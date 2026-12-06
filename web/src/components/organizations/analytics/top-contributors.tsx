@@ -17,7 +17,7 @@ export function TopContributors({ login, overview }: Props) {
   const items = toTopContributorItems(login, overview);
 
   return (
-    <SectionCard title="Top contributors" description="Ranked by events in this period.">
+    <SectionCard title="Top contributors" description="Ranked by contributions in this period.">
       {items.length ? (
         <BarList items={items} valueLabel={eventsLabel} />
       ) : (

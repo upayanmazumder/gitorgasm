@@ -18,7 +18,7 @@ interface Props {
 }
 
 function events(count: number) {
-  return `${formatCount(count)} ${pluralize(count, 'event')}`;
+  return `${formatCount(count)} ${pluralize(count, 'contribution')}`;
 }
 
 // Opening on the latest active day beats an empty trailing square.
@@ -79,8 +79,8 @@ export function ActivityHeatmap({ heatmap }: Props) {
           </div>
           <p className="text-sm text-muted-foreground">
             {maximum
-              ? `Darker squares mean more events. The busiest day had ${events(maximum)}.`
-              : 'No events in these 365 days.'}
+              ? `Darker squares mean more contributions. The busiest day had ${events(maximum)}.`
+              : 'No contributions in these 365 days.'}
           </p>
         </div>
       )}

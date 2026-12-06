@@ -10,7 +10,12 @@ export function ContributorStats({ profile }: { profile: Contributor }) {
   const lines = `+${formatCount(profile.additions)} / −${formatCount(profile.deletions)} lines`;
   return (
     <StatGrid>
-      <StatCard label="Events" value={eventTotal(profile.counts)} icon={Activity} hint={lines} />
+      <StatCard
+        label="Contributions"
+        value={eventTotal(profile.counts)}
+        icon={Activity}
+        hint={lines}
+      />
       <StatCard label="Commits" value={profile.counts.commit} icon={GitCommitHorizontal} />
       <StatCard label="Pull requests merged" value={profile.counts.pr_merge} icon={GitMerge} />
       <StatCard label="Reviews" value={profile.counts.review} icon={MessageSquareCode} />

@@ -21,8 +21,8 @@ describe('PublicOverviewView', () => {
 
     expect(await screen.findByText('Partial data')).toBeInTheDocument();
     expect(screen.getByText('12+')).toBeInTheDocument();
-    expect(screen.getByText('Repositories scanned')).toBeInTheDocument();
-    expect(screen.getByText('of 30 public')).toBeInTheDocument();
+    expect(screen.getByText('Repositories read in full')).toBeInTheDocument();
+    expect(screen.getByText('out of 30 public')).toBeInTheDocument();
     expect(screen.getByText('ada')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Install GitHub App/ })).toHaveAttribute(
       'target',
@@ -45,7 +45,7 @@ describe('PublicOverviewView', () => {
 
     expect(await screen.findByText('Public repositories only')).toBeInTheDocument();
     expect(screen.getByText('Hidden')).toBeInTheDocument();
-    expect(screen.queryByText('Repositories scanned')).not.toBeInTheDocument();
+    expect(screen.queryByText('Repositories read in full')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Refresh report' })).not.toBeInTheDocument();
   });
 

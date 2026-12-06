@@ -67,7 +67,7 @@ export function AnalyticsView({ login }: Props) {
           <div className="grid gap-6 lg:grid-cols-3">
             <SectionCard
               title="Activity"
-              description="Events by type in this period. Bots are included."
+              description="Contributions by type in this period. Bots are included."
               className="lg:col-span-2"
             >
               <PeriodActivity overview={data} period={period} />

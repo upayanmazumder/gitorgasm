@@ -35,10 +35,10 @@ export function PublicOverviewStats({ overview }: { overview: PublicOverview }) 
       />
       {overview.repositories_scanned !== null && (
         <StatCard
-          label="Repositories scanned"
+          label="Repositories read in full"
           value={overview.repositories_scanned}
           icon={FolderSearch}
-          hint={`of ${formatCount(overview.repository_count)} public`}
+          hint={`out of ${formatCount(overview.repository_count)} public`}
         />
       )}
     </StatGrid>

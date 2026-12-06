@@ -44,16 +44,16 @@ describe('ActivityHeatmap', () => {
     const slider = screen.getByRole('slider', { hidden: true });
     const label = document.getElementById(slider.getAttribute('aria-labelledby') ?? '');
     expect(label).toHaveTextContent('Pick a day');
-    expect(slider).toHaveAttribute('aria-valuetext', 'Wed, Dec 30, 2026: 3 events');
+    expect(slider).toHaveAttribute('aria-valuetext', 'Wed, Dec 30, 2026: 3 contributions');
 
     fireEvent.keyDown(slider, { key: 'Home' });
     fireEvent.keyDown(slider, { key: 'ArrowRight' });
-    expect(slider).toHaveAttribute('aria-valuetext', 'Fri, Jan 2, 2026: 1 event');
+    expect(slider).toHaveAttribute('aria-valuetext', 'Fri, Jan 2, 2026: 1 contribution');
     expect(container.querySelector('time[datetime="2026-01-02"]')).toHaveTextContent(
       'Fri, Jan 2, 2026'
     );
     fireEvent.keyDown(slider, { key: 'ArrowRight' });
-    expect(slider).toHaveAttribute('aria-valuetext', 'Sat, Jan 3, 2026: 2 events');
+    expect(slider).toHaveAttribute('aria-valuetext', 'Sat, Jan 3, 2026: 2 contributions');
 
     const region = screen.getByRole('region', { name: /Activity heatmap/ });
     expect(region).toHaveAttribute('tabindex', '0');
@@ -65,17 +65,17 @@ describe('ActivityHeatmap', () => {
     expect(region.firstElementChild).toHaveAttribute('aria-hidden', 'true');
 
     fireEvent.pointerEnter(cells[10]);
-    expect(slider).toHaveAttribute('aria-valuetext', 'Sun, Jan 11, 2026: 2 events');
+    expect(slider).toHaveAttribute('aria-valuetext', 'Sun, Jan 11, 2026: 2 contributions');
     expect(screen.queryAllByRole('img')).toEqual([]);
     expect(await violations(container)).toEqual([]);
   });
 
   it('renders an all-zero year with an explanation and no violations', async () => {
     const { container } = render(<ActivityHeatmap heatmap={heatmap(() => 0)} />);
-    expect(screen.getByText('No events in these 365 days.')).toBeInTheDocument();
+    expect(screen.getByText('No contributions in these 365 days.')).toBeInTheDocument();
     expect(screen.getByRole('slider', { hidden: true })).toHaveAttribute(
       'aria-valuetext',
-      'Thu, Dec 31, 2026: 0 events'
+      'Thu, Dec 31, 2026: 0 contributions'
     );
     expect(await violations(container)).toEqual([]);
   });
@@ -84,7 +84,7 @@ describe('ActivityHeatmap', () => {
     render(<ActivityHeatmap heatmap={heatmap(index => (index === 100 ? 1 : 0))} />);
     expect(screen.getByRole('slider', { hidden: true })).toHaveAttribute(
       'aria-valuetext',
-      'Sat, Apr 11, 2026: 1 event'
+      'Sat, Apr 11, 2026: 1 contribution'
     );
   });
 

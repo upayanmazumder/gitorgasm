@@ -3,9 +3,12 @@ package publicreport
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/contributions"
@@ -37,40 +40,59 @@ func collectionTargets(repositories []models.Repository, now time.Time) []target
 	return targets
 }
 
-// collectEvents reads each target's last 30 days within collectionBudget. A repository the token cannot read is
-// skipped, a rate limit is returned for the caller to snooze on, and any other failure aborts the report. When the
-// budget runs out the events gathered so far are the report, and scanned lists the repositories it reached.
+// collectEvents reads each target's last 30 days, a few repositories at a time. Cost is bounded by GitHub
+// requests, not time: the report shares one request budget and no repository may spend more than its share, so a
+// huge repository cannot starve the rest. A repository that reaches its share keeps what it gathered and is left
+// out of scanned. A repository the token cannot read is skipped, a rate limit is returned for the caller to
+// snooze on, and any other failure aborts the report.
 func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, now time.Time) (events []models.Contribution, scanned []target, err error) {
 	since := now.Add(-reportWindow)
-	budgetCtx, stop := context.WithTimeout(ctx, collectionBudget)
-	defer stop()
 	window := models.ContributionWindow{CommitsSince: since, ActivitySince: since, Until: now}
-	seen := make(map[string]struct{})
-	for _, t := range targets {
-		if budgetCtx.Err() != nil {
-			break
-		}
-		scanned = append(scanned, t)
-		err := contributions.Collect(budgetCtx, api, t.ID, t.Owner, t.Name, window, models.ContributionCursor{}, contributions.Options{},
-			func(page models.ContributionPage) error {
-				for _, e := range page.Events {
-					// The collector keeps older pull and issue facts; the report covers its window only.
-					if _, dup := seen[e.EventID]; dup || e.OccurredAt.Before(since) || !e.OccurredAt.Before(now) {
-						continue
-					}
-					seen[e.EventID] = struct{}{}
-					events = append(events, e)
-				}
+	budget := &requestBudget{limit: reportRequestBudget}
+	results := make([]repositoryResult, len(targets))
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(collectConcurrency)
+	for i, t := range targets {
+		group.Go(func() error {
+			if budget.exhausted() {
 				return nil
-			})
-		if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) {
-			continue
+			}
+			metered := &meteredAPI{api: api, report: budget, allowance: repositoryRequestAllowance}
+			var found []models.Contribution
+			err := contributions.Collect(groupCtx, metered, t.ID, t.Owner, t.Name, window, models.ContributionCursor{}, contributions.Options{},
+				func(page models.ContributionPage) error {
+					found = append(found, page.Events...)
+					return nil
+				})
+			switch {
+			case err == nil:
+				results[i] = repositoryResult{events: found, complete: true}
+			case errors.Is(err, errRequestBudget):
+				results[i] = repositoryResult{events: found}
+			case github.IsKind(err, github.KindNotFound), github.IsKind(err, github.KindForbidden):
+			default:
+				return err
+			}
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, nil, err
+	}
+
+	seen := make(map[string]struct{})
+	for i, r := range results {
+		if r.complete {
+			scanned = append(scanned, targets[i])
 		}
-		if err != nil && budgetCtx.Err() != nil && ctx.Err() == nil {
-			break
-		}
-		if err != nil {
-			return nil, nil, err
+		for _, e := range r.events {
+			// The collector keeps older pull and issue facts; the report covers its window only.
+			if _, dup := seen[e.EventID]; dup || e.OccurredAt.Before(since) || !e.OccurredAt.Before(now) {
+				continue
+			}
+			seen[e.EventID] = struct{}{}
+			events = append(events, e)
 		}
 	}
 	// The scorer reads the stored order: time, repository, event.
@@ -84,4 +106,10 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 		return cmp.Compare(a.EventID, b.EventID)
 	})
 	return events, scanned, nil
+}
+
+// repositoryResult is what one repository gave: complete when its whole window was read.
+type repositoryResult struct {
+	events   []models.Contribution
+	complete bool
 }

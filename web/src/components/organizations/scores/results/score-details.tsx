@@ -23,7 +23,7 @@ export function ScoreDetails({ row }: { row: ScoreTotals }) {
           label,
           value: (
             <span className="tabular">
-              {formatCount(row.counts[key])} events, {points(row.breakdown[key])}
+              {formatCount(row.counts[key])} · {points(row.breakdown[key])}
             </span>
           ),
         })),

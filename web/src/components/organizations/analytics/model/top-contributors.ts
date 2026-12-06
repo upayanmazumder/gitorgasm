@@ -14,5 +14,5 @@ export function toTopContributorItems(login: string, overview: Overview, limit?:
 }
 
 export function eventsLabel(count: number) {
-  return `${formatCount(count)} ${pluralize(count, 'event')}`;
+  return `${formatCount(count)} ${pluralize(count, 'contribution')}`;
 }

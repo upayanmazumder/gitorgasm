@@ -27,7 +27,9 @@ const LABELS: Record<Kind, string> = {
   issue_close: 'Issues closed',
 };
 
-const chartConfig = { count: { label: 'Events', color: 'var(--chart-1)' } } satisfies ChartConfig;
+const chartConfig = {
+  count: { label: 'Contributions', color: 'var(--chart-1)' },
+} satisfies ChartConfig;
 
 interface Row {
   kind: Kind;
@@ -37,7 +39,7 @@ interface Row {
 
 const columns: Column<Row>[] = [
   { id: 'kind', header: 'Activity', cell: row => row.label },
-  { id: 'count', header: 'Events', cell: row => formatCount(row.count), align: 'end' },
+  { id: 'count', header: 'Contributions', cell: row => formatCount(row.count), align: 'end' },
 ];
 
 export function eventTotal(counts: Counts): number {
@@ -75,7 +77,7 @@ export function ActivityChart({ counts }: { counts: Counts }) {
       </ChartContainer>
       <div className="sr-only">
         <DataTable
-          caption="Events by activity type"
+          caption="Contributions by type"
           columns={columns}
           rows={rows}
           getKey={row => row.kind}

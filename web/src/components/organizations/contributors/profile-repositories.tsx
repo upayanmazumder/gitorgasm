@@ -34,7 +34,7 @@ const columns: Column<Repository>[] = [
   },
   {
     id: 'events',
-    header: 'Events',
+    header: 'Contributions',
     align: 'end',
     cell: repository => formatCount(eventTotal(repository.counts)),
   },
@@ -58,7 +58,7 @@ export function ProfileRepositories({ repositories, collected }: Props) {
     <SectionCard title="Repositories">
       <div className="space-y-4">
         <DataTable
-          caption="Events and line changes by repository in this period"
+          caption="Contributions and line changes by repository in this period"
           columns={columns}
           rows={repositories.data}
           getKey={repository => String(repository.repository_id)}

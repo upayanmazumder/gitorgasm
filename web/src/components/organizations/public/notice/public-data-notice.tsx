@@ -37,8 +37,9 @@ export function PublicDataNotice({ login, source }: Props) {
         </LinkButton>
       }
     >
-      Gitorgasm isn&apos;t installed on {login}, so these stats use public GitHub data only: up to
-      20 recently active public repositories from the last 30 days.
+      Gitorgasm isn&apos;t installed on {login}, so this report only covers public GitHub activity
+      from the last 30 days, across its most recently active public repositories. Busy repositories
+      may be sampled. Install the app for the full picture.
     </Notice>
   );
 }
