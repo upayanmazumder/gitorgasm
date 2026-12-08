@@ -185,6 +185,34 @@ describe('ScoresView', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/not ready yet/);
   });
 
+  it('blocks export until the edited filters are on the board', async () => {
+    const calculation = Promise.withResolvers<{ data: typeof daily }>();
+    vi.spyOn(api, 'request').mockImplementation(config => {
+      if (config.url?.endsWith('/presets')) return Promise.resolve({ data: { data: [] } });
+      if (config.url?.endsWith('/query')) return calculation.promise;
+      return Promise.resolve({ data: daily });
+    });
+    renderScores();
+    await screen.findByRole('link', { name: 'alice' });
+    const exportButton = screen.getByRole('button', { name: 'Export CSV' });
+    expect(exportButton).toBeEnabled();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'More filters' }));
+    await user.type(screen.getByLabelText('Repository'), 'acme/frontend');
+    // Before the pause applies the edit, export would send the old filters.
+    expect(exportButton).toBeDisabled();
+    // While the edit calculates, the board still shows the old filters.
+    await waitFor(() =>
+      expect(screen.getByRole('form', { name: 'Score filters' })).toHaveAttribute(
+        'aria-busy',
+        'true'
+      )
+    );
+    expect(exportButton).toBeDisabled();
+    calculation.resolve({ data: daily });
+    await waitFor(() => expect(exportButton).toBeEnabled());
+  });
+
   it('uses the applied query and selected board for server CSV and surfaces its error', async () => {
     const spy = vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
@@ -203,6 +231,7 @@ describe('ScoresView', () => {
       )
     );
     await user.click(screen.getByRole('tab', { name: /^Teams/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Export CSV' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Scoring is busy/);
     expect(spy).toHaveBeenCalledWith(

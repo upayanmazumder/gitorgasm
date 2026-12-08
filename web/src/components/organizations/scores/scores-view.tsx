@@ -45,7 +45,7 @@ export function ScoresView({ login }: Props) {
             <Button
               variant="outline"
               onClick={() => void controls.exportCsv(params.view)}
-              disabled={!shown || controls.exporting || provisional}
+              disabled={!shown || !controls.exportReady || controls.exporting || provisional}
             >
               <Download aria-hidden="true" />
               {controls.exporting ? 'Exporting…' : 'Export CSV'}

@@ -88,6 +88,8 @@ export function useScoreControls(login: string) {
     shown,
     stale: Boolean(shown && shown.state.scored_generation !== shown.state.generation),
     calculating: applied !== null && board.isFetching && board.isPlaceholderData,
+    // Export sends the applied query. It must match the form and the board on screen.
+    exportReady: !autoPending && !dirty && 'query' in draft && !board.isPlaceholderData,
     reset: () => {
       setApplied(null);
       setForm(defaultForm);
