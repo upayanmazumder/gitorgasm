@@ -157,13 +157,15 @@ describe('ScoresView', () => {
 
   it('keeps the previous board while a custom query calculates, then reports its failure', async () => {
     const pending = Promise.withResolvers<never>();
+    // A request React Query has already cancelled never awaits the rejection, so mark it handled.
+    pending.promise.catch(() => undefined);
     const custom = { ...daily, data: [{ ...daily.data[0]!, userId: 6, userLogin: 'bob' }] };
     let calculations = 0;
-    vi.spyOn(api, 'request').mockImplementation(async config => {
-      if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+    vi.spyOn(api, 'request').mockImplementation(config => {
+      if (config.url?.endsWith('/presets')) return Promise.resolve({ data: { data: [] } });
       if (config.url?.endsWith('/query'))
-        return ++calculations === 1 ? { data: custom } : pending.promise;
-      return { data: daily };
+        return ++calculations === 1 ? Promise.resolve({ data: custom }) : pending.promise;
+      return Promise.resolve({ data: daily });
     });
     renderScores();
     await screen.findByRole('link', { name: 'alice' });
