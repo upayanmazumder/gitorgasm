@@ -44,7 +44,9 @@ function SyncIndicatorStatus({ login }: { login: string }) {
           aria-label={`Sync status: ${label}. Show details`}
           className="cursor-pointer rounded-md"
         >
-          <StatusLabel tone={tone}>{label}</StatusLabel>
+          <StatusLabel tone={tone} focusable={false}>
+            {label}
+          </StatusLabel>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80">
           <SyncPanel login={login} query={status} size="compact" />

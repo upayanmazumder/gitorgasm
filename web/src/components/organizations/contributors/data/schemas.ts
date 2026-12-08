@@ -48,14 +48,16 @@ export const heatmapSchema = z
     if (!value.from || !value.to)
       return value.from === null && value.to === null && !value.days.length;
     const start = Date.parse(value.from);
+    const length = value.days.length;
     return (
-      value.days.length === 365 &&
-      Date.parse(value.to) - start === 365 * 86_400_000 &&
+      length > 0 &&
+      length <= 3650 &&
+      Date.parse(value.to) - start === length * 86_400_000 &&
       value.days.every(
         (day, index) => day.date === new Date(start + index * 86_400_000).toISOString().slice(0, 10)
       )
     );
-  }, 'Expected 365 consecutive server-provided UTC days.') satisfies z.ZodType<
+  }, 'Expected consecutive server-provided UTC days.') satisfies z.ZodType<
   components['schemas']['ContributorHeatmap']
 >;
 

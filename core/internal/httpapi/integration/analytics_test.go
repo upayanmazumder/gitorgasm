@@ -107,6 +107,15 @@ func TestAnalyticsExactBoundsProfilesAndHeatmap(t *testing.T) {
 	if rec.Code != http.StatusOK || len(heatmap.Days) != 365 || heatmap.Days[364].Date != "2026-11-02" || heatmap.Days[364].Count != 3 {
 		t.Fatalf("explicit end UTC date inclusive = %d %s", rec.Code, rec.Body)
 	}
+	// A period start shortens the window to that period, so a week shows seven squares.
+	rec = h.do("GET", "/v1/organizations/acme/contributors/11/heatmap?start=2026-10-26T15:00:00Z&end=2026-11-01T00:00:00Z", session, nil, nil)
+	heatmap = decode[analyticsapi.HeatmapResponse](t, rec)
+	if rec.Code != http.StatusOK || len(heatmap.Days) != 7 || heatmap.Days[0].Date != "2026-10-26" || heatmap.Days[6].Date != "2026-11-01" || heatmap.Days[6].Count != 10 {
+		t.Fatalf("week heatmap = %d %s", rec.Code, rec.Body)
+	}
+	if rec = h.do("GET", "/v1/organizations/acme/contributors/11/heatmap?start=2026-11-02T00:00:00Z&end=2026-11-01T00:00:00Z", session, nil, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("start after end = %d %s, want 400", rec.Code, rec.Body)
+	}
 	rec = h.do("GET", "/v1/organizations/acme/contributors/44", session, nil, nil)
 	quiet := decode[analyticsapi.ContributorResponse](t, rec)
 	if rec.Code != http.StatusOK || quiet.UserLogin != "no-events" || quiet.Additions != 0 || len(quiet.Repositories.Data) != 0 || quiet.Counts["commit"] != 0 {

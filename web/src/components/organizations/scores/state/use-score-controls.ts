@@ -42,13 +42,17 @@ export function useScoreControls(login: string) {
     setPage(1);
   }
   const exporter = useScoreExport(login, applied, () => setMessage(''));
-  const autoPending = useAutoApply(form, draft, apply);
-  function submit() {
-    if ('error' in draft) return setMessage(draft.error);
-    setMessage('');
-    apply(draft.query);
-    if (board.isError) void board.refetch();
-  }
+  // Custom queries wait while scores are early results: the server refuses them until final.
+  const held = board.data?.provisional === true;
+  const autoPending = useAutoApply(
+    draft,
+    query => {
+      setMessage('');
+      apply(query);
+    },
+    setMessage,
+    held
+  );
   const shown = board.data;
   const showLastYear = () => {
     const asOf = shown?.state.data_as_of ?? shown?.period.end;
@@ -65,9 +69,10 @@ export function useScoreControls(login: string) {
     applied,
     dirty,
     autoPending,
+    held,
     message,
     setMessage,
-    submit,
+    retry: () => void board.refetch(),
     ...exporter,
     showLastYear,
     tabs: {

@@ -3,7 +3,7 @@
 import { isOrganizationMissing } from '@/api';
 import { PageBody, PageHeader, PageSkeleton, PeriodSelect, usePeriod } from '@/components/common';
 
-import { PeriodLabel, useOverview } from '../analytics';
+import { PeriodLabel, useOverview, usePeriodFallback } from '../analytics';
 import { isReadDenied, ReadError } from '../feedback';
 import { SyncPanel, usePublicationRefetch, useSyncStatus } from '../sync';
 import { OverviewActivity } from './overview-activity';
@@ -22,6 +22,7 @@ export function OverviewView({ login }: Props) {
   const status = sync.isError ? undefined : sync.data;
   usePublicationRefetch(status, overview.refetch);
   const data = overview.data && !isReadDenied(overview.error) ? overview.data : undefined;
+  usePeriodFallback(data);
 
   return (
     <PageBody>

@@ -765,10 +765,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read 365 zero-filled UTC activity dates, including bot and zero-point events
+         * Read zero-filled UTC activity dates, including bot and zero-point events
          * @description end is an RFC3339 timestamp whose UTC date is included. The default is the
-         *     last fully covered date before ingestion's exclusive end. Bounds are null
-         *     and days empty only when history has never completed and no end is supplied.
+         *     last fully covered date before ingestion's exclusive end. start is an RFC3339
+         *     timestamp whose UTC date opens the window; the default is 365 days. A start more
+         *     than a year back opens at the contributor's first active day, never inside the last
+         *     year, and the window never exceeds 3650 days. Bounds are null and days empty only
+         *     when history has never completed and no end is supplied.
          */
         get: operations["getContributorHeatmap"];
         put?: never;
@@ -2516,6 +2519,7 @@ export interface operations {
     getContributorHeatmap: {
         parameters: {
             query?: {
+                start?: string;
                 end?: string;
             };
             header?: never;

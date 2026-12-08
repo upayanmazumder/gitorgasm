@@ -64,6 +64,17 @@ type Day struct {
 }
 
 // ContributorHeatmap reads whole UTC days from the atomically published rollups.
+// ContributorFirstDay returns the contributor's first UTC day with activity before to, or nil.
+func ContributorFirstDay(ctx context.Context, q store.DBTX, installationID, userID, contributorID int64, to time.Time) (*time.Time, error) {
+	day, err := queries.ContributorFirstDay(ctx, q, analyticsdb.ContributorFirstDayParams{
+		UserID: userID, InstallationID: installationID, ContributorID: contributorID, ToAt: to})
+	if err != nil || !day.Valid {
+		return nil, err
+	}
+	first := day.Time.UTC()
+	return &first, nil
+}
+
 func ContributorHeatmap(ctx context.Context, q store.DBTX, installationID, userID, contributorID int64, from, to time.Time) ([]Day, error) {
 	rows, err := queries.ContributorHeatmap(ctx, q, analyticsdb.ContributorHeatmapParams{
 		UserID: userID, InstallationID: installationID, ContributorID: contributorID, FromAt: from, ToAt: to})
@@ -74,7 +85,7 @@ func ContributorHeatmap(ctx context.Context, q store.DBTX, installationID, userI
 	for _, row := range rows {
 		counts[row.Day.Time.Format(time.DateOnly)] = row.EventCount
 	}
-	days := make([]Day, 0, 365)
+	days := make([]Day, 0, int(to.Sub(from)/(24*time.Hour)))
 	for day := from; day.Before(to); day = day.AddDate(0, 0, 1) {
 		date := day.Format(time.DateOnly)
 		days = append(days, Day{Date: date, Count: counts[date]})

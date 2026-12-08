@@ -58,21 +58,8 @@ export function ScoresView({ login }: Props) {
       <ScoreFilters
         form={controls.form}
         onChange={controls.setForm}
-        onSubmit={controls.submit}
-        disabled={provisional}
         pending={controls.calculating}
       />
-      {controls.dirty && !controls.autoPending && (
-        <Notice
-          action={
-            <Button size="sm" onClick={controls.submit}>
-              Apply
-            </Button>
-          }
-        >
-          Filters changed — results show the previous selection.
-        </Notice>
-      )}
       {!presetsOpen && message}
       {shown && (
         <ScoreResults

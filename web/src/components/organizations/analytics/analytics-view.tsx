@@ -17,6 +17,7 @@ import { useOverview } from './data';
 import { DataStatus, PeriodLabel } from './display';
 import { PeriodActivity } from './period-activity';
 import { TopContributors } from './top-contributors';
+import { usePeriodFallback } from './use-period-fallback';
 
 interface Props {
   login: string;
@@ -30,6 +31,7 @@ export function AnalyticsView({ login }: Props) {
   // A failed status read must not leave stale queue state on screen.
   const processing = processingProgress(sync.isError ? undefined : sync.data);
   const data = isReadDenied(overview.error) ? undefined : overview.data;
+  usePeriodFallback(data);
 
   return (
     <PageBody>

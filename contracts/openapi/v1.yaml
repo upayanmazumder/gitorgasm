@@ -393,14 +393,18 @@ paths:
   /v1/organizations/{login}/contributors/{userID}/heatmap:
     get:
       operationId: getContributorHeatmap
-      summary: Read 365 zero-filled UTC activity dates, including bot and zero-point events
+      summary: Read zero-filled UTC activity dates, including bot and zero-point events
       description: |
         end is an RFC3339 timestamp whose UTC date is included. The default is the
-        last fully covered date before ingestion's exclusive end. Bounds are null
-        and days empty only when history has never completed and no end is supplied.
+        last fully covered date before ingestion's exclusive end. start is an RFC3339
+        timestamp whose UTC date opens the window; the default is 365 days. A start more
+        than a year back opens at the contributor's first active day, never inside the last
+        year, and the window never exceeds 3650 days. Bounds are null and days empty only
+        when history has never completed and no end is supplied.
       parameters:
         - { name: login, in: path, required: true, schema: { type: string } }
         - { name: userID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: start, in: query, schema: { type: string, format: date-time } }
         - { name: end, in: query, schema: { type: string, format: date-time } }
       responses:
         '200':
@@ -1937,7 +1941,7 @@ components:
         to: { type: string, format: date-time, nullable: true }
         days:
           type: array
-          maxItems: 365
+          maxItems: 3650
           items:
             type: object
             additionalProperties: false
