@@ -506,7 +506,7 @@ export interface paths {
          *     request that a recent sync already covers is skipped. Each organization has its own gap. A request
          *     made while a sync is queued or running joins it and returns `duplicate: true` with that job's id.
          *     A full contribution collection starts at least 24 hours after the previous one started. A sync that
-         *     lands a little early holds its collection until then.
+         *     lands before then holds its collection until then.
          */
         post: {
             parameters: {

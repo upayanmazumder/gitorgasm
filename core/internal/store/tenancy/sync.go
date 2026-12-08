@@ -29,6 +29,13 @@ func nextSyncAt(succeeded *time.Time, now time.Time) *time.Time {
 	return &next
 }
 
+// HasSynced reports whether a sync of the installation ever succeeded, so its repositories are mirrored.
+func HasSynced(ctx context.Context, q store.DBTX, installationID int64) (bool, error) {
+	var ok bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sync_state WHERE installation_id = $1 AND last_succeeded_at IS NOT NULL)`, installationID).Scan(&ok)
+	return ok, err
+}
+
 // RefreshGapUntil reports when a refresh sync of the installation may next run, for workers: store.SyncGap
 // after the last clean sync success, with no exception. It is nil when one may run now, which includes
 // a failed or interrupted last attempt. Recovery of old collections belongs to the collector. ownRequest

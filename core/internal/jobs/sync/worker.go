@@ -33,9 +33,6 @@ type Worker struct {
 
 func (w *Worker) Timeout(*river.Job[queue.SyncInstallation]) time.Duration { return 15 * time.Minute }
 
-// collectionDeferralLimit bounds how long a sync holds a full pass for the collection gap.
-const collectionDeferralLimit = 6 * time.Hour
-
 // syncLockKey namespaces per-installation advisory locks away from goose and River.
 const syncLockKey = `hashtextextended('gitorgasm:sync_installation:' || $1::bigint::text, 0)`
 
@@ -149,23 +146,20 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 			return err
 		}
 		if !queued {
-			// A full pass starts no sooner than store.SyncGap after the last one. A sync that the gap
-			// allowed can still land a little early, because that pass began after its own sync. Hold the
-			// pass until its time then, so it is not lost. A longer wait means an event-driven sync
-			// inside the gap, and the next refresh will queue the pass.
+			// A full pass starts no sooner than store.SyncGap after the last one. Hold it until that time,
+			// whatever the wait: a prior collection that ran late leaves a valid refresh far from it, and
+			// a pass dropped here would not come back. The ingest worker applies the same gate, so an
+			// early pass would only do nothing. Queued passes coalesce, so repeated syncs add no more.
 			last, err := contributions.LastFullCollection(ctx, tx, id)
 			if err != nil {
 				return err
 			}
-			wait := contributions.CollectionWait(last, started)
-			if wait <= collectionDeferralLimit {
-				var opts *river.InsertOpts
-				if wait > 0 {
-					opts = &river.InsertOpts{ScheduledAt: last.WindowEnd.Add(store.SyncGap)}
-				}
-				if _, err := client.InsertTx(ctx, tx, full, opts); err != nil {
-					return err
-				}
+			var opts *river.InsertOpts
+			if contributions.CollectionWait(last, started) > 0 {
+				opts = &river.InsertOpts{ScheduledAt: last.WindowEnd.Add(store.SyncGap)}
+			}
+			if _, err := client.InsertTx(ctx, tx, full, opts); err != nil {
+				return err
 			}
 		}
 		if _, err := client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: id}, nil); err != nil {
