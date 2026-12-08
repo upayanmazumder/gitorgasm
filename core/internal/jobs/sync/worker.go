@@ -58,7 +58,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.SyncInstallation
 func (w *Worker) refreshCovered(ctx context.Context, conn *pgxpool.Conn, id int64) (bool, error) {
 	covered := false
 	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		until, err := tenancy.RefreshGapUntil(ctx, tx, id, contributions.InputVersion, true)
+		until, err := tenancy.RefreshGapUntil(ctx, tx, id, true)
 		if err != nil || until == nil {
 			return err
 		}

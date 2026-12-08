@@ -58,9 +58,11 @@ func syncCases() []syncCase {
 		{"synced and collected an hour ago", hour, nil, hour, current, true},
 		{"synced 25 hours ago", 25 * hour, nil, 25 * hour, current, false},
 		{"the last sync failed", hour, &failed, hour, current, false},
-		{"no collection ever finished", hour, nil, 0, 0, false},
-		{"collected under an older input version", hour, nil, hour, current - 1, false},
+		// Recovery of a missing or old collection belongs to the collector. It never lifts the sync gap.
+		{"no collection ever finished", hour, nil, 0, 0, true},
+		{"collected under an older input version", hour, nil, hour, current - 1, true},
 		{"a recent collection does not extend the gap", 25 * hour, nil, 2 * hour, current, false},
+		{"a recent collection does not lift the gap", hour, nil, 30 * time.Hour, current, true},
 	}
 }
 

@@ -29,34 +29,27 @@ func nextSyncAt(succeeded *time.Time, now time.Time) *time.Time {
 	return &next
 }
 
-// RefreshGapUntil reports when a refresh sync of the installation may next run, for workers. It is nil
-// when one may run now: the last attempt failed, no full collection ever finished, or the last one used
-// an older input version, which only a new collection can rebuild. The gap counts from the sync success
-// alone. ownRequest says that a request
-// marker newer than the last finish belongs to the refresh asking, as it does inside the sync worker.
-// Otherwise such a marker means an interrupted sync, which is due again.
-func RefreshGapUntil(ctx context.Context, q store.DBTX, installationID int64, inputVersion int, ownRequest bool) (*time.Time, error) {
-	var succeeded, collected *time.Time
-	var collectedVersion *int16
+// RefreshGapUntil reports when a refresh sync of the installation may next run, for workers: store.SyncGap
+// after the last clean sync success, with no exception. It is nil when one may run now, which includes
+// a failed or interrupted last attempt. Recovery of old collections belongs to the collector. ownRequest
+// says that a request marker newer than the last finish belongs to the refresh asking, as it does inside
+// the sync worker. Otherwise such a marker means an interrupted sync, which is due again.
+func RefreshGapUntil(ctx context.Context, q store.DBTX, installationID int64, ownRequest bool) (*time.Time, error) {
+	var succeeded *time.Time
 	var now time.Time
 	interrupted := "AND NOT (s.requested_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.requested_at > s.last_finished_at))"
 	if ownRequest {
 		interrupted = ""
 	}
-	// sqlc cannot express: the latest collection comes from a lateral subquery of another store.
-	err := q.QueryRow(ctx, `SELECT s.last_succeeded_at, c.window_end, c.input_version, now()
-		FROM installations i
-		JOIN sync_state s ON s.installation_id = i.github_id
-		LEFT JOIN LATERAL (SELECT window_end, input_version FROM contribution_runs
-			WHERE installation_id = i.github_id AND source_scope IS NULL AND completed_at IS NOT NULL
-			ORDER BY window_end DESC LIMIT 1) c ON true
+	err := q.QueryRow(ctx, `SELECT s.last_succeeded_at, now()
+		FROM installations i JOIN sync_state s ON s.installation_id = i.github_id
 		WHERE i.github_id = $1 AND s.last_succeeded_at IS NOT NULL AND s.last_error_code IS NULL
 			AND NOT (s.last_started_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.last_started_at > s.last_finished_at)) `+interrupted,
-		installationID).Scan(&succeeded, &collected, &collectedVersion, &now)
+		installationID).Scan(&succeeded, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-	if err != nil || collected == nil || collectedVersion == nil || int(*collectedVersion) < inputVersion {
+	if err != nil {
 		return nil, err
 	}
 	return nextSyncAt(succeeded, now), nil

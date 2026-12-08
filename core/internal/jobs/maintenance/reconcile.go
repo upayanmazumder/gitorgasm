@@ -9,7 +9,6 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/maintenance"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -34,7 +33,7 @@ func (w *ReconcileWorker) Work(ctx context.Context, _ *river.Job[queue.Reconcile
 			if _, live, err := tenancy.LiveSyncJobID(ctx, tx, id); err != nil || live {
 				return err
 			}
-			until, err := tenancy.RefreshGapUntil(ctx, tx, id, contributions.InputVersion, false)
+			until, err := tenancy.RefreshGapUntil(ctx, tx, id, false)
 			if err != nil || until != nil {
 				return err
 			}
