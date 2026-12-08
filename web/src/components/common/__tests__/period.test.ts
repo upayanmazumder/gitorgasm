@@ -11,7 +11,8 @@ describe('periodRange', () => {
   });
 
   it('omits from for all time and everything before the first sync', () => {
-    expect(periodRange('all', asOf)).toEqual({ to: asOf });
+    // An omitted `from` would mean the preceding 30 days on the server.
+    expect(periodRange('all', asOf)).toEqual({ from: '2008-01-01T00:00:00.000Z', to: asOf });
     expect(periodRange('90d', null)).toEqual({});
   });
 });
