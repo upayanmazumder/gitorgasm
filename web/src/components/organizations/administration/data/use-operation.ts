@@ -11,7 +11,7 @@ import { isActive } from './operation-status';
 import { operationSchema, type Operation } from './schemas';
 import { useOperationStream } from './use-operation-stream';
 
-// Matches the operation id pattern in contracts/openapi/v1.yaml.
+// Matches the operation id pattern in contracts/openapi/components/administration.yaml.
 const RECEIPT_ID = /^[A-Za-z0-9_-]{43}$/;
 
 export function isReceiptId(value: string | null): value is string {

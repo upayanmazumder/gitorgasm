@@ -1,0 +1,98 @@
+schemas:
+  AnalyticsState:
+    type: object
+    additionalProperties: false
+    required: [generation, scored_generation, last_ingested_at, last_scored_at, ingestion_failed, input_version, data_as_of, pending_work, fresh, pending]
+    properties:
+      generation: { type: integer, format: int64 }
+      scored_generation: { type: integer, format: int64 }
+      last_ingested_at: { type: string, format: date-time, nullable: true }
+      last_scored_at: { type: string, format: date-time, nullable: true }
+      ingestion_failed: { type: boolean }
+      input_version: { type: integer, minimum: 0 }
+      data_as_of: { type: string, format: date-time, nullable: true }
+      pending_work: { type: boolean }
+      fresh: { type: boolean }
+      pending: { type: boolean }
+  AnalyticsOverview:
+    type: object
+    additionalProperties: false
+    required: [state, from, to, repository_count, member_count, team_count, active_contributors, counts, top_contributors, last_activity_at]
+    properties:
+      state: { $ref: '#/schemas/AnalyticsState' }
+      from: { type: string, format: date-time, nullable: true }
+      to: { type: string, format: date-time, nullable: true }
+      repository_count: { type: integer, format: int64, minimum: 0 }
+      member_count: { type: integer, format: int64, minimum: 0 }
+      team_count:
+        type: integer
+        format: int64
+        minimum: 0
+        description: Secret teams are counted only when the caller is a member of the team or an organization owner.
+      active_contributors: { type: integer, format: int64, minimum: 0 }
+      counts: { $ref: './common.yaml#/schemas/ContributionKindCounts' }
+      top_contributors:
+        type: array
+        maxItems: 10
+        items: { $ref: './common.yaml#/schemas/TopContributor' }
+      last_activity_at:
+        type: string
+        format: date-time
+        nullable: true
+        description: UTC midnight of the latest day with any recorded activity, regardless of the selected period.
+  ContributorRepositoryAnalytics:
+    type: object
+    additionalProperties: false
+    required: [repository_id, name, full_name, counts, additions, deletions]
+    properties:
+      repository_id: { type: integer, format: int64 }
+      name: { type: string }
+      full_name: { type: string }
+      counts: { $ref: './common.yaml#/schemas/ContributionKindCounts' }
+      additions: { type: integer, format: int64 }
+      deletions: { type: integer, format: int64 }
+  ContributorAnalytics:
+    type: object
+    additionalProperties: false
+    required: [user_id, user_login, from, to, counts, additions, deletions, repositories, state, last_activity_at]
+    properties:
+      user_id: { type: integer, format: int64 }
+      user_login: { type: string }
+      from: { type: string, format: date-time, nullable: true }
+      to: { type: string, format: date-time, nullable: true }
+      counts: { $ref: './common.yaml#/schemas/ContributionKindCounts' }
+      additions: { type: integer, format: int64 }
+      deletions: { type: integer, format: int64 }
+      repositories:
+        type: object
+        additionalProperties: false
+        required: [data, page]
+        properties:
+          data:
+            type: array
+            items: { $ref: '#/schemas/ContributorRepositoryAnalytics' }
+          page: { $ref: './common.yaml#/schemas/PageInfo' }
+      state: { $ref: '#/schemas/AnalyticsState' }
+      last_activity_at:
+        type: string
+        format: date-time
+        nullable: true
+        description: UTC midnight of the contributor's latest day with any recorded activity, regardless of the selected period.
+  ContributorHeatmap:
+    type: object
+    additionalProperties: false
+    required: [from, to, days, state]
+    properties:
+      from: { type: string, format: date-time, nullable: true }
+      to: { type: string, format: date-time, nullable: true }
+      days:
+        type: array
+        maxItems: 3650
+        items:
+          type: object
+          additionalProperties: false
+          required: [date, count]
+          properties:
+            date: { type: string, format: date }
+            count: { type: integer, format: int64, minimum: 0 }
+      state: { $ref: '#/schemas/AnalyticsState' }

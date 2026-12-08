@@ -23,7 +23,7 @@ Next.js 16 (App Router) organization activity and administration app with:
 - **next-themes** — system/light/dark theme switching
 - **TanStack Query v5** — async server state with SSR prefetch support
 - **Axios** — HTTP client with typed error normalisation
-- **openapi-typescript** — `src/api/generated/schema.ts` is generated from `contracts/openapi/v1.yaml` (`pnpm gen:api`, committed; CI fails on drift)
+- **openapi-typescript** — `src/api/generated/schema.ts` is generated from `contracts/openapi/v1.yaml` and the domain files it references (`pnpm gen:api`, committed; CI fails on drift)
 - **t3-env + Zod v4** — build-time environment validation
 - **React Hook Form + Zod v4** — type-safe forms via `useZodForm`
 - **Sonner** — themed toast notifications

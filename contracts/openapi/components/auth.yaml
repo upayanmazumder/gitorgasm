@@ -1,0 +1,10 @@
+schemas:
+  User:
+    type: object
+    required: [github_id, login, name, avatar_url]
+    additionalProperties: false
+    properties:
+      github_id: { type: integer, format: int64 }
+      login: { type: string }
+      name: { type: string, nullable: true }
+      avatar_url: { type: string, nullable: true }

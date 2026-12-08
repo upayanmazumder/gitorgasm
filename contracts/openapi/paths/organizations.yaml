@@ -1,0 +1,122 @@
+/v1/organizations:
+  get:
+    summary: Organizations the caller can access through a Gitorgasm installation
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: Organizations ordered by login
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              additionalProperties: false
+              properties:
+                data:
+                  type: array
+                  items: { $ref: '../components/organizations.yaml#/schemas/Organization' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/repositories:
+  get:
+    summary: Repositories of an organization, sortable and filterable
+    description: |
+      Optional q is a trimmed case-insensitive literal substring of name/full_name,
+      at most 100 Unicode characters without controls. Percent and underscore are
+      literal, not wildcards. Ordering follows sort and order, then GitHub ID.
+    parameters:
+      - { name: login, in: path, required: true, schema: { type: string } }
+      - { $ref: '../components/common.yaml#/parameters/Page' }
+      - { $ref: '../components/common.yaml#/parameters/PerPage' }
+      - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+      - { name: sort, in: query, schema: { type: string, enum: [name, pushed, stars], default: name }, description: 'Other values return 400 invalid_sort.' }
+      - { name: order, in: query, schema: { type: string, enum: [asc, desc] }, description: 'Defaults to asc for name, desc otherwise. Other values return 400 invalid_sort.' }
+      - { name: visibility, in: query, schema: { type: string, enum: [all, public, private], default: all }, description: 'Other values return 400 invalid_filter.' }
+      - { name: kind, in: query, schema: { type: string, enum: [all, source, fork, archived], default: all }, description: 'source excludes forks and archived repositories. Other values return 400 invalid_filter.' }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: One page of repositories
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data, page]
+              additionalProperties: false
+              properties:
+                data:
+                  type: array
+                  items: { $ref: '../components/organizations.yaml#/schemas/Repository' }
+                page: { $ref: '../components/common.yaml#/schemas/PageInfo' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/access:
+  get:
+    summary: Check live GitHub App permissions and webhook subscriptions.
+    description: Granted members can inspect access. Upstream failure never returns cached access as a live success.
+    parameters:
+      - { name: login, in: path, required: true, schema: { type: string } }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: Live access and feature requirements
+        content:
+          application/json:
+            schema: { $ref: '../components/organizations.yaml#/schemas/InstallationAccess' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503':
+        description: GitHub unavailable, unconfigured or rate limited
+        headers:
+          Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds before retrying a rate-limited request. }
+        content:
+          application/json:
+            schema: { $ref: '../components/common.yaml#/schemas/Error' }
+/v1/organizations/{login}/sync:
+  get:
+    summary: Inspect repository metadata sync, directory and scoring progress separately.
+    description: |
+      Queued and running states require a live job. Failed attempts preserve the last successful
+      timestamp; no upstream error text is exposed. Before first publication, check ingestion
+      before scoring to determine what is holding up publication.
+    parameters:
+      - { name: login, in: path, required: true, schema: { type: string } }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: Current sync and independently published input state
+        content:
+          application/json:
+            schema: { $ref: '../components/organizations.yaml#/schemas/InstallationSyncStatus' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+  post:
+    summary: Queue a repository sync. Pending syncs for the same organization are deduplicated.
+    description: |
+      After a successful sync, the organization cannot be synced for 24 hours. 429 `sync_cooldown` with
+      `Retry-After` reports the wait, and `next_sync_at` in the sync status shows when it ends. A failed
+      or interrupted sync does not start the gap. The reconcile job follows the same rule, and a queued
+      request that a recent sync already covers is skipped. Each organization has its own gap. A request
+      made while a sync is queued or running joins it and returns `duplicate: true` with that job's id.
+      A full contribution collection starts at least 24 hours after the previous one started. A sync that
+      lands before then holds its collection until then.
+    parameters:
+      - { name: login, in: path, required: true, schema: { type: string } }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '202':
+        description: Sync queued
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [job_id, duplicate]
+              additionalProperties: false
+              properties:
+                job_id: { type: integer, format: int64 }
+                duplicate: { type: boolean }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/Error' }

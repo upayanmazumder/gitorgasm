@@ -1,0 +1,7 @@
+schemas:
+  Status:
+    type: object
+    required: [status]
+    properties:
+      status: { type: string }
+      database: { type: string }

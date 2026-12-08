@@ -83,7 +83,10 @@ func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner
 		Log: slog.New(slog.DiscardHandler), Now: time.Now, Scorer: runner,
 	}
 
-	doc, err := openapi3.NewLoader().LoadFromFile("../../../../contracts/openapi/v1.yaml")
+	// v1.yaml indexes the per-domain files under paths/ and components/.
+	loader := openapi3.NewLoader()
+	loader.IsExternalRefsAllowed = true
+	doc, err := loader.LoadFromFile("../../../../contracts/openapi/v1.yaml")
 	if err != nil {
 		t.Fatalf("load contract: %v", err)
 	}

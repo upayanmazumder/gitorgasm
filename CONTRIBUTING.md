@@ -73,6 +73,9 @@ See the quick start in [README.md](README.md). Tests need Docker: `make test` st
 ### API contract
 
 - `contracts/openapi/v1.yaml` is the source of truth. Change it in the same pull request as the handler.
+- The contract is split by domain. `paths/<domain>.yaml` holds the operations and `components/<domain>.yaml` holds the parameters, responses and schemas. A component that two domains use goes in `components/common.yaml`.
+- `v1.yaml` indexes every path and component. When you add one, add its index entry with the same name. Generated client types take their names from that index, and `TestContractIndexCoversEveryDomainFile` fails when an entry is missing.
+- Inside a domain file, refer to a component by its file: `#/schemas/X` in the same file, `./common.yaml#/schemas/X` from another component file, `../components/scores.yaml#/schemas/X` from a path file.
 - Tests validate real responses against the contract. A response that does not match fails the build.
 - Breaking changes need a new version path.
 

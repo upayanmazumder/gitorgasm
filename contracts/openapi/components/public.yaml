@@ -1,0 +1,96 @@
+parameters:
+  PublicLogin:
+    name: login
+    in: path
+    required: true
+    schema: { type: string, minLength: 1, maxLength: 39 }
+    description: GitHub organization login, matched case-insensitively. Invalid names return 400 invalid_login.
+schemas:
+  PublicSource:
+    type: string
+    enum: [installation, report, none]
+    description: installation = installed data limited to public repositories; report = built from public GitHub data; none = nothing yet.
+  PublicReportStatus:
+    type: object
+    additionalProperties: false
+    required: [status, error_code, requested_at, finished_at, data_as_of]
+    properties:
+      status: { type: string, enum: [queued, collecting, ready, failed] }
+      error_code: { type: string, nullable: true, description: 'Fixed code of the last failed run, for example organization_not_found, collection_failed or public_reports_disabled.' }
+      requested_at: { type: string, format: date-time }
+      finished_at: { type: string, format: date-time, nullable: true }
+      data_as_of: { type: string, format: date-time, nullable: true, description: 'End of the window of the last successful run; data survives later failed runs.' }
+  PublicOrganization:
+    type: object
+    additionalProperties: false
+    required: [login, source, reports_enabled, data_as_of, report]
+    properties:
+      login: { type: string }
+      source: { $ref: '#/schemas/PublicSource' }
+      reports_enabled: { type: boolean, description: 'Whether this server can build reports from public GitHub data.' }
+      data_as_of: { type: string, format: date-time, nullable: true }
+      report:
+        allOf: [{ $ref: '#/schemas/PublicReportStatus' }]
+        nullable: true
+  PublicOverview:
+    type: object
+    additionalProperties: false
+    required: [login, source, data_as_of, from, to, repository_count, repositories_scanned, member_count, member_count_capped, active_contributors, counts, top_contributors]
+    properties:
+      login: { type: string }
+      source: { type: string, enum: [installation, report] }
+      data_as_of: { type: string, format: date-time, nullable: true }
+      from: { type: string, format: date-time, nullable: true }
+      to: { type: string, format: date-time, nullable: true }
+      repository_count: { type: integer, format: int64, minimum: 0, description: 'Public repositories of the organization.' }
+      repositories_scanned: { type: integer, format: int64, minimum: 0, nullable: true, description: 'Repositories a report collected activity from; null for installed data.' }
+      member_count: { type: integer, format: int64, minimum: 0, nullable: true, description: 'Public members only; null for installed data.' }
+      member_count_capped: { type: boolean, description: 'The public member listing stopped at its page limit; member_count is a lower bound.' }
+      active_contributors: { type: integer, format: int64, minimum: 0 }
+      counts: { $ref: './common.yaml#/schemas/ContributionKindCounts' }
+      top_contributors:
+        type: array
+        maxItems: 10
+        items: { $ref: './common.yaml#/schemas/TopContributor' }
+  PublicScoreTotals:
+    type: object
+    additionalProperties: false
+    required: [contributors, repositories]
+    properties:
+      contributors: { type: integer, format: int64, minimum: 0 }
+      repositories: { type: integer, format: int64, minimum: 0 }
+  PublicScores:
+    type: object
+    additionalProperties: false
+    required: [login, source, data, page, totals, period, data_as_of]
+    properties:
+      login: { type: string }
+      source: { type: string, enum: [installation, report] }
+      data:
+        type: array
+        description: One page of the board selected by `view`, in the requested sort order, after `q`.
+        items: { $ref: './common.yaml#/schemas/ScoreRow' }
+      page: { $ref: './common.yaml#/schemas/PageInfo' }
+      totals: { $ref: '#/schemas/PublicScoreTotals' }
+      period:
+        type: object
+        additionalProperties: false
+        required: [start, end]
+        properties:
+          start: { type: string, format: date-time, nullable: true }
+          end: { type: string, format: date-time, nullable: true }
+      data_as_of: { type: string, format: date-time, nullable: true }
+  PublicRepository:
+    type: object
+    additionalProperties: false
+    required: [github_id, name, full_name, description, fork, archived, language, stargazers, pushed_at]
+    properties:
+      github_id: { type: integer, format: int64 }
+      name: { type: string }
+      full_name: { type: string }
+      description: { type: string, nullable: true }
+      fork: { type: boolean }
+      archived: { type: boolean }
+      language: { type: string, nullable: true }
+      stargazers: { type: integer, minimum: 0 }
+      pushed_at: { type: string, format: date-time, nullable: true }

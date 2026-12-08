@@ -1,0 +1,134 @@
+/v1/public/organizations/{login}:
+  get:
+    tags: [Public]
+    summary: Where the public data of an organization comes from
+    description: |
+      Anonymous. `installation` means Gitorgasm is installed and public repositories are served from
+      installed data; `report` means a report built from public GitHub data exists; `none` means neither.
+      Looking an organization up reveals whether the app is installed on it. Invalid logins return 400 `invalid_login`.
+    security: []
+    parameters:
+      - { $ref: '../components/public.yaml#/parameters/PublicLogin' }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: Source and report progress
+        content:
+          application/json:
+            schema: { $ref: '../components/public.yaml#/schemas/PublicOrganization' }
+      '304': { description: Not modified }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+/v1/public/organizations/{login}/report:
+  post:
+    tags: [Public]
+    summary: Request a report built from public GitHub data
+    description: |
+      Anonymous. Covers up to 20 recently active public repositories of the last 30 days.
+      Returns 202 with the queued or collecting report, 200 when a report finished within 24 hours,
+      409 `organization_installed` when Gitorgasm is installed (use the public data routes),
+      503 `public_reports_disabled` when the server has no public GitHub token, and
+      429 `public_report_rate_limited` with `Retry-After` when the allowance of 5 requests per hour per visitor
+      or of 30 requests per hour per process is spent. The per-visitor allowance applies only when the
+      deployment can identify the visitor from the forwarded address.
+    security: []
+    parameters:
+      - { $ref: '../components/public.yaml#/parameters/PublicLogin' }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: A recent report is already ready
+        content:
+          application/json:
+            schema: { $ref: '../components/public.yaml#/schemas/PublicReportStatus' }
+      '202':
+        description: Report queued or already being collected
+        content:
+          application/json:
+            schema: { $ref: '../components/public.yaml#/schemas/PublicReportStatus' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+/v1/public/organizations/{login}/overview:
+  get:
+    tags: [Public]
+    summary: Activity of the last 30 days over public repositories
+    description: |
+      Anonymous. 404 `public_data_not_found` when the organization has neither installed data nor a finished report.
+      For installed organizations, `repositories_scanned` and `member_count` are null.
+    security: []
+    parameters:
+      - { $ref: '../components/public.yaml#/parameters/PublicLogin' }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: Public overview
+        content:
+          application/json:
+            schema: { $ref: '../components/public.yaml#/schemas/PublicOverview' }
+      '304': { description: Not modified }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+/v1/public/organizations/{login}/scores:
+  get:
+    tags: [Public]
+    summary: One page of the public contributor or repository scores
+    description: |
+      Anonymous. There is no team board: view=teams returns 400 `invalid_view`. `q` is a case-insensitive literal
+      substring of the login or repository name. 404 `public_data_not_found` without data; 503 `scores_pending`
+      while an installed organization has no public snapshot yet.
+    security: []
+    parameters:
+      - { $ref: '../components/public.yaml#/parameters/PublicLogin' }
+      - { name: view, in: query, schema: { type: string, enum: [contributors, repositories], default: contributors }, description: 'Other values return 400 invalid_view.' }
+      - { $ref: '../components/common.yaml#/parameters/Page' }
+      - { $ref: '../components/common.yaml#/parameters/PerPage' }
+      - { $ref: '../components/common.yaml#/parameters/ScoreSearch' }
+      - { $ref: '../components/common.yaml#/parameters/ScoreSort' }
+      - { $ref: '../components/common.yaml#/parameters/SortOrder' }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: Public scores
+        content:
+          application/json:
+            schema: { $ref: '../components/public.yaml#/schemas/PublicScores' }
+      '304': { description: Not modified }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+/v1/public/organizations/{login}/repositories:
+  get:
+    tags: [Public]
+    summary: Public repositories of an organization, sortable and filterable
+    description: |
+      Anonymous. Optional q is a trimmed case-insensitive literal substring of full_name, at most 100 Unicode
+      characters without controls. Ordering follows sort and order, then GitHub ID. 404 `public_data_not_found`
+      without data.
+    security: []
+    parameters:
+      - { $ref: '../components/public.yaml#/parameters/PublicLogin' }
+      - { $ref: '../components/common.yaml#/parameters/Page' }
+      - { $ref: '../components/common.yaml#/parameters/PerPage' }
+      - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+      - { name: sort, in: query, schema: { type: string, enum: [name, pushed, stars], default: name }, description: 'Other values return 400 invalid_sort.' }
+      - { $ref: '../components/common.yaml#/parameters/SortOrder' }
+      - { name: kind, in: query, schema: { type: string, enum: [all, source, fork, archived], default: all }, description: 'source excludes forks and archived repositories. Other values return 400 invalid_filter.' }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '200':
+        description: One page of public repositories
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data, page]
+              additionalProperties: false
+              properties:
+                data:
+                  type: array
+                  items: { $ref: '../components/public.yaml#/schemas/PublicRepository' }
+                page: { $ref: '../components/common.yaml#/schemas/PageInfo' }
+      '304': { description: Not modified }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
