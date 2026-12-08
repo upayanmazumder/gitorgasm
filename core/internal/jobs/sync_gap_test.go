@@ -60,7 +60,7 @@ func syncCases() []syncCase {
 		{"the last sync failed", hour, &failed, hour, current, false},
 		{"no collection ever finished", hour, nil, 0, 0, false},
 		{"collected under an older input version", hour, nil, hour, current - 1, false},
-		{"a late collection extends the gap", 25 * hour, nil, 2 * hour, current, true},
+		{"a recent collection does not extend the gap", 25 * hour, nil, 2 * hour, current, false},
 	}
 }
 
@@ -188,5 +188,49 @@ func TestReconcileJoinsALiveSyncJob(t *testing.T) {
 	}
 	if got := reconcile(); got != 1 {
 		t.Fatalf("reconcile with a live sync job left %d sync jobs, want 1", got)
+	}
+}
+
+// A sync that the gap allowed can land a little before the previous collection's own gap ends, because
+// that collection began after its sync. The sync holds the pass until its time. A long wait means an
+// event-driven sync inside the gap, which queues nothing.
+func TestSyncHoldsAFullPassForTheCollectionGap(t *testing.T) {
+	const hour = time.Hour
+	for _, tc := range []struct {
+		name      string
+		collected time.Duration // zero: no finished collection
+		queued    bool
+		wait      time.Duration // how long the queued pass is held
+	}{
+		{"no collection yet", 0, true, 0},
+		{"the gap is over", 25 * hour, true, 0},
+		{"the gap ends in half an hour", 23*hour + 30*time.Minute, true, 30 * time.Minute},
+		{"the gap ends in twenty hours", 4 * hour, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, gh := setup(t, &fakeGitHub{})
+			seedStale(t, pool)
+			if tc.collected > 0 {
+				seedCollection(t, pool, instID, tc.collected, contributions.InputVersion)
+			}
+			if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh, Now: time.Now}); err != nil {
+				t.Fatal(err)
+			}
+			var held *time.Duration
+			var n int
+			if err := pool.QueryRow(t.Context(), `SELECT count(*), max(scheduled_at - now()) FROM river_job
+				WHERE kind = 'ingest_contributions' AND args->>'installation_id' = $1::bigint::text`, instID).Scan(&n, &held); err != nil {
+				t.Fatal(err)
+			}
+			if (n == 1) != tc.queued {
+				t.Fatalf("queued full passes = %d, want queued=%v", n, tc.queued)
+			}
+			if tc.queued && tc.wait > 0 && (held == nil || *held < tc.wait-time.Minute || *held > tc.wait+time.Minute) {
+				t.Fatalf("pass held for %v, want about %v", held, tc.wait)
+			}
+			if tc.queued && tc.wait == 0 && held != nil && *held > time.Minute {
+				t.Fatalf("pass held for %v, want it to run now", *held)
+			}
+		})
 	}
 }

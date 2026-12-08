@@ -16,19 +16,13 @@ func SettleSyncRequest(ctx context.Context, q store.DBTX, installationID int64) 
 	return queries.SettleSyncRequest(ctx, q, installationID)
 }
 
-// nextSyncAt is when a refresh may run after a clean sync success, or nil when it may run now. The
-// gap counts from the success and from the latest full collection, so a collection that started
-// late still keeps the next one a full gap away.
-func nextSyncAt(succeeded, collected *time.Time, now time.Time) *time.Time {
+// nextSyncAt is when a refresh may run after a clean sync success: store.SyncGap after it. It is nil
+// when a refresh may run now.
+func nextSyncAt(succeeded *time.Time, now time.Time) *time.Time {
 	if succeeded == nil {
 		return nil
 	}
 	next := succeeded.Add(store.SyncGap)
-	if collected != nil {
-		if end := collected.Add(store.SyncGap); end.After(next) {
-			next = end
-		}
-	}
 	if !next.After(now) {
 		return nil
 	}
@@ -37,7 +31,8 @@ func nextSyncAt(succeeded, collected *time.Time, now time.Time) *time.Time {
 
 // RefreshGapUntil reports when a refresh sync of the installation may next run, for workers. It is nil
 // when one may run now: the last attempt failed, no full collection ever finished, or the last one used
-// an older input version, which only a new collection can rebuild. ownRequest says that a request
+// an older input version, which only a new collection can rebuild. The gap counts from the sync success
+// alone. ownRequest says that a request
 // marker newer than the last finish belongs to the refresh asking, as it does inside the sync worker.
 // Otherwise such a marker means an interrupted sync, which is due again.
 func RefreshGapUntil(ctx context.Context, q store.DBTX, installationID int64, inputVersion int, ownRequest bool) (*time.Time, error) {
@@ -64,7 +59,7 @@ func RefreshGapUntil(ctx context.Context, q store.DBTX, installationID int64, in
 	if err != nil || collected == nil || collectedVersion == nil || int(*collectedVersion) < inputVersion {
 		return nil, err
 	}
-	return nextSyncAt(succeeded, collected, now), nil
+	return nextSyncAt(succeeded, now), nil
 }
 
 // SyncRequested is committed with the matching River job insertion.
@@ -94,9 +89,8 @@ type SyncStatus struct {
 	SucceededAt      *time.Time `json:"succeeded_at"`
 	RepositoriesSeen int        `json:"repositories_seen"`
 	Error            *string    `json:"error"`
-	// NextSyncAt is when a sync may be requested again: store.SyncGap after the last success, or after
-	// the latest full collection if that came later. It is set only while the last attempt succeeded,
-	// so a failed sync can be retried at once.
+	// NextSyncAt is when a sync may be requested again: store.SyncGap after the last success. It is set
+	// only while the last attempt succeeded, so a failed sync can be retried at once.
 	NextSyncAt *time.Time `json:"next_sync_at"`
 }
 
@@ -105,7 +99,6 @@ func GetSyncStatus(ctx context.Context, q store.DBTX, userID, installationID int
 	var out SyncStatus
 	// sqlc cannot express: joins river_job, which is not in the migrations schema
 	var dbNow time.Time
-	var collected *time.Time
 	err := q.QueryRow(ctx, `SELECT
 		CASE WHEN jobs.running THEN 'running' WHEN jobs.queued THEN 'queued'
 			WHEN (s.last_started_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.last_started_at > s.last_finished_at))
@@ -118,8 +111,7 @@ func GetSyncStatus(ctx context.Context, q store.DBTX, userID, installationID int
 			(s.last_started_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.last_started_at > s.last_finished_at))
 			OR (s.requested_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.requested_at > s.last_finished_at)))
 			THEN 'interrupted' ELSE s.last_error_code END
-		, now(), (SELECT max(c.window_end) FROM contribution_runs c
-			WHERE c.installation_id = i.github_id AND c.source_scope IS NULL AND c.completed_at IS NOT NULL)
+		, now()
 		FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 		LEFT JOIN sync_state s ON s.installation_id = i.github_id
 		CROSS JOIN LATERAL (SELECT
@@ -129,12 +121,12 @@ func GetSyncStatus(ctx context.Context, q store.DBTX, userID, installationID int
 			AND j.args->>'installation_id' = i.github_id::text
 			AND j.state IN ('available', 'pending', 'retryable', 'scheduled', 'running')) jobs
 		WHERE i.github_id = $2 AND i.deleted_at IS NULL`, userID, installationID).
-		Scan(&out.State, &out.RequestedAt, &out.StartedAt, &out.FinishedAt, &out.SucceededAt, &out.RepositoriesSeen, &out.Error, &dbNow, &collected)
+		Scan(&out.State, &out.RequestedAt, &out.StartedAt, &out.FinishedAt, &out.SucceededAt, &out.RepositoriesSeen, &out.Error, &dbNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, store.ErrNotFound
 	}
 	if err == nil && out.State == "succeeded" {
-		out.NextSyncAt = nextSyncAt(out.SucceededAt, collected, dbNow)
+		out.NextSyncAt = nextSyncAt(out.SucceededAt, dbNow)
 	}
 	return out, err
 }

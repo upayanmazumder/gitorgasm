@@ -90,24 +90,17 @@ func TestSyncRequestJoinsAPassThatIsStillLive(t *testing.T) {
 	}
 }
 
-// The latest full collection keeps the gap open too, counted from when it started.
-func TestSyncGapCountsFromTheLatestCollection(t *testing.T) {
+// The gap counts from the last sync success alone. A later collection does not move it.
+func TestSyncGapCountsFromTheLastSuccessOnly(t *testing.T) {
 	h := newHarness(t)
 	session := h.seedTenant(1, "acme", 100, 10)
 	h.exec(`INSERT INTO sync_state(installation_id, requested_at, last_started_at, last_finished_at, last_succeeded_at, repositories_seen)
-		VALUES (10, now() - interval '25 hours', now() - interval '25 hours', now() - interval '25 hours', now() - interval '25 hours', 3)`)
+		VALUES (10, now() - interval '23 hours', now() - interval '23 hours', now() - interval '23 hours', now() - interval '23 hours', 3)`)
 	h.exec(`INSERT INTO contribution_runs(installation_id, window_end, started_at, completed_at, input_version)
-		VALUES (10, now() - interval '2 hours', now() - interval '2 hours', now() - interval '2 hours', 3)`)
+		VALUES (10, now() - interval '1 hour', now() - interval '1 hour', now() - interval '1 hour', 3)`)
 	status := decode[tenancy.SyncStatus](t, h.do("GET", "/v1/organizations/acme/sync", session, nil, nil))
-	var collected time.Time
-	if err := h.pool.QueryRow(t.Context(), `SELECT window_end FROM contribution_runs WHERE installation_id = 10`).Scan(&collected); err != nil {
-		t.Fatal(err)
-	}
-	if status.NextSyncAt == nil || !status.NextSyncAt.Equal(collected.Add(store.SyncGap)) {
-		t.Fatalf("next_sync_at = %v, want the collection start + 24h (%v)", status.NextSyncAt, collected.Add(store.SyncGap))
-	}
-	if rec := h.do("POST", "/v1/organizations/acme/sync", session, nil, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("sync while the collection gap is open = %d, want 429", rec.Code)
+	if status.NextSyncAt == nil || status.SucceededAt == nil || !status.NextSyncAt.Equal(status.SucceededAt.Add(store.SyncGap)) {
+		t.Fatalf("next_sync_at = %v, want succeeded_at + 24h (%v)", status.NextSyncAt, status.SucceededAt)
 	}
 }
 

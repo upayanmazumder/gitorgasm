@@ -53,7 +53,7 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		if err != nil {
 			return err
 		}
-		if contributions.CollectionGapOpen(last, started) {
+		if contributions.CollectionWait(last, started) > 0 {
 			return nil
 		}
 		run, err = contributions.BeginContributionRun(ctx, tx, id, started)
