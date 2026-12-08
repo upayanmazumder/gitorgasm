@@ -33,7 +33,7 @@ impl PeriodInstant {
         (-262_143..=262_142).contains(&instant.year())
     }
 
-    fn key(self) -> (i64, bool, u32) {
+    pub(super) fn key(self) -> (i64, bool, u32) {
         (
             self.instant.unix_timestamp(),
             self.leap_second,

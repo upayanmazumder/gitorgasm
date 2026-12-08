@@ -7,7 +7,7 @@ mod aggregation;
 mod points;
 mod teams;
 
-pub(crate) use aggregation::scoreboards;
+pub(crate) use aggregation::{score_timestamps, scoreboards};
 
 /// Contributor leaderboard for all supplied signals.
 ///

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use time::OffsetDateTime;
+
 use super::points::{Compiled, State};
 use super::teams::build_teams;
 use crate::ScoringError;
@@ -25,37 +27,47 @@ fn rank<T>(rows: &mut [T], score: impl Fn(&T) -> f64, set_rank: impl Fn(&mut T, 
 
 /// Score one snapshot in event time order. Every view receives the same points for each event.
 pub(crate) fn scoreboards<'a>(
-    signals: impl ExactSizeIterator<Item = &'a Signal>,
+    signals: impl Iterator<Item = &'a Signal>,
     rules: &Ruleset,
     definitions: &[TeamDefinition],
     memberships: &[TeamMembership],
 ) -> Result<Scoreboards, ScoringError> {
     let compiled = Compiled::new(rules)?;
-    let mut ordered = Vec::with_capacity(signals.len());
+    let mut ordered = Vec::with_capacity(signals.size_hint().0);
     for signal in signals {
-        let time = signal.timestamp()?;
-        ordered.push((time, signal));
+        ordered.push((signal.timestamp()?, signal));
     }
+    aggregate(ordered, &compiled, definitions, memberships)
+}
+
+pub(crate) fn score_timestamps(
+    signals: Vec<(OffsetDateTime, &Signal)>,
+    rules: &Ruleset,
+    definitions: &[TeamDefinition],
+    memberships: &[TeamMembership],
+) -> Result<Scoreboards, ScoringError> {
+    aggregate(signals, &Compiled::new(rules)?, definitions, memberships)
+}
+
+fn aggregate(
+    mut ordered: Vec<(OffsetDateTime, &Signal)>,
+    compiled: &Compiled<'_>,
+    definitions: &[TeamDefinition],
+    memberships: &[TeamMembership],
+) -> Result<Scoreboards, ScoringError> {
     // Stable ordering preserves the caller's event order for equal timestamps.
     ordered.sort_by_key(|(time, _)| *time);
 
     let (mut teams, member_teams) = build_teams(definitions, memberships);
 
     let mut contributors = Vec::<ContributorScore>::new();
-    let mut contributor_index = HashMap::<i64, usize>::new();
-    let mut states = HashMap::<i64, State>::new();
+    let mut contributor_states = HashMap::<i64, (usize, State)>::new();
     let mut repositories = Vec::<RepositoryScore>::new();
     let mut repository_index = HashMap::<&str, usize>::new();
     for (time, s) in ordered {
         let day = time.date();
         let (week_year, week, _) = day.to_iso_week_date();
-        let (points, penalty) = compiled.points(
-            s,
-            states.entry(s.user_id).or_default(),
-            day,
-            (week_year, u32::from(week)),
-        );
-        let user = *contributor_index.entry(s.user_id).or_insert_with(|| {
+        let (user, state) = contributor_states.entry(s.user_id).or_insert_with(|| {
             let index = contributors.len();
             contributors.push(ContributorScore {
                 user_id: s.user_id,
@@ -63,12 +75,14 @@ pub(crate) fn scoreboards<'a>(
                 totals: Totals::default(),
                 rank: 0,
             });
-            index
+            (index, State::default())
         });
-        if contributors[user].user_login != s.user_login {
-            contributors[user].user_login.clone_from(&s.user_login);
+        let (points, penalty) = compiled.points(s, state, day, (week_year, u32::from(week)));
+        let contributor = &mut contributors[*user];
+        if contributor.user_login != s.user_login {
+            contributor.user_login.clone_from(&s.user_login);
         }
-        contributors[user].totals.record(s, points, penalty);
+        contributor.totals.record(s, points, penalty);
         let repo = *repository_index.entry(s.repo.as_str()).or_insert_with(|| {
             let index = repositories.len();
             repositories.push(RepositoryScore {

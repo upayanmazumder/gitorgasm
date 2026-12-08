@@ -9,6 +9,40 @@ fn instant(value: &str) -> PeriodInstant {
 }
 
 #[test]
+fn timestamp_and_rules_errors_keep_their_precedence() {
+    let mut catalog = ScoringCatalog::default();
+    catalog
+        .replace_organization(
+            "org",
+            vec![signal(1, "alice", "repo", SignalType::Commit, "invalid")],
+            vec![],
+            vec![],
+        )
+        .unwrap();
+    let mut query = ScoreQuery::default();
+    query.rules.spam_penalty = 1.0;
+    assert_eq!(
+        catalog.query("org", &query),
+        Err(ScoringError::InvalidRule("spamPenalty"))
+    );
+
+    query.period = Period::Custom {
+        start: instant("2026-01-01T00:00:00Z"),
+        end: instant("2026-02-01T00:00:00Z"),
+    };
+    assert_eq!(
+        catalog.query("org", &query),
+        Err(ScoringError::InvalidTimestamp("invalid".into()))
+    );
+
+    query.filter.users = vec![2];
+    assert_eq!(
+        catalog.query("org", &query),
+        Err(ScoringError::InvalidRule("spamPenalty"))
+    );
+}
+
+#[test]
 fn custom_and_relative_periods_use_utc_half_open_boundaries() {
     let mut catalog = ScoringCatalog::default();
     catalog
