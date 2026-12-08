@@ -35,3 +35,7 @@ updates:
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
+    # The same rule as above: the compose database runs PostgreSQL 18 data.
+    ignore:
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
