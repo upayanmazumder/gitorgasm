@@ -39,11 +39,10 @@ describe('ScoresView', () => {
     });
     renderScores();
     const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.getAllByRole('button', { name: 'Apply' })[0]!).toBeEnabled();
     await userEvent.setup().click(retry);
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     retried.resolve({ data: daily });
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Apply' })[0]!).toBeEnabled());
+    expect(await screen.findByRole('link', { name: 'alice' })).toBeInTheDocument();
   });
 
   it('keeps the score-specific copy when the organization has not been scored', async () => {
@@ -122,14 +121,11 @@ describe('ScoresView', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
     await user.type(screen.getByLabelText('Scoring rules (JSON)'), 'nope');
-    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
     expect(await screen.findByText('Scoring rules must be valid JSON.')).toBeInTheDocument();
     await user.clear(screen.getByLabelText('Scoring rules (JSON)'));
     await user.type(screen.getByLabelText('Repository'), 'acme/api');
-    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Couldn't calculate scores. Choose Apply to try again."
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't calculate scores.");
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
     expect(screen.queryByText(/socket hang up/)).not.toBeInTheDocument();
   });
 
@@ -174,15 +170,17 @@ describe('ScoresView', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
     await user.type(screen.getByLabelText('Repository'), 'acme/a');
-    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
     await screen.findByRole('link', { name: 'bob' });
     await user.type(screen.getByLabelText('Repository'), 'p');
-    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
+    await waitFor(() =>
+      expect(screen.getByRole('form', { name: 'Score filters' })).toHaveAttribute(
+        'aria-busy',
+        'true'
+      )
+    );
     expect(screen.getByRole('link', { name: 'bob' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Calculating…' })).toBeDisabled();
     pending.reject(new ApiError({ message: 'pending', code: 'scores_pending', status: 503 }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/not ready yet/);
-    expect(screen.getAllByRole('button', { name: 'Apply' })[0]!).toBeEnabled();
   });
 
   it('uses the applied query and selected board for server CSV and surfaces its error', async () => {
@@ -197,7 +195,11 @@ describe('ScoresView', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
     await user.type(screen.getByLabelText('Repository'), 'acme/frontend');
-    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ url: expect.stringMatching(/\/query$/) })
+      )
+    );
     await user.click(screen.getByRole('tab', { name: /^Teams/ }));
     await user.click(screen.getByRole('button', { name: 'Export CSV' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Scoring is busy/);

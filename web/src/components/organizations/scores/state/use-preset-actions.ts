@@ -37,7 +37,7 @@ export function usePresetActions(args: Args) {
   const load = (preset: Preset) => {
     setPresetName(preset.name);
     setForm(fromQuery(preset.query));
-    setMessage('View loaded into the filters. Choose Apply to see it.');
+    setMessage('View loaded.');
   };
   const save = () =>
     run(() =>
@@ -67,7 +67,7 @@ export function usePresetActions(args: Args) {
     run(() => {
       setForm(fromQuery(parseScoreQuery(text)));
       setPresetName('');
-      setMessage('Filters imported. Choose Apply to see them.');
+      setMessage('Filters imported.');
     });
   const exportQuery = () => run(() => exportScoreQuery(toQuery(form)));
   return { presetName, setPresetName, load, save, remove, activate, importQuery, exportQuery };

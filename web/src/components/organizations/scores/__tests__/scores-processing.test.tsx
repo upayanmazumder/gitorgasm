@@ -274,7 +274,6 @@ describe('Scores with queue progress', () => {
       'Collecting activity from GitHub. These are early results from the data collected so far. Final scores will replace them.'
     );
     expect(screen.getByText('Early results')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
     expect(screen.getByRole('status')).not.toHaveTextContent('Showing the last ready');
     expect(
@@ -286,7 +285,6 @@ describe('Scores with queue progress', () => {
     await waitFor(() => expect(screen.getByText('Up to date')).toBeInTheDocument());
     expect(screen.getByText('alice')).toBeInTheDocument();
     expect(screen.queryByText('Early results')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
     expect(screen.queryByText(/early results/)).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Repositories being collected now' })).toBeNull();

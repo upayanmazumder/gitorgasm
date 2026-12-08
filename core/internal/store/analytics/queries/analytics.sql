@@ -18,6 +18,15 @@ FROM kinds GROUP BY repository_id, name, full_name
 ORDER BY events DESC, repository_id
 OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint;
 
+-- name: ContributorFirstDay :one
+-- The contributor's first UTC day with activity before to_at, or null when there is none.
+SELECT min(d.day)::date AS first_day
+FROM contribution_daily_rollups d
+JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE d.installation_id = sqlc.arg(installation_id) AND d.user_id = sqlc.arg(contributor_id)
+	AND d.day < (sqlc.arg(to_at)::timestamptz AT TIME ZONE 'UTC')::date;
+
 -- name: ContributorHeatmap :many
 SELECT d.day, COALESCE(sum(d.event_count), 0)::bigint AS event_count
 FROM contribution_daily_rollups d

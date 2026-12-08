@@ -66,7 +66,7 @@ describe('ScoreResults early results under pending and stale copy', () => {
   it('keeps stale copy and the early-results notice when nothing is processing', () => {
     show({ stale: true, idle: true });
     expect(screen.getByRole('status')).toHaveTextContent(
-      'These results use older data. Choose Apply to update them.'
+      'These results use older data. New scores load when they are ready.'
     );
     expect(screen.getByRole('status')).toHaveTextContent('Final scores will replace them.');
   });

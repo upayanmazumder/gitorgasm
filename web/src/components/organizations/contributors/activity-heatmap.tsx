@@ -80,7 +80,7 @@ export function ActivityHeatmap({ heatmap }: Props) {
           <p className="text-sm text-muted-foreground">
             {maximum
               ? `Darker squares mean more contributions. The busiest day had ${events(maximum)}.`
-              : 'No contributions in these 365 days.'}
+              : `No contributions in these ${formatCount(days.length)} days.`}
           </p>
         </div>
       )}

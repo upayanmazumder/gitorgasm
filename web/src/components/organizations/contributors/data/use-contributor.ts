@@ -31,6 +31,12 @@ export function useContributor(login: string, userID: string, period: Period): C
     placeholderData: keepPreviousData,
   });
   const profile = period === DEFAULT_PERIOD || anchor === null ? base : ranged;
-  const heatmap = useQuery({ ...heatmapQueryOptions(login, userID), enabled });
+  // The heatmap covers the same period as the profile, opening on its first day.
+  const start = profile.data?.from ?? undefined;
+  const heatmap = useQuery({
+    ...heatmapQueryOptions(login, userID, start),
+    enabled: enabled && profile.isSuccess,
+    placeholderData: keepPreviousData,
+  });
   return { profile, heatmap, validID: enabled };
 }

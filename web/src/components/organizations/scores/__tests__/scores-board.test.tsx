@@ -63,18 +63,17 @@ describe('Scores board', () => {
     expect(screen.queryByText(/Filters changed/)).not.toBeInTheDocument();
   });
 
-  it('asks for an explicit Apply when text filters change', async () => {
+  it('applies text filters on their own once typing pauses, in one request', async () => {
     const spy = serve();
     renderScores();
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
     await user.type(screen.getByLabelText('Repository'), 'acme/api');
-    expect(screen.getByText(/Filters changed/)).toBeInTheDocument();
-    expect(calls(spy, '/query')).toHaveLength(0);
-    await user.click(screen.getAllByRole('button', { name: 'Apply' })[0]!);
     await waitFor(() => expect(calls(spy, '/query')).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByText(/Filters changed/)).not.toBeInTheDocument());
+    expect(calls(spy, '/query')[0]![0]).toMatchObject({
+      data: { filter: expect.objectContaining({ repositories: ['acme/api'] }) },
+    });
   });
 
   it('pages through the board with the page and per_page params', async () => {

@@ -11,11 +11,11 @@ interface Props {
 }
 
 export function ScoresNotices({ controls, provisional }: Props) {
-  const { owner, board, applied, exportError } = controls;
+  const { owner, board, applied, exportError, retry } = controls;
   return (
     <>
       {provisional && (
-        <Notice live="off">Filters and export unlock when final scores are ready.</Notice>
+        <Notice live="off">Filter changes and export wait for the final scores.</Notice>
       )}
       {owner.isError && (
         <Notice
@@ -34,8 +34,15 @@ export function ScoresNotices({ controls, provisional }: Props) {
         </Notice>
       )}
       {applied && board.isError && (
-        <Notice tone="error">
-          {errorMessage(board.error, "Couldn't calculate scores. Choose Apply to try again.")}
+        <Notice
+          tone="error"
+          action={
+            <Button variant="outline" size="sm" onClick={retry} disabled={board.isFetching}>
+              Try again
+            </Button>
+          }
+        >
+          {errorMessage(board.error, "Couldn't calculate scores.")}
         </Notice>
       )}
       {exportError && <Notice tone="error">{exportError}</Notice>}

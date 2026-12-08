@@ -16,7 +16,9 @@ export function usePeriod() {
   );
   // A new window changes the row count, so the old page may not exist.
   const setPeriod = (period: Period) => setParams({ period, page: null });
-  return [params.period, setPeriod] as const;
+  // The default is not in the URL, so a period in the URL is one someone picked.
+  const chosen = params.period !== DEFAULT_PERIOD;
+  return [params.period, setPeriod, chosen] as const;
 }
 
 export function PeriodSelect() {

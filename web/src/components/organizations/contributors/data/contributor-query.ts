@@ -46,13 +46,27 @@ export function contributorQueryOptions(
   });
 }
 
-export function heatmapQueryOptions(login: string, userID: string, client?: AxiosInstance) {
+// start opens the window at the selected period's first day; the server picks a year without it.
+export function heatmapQueryOptions(
+  login: string,
+  userID: string,
+  start?: string,
+  client?: AxiosInstance
+) {
   const url = contributorPath(login, userID);
   // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the key holds every request input; the transport only picks the origin
   return queryOptions({
-    queryKey: heatmapKeys.detail(url),
+    queryKey: [...heatmapKeys.detail(url), start ?? null] as const,
     queryFn: ({ signal }) =>
-      request({ url: `${url}/heatmap`, signal, schema: heatmapSchema, client }),
+      request({
+        url: `${url}/heatmap`,
+        params: (start
+          ? { start }
+          : {}) satisfies QueryParams<'/v1/organizations/{login}/contributors/{userID}/heatmap'>,
+        signal,
+        schema: heatmapSchema,
+        client,
+      }),
     retry: false,
   });
 }

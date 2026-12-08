@@ -13,6 +13,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const contributorFirstDay = `-- name: ContributorFirstDay :one
+SELECT min(d.day)::date AS first_day
+FROM contribution_daily_rollups d
+JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
+WHERE d.installation_id = $2 AND d.user_id = $3
+	AND d.day < ($4::timestamptz AT TIME ZONE 'UTC')::date
+`
+
+type ContributorFirstDayParams struct {
+	UserID         int64
+	InstallationID int64
+	ContributorID  int64
+	ToAt           time.Time
+}
+
+// The contributor's first UTC day with activity before to_at, or null when there is none.
+func (q *Queries) ContributorFirstDay(ctx context.Context, db DBTX, arg ContributorFirstDayParams) (pgtype.Date, error) {
+	row := db.QueryRow(ctx, contributorFirstDay,
+		arg.UserID,
+		arg.InstallationID,
+		arg.ContributorID,
+		arg.ToAt,
+	)
+	var first_day pgtype.Date
+	err := row.Scan(&first_day)
+	return first_day, err
+}
+
 const contributorHeatmap = `-- name: ContributorHeatmap :many
 SELECT d.day, COALESCE(sum(d.event_count), 0)::bigint AS event_count
 FROM contribution_daily_rollups d

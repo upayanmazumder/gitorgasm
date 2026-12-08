@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Handler) Heatmap(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
-	query, err := queryValues(r, "end")
+	query, err := queryValues(r, "start", "end")
 	if err != nil {
 		s.readError(w, r, err)
 		return
@@ -26,6 +26,11 @@ func (s *Handler) Heatmap(w http.ResponseWriter, r *http.Request, u *identity.Se
 		return
 	}
 	end, err := timestamp(query.Get("end"))
+	if err != nil {
+		s.readError(w, r, err)
+		return
+	}
+	start, err := timestamp(query.Get("start"))
 	if err != nil {
 		s.readError(w, r, err)
 		return
@@ -56,7 +61,12 @@ func (s *Handler) Heatmap(w http.ResponseWriter, r *http.Request, u *identity.Se
 			end = &last
 		}
 		to := utcDate(*end).AddDate(0, 0, 1)
-		from := to.AddDate(0, 0, -365)
+		from, err := heatmapStart(start, to, func() (*time.Time, error) {
+			return analyticsstore.ContributorFirstDay(r.Context(), tx, id, u.UserID, contributor, to)
+		})
+		if err != nil {
+			return err
+		}
 		if from.Year() < 1 || to.Year() > 9999 {
 			return errInvalidQuery
 		}
@@ -76,4 +86,40 @@ func (s *Handler) Heatmap(w http.ResponseWriter, r *http.Request, u *identity.Se
 func utcDate(t time.Time) time.Time {
 	utc := t.UTC()
 	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// Heatmap windows: one year by default, never longer than ten.
+const (
+	defaultHeatmapDays = 365
+	maxHeatmapDays     = 3650
+)
+
+// heatmapStart picks the first UTC day of the window that ends before to. Without start it is one year.
+// A start that reaches back more than a year begins at the contributor's first active day instead, so all
+// time is not years of empty squares, but never inside the last year and never more than ten years back.
+func heatmapStart(start *time.Time, to time.Time, firstDay func() (*time.Time, error)) (time.Time, error) {
+	year := to.AddDate(0, 0, -defaultHeatmapDays)
+	if start == nil {
+		return year, nil
+	}
+	from := utcDate(*start)
+	if !from.Before(to) {
+		return time.Time{}, errInvalidQuery
+	}
+	if from.Before(year) {
+		first, err := firstDay()
+		if err != nil {
+			return time.Time{}, err
+		}
+		switch {
+		case first == nil || !first.Before(year):
+			from = year
+		case first.After(from):
+			from = *first
+		}
+	}
+	if limit := to.AddDate(0, 0, -maxHeatmapDays); from.Before(limit) {
+		from = limit
+	}
+	return from, nil
 }
