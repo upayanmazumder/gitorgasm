@@ -20,13 +20,17 @@ export function periodOption(period: Period) {
   return PERIOD_OPTIONS.find(option => option.value === period) ?? PERIOD_OPTIONS[1];
 }
 
+// The analytics API reads an omitted `from` as the preceding 30 days, so all time needs an explicit
+// start. It matches the server's history floor, which predates GitHub: nothing is collected before it.
+export const ALL_TIME_START = '2008-01-01T00:00:00.000Z';
+
 // Ranges anchor to the data's own clock so a stale sync never shows an empty trailing window.
 export function periodRange(period: Period, dataAsOf: string | null): PeriodRange {
   if (!dataAsOf) return {};
   const to = new Date(dataAsOf);
   if (Number.isNaN(to.getTime())) return {};
   const end = to.toISOString();
-  if (period === 'all') return { to: end };
+  if (period === 'all') return { from: ALL_TIME_START, to: end };
   const from = new Date(to);
   if (period === '12m') from.setUTCFullYear(from.getUTCFullYear() - 1);
   else from.setUTCDate(from.getUTCDate() - periodOption(period).days!);
