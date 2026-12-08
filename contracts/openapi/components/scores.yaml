@@ -1,0 +1,82 @@
+parameters:
+  ScoreView:
+    name: view
+    in: query
+    schema: { type: string, enum: [contributors, repositories, teams], default: contributors }
+    description: Board returned in data.
+schemas:
+  ScoreTotals:
+    type: object
+    additionalProperties: false
+    required: [contributors, repositories, teams]
+    description: Row counts of each board in the snapshot, before `q`.
+    properties:
+      contributors: { type: integer, format: int64, minimum: 0 }
+      repositories: { type: integer, format: int64, minimum: 0 }
+      teams: { type: integer, format: int64, minimum: 0 }
+  ScoreQuery:
+    type: object
+    additionalProperties: false
+    properties:
+      period:
+        type: object
+        description: |
+          All time, a custom range (start inclusive, end exclusive), or a named UTC period.
+          Named periods use as_of as the exclusive end; the server fills it in when absent.
+        additionalProperties: false
+        required: [kind]
+        properties:
+          kind: { type: string, enum: [all, custom, preset] }
+          start: { type: string, format: date-time }
+          end: { type: string, format: date-time }
+          preset: { type: string, enum: [today, this_week, this_month, last7_days, last30_days] }
+          as_of: { type: string, format: date-time }
+      filter:
+        type: object
+        additionalProperties: false
+        properties:
+          preset: { type: string, enum: [all, code, reviews, issues] }
+          users: { type: array, items: { type: integer, format: int64 } }
+          repositories: { type: array, items: { type: string } }
+          kinds:
+            type: array
+            items: { type: string, enum: [commit, pr_open, pr_merge, pr_close_no_merge, review, review_comment, comment, issue_open, issue_close] }
+          excludeBots: { type: boolean }
+          search: { type: string, nullable: true }
+      rules:
+        type: object
+        description: A complete custom scoring ruleset.
+  ScorePreset:
+    type: object
+    required: [name, query, is_active]
+    additionalProperties: false
+    properties:
+      name: { type: string, minLength: 1, maxLength: 80 }
+      query: { $ref: '#/schemas/ScoreQuery' }
+      is_active:
+        type: boolean
+        description: This preset supplies rules only to organization scoring.
+  Scores:
+    type: object
+    required: [data, page, totals, period, state, fresh]
+    additionalProperties: false
+    properties:
+      data:
+        type: array
+        description: One page of the board selected by `view`, in the requested sort order, after `q`.
+        items: { $ref: './common.yaml#/schemas/ScoreRow' }
+      page: { $ref: './common.yaml#/schemas/PageInfo' }
+      totals: { $ref: '#/schemas/ScoreTotals' }
+      period:
+        type: object
+        additionalProperties: false
+        required: [start, end]
+        description: Resolved half-open UTC bounds of the scored period; null bounds mean all time.
+        properties:
+          start: { type: string, format: date-time, nullable: true }
+          end: { type: string, format: date-time, nullable: true }
+      state: { $ref: './common.yaml#/schemas/ScoringState' }
+      fresh: { type: boolean }
+      provisional:
+        type: boolean
+        description: The displayed default snapshot contains activity from repositories published before the full run finished.

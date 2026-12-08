@@ -1,0 +1,329 @@
+parameters:
+  AdministrationOrganization:
+    name: login
+    in: path
+    required: true
+    schema: { type: string }
+    description: Organization login, resolved case-insensitively through the caller's current installation grants.
+  AdministrationCursor:
+    name: cursor
+    in: query
+    schema: { type: string, minLength: 1, maxLength: 2048 }
+    description: Opaque next_cursor from this actor, organization, resource and filter; arbitrary upstream URLs are invalid.
+  AdministrationOperationID:
+    name: id
+    in: path
+    required: true
+    schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+  AdministrationIdempotencyKey:
+    name: Idempotency-Key
+    in: header
+    required: true
+    schema: { type: string, format: uuid }
+    description: Opaque case-insensitive UUID; keep stable after an uncertain response.
+  FrontendOrigin:
+    name: Origin
+    in: header
+    required: true
+    schema: { type: string, format: uri }
+    description: Must equal the configured frontend origin.
+schemas:
+  AdministrationCapability:
+    type: object
+    additionalProperties: false
+    required: [organization, actor, can_manage, reason, max_batch_size]
+    properties:
+      organization: { type: string }
+      actor:
+        type: object
+        additionalProperties: false
+        required: [github_id, login]
+        properties:
+          github_id: { type: integer, format: int64 }
+          login: { type: string }
+      can_manage: { type: boolean }
+      reason:
+        type: string
+        nullable: true
+        enum: [not_owner, members_permission_required, unsupported_account, installation_suspended, null]
+      max_batch_size: { type: integer, enum: [50] }
+  AdministrationDirectoryUser:
+    type: object
+    additionalProperties: false
+    required: [id, login]
+    properties:
+      id: { type: integer, format: int64 }
+      login: { type: string }
+  AdministrationDirectoryTeam:
+    type: object
+    additionalProperties: false
+    required: [id, name, slug]
+    properties:
+      id: { type: integer, format: int64 }
+      name: { type: string }
+      slug: { type: string }
+  AdministrationUserPage:
+    type: object
+    additionalProperties: false
+    required: [data, page, state]
+    properties:
+      data:
+        type: array
+        items: { $ref: '#/schemas/AdministrationMember' }
+      page: { $ref: './common.yaml#/schemas/PageInfo' }
+      state: { $ref: './common.yaml#/schemas/PeopleSyncState' }
+  AdministrationMember:
+    type: object
+    additionalProperties: false
+    required: [id, login, role]
+    properties:
+      id: { type: integer, format: int64 }
+      login: { type: string }
+      role: { type: string, enum: [member, admin] }
+  AdministrationInvitation:
+    type: object
+    additionalProperties: false
+    required: [id, invitee_id, invitee_login, role, invited_at, team_count]
+    properties:
+      id: { type: integer, format: int64 }
+      invitee_id: { type: integer, format: int64, nullable: true }
+      invitee_login: { type: string, nullable: true }
+      role: { type: string }
+      invited_at: { type: string, format: date-time }
+      team_count: { type: integer, minimum: 0 }
+  AdministrationInvitationPage:
+    type: object
+    additionalProperties: false
+    required: [data, page, state]
+    properties:
+      data:
+        type: array
+        items: { $ref: '#/schemas/AdministrationInvitation' }
+      page: { $ref: './common.yaml#/schemas/PageInfo' }
+      state: { $ref: './common.yaml#/schemas/PeopleSyncState' }
+  AdministrationSearchPage:
+    type: object
+    additionalProperties: false
+    required: [data, next_cursor, incomplete_results]
+    properties:
+      data:
+        type: array
+        items: { $ref: '#/schemas/AdministrationDirectoryUser' }
+      next_cursor: { type: string, nullable: true }
+      incomplete_results: { type: boolean }
+  AdministrationTeamPage:
+    type: object
+    additionalProperties: false
+    required: [data, next_cursor]
+    properties:
+      data:
+        type: array
+        items: { $ref: '#/schemas/AdministrationDirectoryTeam' }
+      next_cursor: { type: string, nullable: true }
+  AdministrationLogin:
+    type: string
+    minLength: 1
+    maxLength: 100
+    pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$'
+    description: Canonical safe username after trimming whitespace and removing one leading @.
+  AdministrationMode:
+    type: string
+    enum: [plan, execute]
+  AdministrationLoginTargets:
+    type: array
+    minItems: 1
+    description: At most 50 unique normalized usernames after case-insensitive deduplication, within the 16 KiB body limit.
+    items:
+      type: object
+      additionalProperties: false
+      required: [kind, login]
+      properties:
+        kind: { type: string, enum: [login] }
+        login: { type: string, description: Trim whitespace and remove one leading @ before validating AdministrationLogin. }
+  AdministrationTeamTargets:
+    type: array
+    minItems: 1
+    maxItems: 1
+    items:
+      type: object
+      additionalProperties: false
+      required: [kind, slug]
+      properties:
+        kind: { type: string, enum: [team] }
+        slug: { type: string, description: 'Trimmed/lowercased, then ^[a-z0-9][a-z0-9_-]{0,99}$.' }
+  AdministrationInvitationTargets:
+    type: array
+    minItems: 1
+    maxItems: 1
+    items:
+      type: object
+      additionalProperties: false
+      required: [kind, id]
+      properties:
+        kind: { type: string, enum: [invitation] }
+        id: { type: integer, format: int64, minimum: 1 }
+  AdministrationTeamPayload:
+    type: object
+    additionalProperties: false
+    description: At most 4 KiB as a stored JSON object. Omitted update fields are preserved.
+    properties:
+      name: { type: string, description: Trimmed 1–100 Unicode characters with no controls. }
+      description: { type: string, maxLength: 1024, description: No controls except newline; empty explicitly clears it. }
+      privacy: { type: string, enum: [closed, secret] }
+  AdministrationRequest:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets]
+        properties:
+          kind: { type: string, enum: [invite] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { $ref: '#/schemas/AdministrationLoginTargets' }
+          role: { type: string, enum: [member] }
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets, team_slug]
+        properties:
+          kind: { type: string, enum: [team_membership] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { $ref: '#/schemas/AdministrationLoginTargets' }
+          team_slug: { type: string, description: Trimmed/lowercased safe team slug. }
+          role: { type: string, enum: [member] }
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets, role]
+        properties:
+          kind: { type: string, enum: [organization_role] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { $ref: '#/schemas/AdministrationLoginTargets' }
+          role: { type: string, enum: [member, admin], description: admin grants full organization Owner authority. }
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets]
+        properties:
+          kind: { type: string, enum: [member_removal] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { $ref: '#/schemas/AdministrationLoginTargets' }
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets, team_slug]
+        properties:
+          kind: { type: string, enum: [team_member_removal] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { $ref: '#/schemas/AdministrationLoginTargets' }
+          team_slug: { type: string, description: Trimmed/lowercased safe team slug. }
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets]
+        properties:
+          kind: { type: string, enum: [invitation_cancellation] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { $ref: '#/schemas/AdministrationInvitationTargets' }
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets, payload]
+        properties:
+          kind: { type: string, enum: [team_create] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { type: array, maxItems: 0, items: { type: object }, description: One durable name target is synthesized before fingerprinting. }
+          payload:
+            allOf:
+              - { $ref: '#/schemas/AdministrationTeamPayload' }
+              - required: [name, privacy]
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets, payload]
+        properties:
+          kind: { type: string, enum: [team_update] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { $ref: '#/schemas/AdministrationTeamTargets' }
+          payload:
+            allOf:
+              - { $ref: '#/schemas/AdministrationTeamPayload' }
+              - minProperties: 1
+      - type: object
+        additionalProperties: false
+        required: [kind, mode, targets]
+        properties:
+          kind: { type: string, enum: [team_delete] }
+          mode: { $ref: '#/schemas/AdministrationMode' }
+          targets: { $ref: '#/schemas/AdministrationTeamTargets' }
+  AdministrationOperationSummary:
+    type: object
+    required: [id, kind, mode, status, team_slug, role, target_count, created_at, completed_at, plan_of, plan_expires_at, cancel_requested_at]
+    properties:
+      id: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+      kind: { type: string, enum: [invite, team_membership, organization_role, member_removal, team_member_removal, invitation_cancellation, team_create, team_update, team_delete] }
+      mode: { $ref: '#/schemas/AdministrationMode' }
+      status: { type: string, enum: [queued, running, planning, ready, completed, interrupted] }
+      team_slug: { type: string, nullable: true }
+      role: { type: string, enum: [member, admin, null], nullable: true }
+      target_count: { type: integer, minimum: 1, maximum: 50 }
+      created_at: { type: string, format: date-time }
+      completed_at: { type: string, format: date-time, nullable: true }
+      plan_of: { type: string, nullable: true }
+      plan_expires_at: { type: string, format: date-time, nullable: true }
+      cancel_requested_at: { type: string, format: date-time, nullable: true }
+  AdministrationTargetResult:
+    type: object
+    additionalProperties: false
+    required: [target_kind, target_ref, login, status, code, message, predicted_status, predicted_code, result_id, result_slug]
+    properties:
+      target_kind: { type: string, enum: [login, invitation, team] }
+      target_ref: { type: string, minLength: 1, maxLength: 100, description: 'Canonical login, decimal invitation ID, team slug or requested creation name; never an invented GitHub slug.' }
+      login: { type: string, nullable: true, minLength: 1, maxLength: 100, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$' }
+      status: { type: string, enum: [queued, running, succeeded, invited, unchanged, failed, unknown, not_attempted] }
+      code: { type: string, nullable: true, description: Stable outcome code; never an upstream error body. }
+      message: { type: string, nullable: true, description: Fixed safe product copy; unknown means check GitHub before retrying. }
+      predicted_status: { type: string, nullable: true, enum: [succeeded, invited, unchanged, failed, unknown, not_attempted, null] }
+      predicted_code: { type: string, nullable: true }
+      result_id: { type: integer, format: int64, minimum: 1, nullable: true }
+      result_slug: { type: string, nullable: true }
+  AdministrationOperation:
+    allOf:
+      - { $ref: '#/schemas/AdministrationOperationSummary' }
+      - type: object
+        required: [payload, results]
+        properties:
+          payload: { $ref: '#/schemas/AdministrationTeamPayload' }
+          results:
+            type: array
+            maxItems: 50
+            items: { $ref: '#/schemas/AdministrationTargetResult' }
+  AdministrationOperationResponse:
+    type: object
+    additionalProperties: false
+    required: [data]
+    properties:
+      data: { $ref: '#/schemas/AdministrationOperation' }
+  AdministrationOperationPage:
+    type: object
+    additionalProperties: false
+    required: [data, page]
+    properties:
+      data:
+        type: array
+        maxItems: 100
+        items: { $ref: '#/schemas/AdministrationOperationSummary' }
+      page: { $ref: './common.yaml#/schemas/PageInfo' }
+  AdministrationAuditPage:
+    type: object
+    additionalProperties: false
+    required: [data, page]
+    properties:
+      data:
+        type: array
+        maxItems: 100
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, occurred_at, actor_user_id, action, target, metadata, request_id]
+          properties:
+            id: { type: integer, format: int64 }
+            occurred_at: { type: string, format: date-time }
+            actor_user_id: { type: integer, format: int64, nullable: true }
+            action: { type: string }
+            target: { type: string, nullable: true }
+            metadata: { type: object, additionalProperties: true }
+            request_id: { type: string, nullable: true }
+      page: { $ref: './common.yaml#/schemas/PageInfo' }

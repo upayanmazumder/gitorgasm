@@ -19,7 +19,7 @@ import { togglePerson, type Person } from '../draft';
 import { LimitNotice } from './limit-notice';
 import { PersonCheckRow } from './person-check-row';
 
-// Mirrors the q parameter of searchAdministrationUsers in contracts/openapi/v1.yaml.
+// Mirrors the q parameter of searchAdministrationUsers in contracts/openapi/paths/administration.yaml.
 const searchSchema = z.object({
   q: z
     .string()

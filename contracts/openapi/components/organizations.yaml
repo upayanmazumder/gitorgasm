@@ -1,0 +1,169 @@
+schemas:
+  Organization:
+    type: object
+    required:
+      [
+        login,
+        github_id,
+        type,
+        avatar_url,
+        installation_id,
+        repository_selection,
+        suspended,
+        repository_count,
+        last_synced_at,
+      ]
+    additionalProperties: false
+    properties:
+      login: { type: string }
+      github_id: { type: integer, format: int64 }
+      type: { type: string, enum: [Organization, User, Enterprise] }
+      avatar_url: { type: string, nullable: true }
+      installation_id: { type: integer, format: int64 }
+      repository_selection: { type: string, enum: [all, selected] }
+      suspended: { type: boolean }
+      repository_count: { type: integer, format: int64 }
+      last_synced_at: { type: string, format: date-time, nullable: true }
+  Repository:
+    type: object
+    required:
+      [
+        github_id,
+        name,
+        full_name,
+        description,
+        private,
+        fork,
+        archived,
+        visibility,
+        default_branch,
+        language,
+        stargazers,
+        pushed_at,
+        synced_at,
+      ]
+    additionalProperties: false
+    properties:
+      github_id: { type: integer, format: int64 }
+      name: { type: string }
+      full_name: { type: string }
+      description: { type: string, nullable: true }
+      private: { type: boolean }
+      fork: { type: boolean }
+      archived: { type: boolean }
+      visibility: { type: string, nullable: true }
+      default_branch: { type: string, nullable: true }
+      language: { type: string, nullable: true }
+      stargazers: { type: integer }
+      pushed_at: { type: string, format: date-time, nullable: true }
+      synced_at: { type: string, format: date-time }
+  InstallationAccess:
+    type: object
+    additionalProperties: false
+    required: [installation_id, repository_selection, suspended, permissions, events, requirements, capabilities, checked_at]
+    properties:
+      installation_id: { type: integer, format: int64 }
+      repository_selection: { type: string, enum: [all, selected] }
+      suspended: { type: boolean }
+      permissions: { type: object, additionalProperties: { type: string } }
+      events: { type: array, items: { type: string } }
+      requirements:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [key, required, granted, satisfied, feature]
+          properties:
+            key: { type: string }
+            required: { type: string, enum: [read, write, admin, subscribed] }
+            granted: { type: string }
+            satisfied: { type: boolean }
+            feature: { type: string, enum: [sync, ingest, team_scores, people, directory_sync, incremental_ingest] }
+      capabilities:
+        type: object
+        additionalProperties: false
+        required: [sync, ingest, team_scores, people]
+        properties:
+          sync: { type: boolean }
+          ingest: { type: boolean }
+          team_scores: { type: boolean }
+          people: { type: boolean }
+      checked_at: { type: string, format: date-time }
+  InstallationSyncStatus:
+    type: object
+    additionalProperties: false
+    required: [state, requested_at, started_at, finished_at, succeeded_at, next_sync_at, repositories_seen, error, people, scoring]
+    properties:
+      state: { type: string, enum: [never, queued, running, succeeded, failed] }
+      requested_at: { type: string, format: date-time, nullable: true }
+      started_at: { type: string, format: date-time, nullable: true }
+      finished_at: { type: string, format: date-time, nullable: true }
+      succeeded_at: { type: string, format: date-time, nullable: true }
+      next_sync_at:
+        type: string
+        format: date-time
+        nullable: true
+        description: When a sync may be requested again, 24 hours after the last success. Null when the last attempt did not succeed or the gap has passed.
+      repositories_seen: { type: integer, minimum: 0 }
+      error:
+        type: string
+        nullable: true
+        enum: [github_rate_limited, github_unavailable, github_forbidden, installation_not_found, installation_suspended, github_invalid, interrupted, internal_error, null]
+      people: { $ref: './common.yaml#/schemas/PeopleSyncState' }
+      scoring: { $ref: './common.yaml#/schemas/ScoringState' }
+      processing: { $ref: '#/schemas/InstallationProcessingStatus' }
+  InstallationProcessingStatus:
+    type: object
+    additionalProperties: false
+    required: [ingestion, scoring, repositories]
+    properties:
+      ingestion: { $ref: '#/schemas/InstallationProcessingStage' }
+      scoring: { $ref: '#/schemas/InstallationProcessingStage' }
+      repositories:
+        type: object
+        nullable: true
+        additionalProperties: false
+        description: Progress of the unfinished full ingestion run, or null if none exists.
+        required: [completed, total]
+        properties:
+          completed: { type: integer, format: int64, minimum: 0, description: 'Tracked repositories handled by this run, including skipped repositories.' }
+          total: { type: integer, format: int64, minimum: 0, description: Currently tracked non-deleted repositories. }
+      active_repositories:
+        type: array
+        maxItems: 8
+        description: |
+          Unfinished repositories with saved progress in the oldest open compatible ingestion run.
+          Newest checkpoints appear first, with undated checkpoints last.
+        items:
+          type: object
+          additionalProperties: false
+          required: [repository, phase, events_collected, checkpoint_at]
+          properties:
+            repository: { type: string, description: The GitHub repository full name. }
+            phase: { type: string, enum: [commits, pulls, issues, comments, review_comments] }
+            events_collected: { type: integer, format: int64, minimum: 0, description: Unique events staged for this repository in this run. }
+            checkpoint_at:
+              type: string
+              format: date-time
+              nullable: true
+              description: Last saved checkpoint time in UTC, or null for older checkpoints without a recorded time.
+  InstallationProcessingStage:
+    type: object
+    additionalProperties: false
+    required: [state, retry_at]
+    properties:
+      state:
+        type: string
+        enum: [idle, queued, running, retrying, recovering, failed, complete]
+        description: |
+          A queued stage can include a scheduled continuation. A retrying stage waits for
+          another attempt after a failure. A recovering stage has exceeded its attempt timeout
+          and still awaits queue recovery. Complete means published data is available and no
+          work for this stage remains outstanding.
+      retry_at:
+        type: string
+        format: date-time
+        nullable: true
+        description: |
+          Future scheduled not-before time in UTC, not an estimate. Null if no future time is
+          known, including when a retry is due and awaits a worker.

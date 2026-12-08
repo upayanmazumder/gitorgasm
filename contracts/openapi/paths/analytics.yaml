@@ -1,0 +1,69 @@
+/v1/organizations/{login}/analytics/overview:
+  get:
+    operationId: getOrganizationAnalytics
+    summary: Read real contribution counts and published directory totals
+    description: Bounds are half-open UTC; omitted to anchors to full ingestion coverage and omitted from selects the preceding 30 days.
+    parameters:
+      - { name: login, in: path, required: true, schema: { type: string } }
+      - { name: from, in: query, schema: { type: string, format: date-time } }
+      - { name: to, in: query, schema: { type: string, format: date-time } }
+    responses:
+      '200':
+        description: Overview and coverage/freshness state; unanchored pending bounds are null
+        content:
+          application/json:
+            schema: { $ref: '../components/analytics.yaml#/schemas/AnalyticsOverview' }
+      '304': { description: Not modified }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/contributors/{userID}:
+  get:
+    operationId: getContributorAnalytics
+    summary: Read a stable GitHub contributor's activity and paged repositories
+    parameters:
+      - { name: login, in: path, required: true, schema: { type: string } }
+      - { name: userID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      - { name: from, in: query, schema: { type: string, format: date-time } }
+      - { name: to, in: query, schema: { type: string, format: date-time } }
+      - { $ref: '../components/common.yaml#/parameters/Page' }
+      - { $ref: '../components/common.yaml#/parameters/PerPage' }
+    responses:
+      '200':
+        description: Exact contributor identity, activity totals and one repository page
+        content:
+          application/json:
+            schema: { $ref: '../components/analytics.yaml#/schemas/ContributorAnalytics' }
+      '304': { description: Not modified }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/contributors/{userID}/heatmap:
+  get:
+    operationId: getContributorHeatmap
+    summary: Read zero-filled UTC activity dates, including bot and zero-point events
+    description: |
+      end is an RFC3339 timestamp whose UTC date is included. The default is the
+      last fully covered date before ingestion's exclusive end. start is an RFC3339
+      timestamp whose UTC date opens the window; the default is 365 days. A start more
+      than a year back opens at the contributor's first active day, never inside the last
+      year, and the window never exceeds 3650 days. Bounds are null and days empty only
+      when history has never completed and no end is supplied.
+    parameters:
+      - { name: login, in: path, required: true, schema: { type: string } }
+      - { name: userID, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      - { name: start, in: query, schema: { type: string, format: date-time } }
+      - { name: end, in: query, schema: { type: string, format: date-time } }
+    responses:
+      '200':
+        description: UTC date buckets; to is the exclusive UTC day after the requested end date
+        content:
+          application/json:
+            schema: { $ref: '../components/analytics.yaml#/schemas/ContributorHeatmap' }
+      '304': { description: Not modified }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }

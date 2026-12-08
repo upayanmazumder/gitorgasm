@@ -1,0 +1,369 @@
+/v1/organizations/{login}/administration:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+  get:
+    operationId: administrationCapabilities
+    summary: Check live organization owner and GitHub App Members write capability
+    description: |
+      Resolves the caller's current installation grant before any GitHub request.
+      Uses the exact session's GitHub App user token and live organization membership.
+      Non-owners or missing Members write permission receive can_manage=false, not a
+      fabricated success for expired tokens or GitHub outages. Reauthenticate through
+      /v1/auth/login when github_reauthentication_required is returned.
+    responses:
+      '200':
+        description: Live capability, including the signed-in GitHub actor
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [data]
+              properties:
+                data: { $ref: '../components/administration.yaml#/schemas/AdministrationCapability' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/administration/users:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+  get:
+    operationId: searchAdministrationUsers
+    summary: Search one bounded page of public GitHub users
+    description: |
+      Requires a live organization Owner, but not App Members write. The upstream public search request sends no
+      authentication. Input is lowercased and spaces collapsed; a fixed type:user
+      restriction is appended. Cursors are bound to actor, organization and normalized
+      query. No caller-provided GitHub URL is accepted.
+      Results are cached for 45 seconds by normalized query and page. Uncached searches
+      spend the shared unauthenticated GitHub quota, so each actor may make 4 and each
+      installation 6 per minute; beyond that the response is 429 search_rate_limited
+      with Retry-After.
+    parameters:
+      - name: q
+        in: query
+        required: true
+        schema: { type: string, minLength: 2, maxLength: 64, pattern: '^[A-Za-z0-9_ -]+$' }
+      - { $ref: '../components/administration.yaml#/parameters/AdministrationCursor' }
+    responses:
+      '200':
+        description: Public users; incomplete_results is preserved from GitHub
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationSearchPage' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/administration/teams:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+  get:
+    operationId: listAdministrationTeams
+    summary: List one page of existing teams using the owner's user token
+    description: Requires a live organization Owner, but not App Members write; descriptions and privacy metadata are not returned.
+    parameters:
+      - { $ref: '../components/administration.yaml#/parameters/AdministrationCursor' }
+    responses:
+      '200':
+        description: Team identities
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationTeamPage' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/administration/members:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+  get:
+    operationId: listAdministrationMembers
+    summary: List a page of mirrored organization members and their roles, sortable by login or role
+    description: |
+      Requires a live organization Owner, but not App Members write. Roles come from the last completely published
+      directory; admin means organization Owner. State exposes directory freshness.
+      Optional q is a case-insensitive literal substring of the login.
+    parameters:
+      - { name: role, in: query, schema: { type: string, enum: [all, member, admin], default: all } }
+      - { name: sort, in: query, schema: { type: string, enum: [login, role], default: login }, description: 'Other values return 400 invalid_sort.' }
+      - { $ref: '../components/common.yaml#/parameters/SortOrder' }
+      - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+      - { $ref: '../components/common.yaml#/parameters/Page' }
+      - { $ref: '../components/common.yaml#/parameters/PerPage' }
+    responses:
+      '200':
+        description: Current member identities
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationUserPage' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/administration/invitations:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+  get:
+    operationId: listAdministrationInvitations
+    summary: List mirrored pending invitations without invitee emails
+    description: |
+      Requires a live organization Owner, but not App Members write. Nullable invitee identity means unresolved,
+      never a fabricated username. State exposes last complete directory publication.
+      Ordered by invitation time, newest first.
+    parameters:
+      - { $ref: '../components/common.yaml#/parameters/Page' }
+      - { $ref: '../components/common.yaml#/parameters/PerPage' }
+    responses:
+      '200':
+        description: Pending invitation identities and directory freshness
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationInvitationPage' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v2/organizations/{login}/administration/operations:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+  get:
+    operationId: listAdministrationOperations
+    summary: List the current actor's administration receipts, newest first
+    description: |
+      Requires a current installation grant and live owner capability. Pages are
+      scoped to the actor and organization. Summaries omit target results.
+      Interrupted job states are projected without modifying durable state.
+    parameters:
+      - { $ref: '../components/common.yaml#/parameters/Page' }
+      - { $ref: '../components/common.yaml#/parameters/PerPage' }
+    responses:
+      '200':
+        description: Actor-only receipt history
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationPage' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+  post:
+    operationId: submitAdministrationOperation
+    summary: Prepare a read-only plan or enqueue an explicitly reviewed execution
+    description: |
+      Requires the same-origin Origin header, a current grant, a usable session-bound
+      GitHub user token, live organization Owner membership and App Members write.
+      Maximum JSON body size is 16 KiB. Unknown fields, trailing JSON and invalid
+      field combinations are rejected before GitHub authorization requests.
+      Trim usernames, remove one leading @, deduplicate case-insensitively in input
+      order, and accept at most 50 unique safe usernames. Managed-user underscores
+      are supported. Explicit member role for invite/team is equivalent to omission.
+      Mode is required: plan performs read-only prechecks and becomes ready for one
+      hour; execute repeats prechecks before each write. Team creation supplies no
+      wire targets and creates one durable name reference, never a guessed slug.
+      Operation, typed targets, River job and audit event commit in one transaction.
+      The same actor/organization/key and canonical payload returns the same receipt
+      without another job. Changed payload returns 409. No automatic mutation retry.
+      An actor may have at most 3, and an installation at most 5, outstanding queued,
+      running or planning operations; ready plans do not hold a slot. Further new
+      submissions return 429 too_many_operations with Retry-After; replays are unaffected.
+    parameters:
+      - { $ref: '../components/administration.yaml#/parameters/AdministrationIdempotencyKey' }
+      - { $ref: '../components/administration.yaml#/parameters/FrontendOrigin' }
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '../components/administration.yaml#/schemas/AdministrationRequest' }
+    responses:
+      '202':
+        description: Queued/running receipt, including an idempotent active replay
+        headers:
+          Location:
+            description: Relative URL of this actor's operation receipt
+            schema: { type: string }
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
+      '200':
+        description: Idempotent replay of a completed or interrupted receipt
+        headers:
+          Location:
+            description: Relative URL of this actor's operation receipt
+            schema: { type: string }
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '415': { $ref: '../components/common.yaml#/responses/Error' }
+      '422': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v2/organizations/{login}/administration/operations/{id}:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOperationID' }
+  get:
+    operationId: getAdministrationOperation
+    summary: Read an actor-only durable operation receipt
+    description: |
+      Requires the current installation grant, live owner capability and original
+      actor. Cross-actor and cross-tenant receipts return 404. Missing/terminal River
+      jobs or attempts older than 30 minutes project an interrupted terminal receipt:
+      running targets become unknown/outcome_unknown, queued targets become
+      not_attempted/interrupted, completed results remain intact. Ready plans are
+      terminal for their plan job and never project interrupted merely because that
+      job completed. Historical login receipts remain readable. GET never writes.
+    responses:
+      '200':
+        description: Durable results or a derived interrupted view
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '502': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v2/organizations/{login}/administration/operations/{id}/execute:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOperationID' }
+  post:
+    operationId: executeAdministrationPlan
+    summary: Confirm an original-actor ready plan as a new execution receipt
+    description: |
+      Requires current live Owner capability and a ready, nonexpired plan belonging
+      to this actor/account. No request body. Canonical identity includes immutable
+      plan ID and intent; the plan remains unchanged. Execution binds the current
+      session, repeats all live prechecks and never trusts predictions as authority.
+      Same-key replay returns the same execution/job, even after the plan expires.
+      A not-ready plan returns 409 plan_not_ready; expiry returns 409 plan_expired.
+    parameters:
+      - { $ref: '../components/administration.yaml#/parameters/AdministrationIdempotencyKey' }
+      - { $ref: '../components/administration.yaml#/parameters/FrontendOrigin' }
+    responses:
+      '202':
+        description: New or existing active execution
+        headers:
+          Location: { schema: { type: string }, description: Relative v2 execution receipt URL. }
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
+      '200':
+        description: Existing terminal execution
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v2/organizations/{login}/administration/operations/{id}/cancel:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOperationID' }
+  post:
+    operationId: cancelAdministrationOperation
+    summary: Idempotently stop an original actor's plan or remaining execution targets
+    description: |
+      No request body. Queued work and ready plans interrupt immediately; a running
+      worker observes cancellation before its next target. An in-flight write may
+      still have an unknown outcome. Terminal execution cancellation is unchanged.
+      River cancellation alone is never treated as proof that a write did not happen.
+    parameters:
+      - { $ref: '../components/administration.yaml#/parameters/FrontendOrigin' }
+    responses:
+      '200':
+        description: Current receipt with durable cancellation state
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v2/organizations/{login}/administration/operations/{id}/events:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOperationID' }
+  get:
+    operationId: streamAdministrationOperation
+    summary: Stream current receipt snapshots with polling-compatible reconnects
+    description: |
+      event: receipt contains bare AdministrationOperation JSON immediately, then
+      only on change. Ready/completed/interrupted receipts are followed by event: end.
+      Reconnect always sends current state, ignoring Last-Event-ID. Polls once per
+      second, heartbeats every 15 seconds, closes after 15 minutes without cancelling
+      the operation. Exact session/grant/live Owner capability rechecks occur every
+      15 seconds. No idle database connection is held. Authentication errors before
+      headers use Error; access loss after headers closes the stream.
+    responses:
+      '200':
+        description: Receipt snapshot events and heartbeat comments
+        content:
+          text/event-stream:
+            schema: { type: string }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+/v1/organizations/{login}/administration/audit:
+  parameters:
+    - { $ref: '../components/administration.yaml#/parameters/AdministrationOrganization' }
+  get:
+    operationId: listAdministrationAudit
+    summary: Read owner-only tenant audit history with exact-action filtering
+    description: |
+      Pages are ordered newest first and scoped to the actor, installation and exact action.
+      Historical null-tenant rows are not guessed into an organization. Metadata
+      contains safe outcome facts, never administration usernames, payloads or tokens.
+    parameters:
+      - { name: action, in: query, schema: { type: string, minLength: 1, maxLength: 100, pattern: '^[a-z][a-z_]*(\.[a-z][a-z_]*)+$' }, description: 'Exact action, not a wildcard or prefix.' }
+      - { $ref: '../components/common.yaml#/parameters/Page' }
+      - { $ref: '../components/common.yaml#/parameters/PerPage' }
+      - { name: order, in: query, schema: { type: string, enum: [asc, desc], default: desc }, description: 'Order by occurrence time. Other values return 400 invalid_sort.' }
+    responses:
+      '200':
+        description: Tenant-scoped audit page
+        content:
+          application/json:
+            schema: { $ref: '../components/administration.yaml#/schemas/AdministrationAuditPage' }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '404': { $ref: '../components/common.yaml#/responses/Error' }
+      default: { $ref: '../components/common.yaml#/responses/Error' }

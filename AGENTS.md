@@ -38,6 +38,6 @@ make manifests # render and validate Kubernetes manifests
 - Jobs that follow a data change use `InsertTx` in the same transaction.
 - A sync pass may mark rows deleted only after every page succeeded.
 - Never log or commit tokens, cookies, webhook payloads, or data exports.
-- Change `contracts/openapi/v1.yaml` together with handlers. Tests enforce the contract.
+- Change the contract together with handlers. Tests enforce the contract. `contracts/openapi/v1.yaml` indexes the per-domain files in `paths/` and `components/`. Add an index entry for every new path or component (see CONTRIBUTING.md).
 - Do not add a new service, database, or broker without an ADR.
 - Production deploys from `main` of this repository through Argo CD. Change `deploy/` only by pull request. Never apply manifests to the live cluster by hand. Put Secrets only as SOPS-encrypted files in `deploy/argocd`.

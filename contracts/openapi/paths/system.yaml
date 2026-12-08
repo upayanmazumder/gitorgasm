@@ -1,0 +1,59 @@
+/healthz:
+  get:
+    summary: Liveness probe
+    security: []
+    responses:
+      '200':
+        description: Process is alive
+        content:
+          application/json:
+            schema: { $ref: '../components/system.yaml#/schemas/Status' }
+/readyz:
+  get:
+    summary: Readiness probe. Ready only when PostgreSQL answers.
+    security: []
+    responses:
+      '200':
+        description: Ready
+        content:
+          application/json:
+            schema: { $ref: '../components/system.yaml#/schemas/Status' }
+      '503':
+        description: Not ready
+        content:
+          application/json:
+            schema: { $ref: '../components/system.yaml#/schemas/Status' }
+/webhooks/github:
+  post:
+    summary: GitHub App webhook receiver (HMAC-SHA256 signed)
+    security: []
+    parameters:
+      - { name: X-Hub-Signature-256, in: header, required: true, schema: { type: string } }
+      - { name: X-GitHub-Delivery, in: header, required: true, schema: { type: string } }
+      - { name: X-GitHub-Event, in: header, required: true, schema: { type: string } }
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: { type: object }
+    responses:
+      default: { $ref: '../components/common.yaml#/responses/Error' }
+      '202':
+        description: Stored for asynchronous processing
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accepted, duplicate]
+              properties:
+                accepted: { type: boolean }
+                duplicate: { type: boolean }
+      '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '503':
+        description: |
+          Both intake slots are busy (`busy`; GitHub redelivers) or the GitHub App is not configured.
+        content:
+          application/json:
+            schema: { $ref: '../components/common.yaml#/schemas/Error' }
