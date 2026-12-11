@@ -187,28 +187,33 @@ func TombstoneUnseenRepositoriesWithDelta(ctx context.Context, q store.DBTX, ins
 	return RepositorySyncDelta{ScoreAffected: row.Total > 0, PublicExposed: row.PublicDeleted}, nil
 }
 
-// InvalidateMetadataSnapshots deletes any exposed public snapshot and bumps the scoring generation when score-visible metadata changed.
+// InvalidateMetadataSnapshots bumps the scoring generation when score-visible metadata changed or a
+// public repository was exposed, then deletes the public snapshots when one was exposed. The bump
+// comes first: it takes the scoring_state row lock, so a scoring job that read the old rows either
+// commits before the delete or fails the generation check afterward and cannot republish them.
 func InvalidateMetadataSnapshots(ctx context.Context, q store.DBTX, installationID int64, delta RepositorySyncDelta) (MetadataScoreUpdate, bool, error) {
+	var update MetadataScoreUpdate
+	changed := false
+	if delta.PublicExposed || delta.ScoreAffected {
+		row, err := queries.BumpMetadataScoringGeneration(ctx, q, installationID)
+		switch {
+		case err == nil:
+			update = MetadataScoreUpdate{
+				Generation:        row.Generation,
+				InputProvisional:  row.InputProvisional,
+				ProvisionalBucket: row.ProvisionalBucket,
+			}
+			changed = true
+		case !errors.Is(err, pgx.ErrNoRows):
+			return MetadataScoreUpdate{}, false, err
+		}
+	}
 	if delta.PublicExposed {
 		if err := queries.DeletePublicSnapshots(ctx, q, installationID); err != nil {
 			return MetadataScoreUpdate{}, false, err
 		}
 	}
-	if !delta.ScoreAffected {
-		return MetadataScoreUpdate{}, false, nil
-	}
-	row, err := queries.BumpMetadataScoringGeneration(ctx, q, installationID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return MetadataScoreUpdate{}, false, nil
-		}
-		return MetadataScoreUpdate{}, false, err
-	}
-	return MetadataScoreUpdate{
-		Generation:        row.Generation,
-		InputProvisional:  row.InputProvisional,
-		ProvisionalBucket: row.ProvisionalBucket,
-	}, true, nil
+	return update, changed, nil
 }
 
 // SyncStarted records the start of a sync attempt.

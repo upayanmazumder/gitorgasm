@@ -2,6 +2,7 @@ package jobs_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
@@ -106,6 +108,20 @@ func TestSyncDropsPublicSnapshotWhenLaterPageFails(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM score_snapshots WHERE installation_id = $1 AND query_key = 'public'`, instID).Scan(&snapshots); err != nil || snapshots != 0 {
 		t.Fatalf("public snapshots after failed pass = %d (%v), want 0", snapshots, err)
+	}
+	// A scoring job that read the repositories while public must not republish them.
+	var generation int64
+	if err := pool.QueryRow(ctx, `SELECT generation FROM scoring_state WHERE installation_id = $1`, instID).Scan(&generation); err != nil || generation <= 1 {
+		t.Fatalf("scoring generation after failed pass = %d (%v), want it bumped past 1", generation, err)
+	}
+	err := store.WithWorker(ctx, testdb.Worker(t, pool), instID, func(tx pgx.Tx) error {
+		return scores.StoreWorkerPublicSnapshot(ctx, tx, instID, 1, time.Now(), json.RawMessage(`{"contributors":[],"repositories":[]}`))
+	})
+	if !errors.Is(err, scores.ErrStaleGeneration) {
+		t.Fatalf("stale public snapshot err = %v, want ErrStaleGeneration", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM score_snapshots WHERE installation_id = $1 AND query_key = 'public'`, instID).Scan(&snapshots); err != nil || snapshots != 0 {
+		t.Fatalf("public snapshots after stale write = %d (%v), want 0", snapshots, err)
 	}
 }
 
