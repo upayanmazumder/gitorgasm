@@ -74,6 +74,22 @@ describe('People request review', () => {
     expect(api.to('POST', '/operations')).toHaveLength(0);
   });
 
+  it.each(['Member', 'Organization owner'])(
+    'warns that GitHub may invite someone who leaves during a role change to %s',
+    async role => {
+      const api = mockApi();
+      const { user } = renderPeople();
+      await choose(user, 'Change organization role');
+      await paste(user, 'alice');
+      await choose(user, role);
+      await review(user);
+      expect(
+        screen.getByText(/GitHub may invite them back instead of changing their role/)
+      ).toHaveTextContent('The request then stops, and people after them are not tried.');
+      expect(api.to('POST', '/operations')).toHaveLength(0);
+    }
+  );
+
   it('acknowledges team membership that may invite unconfirmed members', async () => {
     const api = mockApi({
       'GET /members': () => ({

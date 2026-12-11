@@ -208,7 +208,11 @@ concurrency 4), including the extra administration worker and lock headroom.
   GitHub's role endpoint can invite a nonmember. A concurrent removal between the
   membership check and the write cannot be excluded atomically. If GitHub returns
   a pending or unexpected state, the item becomes `unknown/membership_changed`.
-  Stop the remaining batch. The review warns about this upstream race.
+  Stop the remaining batch; its targets become `not_attempted/membership_changed`
+  with copy that says they were not tried. The review warns about this upstream race.
+  Rechecked on 2026-12-11 against docs.github.com and the pinned description:
+  `orgs/set-membership-for-user` accepts only `role`, with no precondition header
+  or members-only option, so no conditional update exists.
 - Member removal no-ops on absent membership and forbids stable-ID self-removal.
   Team-member removal affects only the selected membership, including an explicitly
   selected maintainer; it never silently rewrites another role.

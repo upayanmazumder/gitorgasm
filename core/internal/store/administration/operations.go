@@ -293,7 +293,7 @@ func readOperation(ctx context.Context, q store.DBTX, id string) (Operation, err
 
 func withMessage(target TargetResult) TargetResult {
 	if target.Code != nil {
-		message := OutcomeMessage(*target.Code)
+		message := TargetMessage(target.Status, *target.Code)
 		target.Message = &message
 	}
 	return target

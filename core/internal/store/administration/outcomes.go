@@ -1,5 +1,14 @@
 package administration
 
+// TargetMessage is the receipt copy for one target. A batch stop copies the
+// stopping code to targets that were never tried, so their copy says so.
+func TargetMessage(status, code string) string {
+	if status == "not_attempted" && code == "membership_changed" {
+		return "Another user's membership changed during this role change, so this user was not attempted."
+	}
+	return OutcomeMessage(code)
+}
+
 // OutcomeMessage maps persisted outcome codes to fixed product copy. Neither the
 // database nor public receipts ever store or echo an upstream error message.
 // Unknown codes return empty text and are rejected by mutation helpers.
