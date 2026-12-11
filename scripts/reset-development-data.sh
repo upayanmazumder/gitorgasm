@@ -83,7 +83,7 @@ DECLARE
     'audit_events_id_seq', 'contribution_runs_id_seq', 'goose_db_version_id_seq',
     'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'
   ];
-  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"c53ab6365a112cf4b521eb895a9edc6e"}';
+  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"752a6cc53f40db7d715c84feb7e15abd"}';
   trigger_hashes constant jsonb := '{
     "staged_contributions.count_staged_checkpoint_events":"fa9c0d0a8a7f156449eedac9ca1fbe1e",
     "score_snapshots.require_provisional_snapshot":"0d54a577e59596576aa12878698750ad",

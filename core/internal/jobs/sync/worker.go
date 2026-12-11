@@ -126,6 +126,11 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 			}
 			delta.ScoreAffected = delta.ScoreAffected || pageDelta.ScoreAffected
 			delta.PublicExposed = delta.PublicExposed || pageDelta.PublicExposed
+			if pageDelta.PublicExposed {
+				// Drop public snapshots with the page: a later failure retries against rows already updated.
+				_, _, err := tenancy.InvalidateMetadataSnapshots(ctx, tx, id, tenancy.RepositorySyncDelta{PublicExposed: true})
+				return err
+			}
 			return nil
 		}); err != nil {
 			return err

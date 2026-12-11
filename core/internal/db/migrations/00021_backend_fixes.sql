@@ -18,11 +18,11 @@ BEGIN
     IF target_installation IS NULL OR target_installation <= 0 OR coalesce(cardinality(repo_ids), 0) = 0 THEN
         RETURN '{}'::bigint[];
     END IF;
-    IF NOT (
+    IF (
         (session_user = 'gitorgasm_worker'
          AND target_installation = NULLIF(current_setting('app.installation_id', true), '')::bigint)
         OR pg_has_role(session_user, (SELECT c.relowner FROM pg_catalog.pg_class c WHERE c.oid = 'public.repositories'::regclass), 'MEMBER')
-    ) THEN
+    ) IS NOT TRUE THEN
         RAISE EXCEPTION 'permission denied for repository transfer' USING ERRCODE = '42501';
     END IF;
 

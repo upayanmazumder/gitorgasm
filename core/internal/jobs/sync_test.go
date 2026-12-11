@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -72,6 +73,39 @@ func TestSyncSnoozesOnRateLimitWithoutTombstoning(t *testing.T) {
 	_ = pool.QueryRow(context.Background(), `SELECT last_error FROM sync_state WHERE installation_id = $1`, instID).Scan(&lastErr)
 	if lastErr == nil || *lastErr != "github_rate_limited" {
 		t.Fatalf("last_error = %v", lastErr)
+	}
+}
+
+func TestSyncDropsPublicSnapshotWhenLaterPageFails(t *testing.T) {
+	f := &fakeGitHub{rateLimitPage: 2}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	ctx := t.Context()
+	// Repository 100 (api) is public here and private on the first GitHub page.
+	if _, err := pool.Exec(ctx, `INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
+		VALUES (100, $1, 100, 'api', 'acme/api', false, false, false, now() - interval '1 hour')`, instID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, scored_generation, data_as_of, input_version)
+		VALUES ($1, 1, 1, now(), 3)`, instID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO score_snapshots (installation_id, generation, query_key, result)
+		VALUES ($1, 1, 'public', '{"contributors":[],"repositories":[]}')`, instID); err != nil {
+		t.Fatal(err)
+	}
+	w := &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}
+	var snooze *river.JobSnoozeError
+	if err := work(t, w); !errors.As(err, &snooze) {
+		t.Fatalf("err = %v, want snooze from the failing second page", err)
+	}
+	var private bool
+	var snapshots int
+	if err := pool.QueryRow(ctx, `SELECT private FROM repositories WHERE github_id = 100`).Scan(&private); err != nil || !private {
+		t.Fatalf("first page did not commit the private change: private=%v err=%v", private, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM score_snapshots WHERE installation_id = $1 AND query_key = 'public'`, instID).Scan(&snapshots); err != nil || snapshots != 0 {
+		t.Fatalf("public snapshots after failed pass = %d (%v), want 0", snapshots, err)
 	}
 }
 
@@ -196,6 +230,27 @@ func TestSyncPublishesWithSingleWorkerConnection(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'ingest_incremental'
 		AND args->>'installation_id' = $1::bigint::text`, instID).Scan(&incremental); err != nil || incremental != 1 {
 		t.Fatalf("incremental jobs for durable work = %d, %v", incremental, err)
+	}
+}
+
+func TestReleaseTransferredRepositoriesRefusesWorkerWithoutTenantContext(t *testing.T) {
+	pool, _ := setup(t, &fakeGitHub{})
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO accounts (github_id, login, type) VALUES (100, 'acme', 'Organization'), (200, 'target', 'Organization');
+		INSERT INTO installations (github_id, account_id, repository_selection) VALUES (10, 100, 'all'), (20, 200, 'all');
+		INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
+		VALUES (500, 10, 100, 'moved', 'acme/moved', false, false, false, now())`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := testdb.Worker(t, pool).Exec(ctx, `SELECT public.app_release_transferred_repositories(20, ARRAY[500]::bigint[])`)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+		t.Fatalf("worker without app.installation_id: err = %v, want SQLSTATE 42501", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM repositories WHERE github_id = 500`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("repository survived = %d (%v), want 1", n, err)
 	}
 }
 

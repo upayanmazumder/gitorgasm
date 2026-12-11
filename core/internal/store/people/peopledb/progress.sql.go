@@ -191,7 +191,8 @@ WITH active AS MATERIALIZED (
 	WHERE r.installation_id = a.github_id AND r.started_at < $2::timestamptz
 ), existing AS MATERIALIZED (
 	SELECT r.id, r.installation_id, r.cursor, r.started_at FROM people_sync_runs r
-	JOIN active a ON a.github_id = r.installation_id ORDER BY r.id DESC LIMIT 1
+	JOIN active a ON a.github_id = r.installation_id
+	WHERE r.started_at >= $2::timestamptz ORDER BY r.id DESC LIMIT 1
 ), created AS (
 	INSERT INTO people_sync_runs (installation_id, cursor, started_at)
 	SELECT github_id, '{"resource":"teams","page_number":1}'::jsonb, $3::timestamptz FROM active
