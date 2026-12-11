@@ -320,6 +320,10 @@ func TestChangedMembershipOutcomeStopsWithoutOverwritingUnknownResult(t *testing
 		if target.Status != want || target.Code == nil || *target.Code != "membership_changed" || target.Message == nil {
 			t.Fatalf("target %d = %+v", position, target)
 		}
+		// Only the attempted target is told to check its own membership on GitHub.
+		if attempted := strings.Contains(*target.Message, "Check the person's membership"); attempted != (position == 0) {
+			t.Fatalf("target %d message = %q", position, *target.Message)
+		}
 	}
 }
 

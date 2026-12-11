@@ -34,8 +34,15 @@ the actual invitation IDs rather than an invented username.
 
 Adding an existing team member does not overwrite a maintainer's role. Role
 changes reject known nonmembers; self-demotion and self-removal are blocked.
-GitHub can invite someone removed concurrently during a role change. An unexpected
-membership state stops the batch with an uncertain result.
+A role change can invite someone back by mistake. Gitorgasm checks that each
+person is an active member, then asks GitHub to change the role. If the person
+leaves the organization between those two steps, GitHub sends them an invitation
+instead. GitHub has no way to make the change only for current members, so this
+cannot be prevented. The review screen warns about it.
+
+When it happens, that person shows **Not confirmed**: check their membership on
+GitHub and cancel the invitation if it was not wanted. The request stops, and
+the people after them show **Not tried**. Use **Review again** to retry only them.
 
 ## Follow and recover results
 
