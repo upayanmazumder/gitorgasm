@@ -291,12 +291,49 @@ func TestSyncTransfersRepositoryAcrossTenantsUnderRLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := testdb.Worker(t, pool)
-	if err := store.WithWorker(ctx, worker, 20, func(tx pgx.Tx) error {
-		_, err := tenancy.SyncRepositoriesPage(ctx, tx, 20, []models.Repository{{
-			ID: 500, Name: "moved", FullName: "target/moved", Owner: models.Owner{ID: 200},
-		}}, time.Now().UTC())
-		return err
+	transferErr := make(chan error, 1)
+	if err := store.WithWorker(ctx, worker, 10, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM scoring_state WHERE installation_id = 10 FOR UPDATE`); err != nil {
+			return err
+		}
+		go func() {
+			transferErr <- store.WithWorker(ctx, worker, 20, func(tx pgx.Tx) error {
+				_, err := tenancy.SyncRepositoriesPage(ctx, tx, 20, []models.Repository{{
+					ID: 500, Name: "moved", FullName: "target/moved", Owner: models.Owner{ID: 200},
+				}}, time.Now().UTC())
+				return err
+			})
+		}()
+
+		waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			var blocked bool
+			if err := pool.QueryRow(waitCtx, `SELECT EXISTS (
+				SELECT FROM pg_stat_activity WHERE datname = current_database()
+				AND $1 = ANY(pg_blocking_pids(pid))
+			)`, int64(tx.Conn().PgConn().PID())).Scan(&blocked); err != nil {
+				return err
+			}
+			if blocked {
+				break
+			}
+			select {
+			case <-waitCtx.Done():
+				return waitCtx.Err()
+			case <-ticker.C:
+			}
+		}
+		// The transfer must not lock the public snapshot while it waits for scoring.
+		var snapshot int
+		return tx.QueryRow(ctx, `SELECT 1 FROM score_snapshots
+			WHERE installation_id = 10 AND query_key = 'public' FOR UPDATE NOWAIT`).Scan(&snapshot)
 	}); err != nil {
+		t.Fatalf("transfer must wait for scoring before locking the public snapshot: %v", err)
+	}
+	if err := <-transferErr; err != nil {
 		t.Fatalf("transfer upsert under RLS: %v", err)
 	}
 	var inst int64
@@ -306,5 +343,15 @@ func TestSyncTransfersRepositoryAcrossTenantsUnderRLS(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM score_snapshots WHERE installation_id = 10 AND query_key = 'public'`).Scan(&pubCount); err != nil || pubCount != 0 {
 		t.Fatalf("old installation public snapshot count = %d (%v), want 0", pubCount, err)
+	}
+	var generation int64
+	if err := pool.QueryRow(ctx, `SELECT generation FROM scoring_state WHERE installation_id = 10`).Scan(&generation); err != nil || generation <= 1 {
+		t.Fatalf("old installation scoring generation = %d (%v), want it bumped past 1", generation, err)
+	}
+	err := store.WithWorker(ctx, worker, 10, func(tx pgx.Tx) error {
+		return scores.StoreWorkerPublicSnapshot(ctx, tx, 10, 1, time.Now(), json.RawMessage(`{"contributors":[],"repositories":[]}`))
+	})
+	if !errors.Is(err, scores.ErrStaleGeneration) {
+		t.Fatalf("stale public snapshot err = %v, want ErrStaleGeneration", err)
 	}
 }
