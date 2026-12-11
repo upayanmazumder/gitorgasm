@@ -116,6 +116,10 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 		code = "installation_suspended"
 		return nil
 	}
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
 	var delta tenancy.RepositorySyncDelta
 	err = w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
 		seen += len(page)
@@ -126,12 +130,19 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 			}
 			delta.ScoreAffected = delta.ScoreAffected || pageDelta.ScoreAffected
 			delta.PublicExposed = delta.PublicExposed || pageDelta.PublicExposed
-			if pageDelta.PublicExposed {
-				// Drop public snapshots with the page: a later failure retries against rows already updated.
-				_, _, err := tenancy.InvalidateMetadataSnapshots(ctx, tx, id, tenancy.RepositorySyncDelta{PublicExposed: true})
+			if !pageDelta.PublicExposed {
+				return nil
+			}
+			// Fence and drop public snapshots with the page: a later failure retries against rows already
+			// updated, and a scoring job for the old generation can no longer republish them.
+			update, changed, err := tenancy.InvalidateMetadataSnapshots(ctx, tx, id, pageDelta)
+			if err != nil {
 				return err
 			}
-			return nil
+			if changed && update.InputProvisional && update.ProvisionalBucket != nil {
+				_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: id, Bucket: *update.ProvisionalBucket}, nil)
+			}
+			return err
 		}); err != nil {
 			return err
 		}
@@ -140,10 +151,6 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 	if err != nil {
 		code = execution.GitHubFailureCode(err)
 		return execution.RetryDecision(err)
-	}
-	client, err := execution.InsertClient(ctx, w.Pool)
-	if err != nil {
-		return err
 	}
 	result = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		tombstoneDelta, err := tenancy.TombstoneUnseenRepositoriesWithDelta(ctx, tx, id, started)
