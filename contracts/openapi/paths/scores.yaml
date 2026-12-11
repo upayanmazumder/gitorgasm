@@ -28,6 +28,7 @@
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/query:
@@ -103,6 +104,7 @@
             schema: { type: string }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
@@ -128,6 +130,7 @@
                   type: array
                   items: { $ref: '../components/scores.yaml#/schemas/ScorePreset' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/presets/{name}:
   put:
@@ -175,6 +178,7 @@
         content:
           application/json:
             schema: { $ref: '../components/common.yaml#/schemas/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/presets/{name}/active:
   put:
     summary: Activate a scoring preset as a current live organization owner.

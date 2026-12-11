@@ -1,6 +1,7 @@
 package administration
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"unicode"
@@ -31,19 +32,20 @@ func (h *Handler) Members(w http.ResponseWriter, r *http.Request, u *identity.Se
 		return
 	}
 	query := r.URL.Query()
-	role := query.Get("role")
-	if role == "" {
-		role = "all"
+	role := "all"
+	if query.Has("role") {
+		role = query.Get("role")
 	}
 	if role != "all" && role != "member" && role != "admin" {
 		response.Error(w, r, http.StatusBadRequest, "invalid_role", "role must be all, member or admin")
 		return
 	}
-	search := strings.TrimSpace(query.Get("q"))
-	if !utf8.ValidString(search) || strings.ContainsFunc(search, unicode.IsControl) || utf8.RuneCountInString(search) > 100 {
+	rawSearch := query.Get("q")
+	if !utf8.ValidString(rawSearch) || strings.ContainsFunc(rawSearch, unicode.IsControl) || utf8.RuneCountInString(rawSearch) > 100 {
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must be at most 100 characters without control characters")
 		return
 	}
+	search := strings.TrimSpace(rawSearch)
 	page, err := paging.Parse(query)
 	if err != nil {
 		paging.WriteError(w, r)
@@ -58,7 +60,7 @@ func (h *Handler) Members(w http.ResponseWriter, r *http.Request, u *identity.Se
 		return
 	}
 	var out memberPage
-	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
 		data, total, err := people.ListMembers(r.Context(), tx, u.UserID, access.InstallationID, role, search,
 			sort.Key, sort.Descending, page.Offset(), page.PerPage)
 		if err != nil {
@@ -68,6 +70,10 @@ func (h *Handler) Members(w http.ResponseWriter, r *http.Request, u *identity.Se
 		out.State, err = people.State(r.Context(), tx, u.UserID, access.InstallationID)
 		return err
 	})
+	if errors.Is(err, store.ErrNotFound) {
+		response.Error(w, r, http.StatusNotFound, "organization_not_found", "organization not found")
+		return
+	}
 	if err != nil {
 		response.InternalError(h.Log, w, r, err)
 		return
@@ -89,7 +95,7 @@ func (h *Handler) Invitations(w http.ResponseWriter, r *http.Request, u *identit
 		return
 	}
 	var out invitationPage
-	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
 		data, total, err := people.ListInvitations(r.Context(), tx, u.UserID, access.InstallationID, page.Offset(), page.PerPage)
 		if err != nil {
 			return err
@@ -98,6 +104,10 @@ func (h *Handler) Invitations(w http.ResponseWriter, r *http.Request, u *identit
 		out.State, err = people.State(r.Context(), tx, u.UserID, access.InstallationID)
 		return err
 	})
+	if errors.Is(err, store.ErrNotFound) {
+		response.Error(w, r, http.StatusNotFound, "organization_not_found", "organization not found")
+		return
+	}
 	if err != nil {
 		response.InternalError(h.Log, w, r, err)
 		return

@@ -26,7 +26,7 @@
 			SELECT CASE WHEN seed THEN p.reset_at ELSE b.reset_at END,
 			       CASE WHEN seed THEN greatest(0, p.remaining - (b.pending - 1))
 			            WHEN same_window THEN least(b.remaining, p.remaining) ELSE b.remaining END,
-			       CASE WHEN seed THEN 0 WHEN current_generation AND b.reset_at IS NULL THEN b.pending - 1
+			       CASE WHEN seed THEN 0 WHEN current_generation AND b.reset_at IS NULL THEN greatest(0, b.pending - 1)
 			            ELSE b.pending END,
 			       greatest(b.retry_until, CASE WHEN p.retry_until > statement_timestamp() THEN p.retry_until END,
 			                CASE WHEN current_generation AND b.reset_at > statement_timestamp()
@@ -71,7 +71,7 @@
 			SELECT CASE WHEN seed THEN p.reset_at ELSE b.reset_at END,
 			       CASE WHEN seed THEN greatest(0, p.remaining - (b.pending - 1))
 			            WHEN same_window THEN least(b.remaining, p.remaining) ELSE b.remaining END,
-			       CASE WHEN seed THEN 0 WHEN current_generation AND b.reset_at IS NULL THEN b.pending - 1
+			       CASE WHEN seed THEN 0 WHEN current_generation AND b.reset_at IS NULL THEN greatest(0, b.pending - 1)
 			            ELSE b.pending END,
 			       greatest(b.retry_until, CASE WHEN p.retry_until > statement_timestamp() THEN p.retry_until END,
 			                CASE WHEN current_generation AND b.reset_at > statement_timestamp()

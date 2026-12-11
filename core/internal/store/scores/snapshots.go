@@ -19,15 +19,16 @@ var ErrStaleGeneration = errors.New("scoring generation changed")
 const MaxQuerySnapshots = 200
 
 type ScoringState struct {
-	Generation       int64      `json:"generation"`
-	ScoredGeneration int64      `json:"scored_generation"`
-	LastIngestedAt   *time.Time `json:"last_ingested_at"`
-	LastScoredAt     *time.Time `json:"last_scored_at"`
-	IngestionFailed  bool       `json:"ingestion_failed"`
-	InputVersion     int16      `json:"input_version"`
-	DataAsOf         *time.Time `json:"data_as_of"`
-	PendingWork      bool       `json:"pending_work"`
-	InputProvisional bool       `json:"-"`
+	Generation        int64      `json:"generation"`
+	ScoredGeneration  int64      `json:"scored_generation"`
+	LastIngestedAt    *time.Time `json:"last_ingested_at"`
+	LastScoredAt      *time.Time `json:"last_scored_at"`
+	IngestionFailed   bool       `json:"ingestion_failed"`
+	InputVersion      int16      `json:"input_version"`
+	DataAsOf          *time.Time `json:"data_as_of"`
+	PendingWork       bool       `json:"pending_work"`
+	InputProvisional  bool       `json:"-"`
+	ProvisionalBucket *time.Time `json:"-"`
 }
 
 func GetScoringState(ctx context.Context, q store.DBTX, installationID, userID int64) (ScoringState, error) {
@@ -54,19 +55,25 @@ func scoringState(row scoresdb.GetWorkerScoringStateRow, err error) (ScoringStat
 		Generation: row.Generation, ScoredGeneration: row.ScoredGeneration,
 		LastIngestedAt: row.LastIngestedAt, LastScoredAt: row.LastScoredAt, IngestionFailed: row.IngestionFailed,
 		InputVersion: row.InputVersion, DataAsOf: row.DataAsOf, PendingWork: row.PendingWork,
-		InputProvisional: row.InputProvisional,
+		InputProvisional: row.InputProvisional, ProvisionalBucket: row.ProvisionalBucket,
 	}, err
 }
 
 func StoreSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation, userID int64, queryKey string, result json.RawMessage, markScored bool) error {
 	current, err := queries.LockScoringGeneration(ctx, tx, scoresdb.LockScoringGenerationParams{UserID: userID, InstallationID: installationID})
-	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored)
+	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored, nil)
 }
 
 // StoreWorkerSnapshot publishes the bound worker's generation with the same CAS fence.
 func StoreWorkerSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
 	current, err := queries.LockWorkerScoringGeneration(ctx, tx, installationID)
-	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored)
+	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored, nil)
+}
+
+// StoreWorkerPublicSnapshot publishes the generation's public snapshot along with its data_as_of watermark.
+func StoreWorkerPublicSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, asOf time.Time, result json.RawMessage) error {
+	current, err := queries.LockWorkerScoringGeneration(ctx, tx, installationID)
+	return storeSnapshot(ctx, tx, current, err, installationID, generation, "public", result, false, &asOf)
 }
 
 // ReserveWorkerProvisionalScore reserves one calculation slot across worker replicas.
@@ -107,10 +114,10 @@ func StoreWorkerProvisionalSnapshot(ctx context.Context, tx pgx.Tx, installation
 	if err != nil {
 		return err
 	}
-	return writeSnapshot(ctx, tx, installationID, generation, "default", result, true, &asOf)
+	return writeSnapshot(ctx, tx, installationID, generation, "default", result, true, true, &asOf)
 }
 
-func storeSnapshot(ctx context.Context, tx pgx.Tx, current int64, err error, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
+func storeSnapshot(ctx context.Context, tx pgx.Tx, current int64, err error, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool, dataAsOf *time.Time) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.ErrNotFound
 	}
@@ -120,20 +127,21 @@ func storeSnapshot(ctx context.Context, tx pgx.Tx, current int64, err error, ins
 	if current != generation {
 		return ErrStaleGeneration
 	}
-	return writeSnapshot(ctx, tx, installationID, generation, queryKey, result, markScored, nil)
+	return writeSnapshot(ctx, tx, installationID, generation, queryKey, result, markScored, false, dataAsOf)
 }
 
-func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool, provisionalAsOf *time.Time) error {
+func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored, provisional bool, dataAsOf *time.Time) error {
 	if err := queries.UpsertScoreSnapshot(ctx, tx, scoresdb.UpsertScoreSnapshotParams{
 		InstallationID: installationID, Generation: generation, QueryKey: queryKey, Result: result,
-		Provisional: provisionalAsOf != nil, DataAsOf: provisionalAsOf}); err != nil {
+		Provisional: provisional, DataAsOf: dataAsOf}); err != nil {
 		return err
 	}
 	if markScored {
 		if err := queries.MarkGenerationScored(ctx, tx, scoresdb.MarkGenerationScoredParams{InstallationID: installationID, Generation: generation}); err != nil {
 			return err
 		}
-		return queries.DeleteOlderScoreSnapshots(ctx, tx, scoresdb.DeleteOlderScoreSnapshotsParams{InstallationID: installationID, Generation: generation})
+		return queries.DeleteOlderScoreSnapshots(ctx, tx, scoresdb.DeleteOlderScoreSnapshotsParams{
+			InstallationID: installationID, Generation: generation, KeepPublic: provisional})
 	}
 	return queries.TrimQuerySnapshots(ctx, tx, scoresdb.TrimQuerySnapshotsParams{InstallationID: installationID, Generation: generation, Keep: MaxQuerySnapshots})
 }
@@ -215,7 +223,17 @@ func GetPublicScoringState(ctx context.Context, q store.DBTX, installationID int
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PublicScoringState{}, store.ErrNotFound
 	}
-	return PublicScoringState{ScoredGeneration: row.ScoredGeneration, DataAsOf: row.DataAsOf}, err
+	if err != nil {
+		return PublicScoringState{}, err
+	}
+	if row.ScoredGeneration == 0 {
+		return PublicScoringState{}, nil
+	}
+	asOf := row.PublicDataAsOf
+	if asOf == nil && !row.InputProvisional && row.StateScored {
+		asOf = row.StateDataAsOf
+	}
+	return PublicScoringState{ScoredGeneration: row.ScoredGeneration, DataAsOf: asOf}, nil
 }
 
 // PublicBoardCounts holds the row count of each public board; there is no team board.

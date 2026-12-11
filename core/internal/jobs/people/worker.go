@@ -85,12 +85,28 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) error {
 	}
 	var teams []peoplestore.Team
 	teamsLoaded := false
+	restarted := false
 	for run.Cursor.Resource != peoplestore.ResourceComplete {
 		if w.Now().Sub(started) >= peopleBudget {
 			return river.JobSnooze(time.Second)
 		}
 		rows, nextURL, err := w.readPage(ctx, id, inst.Login, run.Cursor)
 		if err != nil {
+			if !restarted && isTeamResource(run.Cursor.Resource) && github.IsKind(err, github.KindNotFound) {
+				if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+					if err := peoplestore.DiscardRun(ctx, tx, id, run.ID); err != nil {
+						return err
+					}
+					run, err = peoplestore.StartRun(ctx, tx, id, started)
+					return err
+				}); err != nil {
+					return err
+				}
+				teams = nil
+				teamsLoaded = false
+				restarted = true
+				continue
+			}
 			return err
 		}
 		if !teamsLoaded && nextURL == "" && (run.Cursor.Resource == "owners" || run.Cursor.Resource == "team_repositories") {
@@ -128,4 +144,10 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) error {
 		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)
 		return err
 	})
+}
+
+func isTeamResource(resource string) bool {
+	return resource == peoplestore.ResourceTeamMembers ||
+		resource == peoplestore.ResourceTeamMaintainers ||
+		resource == peoplestore.ResourceTeamRepositories
 }

@@ -459,7 +459,8 @@ func TestAdministrationInvalidInputsNeverReachGitHub(t *testing.T) {
 	const base = "/v1/organizations/acme/administration"
 	for _, suffix := range []string{
 		"/teams?cursor=x", "/teams?cursor=", "/teams?cursor=x&cursor=y",
-		"/members?role=owner", "/members?role=admin&role=member",
+		"/members?role=", "/members?role=owner", "/members?role=admin&role=member",
+		"/audit?action=", "/audit?action=bad",
 		"/operations?cursor=e30", "/operations?limit=500",
 		"/users?q=octo&q=hubot", "/users?q=%C3%A9cto", "/users?q=octo&cursor=",
 	} {

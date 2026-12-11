@@ -33,15 +33,11 @@ func (s *Handler) Repositories(w http.ResponseWriter, r *http.Request, u *identi
 		}
 	}
 	search := q.Get("q")
-	if !utf8.ValidString(search) || strings.ContainsFunc(search, unicode.IsControl) {
-		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must be valid UTF-8 without control characters")
+	if !utf8.ValidString(search) || strings.ContainsFunc(search, unicode.IsControl) || utf8.RuneCountInString(search) > 100 {
+		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must be valid UTF-8 of at most 100 characters without control characters")
 		return
 	}
 	search = strings.ToLower(strings.TrimSpace(search))
-	if utf8.RuneCountInString(search) > 100 {
-		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must contain at most 100 characters")
-		return
-	}
 	page, err := paging.Parse(q)
 	if err != nil {
 		paging.WriteError(w, r)
@@ -65,7 +61,7 @@ func (s *Handler) Repositories(w http.ResponseWriter, r *http.Request, u *identi
 	}
 	var repos []tenancy.Repository
 	var total int64
-	err = store.WithInstallation(r.Context(), s.Pool, u.UserID, instID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), s.Pool, u.UserID, instID, func(tx pgx.Tx) error {
 		var err error
 		repos, total, err = tenancy.UserListRepositories(r.Context(), tx, u.UserID, instID, search, sort.Key, sort.Descending,
 			visibility, kind, page.Offset(), page.PerPage)

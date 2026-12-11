@@ -6,6 +6,7 @@ mod defaults;
 
 /// Points for one signal type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BasePointRule {
     /// Signal type.
     #[serde(rename = "type")]
@@ -28,7 +29,7 @@ pub enum MultiplierKind {
 
 /// A multiplier and the signal types it applies to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplierRule {
     /// Kind. Rules of the same kind are combined multiplicatively.
     pub kind: MultiplierKind,
@@ -40,6 +41,7 @@ pub struct MultiplierRule {
 
 /// Weight for a review state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewStateWeight {
     /// Review state, for example `approved`.
     pub state: String,
@@ -49,6 +51,7 @@ pub struct ReviewStateWeight {
 
 /// Maximum scored signals of one type per user per day.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DailyQuota {
     /// Signal type.
     #[serde(rename = "type")]
@@ -59,7 +62,7 @@ pub struct DailyQuota {
 
 /// Weekly diminishing returns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiminishingReturns {
     /// Occurrences per UTC week that score full points.
     pub weekly_threshold: u32,
@@ -92,6 +95,7 @@ impl ZeroPointKind {
 
 /// A zero-point condition and whether it is enabled.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ZeroPointCondition {
     /// Condition.
     pub kind: ZeroPointKind,

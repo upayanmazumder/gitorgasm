@@ -116,10 +116,17 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 		code = "installation_suspended"
 		return nil
 	}
+	var delta tenancy.RepositorySyncDelta
 	err = w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
 		seen += len(page)
 		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-			return tenancy.UpsertRepositories(ctx, tx, id, page, started)
+			pageDelta, err := tenancy.SyncRepositoriesPage(ctx, tx, id, page, started)
+			if err != nil {
+				return err
+			}
+			delta.ScoreAffected = delta.ScoreAffected || pageDelta.ScoreAffected
+			delta.PublicExposed = delta.PublicExposed || pageDelta.PublicExposed
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -134,8 +141,20 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) (result
 		return err
 	}
 	result = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		if _, err := tenancy.TombstoneUnseenRepositories(ctx, tx, id, started); err != nil {
+		tombstoneDelta, err := tenancy.TombstoneUnseenRepositoriesWithDelta(ctx, tx, id, started)
+		if err != nil {
 			return err
+		}
+		delta.ScoreAffected = delta.ScoreAffected || tombstoneDelta.ScoreAffected
+		delta.PublicExposed = delta.PublicExposed || tombstoneDelta.PublicExposed
+		metaUpdate, changed, err := tenancy.InvalidateMetadataSnapshots(ctx, tx, id, delta)
+		if err != nil {
+			return err
+		}
+		if changed && metaUpdate.InputProvisional && metaUpdate.ProvisionalBucket != nil {
+			if _, err := client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: id, Bucket: *metaUpdate.ProvisionalBucket}, nil); err != nil {
+				return err
+			}
 		}
 		if err := tenancy.SyncFinished(ctx, tx, id, seen, ""); err != nil {
 			return err

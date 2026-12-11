@@ -122,3 +122,13 @@ func (h *Handler) writeJSON(w http.ResponseWriter, r *http.Request, v any) {
 		response.InternalError(h.Log, w, r, err)
 	}
 }
+
+func (h *Handler) readReport(ctx context.Context, loginKey string, fn func(pgx.Tx, publicreports.Report) error) error {
+	return pgx.BeginTxFunc(ctx, h.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		report, err := publicreports.Get(ctx, tx, loginKey)
+		if err != nil {
+			return err
+		}
+		return fn(tx, report)
+	})
+}

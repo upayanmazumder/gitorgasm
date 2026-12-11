@@ -16,21 +16,29 @@ import (
 func TestPendingRunKindKeepsPausedPassAheadOfNewerSourceWork(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	assertKind := func(want string) {
+	assertKind := func(want string, at ...time.Time) {
 		t.Helper()
+		now := sourceTime
+		if len(at) > 0 {
+			now = at[0]
+		}
 		var got string
 		err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
 			var err error
-			got, err = contributions.PendingRunKind(ctx, tx, 11)
+			got, err = contributions.PendingRunKind(ctx, tx, 11, now)
 			return err
 		})
 		if err != nil || got != want {
 			t.Fatalf("pending kind=%q want=%q err=%v", got, want, err)
 		}
 	}
-	// Old-version staging cannot block the historical upgrade indefinitely.
+	// Old-version or stale (> 7d) staging cannot block the other ingestion mode indefinitely.
 	f.exec(t, `INSERT INTO contribution_runs (installation_id, window_end, input_version) VALUES (11, $1, 0)`, sourceTime)
 	assertKind("")
+	f.exec(t, `INSERT INTO contribution_runs (installation_id, window_end, started_at, input_version, source_repository_id, source_scope, dirty_revision)
+		VALUES (11, $1, $2, $3, 101, 'commits', 1)`, sourceTime, sourceTime.Add(-8*24*time.Hour), contributions.InputVersion)
+	assertKind("", sourceTime)
+	f.exec(t, `DELETE FROM contribution_runs WHERE installation_id = 11`)
 	run := f.begin(t, sourceTime)
 	f.claim(t, run, 101)
 	f.mark(t, "issue:3", false, false)

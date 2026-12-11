@@ -47,6 +47,10 @@ func (h *Handler) authorizeAccess(w http.ResponseWriter, r *http.Request, u *ide
 	access, err := check(r.Context(), u.UserID, u.SessionHash, r.PathValue("login"))
 	if err != nil {
 		if denied, ok := errors.AsType[*domain.AccessError](err); ok {
+			if denied.RetryAfter > 0 || denied.Code == "github_rate_limited" {
+				seconds := max(1, int((denied.RetryAfter+time.Second-1)/time.Second))
+				w.Header().Set("Retry-After", strconv.Itoa(seconds))
+			}
 			response.Error(w, r, denied.Status, denied.Code, denied.Message)
 		} else {
 			response.InternalError(h.Log, w, r, errors.New("administration authorization failed"))

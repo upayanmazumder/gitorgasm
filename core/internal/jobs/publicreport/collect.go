@@ -63,7 +63,7 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 			}
 			metered := &meteredAPI{api: api, report: budget, allowance: repositoryRequestAllowance}
 			var found []models.Contribution
-			err := contributions.Collect(groupCtx, metered, t.ID, t.Owner, t.Name, window, models.ContributionCursor{}, contributions.Options{},
+			err := contributions.Collect(groupCtx, metered, t.ID, t.Owner, t.Name, window, models.ContributionCursor{}, contributions.Options{WindowedComments: true},
 				func(page models.ContributionPage) error {
 					found = append(found, page.Events...)
 					return nil

@@ -57,6 +57,22 @@ WHERE installation_id = sqlc.arg(installation_id)::bigint AND github_id = sqlc.a
 UPDATE repositories SET deleted_at = now()
 WHERE installation_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL AND synced_at < sqlc.arg(sync_started_at)::timestamptz;
 
+-- name: TombstoneUnseenRepositoriesWithDelta :one
+WITH tombstoned AS (
+	UPDATE repositories SET deleted_at = now()
+	WHERE installation_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL AND synced_at < sqlc.arg(sync_started_at)::timestamptz
+	RETURNING private
+)
+SELECT count(*)::bigint AS total, COALESCE(bool_or(NOT private), false)::boolean AS public_deleted FROM tombstoned;
+
+-- name: DeletePublicSnapshots :exec
+DELETE FROM score_snapshots WHERE installation_id = sqlc.arg(installation_id)::bigint AND query_key = 'public';
+
+-- name: BumpMetadataScoringGeneration :one
+UPDATE scoring_state SET generation = generation + 1
+WHERE installation_id = sqlc.arg(installation_id)::bigint AND generation > 0
+RETURNING generation, input_provisional, provisional_bucket;
+
 -- name: StartSync :exec
 INSERT INTO sync_state (installation_id, last_started_at)
 VALUES (sqlc.arg(installation_id)::bigint, sqlc.arg(at)::timestamptz)

@@ -63,6 +63,16 @@ func WithInstallation(ctx context.Context, pool *pgxpool.Pool, userID, installat
 	return withContext(ctx, pool, func(tx pgx.Tx) error { return BindInstallation(ctx, tx, userID, installationID) }, fn)
 }
 
+// WithInstallationReadOnly runs fn in a RepeatableRead read-only transaction bound to one user and installation.
+func WithInstallationReadOnly(ctx context.Context, pool *pgxpool.Pool, userID, installationID int64, fn func(pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := BindInstallation(ctx, tx, userID, installationID); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
 // WithWorker runs fn as the authenticated worker, scoped to one installation.
 func WithWorker(ctx context.Context, pool *pgxpool.Pool, installationID int64, fn func(pgx.Tx) error) error {
 	return withContext(ctx, pool, func(tx pgx.Tx) error { return BindWorker(ctx, tx, installationID) }, fn)

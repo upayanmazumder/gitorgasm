@@ -54,9 +54,28 @@ func (h *Handler) Scores(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case sub.hasReportData():
-		rows, total, counts, found, err := publicreports.LoadScoresPage(r.Context(), h.Pool, sub.Report.LoginKey, q.View, q.Search,
-			q.Sort.Key, q.Sort.Descending, q.Page.Offset(), q.Page.PerPage)
-		if err != nil {
+		var found bool
+		if err := h.readReport(r.Context(), sub.Report.LoginKey, func(tx pgx.Tx, report publicreports.Report) error {
+			if !report.HasData() {
+				return nil
+			}
+			rows, total, counts, ok, err := publicreports.LoadScoresPage(r.Context(), tx, report.LoginKey, q.View, q.Search,
+				q.Sort.Key, q.Sort.Descending, q.Page.Offset(), q.Page.PerPage)
+			if err != nil || !ok {
+				return err
+			}
+			found = true
+			out.Login = report.Login
+			out.Data, out.Page = rows, paging.Info(q.Page, total)
+			out.Totals = scores.PublicBoardCounts{Contributors: counts.Contributors, Repositories: counts.Repositories}
+			out.Period = period{Start: report.PeriodStart, End: report.PeriodEnd}
+			out.DataAsOf = report.DataAsOf
+			return nil
+		}); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				h.notFound(w, r)
+				return
+			}
 			response.InternalError(h.Log, w, r, err)
 			return
 		}
@@ -64,10 +83,6 @@ func (h *Handler) Scores(w http.ResponseWriter, r *http.Request) {
 			h.notFound(w, r)
 			return
 		}
-		out.Data, out.Page = rows, paging.Info(q.Page, total)
-		out.Totals = scores.PublicBoardCounts{Contributors: counts.Contributors, Repositories: counts.Repositories}
-		out.Period = period{Start: sub.Report.PeriodStart, End: sub.Report.PeriodEnd}
-		out.DataAsOf = sub.Report.DataAsOf
 	default:
 		h.notFound(w, r)
 		return

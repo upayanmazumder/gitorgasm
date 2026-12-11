@@ -296,3 +296,37 @@ func TestProvisionalScoringClaimAndMonotonicPublication(t *testing.T) {
 		t.Fatalf("final result not retained: generation=%d, provisional=%t, err=%v", generation, provisional, err)
 	}
 }
+
+func TestProvisionalScoringPreservesPublicSnapshot(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	finalAsOf := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	provisionalAsOf := finalAsOf.Add(time.Hour)
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, scored_generation, last_ingested_at, data_as_of, input_version)
+		VALUES (11, 1, 1, $1, $1, 3)`, finalAsOf); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WithWorker(ctx, worker, installationID, func(tx pgx.Tx) error {
+		if err := scores.StoreWorkerPublicSnapshot(ctx, tx, installationID, 1, finalAsOf, json.RawMessage(`{"contributors":[],"repositories":[]}`)); err != nil {
+			return err
+		}
+		return scores.StoreWorkerSnapshot(ctx, tx, installationID, 1, "default", json.RawMessage(`{"contributors":[],"repositories":[],"teams":[]}`), true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `UPDATE scoring_state SET generation = 2, data_as_of = $1, input_provisional = true WHERE installation_id = 11`, provisionalAsOf); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WithWorker(ctx, worker, installationID, func(tx pgx.Tx) error {
+		return scores.StoreWorkerProvisionalSnapshot(ctx, tx, installationID, 2, provisionalAsOf, json.RawMessage(`{"contributors":[],"repositories":[],"teams":[]}`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := scores.GetPublicScoringState(ctx, owner, installationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub.ScoredGeneration != 1 || pub.DataAsOf == nil || !pub.DataAsOf.Equal(finalAsOf) {
+		t.Fatalf("public scoring state = %+v, want generation 1 as_of %s", pub, finalAsOf)
+	}
+}

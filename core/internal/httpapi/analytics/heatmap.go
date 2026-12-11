@@ -8,7 +8,6 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/access"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	analyticsstore "github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
@@ -40,14 +39,7 @@ func (s *Handler) Heatmap(w http.ResponseWriter, r *http.Request, u *identity.Se
 		return
 	}
 	out := HeatmapResponse{Days: []analyticsstore.Day{}}
-	err = pgx.BeginTxFunc(r.Context(), s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := store.BindInstallation(r.Context(), tx, u.UserID, id); err != nil {
-			return err
-		}
-		raw, err := scores.GetScoringState(r.Context(), tx, id, u.UserID)
-		if err != nil {
-			return err
-		}
+	err = s.readOnly(r.Context(), id, u.UserID, func(tx pgx.Tx, raw scores.ScoringState) error {
 		out.State = s.state(raw)
 		if _, err := analyticsstore.ContributorLogin(r.Context(), tx, id, u.UserID, contributor); err != nil {
 			return err

@@ -71,7 +71,13 @@ func (w *Worker) apply(ctx context.Context, event string, p *webhookPayload, rec
 			return enqueueSync(p.Installation.ID)
 		case "installation_repositories", "repository":
 			return enqueueSync(p.Installation.ID)
-		case "organization", "membership", "member", "team", "team_add":
+		case "organization":
+			if err := enqueueSync(p.Installation.ID); err != nil {
+				return err
+			}
+			_, err := client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: p.Installation.ID}, nil)
+			return err
+		case "membership", "member", "team", "team_add":
 			if _, err := tenancy.WorkerInstallationLogin(ctx, tx, p.Installation.ID); errors.Is(err, store.ErrNotFound) {
 				return nil
 			} else if err != nil {

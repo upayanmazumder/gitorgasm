@@ -364,3 +364,10 @@ fn nanosecond_order_and_equal_instant_input_order_choose_latest_login() {
     assert_eq!(boards.contributors[0].user_login, "last-tied");
     assert_eq!(boards.contributors[0].totals.score, 3.0);
 }
+
+#[test]
+fn rules_reject_unknown_nested_fields() {
+    let mut base_unknown: serde_json::Value = serde_json::to_value(ScoreQuery::default()).unwrap();
+    base_unknown["rules"]["diminishingReturns"]["extra"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<ScoreQuery>(base_unknown).is_err());
+}

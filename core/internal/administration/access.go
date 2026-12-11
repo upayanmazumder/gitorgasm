@@ -40,9 +40,10 @@ type Access struct {
 
 // AccessError contains only fixed product copy, never an upstream error or token.
 type AccessError struct {
-	Status  int
-	Code    string
-	Message string
+	Status     int
+	Code       string
+	Message    string
+	RetryAfter time.Duration
 }
 
 func (e *AccessError) Error() string { return e.Message }
@@ -73,7 +74,12 @@ func githubAccessError(err error) error {
 	case github.KindUnauthorized:
 		return reauthenticationRequired()
 	case github.KindRateLimited:
-		return accessError(http.StatusTooManyRequests, "github_rate_limited", "GitHub has temporarily limited requests. Try again later.")
+		return &AccessError{
+			Status:     http.StatusServiceUnavailable,
+			Code:       "github_rate_limited",
+			Message:    "GitHub has temporarily limited requests. Try again later.",
+			RetryAfter: api.RetryAfter,
+		}
 	case github.KindForbidden:
 		return accessError(http.StatusForbidden, "github_forbidden", "GitHub denied access to organization administration.")
 	case github.KindNotFound:

@@ -25,6 +25,21 @@ func (q *Queries) AdvanceRunCursor(ctx context.Context, db DBTX, arg AdvanceRunC
 	return err
 }
 
+const discardRun = `-- name: DiscardRun :exec
+DELETE FROM people_sync_runs
+WHERE id = $1::bigint AND installation_id = $2::bigint
+`
+
+type DiscardRunParams struct {
+	RunID          int64
+	InstallationID int64
+}
+
+func (q *Queries) DiscardRun(ctx context.Context, db DBTX, arg DiscardRunParams) error {
+	_, err := db.Exec(ctx, discardRun, arg.RunID, arg.InstallationID)
+	return err
+}
+
 const getInstallationIdentity = `-- name: GetInstallationIdentity :one
 SELECT i.github_id, a.login, a.type
 FROM installations i JOIN accounts a ON a.github_id = i.account_id
@@ -170,17 +185,21 @@ const startRun = `-- name: StartRun :one
 WITH active AS MATERIALIZED (
 	SELECT github_id FROM installations
 	WHERE github_id = $1::bigint AND deleted_at IS NULL AND suspended_at IS NULL FOR UPDATE
+), pruned AS (
+	DELETE FROM people_sync_runs r
+	USING active a
+	WHERE r.installation_id = a.github_id AND r.started_at < $2::timestamptz
 ), existing AS MATERIALIZED (
 	SELECT r.id, r.installation_id, r.cursor, r.started_at FROM people_sync_runs r
 	JOIN active a ON a.github_id = r.installation_id ORDER BY r.id DESC LIMIT 1
 ), created AS (
 	INSERT INTO people_sync_runs (installation_id, cursor, started_at)
-	SELECT github_id, '{"resource":"teams","page_number":1}'::jsonb, $2::timestamptz FROM active
+	SELECT github_id, '{"resource":"teams","page_number":1}'::jsonb, $3::timestamptz FROM active
 	WHERE NOT EXISTS (SELECT 1 FROM existing)
 	RETURNING id, installation_id, cursor, started_at
 ), started AS (
 	INSERT INTO people_sync_state (installation_id, last_started_at, last_error_code)
-	SELECT github_id, $2::timestamptz, NULL FROM active
+	SELECT github_id, $3::timestamptz, NULL FROM active
 	ON CONFLICT (installation_id) DO UPDATE
 	SET last_started_at = EXCLUDED.last_started_at, last_error_code = NULL
 )
@@ -189,6 +208,7 @@ SELECT id, installation_id, cursor, started_at FROM existing UNION ALL SELECT id
 
 type StartRunParams struct {
 	InstallationID int64
+	ResumeCutoff   time.Time
 	At             time.Time
 }
 
@@ -200,7 +220,7 @@ type StartRunRow struct {
 }
 
 func (q *Queries) StartRun(ctx context.Context, db DBTX, arg StartRunParams) (StartRunRow, error) {
-	row := db.QueryRow(ctx, startRun, arg.InstallationID, arg.At)
+	row := db.QueryRow(ctx, startRun, arg.InstallationID, arg.ResumeCutoff, arg.At)
 	var i StartRunRow
 	err := row.Scan(
 		&i.ID,

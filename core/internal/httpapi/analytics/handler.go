@@ -1,11 +1,13 @@
 package analytics
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
@@ -64,7 +66,31 @@ func (s *Handler) state(raw scores.ScoringState) State {
 	return State{ScoringState: raw, Fresh: fresh, Pending: pending}
 }
 
-var errInvalidQuery = errors.New("invalid analytics query")
+const analyticsStatementTimeoutMS = "20000"
+
+var (
+	errInvalidQuery         = errors.New("invalid analytics query")
+	errOrganizationNotFound = errors.New("organization not found")
+)
+
+func (s *Handler) readOnly(ctx context.Context, installationID, userID int64, fn func(pgx.Tx, scores.ScoringState) error) error {
+	return pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", analyticsStatementTimeoutMS); err != nil {
+			return err
+		}
+		if err := store.BindInstallation(ctx, tx, userID, installationID); err != nil {
+			return err
+		}
+		raw, err := scores.GetScoringState(ctx, tx, installationID, userID)
+		if errors.Is(err, store.ErrNotFound) {
+			return errOrganizationNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return fn(tx, raw)
+	})
+}
 
 func (s *Handler) readError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
@@ -72,6 +98,8 @@ func (s *Handler) readError(w http.ResponseWriter, r *http.Request, err error) {
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "query parameters are invalid")
 	case errors.Is(err, paging.ErrInvalid):
 		paging.WriteError(w, r)
+	case errors.Is(err, errOrganizationNotFound):
+		response.Error(w, r, http.StatusNotFound, "organization_not_found", "organization not found")
 	case errors.Is(err, store.ErrNotFound):
 		response.Error(w, r, http.StatusNotFound, "contributor_not_found", "organization or contributor not found")
 	default:

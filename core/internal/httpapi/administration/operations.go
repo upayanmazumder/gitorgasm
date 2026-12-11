@@ -211,11 +211,15 @@ func (h *Handler) ListOperations(w http.ResponseWriter, r *http.Request, u *iden
 	}
 	var operations []adminstore.OperationSummary
 	var total int64
-	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
 		var err error
 		operations, total, err = adminstore.ListOperations(r.Context(), tx, u.UserID, access.InstallationID, page.Offset(), page.PerPage)
 		return err
 	})
+	if errors.Is(err, store.ErrNotFound) {
+		response.Error(w, r, http.StatusNotFound, "organization_not_found", "organization not found")
+		return
+	}
 	if err != nil {
 		response.InternalError(h.Log, w, r, errors.New("administration history lookup failed"))
 		return

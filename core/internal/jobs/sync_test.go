@@ -7,12 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
@@ -192,5 +196,44 @@ func TestSyncPublishesWithSingleWorkerConnection(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'ingest_incremental'
 		AND args->>'installation_id' = $1::bigint::text`, instID).Scan(&incremental); err != nil || incremental != 1 {
 		t.Fatalf("incremental jobs for durable work = %d, %v", incremental, err)
+	}
+}
+
+func TestSyncTransfersRepositoryAcrossTenantsUnderRLS(t *testing.T) {
+	pool, _ := setup(t, &fakeGitHub{})
+	ctx := t.Context()
+	if err := tenancy.UpsertInstallation(ctx, pool, &models.Installation{
+		ID: instID, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme", Type: "Organization"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO accounts (github_id, login, type) VALUES (200, 'target', 'Organization');
+		INSERT INTO installations (github_id, account_id, repository_selection) VALUES (20, 200, 'all');
+		INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
+		VALUES (500, 10, 100, 'moved', 'acme/moved', false, false, false, now());
+		INSERT INTO scoring_state (installation_id, generation, scored_generation, data_as_of, input_version)
+		VALUES (10, 1, 1, now(), 3);
+		INSERT INTO score_snapshots (installation_id, generation, query_key, result)
+		VALUES (10, 1, 'public', '{"contributors":[],"repositories":[]}');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	worker := testdb.Worker(t, pool)
+	if err := store.WithWorker(ctx, worker, 20, func(tx pgx.Tx) error {
+		_, err := tenancy.SyncRepositoriesPage(ctx, tx, 20, []models.Repository{{
+			ID: 500, Name: "moved", FullName: "target/moved", Owner: models.Owner{ID: 200},
+		}}, time.Now().UTC())
+		return err
+	}); err != nil {
+		t.Fatalf("transfer upsert under RLS: %v", err)
+	}
+	var inst int64
+	var pubCount int
+	if err := pool.QueryRow(ctx, `SELECT installation_id FROM repositories WHERE github_id = 500`).Scan(&inst); err != nil || inst != 20 {
+		t.Fatalf("transferred installation_id = %d (%v), want 20", inst, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM score_snapshots WHERE installation_id = 10 AND query_key = 'public'`).Scan(&pubCount); err != nil || pubCount != 0 {
+		t.Fatalf("old installation public snapshot count = %d (%v), want 0", pubCount, err)
 	}
 }
