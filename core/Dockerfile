@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.27.4-alpine AS build-go
+FROM golang:1.27.5-alpine AS build-go
 WORKDIR /src
 COPY core/go.mod core/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
