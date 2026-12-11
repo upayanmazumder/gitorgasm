@@ -3,6 +3,7 @@ package contributions
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
@@ -17,7 +18,11 @@ func (p *contributionPass) listComments(ctx context.Context, review bool) error 
 	}
 	path := p.cursor.Next
 	if path == "" {
-		path = p.base + endpoint + "?per_page=100"
+		q := url.Values{"per_page": {"100"}}
+		if p.options.WindowedComments {
+			q.Set("since", sinceParam(p.window.ActivitySince))
+		}
+		path = p.base + endpoint + "?" + q.Encode()
 	}
 	return contributionPages(ctx, p.api, path, operation, func(comments []models.ContributionComment, next string) (bool, error) {
 		var events []models.Contribution

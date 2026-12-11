@@ -42,7 +42,7 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName')) AS sort_text
-	FROM snap, jsonb_array_elements(snap.result -> sqlc.arg(view)::text) WITH ORDINALITY AS a(value, ord)
+	FROM snap, jsonb_array_elements(COALESCE(snap.result -> sqlc.arg(view)::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
 	WHERE sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE sqlc.arg(search) ESCAPE '\'
 		ELSE a.value->>'repoName' ILIKE sqlc.arg(search) ESCAPE '\' END

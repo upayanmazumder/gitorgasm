@@ -214,8 +214,9 @@ func SkipRunRepository(ctx context.Context, tx pgx.Tx, runID, repositoryID int64
 
 // PendingRunKind prevents a newer scoped pass from overtaking a paused full pass, or vice versa.
 // Callers inspect this while holding the shared installation ingestion session lock.
-func PendingRunKind(ctx context.Context, q store.DBTX, installationID int64) (string, error) {
-	kind, err := queries.GetPendingRunKind(ctx, q, contributionsdb.GetPendingRunKindParams{InstallationID: installationID, InputVersion: InputVersion})
+func PendingRunKind(ctx context.Context, q store.DBTX, installationID int64, now time.Time) (string, error) {
+	kind, err := queries.GetPendingRunKind(ctx, q, contributionsdb.GetPendingRunKindParams{
+		InstallationID: installationID, InputVersion: InputVersion, ResumeCutoff: now.Add(-runResumeLimit)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

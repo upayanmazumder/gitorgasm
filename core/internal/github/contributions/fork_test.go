@@ -110,3 +110,47 @@ func TestHistoryFloorStaysInsideWindow(t *testing.T) {
 		t.Fatalf("floor = %s", got)
 	}
 }
+
+func TestForkCompareCommitRefreshUsesFloor(t *testing.T) {
+	// An older commit before CommitsSince must still be refreshed during CommitRefresh.
+	oldCommit := `{"sha":"oldsha","author":{"id":1,"login":"alice"},"commit":{"committer":{"date":"2026-10-01T12:00:00Z"}}}`
+	facts := map[string]string{
+		"oldsha": commitFactsJSON("oldsha", 3, 1, false, mergedNode),
+	}
+	pullSummary := `{"id":10,"number":5,"state":"closed","user":{"id":1,"login":"alice"},"created_at":"2026-10-26T00:00:00Z","updated_at":"2026-10-26T12:00:00Z","closed_at":"2026-10-26T12:00:00Z","merged_at":"2026-10-26T12:00:00Z"}`
+	pullDetail := `{"id":10,"number":5,"state":"closed","merge_commit_sha":"merge1","user":{"id":1,"login":"alice"},"created_at":"2026-10-26T00:00:00Z","updated_at":"2026-10-26T12:00:00Z","closed_at":"2026-10-26T12:00:00Z","merged_at":"2026-10-26T12:00:00Z","merged_by":{"id":2,"login":"bob"}}`
+	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body := "[]"
+		switch r.URL.Path {
+		case "/repos/org/repo/compare/up:main...org:dev":
+			body = `{"commits":[` + oldCommit + `]}`
+		case "/repos/org/repo/pulls":
+			body = `[` + pullSummary + `]`
+		case "/repos/org/repo/pulls/5":
+			body = pullDetail
+		case "/graphql":
+			body = graphQLCommitFacts(t, r, facts)
+		}
+		_, _ = fmt.Fprint(w, body)
+	})
+	window := testWindow(t)
+	window.CommitsSince = mustTime(t, "2026-10-20T00:00:00Z")
+	window.ForkCompare = &models.ForkCompare{Base: "up:main", Head: "org:dev"}
+	var got []models.Contribution
+	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
+		got = append(got, page.Events...)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refreshed bool
+	for _, ev := range got {
+		if ev.Kind == "commit" && ev.EventID == "99:commit:oldsha" {
+			refreshed = ev.Metadata.IsInMergedPR
+		}
+	}
+	if !refreshed {
+		t.Fatalf("fork commit refresh skipped historical commit before CommitsSince: %+v", got)
+	}
+}

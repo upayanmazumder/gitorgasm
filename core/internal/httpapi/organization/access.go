@@ -37,7 +37,7 @@ func (s *Handler) Access(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
-		response.Error(w, r, http.StatusNotFound, "not_found", "organization not found")
+		response.Error(w, r, http.StatusNotFound, "organization_not_found", "organization not found")
 		return
 	}
 	if err != nil {
@@ -66,7 +66,7 @@ func (s *Handler) Access(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
-		response.Error(w, r, http.StatusNotFound, "not_found", "organization not found")
+		response.Error(w, r, http.StatusNotFound, "organization_not_found", "organization not found")
 		return
 	}
 	if err != nil {

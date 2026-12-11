@@ -24,11 +24,12 @@ var knownJobKinds = []string{
 	(queue.IngestContributions{}).Kind(), (queue.IngestIncremental{}).Kind(),
 	(queue.IngestRepository{}).Kind(), (queue.ScoreProvisional{}).Kind(),
 	(queue.SyncPeople{}).Kind(), (queue.ScoreOrganization{}).Kind(),
-	(queue.AdministerOrganization{}).Kind(), (queue.Reconcile{}).Kind(),
-	(queue.PurgeSessions{}).Kind(), (queue.PurgeWebhookDeliveries{}).Kind(),
+	(queue.CollectPublicReport{}).Kind(), (queue.AdministerOrganization{}).Kind(),
+	(queue.Reconcile{}).Kind(), (queue.PurgeSessions{}).Kind(),
+	(queue.PurgeWebhookDeliveries{}).Kind(),
 }
 
-var knownJobQueues = []string{river.QueueDefault, queue.GitHub, queue.RepositoryIngestion, queue.Scoring, queue.Administration}
+var knownJobQueues = []string{river.QueueDefault, queue.GitHub, queue.RepositoryIngestion, queue.Scoring, queue.Administration, queue.Public}
 
 type jobSubscriber interface {
 	SubscribeConfig(*river.SubscribeConfig) (<-chan *river.Event, func())

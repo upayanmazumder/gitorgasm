@@ -185,7 +185,7 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName')) AS sort_text
-	FROM snap, jsonb_array_elements(snap.result -> $5::text) WITH ORDINALITY AS a(value, ord)
+	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $5::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
 	WHERE $6::text = '' OR CASE $5::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $6 ESCAPE '\'
 		ELSE a.value->>'repoName' ILIKE $6 ESCAPE '\' END

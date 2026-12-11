@@ -75,6 +75,9 @@ export function accessErrorMessage(error: unknown): string {
     return 'Could not check your access. The service is temporarily unavailable. Try again soon.';
   }
   const code = isApiError(error) ? error.code : undefined;
+  if (code === 'github_forbidden') {
+    return 'GitHub denied access to check organization administration permissions.';
+  }
   if (code === 'github_unavailable' || code === 'github_rate_limited') {
     return "Could not check your access. GitHub didn't answer. Try again soon.";
   }

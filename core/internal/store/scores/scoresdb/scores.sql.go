@@ -88,15 +88,17 @@ func (q *Queries) DeactivateScoringPresets(ctx context.Context, db DBTX, install
 
 const deleteOlderScoreSnapshots = `-- name: DeleteOlderScoreSnapshots :exec
 DELETE FROM score_snapshots WHERE installation_id = $1 AND generation < $2::bigint
+	AND (NOT $3::boolean OR query_key <> 'public')
 `
 
 type DeleteOlderScoreSnapshotsParams struct {
 	InstallationID int64
 	Generation     int64
+	KeepPublic     bool
 }
 
 func (q *Queries) DeleteOlderScoreSnapshots(ctx context.Context, db DBTX, arg DeleteOlderScoreSnapshotsParams) error {
-	_, err := db.Exec(ctx, deleteOlderScoreSnapshots, arg.InstallationID, arg.Generation)
+	_, err := db.Exec(ctx, deleteOlderScoreSnapshots, arg.InstallationID, arg.Generation, arg.KeepPublic)
 	return err
 }
 
@@ -115,18 +117,38 @@ func (q *Queries) DeleteScoringPreset(ctx context.Context, db DBTX, arg DeleteSc
 }
 
 const getPublicScoringState = `-- name: GetPublicScoringState :one
-SELECT scored_generation, data_as_of FROM scoring_state WHERE installation_id = $1::bigint
+SELECT COALESCE(pub.generation, 0)::bigint AS scored_generation,
+	pub.data_as_of AS public_data_as_of,
+	st.data_as_of AS state_data_as_of,
+	st.input_provisional,
+	(st.scored_generation > 0)::boolean AS state_scored
+FROM scoring_state st
+LEFT JOIN LATERAL (
+	SELECT ss.generation, ss.data_as_of FROM score_snapshots ss
+	WHERE ss.installation_id = st.installation_id AND ss.query_key = 'public'
+	ORDER BY ss.generation DESC LIMIT 1
+) pub ON true
+WHERE st.installation_id = $1::bigint
 `
 
 type GetPublicScoringStateRow struct {
 	ScoredGeneration int64
-	DataAsOf         *time.Time
+	PublicDataAsOf   *time.Time
+	StateDataAsOf    *time.Time
+	InputProvisional bool
+	StateScored      bool
 }
 
 func (q *Queries) GetPublicScoringState(ctx context.Context, db DBTX, installationID int64) (GetPublicScoringStateRow, error) {
 	row := db.QueryRow(ctx, getPublicScoringState, installationID)
 	var i GetPublicScoringStateRow
-	err := row.Scan(&i.ScoredGeneration, &i.DataAsOf)
+	err := row.Scan(
+		&i.ScoredGeneration,
+		&i.PublicDataAsOf,
+		&i.StateDataAsOf,
+		&i.InputProvisional,
+		&i.StateScored,
+	)
 	return i, err
 }
 
@@ -191,9 +213,11 @@ const getScoringState = `-- name: GetScoringState :one
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
 	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
-	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL)
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
-	COALESCE(state.input_provisional, false)::boolean AS input_provisional
+	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
+	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
+	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
+	state.provisional_bucket
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
@@ -206,15 +230,16 @@ type GetScoringStateParams struct {
 }
 
 type GetScoringStateRow struct {
-	Generation       int64
-	ScoredGeneration int64
-	LastIngestedAt   *time.Time
-	LastScoredAt     *time.Time
-	IngestionFailed  bool
-	InputVersion     int16
-	DataAsOf         *time.Time
-	PendingWork      bool
-	InputProvisional bool
+	Generation        int64
+	ScoredGeneration  int64
+	LastIngestedAt    *time.Time
+	LastScoredAt      *time.Time
+	IngestionFailed   bool
+	InputVersion      int16
+	DataAsOf          *time.Time
+	PendingWork       bool
+	InputProvisional  bool
+	ProvisionalBucket *time.Time
 }
 
 func (q *Queries) GetScoringState(ctx context.Context, db DBTX, arg GetScoringStateParams) (GetScoringStateRow, error) {
@@ -230,6 +255,7 @@ func (q *Queries) GetScoringState(ctx context.Context, db DBTX, arg GetScoringSt
 		&i.DataAsOf,
 		&i.PendingWork,
 		&i.InputProvisional,
+		&i.ProvisionalBucket,
 	)
 	return i, err
 }
@@ -250,24 +276,27 @@ const getWorkerScoringState = `-- name: GetWorkerScoringState :one
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
 	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
-	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL)
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
-	COALESCE(state.input_provisional, false)::boolean AS input_provisional
+	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
+	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
+	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
+	state.provisional_bucket
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
 WHERE i.github_id = $1 AND i.deleted_at IS NULL
 `
 
 type GetWorkerScoringStateRow struct {
-	Generation       int64
-	ScoredGeneration int64
-	LastIngestedAt   *time.Time
-	LastScoredAt     *time.Time
-	IngestionFailed  bool
-	InputVersion     int16
-	DataAsOf         *time.Time
-	PendingWork      bool
-	InputProvisional bool
+	Generation        int64
+	ScoredGeneration  int64
+	LastIngestedAt    *time.Time
+	LastScoredAt      *time.Time
+	IngestionFailed   bool
+	InputVersion      int16
+	DataAsOf          *time.Time
+	PendingWork       bool
+	InputProvisional  bool
+	ProvisionalBucket *time.Time
 }
 
 func (q *Queries) GetWorkerScoringState(ctx context.Context, db DBTX, installationID int64) (GetWorkerScoringStateRow, error) {
@@ -283,6 +312,7 @@ func (q *Queries) GetWorkerScoringState(ctx context.Context, db DBTX, installati
 		&i.DataAsOf,
 		&i.PendingWork,
 		&i.InputProvisional,
+		&i.ProvisionalBucket,
 	)
 	return i, err
 }
@@ -356,7 +386,7 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName')) AS sort_text
-	FROM snap, jsonb_array_elements(snap.result -> $6::text) WITH ORDINALITY AS a(value, ord)
+	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $6::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
 	WHERE $7::text = '' OR CASE $6::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $7 ESCAPE '\'
 		ELSE a.value->>'repoName' ILIKE $7 ESCAPE '\' END
@@ -480,7 +510,7 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
-	FROM snap, jsonb_array_elements(snap.result -> $9::text) WITH ORDINALITY AS a(value, ord)
+	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $9::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
 	WHERE ($9::text <> 'teams' OR a.value->>'teamSlug' IN (SELECT slug FROM visible_teams))
 		AND ($10::text = '' OR CASE $9::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $10 ESCAPE '\'

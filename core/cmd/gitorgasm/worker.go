@@ -68,7 +68,7 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	gh.SetInstallationRequestBudget(githubbudget.New(systemPool))
 	client, err := jobs.NewWorkerClient(pool, gh, jobs.WorkerOptions{
 		Concurrency: cfg.WorkerCount, ReconcileEvery: cfg.ReconcileEvery, Logger: log,
-		Scorer:  scorer.New(cfg.ScoringBin, 1, time.Minute),
+		Scorer:  scorer.New(cfg.ScoringBin, 2, time.Minute),
 		Keyring: keyring, TokenRefreshSkew: cfg.TokenRefreshSkew,
 		Deliveries: webhooks.NewSystem(systemPool), Maintenance: maintenanceStore,
 		SoftStopTimeout: softStop, PublicToken: cfg.GitHubPublicToken,

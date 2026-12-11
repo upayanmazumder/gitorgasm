@@ -104,8 +104,12 @@ func TestSyncSchedulesFullIngestionWhilePriorJobIsClaimed(t *testing.T) {
 
 func TestSyncRecoversUnpublishedScoresWithoutDuplicatingActiveWork(t *testing.T) {
 	pool, gh := setup(t, &fakeGitHub{})
-	seedStale(t, pool)
 	ctx := t.Context()
+	if err := tenancy.UpsertInstallation(ctx, pool, &models.Installation{
+		ID: instID, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme", Type: "Organization"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	client, err := queue.NewInsertClient(pool)
 	if err != nil {
 		t.Fatal(err)

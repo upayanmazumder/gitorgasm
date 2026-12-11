@@ -249,3 +249,25 @@ func TestInstallationBudgetResourcesAreIndependent(t *testing.T) {
 		t.Fatal("observed a resource without a budget table")
 	}
 }
+
+func TestInstallationBudgetObserveNeverUnderflowsPending(t *testing.T) {
+	owner, first, _ := budgetStores(t)
+	gen, delay, err := first.Reserve(t.Context(), 1, github.ResourceCore)
+	if err != nil || delay > 0 {
+		t.Fatalf("reserve: delay=%s err=%v", delay, err)
+	}
+	// Observing twice without a ResetAt (pending already 0) must clamp pending to 0 instead of violating CHECK (pending >= 0).
+	if err := first.Observe(t.Context(), 1, github.ResourceCore, gen, github.BudgetObservation{}); err != nil {
+		t.Fatalf("first unseeded observe: %v", err)
+	}
+	if err := first.Observe(t.Context(), 1, github.ResourceCore, gen, github.BudgetObservation{}); err != nil {
+		t.Fatalf("second unseeded observe: %v", err)
+	}
+	var pending int64
+	if err := owner.QueryRow(t.Context(), `SELECT pending FROM installation_request_budgets WHERE installation_id = 1`).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 {
+		t.Fatalf("pending = %d, want 0", pending)
+	}
+}

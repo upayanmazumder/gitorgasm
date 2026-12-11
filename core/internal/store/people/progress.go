@@ -27,9 +27,13 @@ func InstallationIdentity(ctx context.Context, q store.DBTX, installationID int6
 	return Installation{ID: row.GithubID, Login: row.Login, AccountType: row.Type}, nil
 }
 
+const peopleRunResumeLimit = 24 * time.Hour
+
 // StartRun resumes staged pages; callers serialize attempts with the installation session lock.
 func StartRun(ctx context.Context, q store.DBTX, installationID int64, at time.Time) (Run, error) {
-	row, err := queries.StartRun(ctx, q, peopledb.StartRunParams{InstallationID: installationID, At: at})
+	row, err := queries.StartRun(ctx, q, peopledb.StartRunParams{
+		InstallationID: installationID, At: at, ResumeCutoff: at.Add(-peopleRunResumeLimit),
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, store.ErrNotFound
 	}
@@ -157,6 +161,14 @@ func RecordFailure(ctx context.Context, q store.DBTX, installationID int64, code
 	err := queries.RecordFailure(ctx, q, peopledb.RecordFailureParams{InstallationID: installationID, At: at, Code: code})
 	if err != nil {
 		return fmt.Errorf("record people failure: %w", err)
+	}
+	return nil
+}
+
+// DiscardRun drops an unfinished staged run so the next attempt can restart from fresh team slugs.
+func DiscardRun(ctx context.Context, q store.DBTX, installationID, runID int64) error {
+	if err := queries.DiscardRun(ctx, q, peopledb.DiscardRunParams{InstallationID: installationID, RunID: runID}); err != nil {
+		return fmt.Errorf("discard people run: %w", err)
 	}
 	return nil
 }

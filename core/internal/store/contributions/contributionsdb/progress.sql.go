@@ -223,18 +223,24 @@ func (q *Queries) GetOpenFullRun(ctx context.Context, db DBTX, installationID in
 }
 
 const getPendingRunKind = `-- name: GetPendingRunKind :one
-SELECT (CASE WHEN source_scope IS NULL THEN 'full' ELSE 'scoped' END)::text AS kind
-FROM contribution_runs WHERE installation_id = $1 AND input_version = $2::smallint AND completed_at IS NULL
-ORDER BY id LIMIT 1
+SELECT (CASE WHEN cr.source_scope IS NULL THEN 'full' ELSE 'scoped' END)::text AS kind
+FROM contribution_runs cr
+WHERE cr.installation_id = $1 AND cr.input_version = $2::smallint
+  AND cr.completed_at IS NULL AND cr.started_at >= $3::timestamptz
+  AND (cr.source_repository_id IS NULL OR EXISTS (
+      SELECT 1 FROM repositories r
+      WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
+ORDER BY cr.id LIMIT 1
 `
 
 type GetPendingRunKindParams struct {
 	InstallationID int64
 	InputVersion   int16
+	ResumeCutoff   time.Time
 }
 
 func (q *Queries) GetPendingRunKind(ctx context.Context, db DBTX, arg GetPendingRunKindParams) (string, error) {
-	row := db.QueryRow(ctx, getPendingRunKind, arg.InstallationID, arg.InputVersion)
+	row := db.QueryRow(ctx, getPendingRunKind, arg.InstallationID, arg.InputVersion, arg.ResumeCutoff)
 	var kind string
 	err := row.Scan(&kind)
 	return kind, err

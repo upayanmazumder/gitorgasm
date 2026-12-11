@@ -113,6 +113,24 @@ func (f directoryFixture) finish(t *testing.T, runID int64, members []people.Mem
 		people.Cursor{Resource: people.ResourceComplete})
 }
 
+func TestStartRunReplacesRunOlderThanResumeLimit(t *testing.T) {
+	f := newDirectoryFixture(t)
+	var staleID int64
+	if err := f.pool.QueryRow(context.Background(), `INSERT INTO people_sync_runs (installation_id, started_at)
+		VALUES (11, $1) RETURNING id`, directoryTime.Add(-48*time.Hour)).Scan(&staleID); err != nil {
+		t.Fatal(err)
+	}
+	run := f.start(t)
+	if run.ID == staleID {
+		t.Fatalf("StartRun resumed the pruned run %d", staleID)
+	}
+	var n int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM people_sync_runs WHERE installation_id = 11 AND id = $1`, run.ID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("returned run %d exists %d times (%v)", run.ID, n, err)
+	}
+	f.stage(t, run.ID, people.ResourceTeams, 0, 1, directoryTeams(), people.Cursor{Resource: people.ResourceMembers, PageNumber: 1})
+}
+
 func TestPublishPreservesDirectoryOnFailureAndResumesIdempotently(t *testing.T) {
 	f := newDirectoryFixture(t)
 	ctx := context.Background()

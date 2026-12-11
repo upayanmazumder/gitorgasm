@@ -48,7 +48,7 @@ func (q scoreQuery) withAsOf(asOf time.Time) scoreQuery {
 	maps.Copy(out, q)
 	anchored := make(map[string]any, len(period)+1)
 	maps.Copy(anchored, period)
-	anchored["as_of"] = asOf.UTC().Format(time.RFC3339)
+	anchored["as_of"] = asOf.UTC().Format(time.RFC3339Nano)
 	out["period"] = anchored
 	return out
 }

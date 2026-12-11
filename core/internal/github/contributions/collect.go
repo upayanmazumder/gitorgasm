@@ -12,9 +12,10 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
-// Options supplies successful immutable commit facts from durable storage.
+// Options supplies successful immutable commit facts from durable storage and collection mode flags.
 type Options struct {
-	CommitDetail func(context.Context, string) (models.ContributionCommitDetail, bool, error)
+	CommitDetail     func(context.Context, string) (models.ContributionCommitDetail, bool, error)
+	WindowedComments bool
 }
 
 // Collect emits facts and resumable progress after every parent or nested page.

@@ -26,7 +26,10 @@ type Worker struct {
 
 const scoreJobStatementTimeout = 5 * time.Minute
 
-var errAlreadyScored = errors.New("generation already scored or not eligible for this job")
+var (
+	errAlreadyScored    = errors.New("generation already scored or not eligible for this job")
+	errProvisionalInput = errors.New("scoring input is currently provisional")
+)
 
 func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration {
 	return queue.ScoringTimeout
@@ -34,6 +37,7 @@ func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration {
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganization]) error {
 	id, generation := job.Args.InstallationID, job.Args.Generation
+	var dataAsOf time.Time
 	var result json.RawMessage
 	var input *scorer.Input
 	var login string
@@ -51,13 +55,17 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		if state.Generation != generation {
 			return scores.ErrStaleGeneration
 		}
-		if state.InputProvisional || state.ScoredGeneration >= generation {
+		if state.InputProvisional {
+			return errProvisionalInput
+		}
+		if state.ScoredGeneration >= generation {
 			return errAlreadyScored
 		}
 		if state.DataAsOf == nil {
 			return errAlreadyScored
 		}
-		login, query, err = defaultQuery(ctx, tx, id, *state.DataAsOf)
+		dataAsOf = *state.DataAsOf
+		login, query, err = defaultQuery(ctx, tx, id, dataAsOf)
 		if err != nil {
 			return err
 		}
@@ -66,6 +74,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	})
 	if errors.Is(err, errAlreadyScored) {
 		return nil
+	}
+	if errors.Is(err, errProvisionalInput) {
+		return w.ensureCurrent(ctx, id)
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		return river.JobCancel(err)
@@ -90,7 +101,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	// A scored generation always has a public snapshot: it is stored first, and only
 	// the default snapshot marks the generation scored.
 	err = store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
-		if err := scores.StoreWorkerSnapshot(ctx, tx, id, generation, "public", public, false); err != nil {
+		if err := scores.StoreWorkerPublicSnapshot(ctx, tx, id, generation, dataAsOf, public); err != nil {
 			return err
 		}
 		return scores.StoreWorkerSnapshot(ctx, tx, id, generation, "default", result, true)
@@ -126,7 +137,7 @@ func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (str
 	query, err := json.Marshal(struct {
 		Period period          `json:"period"`
 		Rules  json.RawMessage `json:"rules,omitempty"`
-	}{period{Kind: "preset", Preset: "last30_days", AsOf: asOf.UTC().Format(time.RFC3339)}, rules})
+	}{period{Kind: "preset", Preset: "last30_days", AsOf: asOf.UTC().Format(time.RFC3339Nano)}, rules})
 	if err != nil {
 		return "", nil, err
 	}
@@ -172,8 +183,16 @@ func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {
 		if err != nil {
 			return err
 		}
-		if state.InputProvisional || state.Generation == 0 || state.ScoredGeneration >= state.Generation {
+		if state.Generation == 0 || state.ScoredGeneration >= state.Generation {
 			return nil
+		}
+		if state.InputProvisional {
+			bucket := queue.ProvisionalScoreBucketEnd(time.Now().UTC())
+			if state.ProvisionalBucket != nil {
+				bucket = *state.ProvisionalBucket
+			}
+			_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: id, Bucket: bucket}, nil)
+			return err
 		}
 		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: state.Generation}, nil)
 		return err

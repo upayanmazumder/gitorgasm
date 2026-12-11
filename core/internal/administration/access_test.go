@@ -182,7 +182,7 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 		status int
 		code   string
 		result int
-	}{{401, "github_reauthentication_required", 401}, {403, "github_forbidden", 403}, {429, "github_rate_limited", 429}, {503, "github_unavailable", 503}} {
+	}{{401, "github_reauthentication_required", 401}, {403, "github_forbidden", 403}, {429, "github_rate_limited", 503}, {503, "github_unavailable", 503}} {
 		fail = tc.status
 		_, err = check("actor", "acme")
 		assertCode(err, tc.code, tc.result)

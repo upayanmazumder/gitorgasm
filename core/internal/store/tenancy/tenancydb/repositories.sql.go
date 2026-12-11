@@ -10,6 +10,34 @@ import (
 	"time"
 )
 
+const bumpMetadataScoringGeneration = `-- name: BumpMetadataScoringGeneration :one
+UPDATE scoring_state SET generation = generation + 1
+WHERE installation_id = $1::bigint AND generation > 0
+RETURNING generation, input_provisional, provisional_bucket
+`
+
+type BumpMetadataScoringGenerationRow struct {
+	Generation        int64
+	InputProvisional  bool
+	ProvisionalBucket *time.Time
+}
+
+func (q *Queries) BumpMetadataScoringGeneration(ctx context.Context, db DBTX, installationID int64) (BumpMetadataScoringGenerationRow, error) {
+	row := db.QueryRow(ctx, bumpMetadataScoringGeneration, installationID)
+	var i BumpMetadataScoringGenerationRow
+	err := row.Scan(&i.Generation, &i.InputProvisional, &i.ProvisionalBucket)
+	return i, err
+}
+
+const deletePublicSnapshots = `-- name: DeletePublicSnapshots :exec
+DELETE FROM score_snapshots WHERE installation_id = $1::bigint AND query_key = 'public'
+`
+
+func (q *Queries) DeletePublicSnapshots(ctx context.Context, db DBTX, installationID int64) error {
+	_, err := db.Exec(ctx, deletePublicSnapshots, installationID)
+	return err
+}
+
 const finishSync = `-- name: FinishSync :exec
 UPDATE sync_state
 SET last_succeeded_at = CASE WHEN $1::text = '' THEN now() ELSE last_succeeded_at END,
@@ -304,4 +332,30 @@ func (q *Queries) TombstoneUnseenRepositories(ctx context.Context, db DBTX, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const tombstoneUnseenRepositoriesWithDelta = `-- name: TombstoneUnseenRepositoriesWithDelta :one
+WITH tombstoned AS (
+	UPDATE repositories SET deleted_at = now()
+	WHERE installation_id = $1::bigint AND deleted_at IS NULL AND synced_at < $2::timestamptz
+	RETURNING private
+)
+SELECT count(*)::bigint AS total, COALESCE(bool_or(NOT private), false)::boolean AS public_deleted FROM tombstoned
+`
+
+type TombstoneUnseenRepositoriesWithDeltaParams struct {
+	InstallationID int64
+	SyncStartedAt  time.Time
+}
+
+type TombstoneUnseenRepositoriesWithDeltaRow struct {
+	Total         int64
+	PublicDeleted bool
+}
+
+func (q *Queries) TombstoneUnseenRepositoriesWithDelta(ctx context.Context, db DBTX, arg TombstoneUnseenRepositoriesWithDeltaParams) (TombstoneUnseenRepositoriesWithDeltaRow, error) {
+	row := db.QueryRow(ctx, tombstoneUnseenRepositoriesWithDelta, arg.InstallationID, arg.SyncStartedAt)
+	var i TombstoneUnseenRepositoriesWithDeltaRow
+	err := row.Scan(&i.Total, &i.PublicDeleted)
+	return i, err
 }

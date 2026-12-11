@@ -18,6 +18,12 @@ export function errorMessage(error: unknown, fallback: string): string {
       return 'This view no longer exists. Reload the saved views.';
     case 'not_owner':
       return 'Only organization owners can change saved views.';
+    case 'installation_suspended':
+      return 'The Gitorgasm app is suspended in this organization. Unsuspend it on GitHub to edit saved views.';
+    case 'unsupported_account':
+      return 'Saved views can only be edited by owners of a GitHub organization.';
+    case 'github_forbidden':
+      return 'GitHub denied access to verify your organization owner permissions.';
     case 'organization_not_found':
       return "We couldn't find this organization, or you don't have access to it.";
   }

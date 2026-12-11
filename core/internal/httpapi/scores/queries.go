@@ -48,15 +48,11 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	if !ok {
 		return
 	}
+	var out scoreResponse
 	ctx, cancel := context.WithTimeout(r.Context(), scoreRequestTimeout)
 	defer cancel()
-	ref, err := s.ensureSnapshot(ctx, id, u.UserID, decoded)
-	if err != nil {
-		s.scoreError(w, r, err)
-		return
-	}
-	out := scoreResponse{Period: ref.Period, State: ref.State, Fresh: ref.Fresh}
-	err = store.WithInstallation(ctx, s.Pool, u.UserID, id, func(tx pgx.Tx) error {
+	err := s.ensureSnapshot(ctx, id, u.UserID, decoded, func(tx pgx.Tx, ref snapshotRef) error {
+		out = scoreResponse{Period: ref.Period, State: ref.State, Fresh: ref.Fresh}
 		return out.loadPage(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key, board)
 	})
 	if err != nil {
@@ -67,8 +63,9 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 }
 
 // ensureSnapshot is shared by JSON queries and exports so neither can score different inputs.
-// It calculates and stores the snapshot when the current generation has none.
-func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded scoreQuery) (snapshotRef, error) {
+// It calculates and stores the snapshot when the current generation has none, then invokes load
+// inside the same verification transaction before any concurrent trim can evict it.
+func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded scoreQuery, load func(pgx.Tx, snapshotRef) error) error {
 	var ref snapshotRef
 	var input *scorer.Input
 	// A charge is kept only when a scorer process ran: a failed run still cost the slot.
@@ -101,9 +98,17 @@ func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded 
 			}
 		}
 		anchored := effective.withAsOf(*state.DataAsOf)
+		ref.Period, err = resolvePeriod(anchored)
+		if err != nil {
+			return err
+		}
 		query := anchored.encode()
-		sum := sha256.Sum256(query)
-		ref.Key = hex.EncodeToString(sum[:])
+		if isDefaultPresetQuery(decoded) {
+			ref.Key = "default"
+		} else {
+			sum := sha256.Sum256(query)
+			ref.Key = hex.EncodeToString(sum[:])
+		}
 		exists, err := scores.SnapshotExists(ctx, tx, id, ref.Generation, userID, ref.Key)
 		if err != nil {
 			return err
@@ -123,8 +128,7 @@ func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded 
 				return err
 			}
 		}
-		ref.Period, err = resolvePeriod(anchored)
-		return err
+		return nil
 	})
 	if input != nil {
 		defer func() { _ = input.Close() }()
@@ -133,14 +137,14 @@ func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded 
 		err = scorer.ErrInvalidQuery
 	}
 	if err != nil {
-		return snapshotRef{}, err
+		return err
 	}
 	var data []byte
 	if input != nil {
 		ran = true
 		data, err = s.Scorer.Calculate(ctx, input)
 		if err != nil {
-			return snapshotRef{}, err
+			return err
 		}
 	}
 	// The input transaction must close before publication. CAS rejects any generation
@@ -160,17 +164,28 @@ func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded 
 		}
 		ref.State = current
 		ref.Fresh = scoreFresh(current, s.Now())
-		return nil
+		return load(tx, ref)
 	})
 	if errors.Is(err, scores.ErrStaleGeneration) {
 		if ensureErr := s.ensureCurrent(ctx, id, userID); ensureErr != nil {
-			return snapshotRef{}, ensureErr
+			return ensureErr
 		}
 	}
-	if err != nil {
-		return snapshotRef{}, err
+	return err
+}
+
+func isDefaultPresetQuery(decoded scoreQuery) bool {
+	if _, hasRules := decoded["rules"]; hasRules {
+		return false
 	}
-	return ref, nil
+	if rawFilter, hasFilter := decoded["filter"]; hasFilter {
+		f, ok := rawFilter.(map[string]any)
+		if !ok || len(f) > 0 {
+			return false
+		}
+	}
+	period, ok := decoded["period"].(map[string]any)
+	return ok && len(period) == 2 && period["kind"] == "preset" && period["preset"] == "last30_days"
 }
 
 func (s *Handler) ensureCurrent(ctx context.Context, id, userID int64) error {

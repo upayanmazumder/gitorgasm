@@ -142,8 +142,9 @@ export interface paths {
          * @description Requires matching browser-bound OAuth state and a nonempty PKCE verifier.
          *     Exchanges the code for a fresh user token, replaces the user's grants only with
          *     all pages of GET /user/installations, and creates a session transactionally with sync jobs.
-         *     Success redirects to the fixed APP_ORIGIN/organizations; no caller-supplied redirect
-         *     or installation_id is trusted. Failures return the Error schema, not a redirect.
+         *     Success redirects to APP_ORIGIN plus the validated `return_to` path stored in the
+         *     OAuth cookie (defaulting to `/organizations`); no caller-supplied redirect or
+         *     installation_id from the callback query is trusted. Failures return the Error schema, not a redirect.
          */
         get: {
             parameters: {
@@ -159,7 +160,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Session created and grants refreshed; redirect to APP_ORIGIN/organizations */
+                /** @description Session created and grants refreshed; redirect to APP_ORIGIN return target */
                 302: {
                     headers: {
                         [name: string]: unknown;
@@ -605,6 +606,7 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
@@ -813,6 +815,7 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -908,6 +911,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1446,6 +1450,7 @@ export interface paths {
                     };
                 };
                 400: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 409: components["responses"]["Error"];
                 429: components["responses"]["Error"];
                 503: components["responses"]["Error"];
@@ -2004,8 +2009,33 @@ export interface components {
             score: number;
             /** @description Competition rank; equal scores share a rank (1,1,3). */
             rank: number;
-            breakdown: Record<string, never>;
-            counts: Record<string, never>;
+            /** Format: int64 */
+            additions?: number;
+            /** Format: int64 */
+            deletions?: number;
+            breakdown: {
+                commits?: number;
+                pullRequests?: number;
+                reviews?: number;
+                reviewComments?: number;
+                issues?: number;
+                comments?: number;
+                penalties?: number;
+            };
+            counts: {
+                /** Format: int64 */
+                commits?: number;
+                /** Format: int64 */
+                pullRequests?: number;
+                /** Format: int64 */
+                reviews?: number;
+                /** Format: int64 */
+                reviewComments?: number;
+                /** Format: int64 */
+                issues?: number;
+                /** Format: int64 */
+                comments?: number;
+            };
         };
         Scores: {
             /** @description One page of the board selected by `view`, in the requested sort order, after `q`. */
@@ -2432,6 +2462,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             429: components["responses"]["Error"];
@@ -2578,8 +2609,8 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -2688,7 +2719,6 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -2723,7 +2753,6 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -2758,7 +2787,6 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -2846,7 +2874,6 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -2895,6 +2922,7 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -2927,6 +2955,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -2956,6 +2985,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

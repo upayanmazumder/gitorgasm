@@ -23,8 +23,8 @@
                 data: { $ref: '../components/administration.yaml#/schemas/AdministrationCapability' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
-      '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/users:
@@ -111,7 +111,6 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
-      '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/invitations:
@@ -137,7 +136,6 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
-      '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations:
@@ -163,7 +161,6 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
-      '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
   post:
@@ -250,7 +247,6 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
-      '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/execute:
@@ -289,6 +285,7 @@
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/cancel:
   parameters:
@@ -314,6 +311,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/events:
   parameters:
@@ -340,6 +338,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/audit:
   parameters:

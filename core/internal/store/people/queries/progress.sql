@@ -7,9 +7,14 @@ WHERE i.github_id = sqlc.arg(installation_id)::bigint AND i.deleted_at IS NULL A
 WITH active AS MATERIALIZED (
 	SELECT github_id FROM installations
 	WHERE github_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL AND suspended_at IS NULL FOR UPDATE
+), pruned AS (
+	DELETE FROM people_sync_runs r
+	USING active a
+	WHERE r.installation_id = a.github_id AND r.started_at < sqlc.arg(resume_cutoff)::timestamptz
 ), existing AS MATERIALIZED (
 	SELECT r.id, r.installation_id, r.cursor, r.started_at FROM people_sync_runs r
-	JOIN active a ON a.github_id = r.installation_id ORDER BY r.id DESC LIMIT 1
+	JOIN active a ON a.github_id = r.installation_id
+	WHERE r.started_at >= sqlc.arg(resume_cutoff)::timestamptz ORDER BY r.id DESC LIMIT 1
 ), created AS (
 	INSERT INTO people_sync_runs (installation_id, cursor, started_at)
 	SELECT github_id, '{"resource":"teams","page_number":1}'::jsonb, sqlc.arg(at)::timestamptz FROM active
@@ -52,3 +57,7 @@ INSERT INTO people_sync_state (installation_id, last_finished_at, last_error_cod
 VALUES (sqlc.arg(installation_id)::bigint, sqlc.arg(at)::timestamptz, sqlc.arg(code)::text)
 ON CONFLICT (installation_id) DO UPDATE
 SET last_finished_at = EXCLUDED.last_finished_at, last_error_code = EXCLUDED.last_error_code;
+
+-- name: DiscardRun :exec
+DELETE FROM people_sync_runs
+WHERE id = sqlc.arg(run_id)::bigint AND installation_id = sqlc.arg(installation_id)::bigint;

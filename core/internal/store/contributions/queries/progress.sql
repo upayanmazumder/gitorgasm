@@ -78,6 +78,11 @@ WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
 DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
 
 -- name: GetPendingRunKind :one
-SELECT (CASE WHEN source_scope IS NULL THEN 'full' ELSE 'scoped' END)::text AS kind
-FROM contribution_runs WHERE installation_id = sqlc.arg(installation_id) AND input_version = sqlc.arg(input_version)::smallint AND completed_at IS NULL
-ORDER BY id LIMIT 1;
+SELECT (CASE WHEN cr.source_scope IS NULL THEN 'full' ELSE 'scoped' END)::text AS kind
+FROM contribution_runs cr
+WHERE cr.installation_id = sqlc.arg(installation_id) AND cr.input_version = sqlc.arg(input_version)::smallint
+  AND cr.completed_at IS NULL AND cr.started_at >= sqlc.arg(resume_cutoff)::timestamptz
+  AND (cr.source_repository_id IS NULL OR EXISTS (
+      SELECT 1 FROM repositories r
+      WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
+ORDER BY cr.id LIMIT 1;

@@ -57,9 +57,11 @@ UPDATE scoring_presets SET is_active = true, updated_at = now() WHERE installati
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
 	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
-	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL)
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
-	COALESCE(state.input_provisional, false)::boolean AS input_provisional
+	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
+	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
+	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
+	state.provisional_bucket
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)
@@ -69,9 +71,11 @@ WHERE i.github_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL;
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
 	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
-	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL)
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
-	COALESCE(state.input_provisional, false)::boolean AS input_provisional
+	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
+	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
+	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
+	state.provisional_bucket
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
 WHERE i.github_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL;
@@ -110,7 +114,8 @@ UPDATE scoring_state SET scored_generation = sqlc.arg(generation)::bigint, last_
 WHERE installation_id = sqlc.arg(installation_id);
 
 -- name: DeleteOlderScoreSnapshots :exec
-DELETE FROM score_snapshots WHERE installation_id = sqlc.arg(installation_id) AND generation < sqlc.arg(generation)::bigint;
+DELETE FROM score_snapshots WHERE installation_id = sqlc.arg(installation_id) AND generation < sqlc.arg(generation)::bigint
+	AND (NOT sqlc.arg(keep_public)::boolean OR query_key <> 'public');
 
 -- name: TrimQuerySnapshots :exec
 DELETE FROM score_snapshots AS ss WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation)::bigint
@@ -174,7 +179,7 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
-	FROM snap, jsonb_array_elements(snap.result -> sqlc.arg(view)::text) WITH ORDINALITY AS a(value, ord)
+	FROM snap, jsonb_array_elements(COALESCE(snap.result -> sqlc.arg(view)::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
 	WHERE (sqlc.arg(view)::text <> 'teams' OR a.value->>'teamSlug' IN (SELECT slug FROM visible_teams))
 		AND (sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE sqlc.arg(search) ESCAPE '\'
@@ -201,7 +206,18 @@ SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
 FROM snap;
 
 -- name: GetPublicScoringState :one
-SELECT scored_generation, data_as_of FROM scoring_state WHERE installation_id = sqlc.arg(installation_id)::bigint;
+SELECT COALESCE(pub.generation, 0)::bigint AS scored_generation,
+	pub.data_as_of AS public_data_as_of,
+	st.data_as_of AS state_data_as_of,
+	st.input_provisional,
+	(st.scored_generation > 0)::boolean AS state_scored
+FROM scoring_state st
+LEFT JOIN LATERAL (
+	SELECT ss.generation, ss.data_as_of FROM score_snapshots ss
+	WHERE ss.installation_id = st.installation_id AND ss.query_key = 'public'
+	ORDER BY ss.generation DESC LIMIT 1
+) pub ON true
+WHERE st.installation_id = sqlc.arg(installation_id)::bigint;
 
 -- name: LoadPublicSnapshotPage :one
 WITH snap AS (
@@ -217,7 +233,7 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName')) AS sort_text
-	FROM snap, jsonb_array_elements(snap.result -> sqlc.arg(view)::text) WITH ORDINALITY AS a(value, ord)
+	FROM snap, jsonb_array_elements(COALESCE(snap.result -> sqlc.arg(view)::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
 	WHERE sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE sqlc.arg(search) ESCAPE '\'
 		ELSE a.value->>'repoName' ILIKE sqlc.arg(search) ESCAPE '\' END

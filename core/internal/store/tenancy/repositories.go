@@ -2,8 +2,11 @@ package tenancy
 
 import (
 	"context"
+	"errors"
 	"math"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
@@ -59,10 +62,30 @@ func UserListRepositories(ctx context.Context, q store.DBTX, userID, installatio
 	})
 }
 
+// RepositorySyncDelta summarizes repository metadata changes that affect snapshots.
+type RepositorySyncDelta struct {
+	ScoreAffected bool
+	PublicExposed bool
+}
+
+// MetadataScoreUpdate describes a scoring generation bumped by repository metadata changes.
+type MetadataScoreUpdate struct {
+	Generation        int64
+	InputProvisional  bool
+	ProvisionalBucket *time.Time
+}
+
 // UpsertRepositories writes one page of repositories in a single statement.
 func UpsertRepositories(ctx context.Context, q store.DBTX, installationID int64, repos []models.Repository, syncedAt time.Time) error {
+	_, err := SyncRepositoriesPage(ctx, q, installationID, repos, syncedAt)
+	return err
+}
+
+// SyncRepositoriesPage writes one page of repositories, releases any rows transferred from
+// another installation under RLS, and reports whether score-visible metadata changed.
+func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int64, repos []models.Repository, syncedAt time.Time) (RepositorySyncDelta, error) {
 	if len(repos) == 0 {
-		return nil
+		return RepositorySyncDelta{}, nil
 	}
 	n := len(repos)
 	ids, owners, stars := make([]int64, n), make([]int64, n), make([]int32, n)
@@ -79,29 +102,45 @@ func UpsertRepositories(ctx context.Context, q store.DBTX, installationID int64,
 		sizes[i] = r.Size
 		pushed[i], updated[i], created[i] = r.PushedAt, r.UpdatedAt, r.CreatedAt
 	}
+	// Release any repository transferred from another installation before ON CONFLICT under tenant RLS.
+	if _, err := q.Exec(ctx, `SELECT public.app_release_transferred_repositories($1, $2)`, installationID, ids); err != nil {
+		return RepositorySyncDelta{}, err
+	}
+	var delta RepositorySyncDelta
 	// sqlc cannot express: unnest over arrays with NULL elements (nullable text/bigint/timestamptz[]); generated slices cannot hold NULL
-	_, err := q.Exec(ctx, `
-		INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, description, private, fork,
-		                          archived, visibility, default_branch, language, stargazers, pushed_at,
-		                          github_updated_at, synced_at, deleted_at, github_size, github_created_at)
-		SELECT t.id, $1, t.owner, t.name, t.fullname, t.descr, t.priv, t.fork, t.arch, NULLIF(t.vis, ''),
-		       NULLIF(t.branch, ''), t.lang, t.stars, t.pushed, t.updated, $2, NULL, t.size, t.created
-		  FROM unnest($3::bigint[], $4::bigint[], $5::text[], $6::text[], $7::text[], $8::bool[], $9::bool[],
-		              $10::bool[], $11::text[], $12::text[], $13::text[], $14::int[], $15::timestamptz[],
-		              $16::timestamptz[], $17::bigint[], $18::timestamptz[])
-		       AS t(id, owner, name, fullname, descr, priv, fork, arch, vis, branch, lang, stars, pushed, updated, size, created)
-		ON CONFLICT (github_id) DO UPDATE
-		   SET installation_id = EXCLUDED.installation_id, owner_id = EXCLUDED.owner_id, name = EXCLUDED.name,
-		       full_name = EXCLUDED.full_name, description = EXCLUDED.description, private = EXCLUDED.private,
-		       fork = EXCLUDED.fork, archived = EXCLUDED.archived, visibility = EXCLUDED.visibility,
-		       default_branch = EXCLUDED.default_branch, language = EXCLUDED.language,
-		       stargazers = EXCLUDED.stargazers, pushed_at = EXCLUDED.pushed_at,
-		       github_updated_at = EXCLUDED.github_updated_at, synced_at = EXCLUDED.synced_at, deleted_at = NULL,
-		       github_size = COALESCE(EXCLUDED.github_size, repositories.github_size),
-		       github_created_at = COALESCE(EXCLUDED.github_created_at, repositories.github_created_at)`,
+	err := q.QueryRow(ctx, `
+		WITH existing AS (
+			SELECT github_id, full_name, private, deleted_at
+			FROM repositories
+			WHERE installation_id = $1 AND github_id = ANY($3::bigint[])
+		), upserted AS (
+			INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, description, private, fork,
+			                          archived, visibility, default_branch, language, stargazers, pushed_at,
+			                          github_updated_at, synced_at, deleted_at, github_size, github_created_at)
+			SELECT t.id, $1, t.owner, t.name, t.fullname, t.descr, t.priv, t.fork, t.arch, NULLIF(t.vis, ''),
+			       NULLIF(t.branch, ''), t.lang, t.stars, t.pushed, t.updated, $2, NULL, t.size, t.created
+			  FROM unnest($3::bigint[], $4::bigint[], $5::text[], $6::text[], $7::text[], $8::bool[], $9::bool[],
+			              $10::bool[], $11::text[], $12::text[], $13::text[], $14::int[], $15::timestamptz[],
+			              $16::timestamptz[], $17::bigint[], $18::timestamptz[])
+			       AS t(id, owner, name, fullname, descr, priv, fork, arch, vis, branch, lang, stars, pushed, updated, size, created)
+			ON CONFLICT (github_id) DO UPDATE
+			   SET installation_id = EXCLUDED.installation_id, owner_id = EXCLUDED.owner_id, name = EXCLUDED.name,
+			       full_name = EXCLUDED.full_name, description = EXCLUDED.description, private = EXCLUDED.private,
+			       fork = EXCLUDED.fork, archived = EXCLUDED.archived, visibility = EXCLUDED.visibility,
+			       default_branch = EXCLUDED.default_branch, language = EXCLUDED.language,
+			       stargazers = EXCLUDED.stargazers, pushed_at = EXCLUDED.pushed_at,
+			       github_updated_at = EXCLUDED.github_updated_at, synced_at = EXCLUDED.synced_at, deleted_at = NULL,
+			       github_size = COALESCE(EXCLUDED.github_size, repositories.github_size),
+			       github_created_at = COALESCE(EXCLUDED.github_created_at, repositories.github_created_at)
+			RETURNING github_id, full_name, private
+		)
+		SELECT COALESCE(bool_or(e.full_name IS DISTINCT FROM u.full_name OR e.private IS DISTINCT FROM u.private OR e.deleted_at IS NOT NULL), false),
+		       COALESCE(bool_or(NOT e.private AND e.deleted_at IS NULL AND u.private), false)
+		FROM upserted u
+		JOIN existing e ON e.github_id = u.github_id`,
 		installationID, syncedAt, ids, owners, names, fulls, descs, priv, fork, arch, vis, branches, langs, stars,
-		pushed, updated, sizes, created)
-	return err
+		pushed, updated, sizes, created).Scan(&delta.ScoreAffected, &delta.PublicExposed)
+	return delta, err
 }
 
 // ForkWithoutParent is a fork whose parent repository has not been looked up yet.
@@ -135,6 +174,41 @@ func TombstoneUnseenRepositories(ctx context.Context, q store.DBTX, installation
 	return queries.TombstoneUnseenRepositories(ctx, q, tenancydb.TombstoneUnseenRepositoriesParams{
 		InstallationID: installationID, SyncStartedAt: syncStartedAt,
 	})
+}
+
+// TombstoneUnseenRepositoriesWithDelta tombstones unseen repositories and reports whether any public repository was deleted.
+func TombstoneUnseenRepositoriesWithDelta(ctx context.Context, q store.DBTX, installationID int64, syncStartedAt time.Time) (RepositorySyncDelta, error) {
+	row, err := queries.TombstoneUnseenRepositoriesWithDelta(ctx, q, tenancydb.TombstoneUnseenRepositoriesWithDeltaParams{
+		InstallationID: installationID, SyncStartedAt: syncStartedAt,
+	})
+	if err != nil {
+		return RepositorySyncDelta{}, err
+	}
+	return RepositorySyncDelta{ScoreAffected: row.Total > 0, PublicExposed: row.PublicDeleted}, nil
+}
+
+// InvalidateMetadataSnapshots deletes any exposed public snapshot and bumps the scoring generation when score-visible metadata changed.
+func InvalidateMetadataSnapshots(ctx context.Context, q store.DBTX, installationID int64, delta RepositorySyncDelta) (MetadataScoreUpdate, bool, error) {
+	if delta.PublicExposed {
+		if err := queries.DeletePublicSnapshots(ctx, q, installationID); err != nil {
+			return MetadataScoreUpdate{}, false, err
+		}
+	}
+	if !delta.ScoreAffected {
+		return MetadataScoreUpdate{}, false, nil
+	}
+	row, err := queries.BumpMetadataScoringGeneration(ctx, q, installationID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return MetadataScoreUpdate{}, false, nil
+		}
+		return MetadataScoreUpdate{}, false, err
+	}
+	return MetadataScoreUpdate{
+		Generation:        row.Generation,
+		InputProvisional:  row.InputProvisional,
+		ProvisionalBucket: row.ProvisionalBucket,
+	}, true, nil
 }
 
 // SyncStarted records the start of a sync attempt.

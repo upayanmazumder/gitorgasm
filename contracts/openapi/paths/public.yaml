@@ -46,6 +46,7 @@
           application/json:
             schema: { $ref: '../components/public.yaml#/schemas/PublicReportStatus' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '403': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }

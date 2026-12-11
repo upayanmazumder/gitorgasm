@@ -34,6 +34,9 @@ func Open(ctx context.Context, url string, limits Limits) (*pgxpool.Pool, error)
 	cfg.MaxConnLifetimeJitter = 5 * time.Minute
 	cfg.HealthCheckPeriod = 30 * time.Second
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+	// Keep pgx's statement cache bounded within PgBouncer's max_prepared_statements (200).
+	cfg.ConnConfig.StatementCacheCapacity = 128
+	cfg.ConnConfig.DescriptionCacheCapacity = 128
 	params := cfg.ConnConfig.RuntimeParams
 	params["application_name"] = "gitorgasm"
 	setTimeout(params, "statement_timeout", limits.StatementTimeout)

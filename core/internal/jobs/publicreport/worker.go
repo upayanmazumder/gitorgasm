@@ -25,10 +25,8 @@ const (
 	reportWindow          = 30 * 24 * time.Hour
 	publicReportRepoLimit = 20
 	memberPages           = 10
-	// collectionBudget leaves the rest of the job timeout for scoring on large organizations.
-	collectionBudget    = 8 * time.Minute
-	minSnooze           = time.Minute
-	failureWriteTimeout = 10 * time.Second
+	minSnooze             = time.Minute
+	failureWriteTimeout   = 10 * time.Second
 )
 
 // Stable error codes stored on a failed report; the web client maps them to messages.
@@ -70,33 +68,39 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.CollectPublicRep
 	if github.IsKind(err, github.KindNotFound) {
 		return w.cancel(ctx, key, codeNotFound, err)
 	}
+	if github.IsKind(err, github.KindUnauthorized) || github.IsKind(err, github.KindForbidden) {
+		return w.cancel(ctx, key, codeCollectFailure, err)
+	}
 	if err != nil {
-		return w.abort(ctx, key, err)
+		return w.abort(ctx, job, key, err)
 	}
 	repositories, err := api.PublicRepositories(ctx, key)
 	if err != nil {
-		return w.abort(ctx, key, err)
+		return w.abort(ctx, job, key, err)
 	}
 	members, capped, err := api.PublicMemberCount(ctx, key, memberPages)
+	if github.IsKind(err, github.KindUnauthorized) || github.IsKind(err, github.KindForbidden) {
+		return w.cancel(ctx, key, codeCollectFailure, err)
+	}
 	if err != nil {
-		return w.abort(ctx, key, err)
+		return w.abort(ctx, job, key, err)
 	}
 	targets := collectionTargets(repositories, now)
 	events, scanned, err := collectEvents(ctx, api, targets, now)
 	if err != nil {
-		return w.abort(ctx, key, err)
+		return w.abort(ctx, job, key, err)
 	}
 	scoreboards, err := w.score(ctx, org.Login, events, targets, now)
 	if err != nil {
-		return w.abort(ctx, key, err)
+		return w.abort(ctx, job, key, err)
 	}
 	overview, err := json.Marshal(buildOverview(org, len(scanned), members, capped, events))
 	if err != nil {
-		return w.abort(ctx, key, err)
+		return w.abort(ctx, job, key, err)
 	}
 	listed, err := json.Marshal(repositoryDocuments(repositories))
 	if err != nil {
-		return w.abort(ctx, key, err)
+		return w.abort(ctx, job, key, err)
 	}
 	if err := publicreports.Finish(ctx, w.Pool, key, publicreports.Result{
 		Login: org.Login, AccountID: org.ID, DataAsOf: now, PeriodStart: now.Add(-reportWindow), PeriodEnd: now,
@@ -113,7 +117,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.CollectPublicRep
 // score runs the scorer over the collected events with the default rules for the last 30 days.
 func (w *Worker) score(ctx context.Context, org string, events []models.Contribution, targets []target, now time.Time) (json.RawMessage, error) {
 	query, err := json.Marshal(map[string]any{"period": map[string]string{
-		"kind": "preset", "preset": "last30_days", "as_of": now.Format(time.RFC3339),
+		"kind": "preset", "preset": "last30_days", "as_of": now.Format(time.RFC3339Nano),
 	}})
 	if err != nil {
 		return nil, err
@@ -147,8 +151,8 @@ func (w *Worker) cancel(ctx context.Context, key, code string, cause error) erro
 	return river.JobCancel(cause)
 }
 
-// abort snoozes on a rate limit and otherwise records a retryable failure.
-func (w *Worker) abort(ctx context.Context, key string, cause error) error {
+// abort snoozes on a rate limit and keeps collecting status until the final attempt fails.
+func (w *Worker) abort(ctx context.Context, job *river.Job[queue.CollectPublicReport], key string, cause error) error {
 	if ctx.Err() != nil {
 		// A job that ran out of time must not leave the report collecting for good; a shutdown just retries.
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -161,8 +165,10 @@ func (w *Worker) abort(ctx context.Context, key string, cause error) error {
 	if apiErr, ok := errors.AsType[*github.APIError](cause); ok && apiErr.Kind == github.KindRateLimited {
 		return river.JobSnooze(max(minSnooze, apiErr.RetryAfter))
 	}
-	if err := w.fail(ctx, key, codeCollectFailure); err != nil {
-		return errors.Join(cause, err)
+	if job == nil || job.Attempt >= job.MaxAttempts {
+		if err := w.fail(ctx, key, codeCollectFailure); err != nil {
+			return errors.Join(cause, err)
+		}
 	}
 	return cause
 }

@@ -25,12 +25,20 @@ func defaultPeriod(asOf *time.Time) periodBounds {
 
 // resolvePeriod mirrors scoring's Period::bounds for an anchored query.
 func resolvePeriod(q scoreQuery) (periodBounds, error) {
-	period, ok := q["period"].(map[string]any)
-	if !ok {
+	raw, hasPeriod := q["period"]
+	if !hasPeriod {
 		return periodBounds{}, nil
 	}
-	switch period["kind"] {
-	case nil, "all":
+	period, ok := raw.(map[string]any)
+	if !ok {
+		return periodBounds{}, errInvalidPeriod
+	}
+	kind, ok := period["kind"].(string)
+	if !ok {
+		return periodBounds{}, errInvalidPeriod
+	}
+	switch kind {
+	case "all":
 		return periodBounds{}, nil
 	case "custom":
 		start, _, err := periodInstant(period["start"])

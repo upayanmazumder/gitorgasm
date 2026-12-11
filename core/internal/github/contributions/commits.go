@@ -31,7 +31,6 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 	}
 	if compare != nil {
 		operation = "repos/compare-commits-with-basehead"
-		since = p.window.CommitsSince
 	}
 	pagePath := path
 	var saved []models.ContributionCommit

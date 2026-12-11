@@ -66,15 +66,11 @@ func readBoardParams(w http.ResponseWriter, r *http.Request) (boardParams, bool)
 		return boardParams{}, false
 	}
 	search := params.Get("q")
-	if !utf8.ValidString(search) || strings.ContainsFunc(search, unicode.IsControl) {
-		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must be valid UTF-8 without control characters")
+	if !utf8.ValidString(search) || strings.ContainsFunc(search, unicode.IsControl) || utf8.RuneCountInString(search) > 100 {
+		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must be valid UTF-8 of at most 100 characters without control characters")
 		return boardParams{}, false
 	}
 	board.Search = strings.TrimSpace(search)
-	if utf8.RuneCountInString(board.Search) > 100 {
-		response.Error(w, r, http.StatusBadRequest, "invalid_query", "q must contain at most 100 characters")
-		return boardParams{}, false
-	}
 	board.Page, err = paging.Parse(params)
 	if err != nil {
 		paging.WriteError(w, r)

@@ -59,7 +59,7 @@ func (s *Handler) SyncStatus(w http.ResponseWriter, r *http.Request, u *identity
 
 func (s *Handler) syncStatusError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrNotFound) {
-		response.Error(w, r, http.StatusNotFound, "not_found", "organization not found")
+		response.Error(w, r, http.StatusNotFound, "organization_not_found", "organization not found")
 		return
 	}
 	response.InternalError(s.Log, w, r, err)

@@ -13,7 +13,6 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/access"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 )
@@ -71,13 +70,8 @@ func (s *Handler) Export(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), scoreRequestTimeout)
 	defer cancel()
-	ref, err := s.ensureSnapshot(ctx, id, u.UserID, query)
-	if err != nil {
-		s.scoreError(w, r, err)
-		return
-	}
 	var data json.RawMessage
-	err = store.WithInstallation(ctx, s.Pool, u.UserID, id, func(tx pgx.Tx) error {
+	err = s.ensureSnapshot(ctx, id, u.UserID, query, func(tx pgx.Tx, ref snapshotRef) error {
 		var err error
 		data, err = scores.LoadSnapshot(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key)
 		if err == nil && data == nil {

@@ -23,7 +23,7 @@ func (h *Handler) Audit(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	}
 	query := r.URL.Query()
 	action := query.Get("action")
-	if len(action) > 100 || (action != "" && !auditActionPattern.MatchString(action)) {
+	if query.Has("action") && (len(action) > 100 || !auditActionPattern.MatchString(action)) {
 		response.Error(w, r, http.StatusBadRequest, "invalid_action", "invalid audit action")
 		return
 	}
@@ -42,7 +42,7 @@ func (h *Handler) Audit(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	}
 	var entries []audit.Entry
 	var total int64
-	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
 		var err error
 		entries, total, err = audit.List(r.Context(), tx, u.UserID, access.InstallationID, action, order.Descending, page.Offset(), page.PerPage)
 		return err

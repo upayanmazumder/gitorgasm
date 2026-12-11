@@ -56,7 +56,7 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 		if _, err := tenancy.WorkerInstallationLogin(ctx, tx, id); err != nil {
 			return err
 		}
-		kind, err := contributions.PendingRunKind(ctx, tx, id)
+		kind, err := contributions.PendingRunKind(ctx, tx, id, w.Now().UTC())
 		if err != nil {
 			return err
 		}

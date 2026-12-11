@@ -22,15 +22,16 @@
       Requires matching browser-bound OAuth state and a nonempty PKCE verifier.
       Exchanges the code for a fresh user token, replaces the user's grants only with
       all pages of GET /user/installations, and creates a session transactionally with sync jobs.
-      Success redirects to the fixed APP_ORIGIN/organizations; no caller-supplied redirect
-      or installation_id is trusted. Failures return the Error schema, not a redirect.
+      Success redirects to APP_ORIGIN plus the validated `return_to` path stored in the
+      OAuth cookie (defaulting to `/organizations`); no caller-supplied redirect or
+      installation_id from the callback query is trusted. Failures return the Error schema, not a redirect.
     parameters:
       - { name: code, in: query, schema: { type: string } }
       - { name: state, in: query, schema: { type: string } }
       - { name: error, in: query, schema: { type: string }, description: GitHub authorization denial; always rejected even if a code is present }
     responses:
       default: { $ref: '../components/common.yaml#/responses/Error' }
-      '302': { description: Session created and grants refreshed; redirect to APP_ORIGIN/organizations }
+      '302': { description: Session created and grants refreshed; redirect to APP_ORIGIN return target }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }

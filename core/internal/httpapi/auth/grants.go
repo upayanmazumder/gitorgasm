@@ -110,7 +110,8 @@ func (s *Handler) refreshFailure(w http.ResponseWriter, r *http.Request, err err
 	if apiErr, ok := errors.AsType[*github.APIError](err); ok {
 		s.Log.WarnContext(r.Context(), "grant re-verification failed", "operation", apiErr.Operation, "status", apiErr.Status, "kind", int(apiErr.Kind))
 		if apiErr.Kind == github.KindRateLimited {
-			w.Header().Set("Retry-After", strconv.Itoa(int(apiErr.RetryAfter.Seconds())))
+			seconds := max(1, int((apiErr.RetryAfter+time.Second-1)/time.Second))
+			w.Header().Set("Retry-After", strconv.Itoa(seconds))
 			response.Error(w, r, http.StatusServiceUnavailable, "github_rate_limited", "GitHub rate limit reached; retry later")
 			return
 		}

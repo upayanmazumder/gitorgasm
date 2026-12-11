@@ -17,6 +17,7 @@ const contributorFirstDay = `-- name: ContributorFirstDay :one
 SELECT min(d.day)::date AS first_day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
 WHERE d.installation_id = $2 AND d.user_id = $3
 	AND d.day < ($4::timestamptz AT TIME ZONE 'UTC')::date
