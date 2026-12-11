@@ -2,8 +2,8 @@ module github.com/upayanmazumder/gitorgasm/core
 
 go 1.27.1
 
-// go1.27.4 fixes net/http vulnerability GO-2026-6859 and retains earlier stdlib security fixes.
-toolchain go1.27.4
+// go1.27.5 fixes the net/http and mime/multipart vulnerabilities GO-2026-7037 and retains earlier stdlib security fixes.
+toolchain go1.27.5
 
 require (
 	github.com/felixge/httpsnoop v1.1.0
@@ -58,7 +58,7 @@ require (
 	go.uber.org/goleak v1.3.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
