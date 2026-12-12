@@ -24,6 +24,7 @@ type Worker struct {
 	GitHub     *github.Client
 }
 
+// Work applies one stored delivery once. A missing delivery cancels the job; a failure is recorded on the delivery.
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ProcessWebhook]) error {
 	d, err := w.Deliveries.Get(ctx, job.Args.DeliveryID)
 	if errors.Is(err, store.ErrNotFound) {

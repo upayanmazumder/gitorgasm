@@ -161,6 +161,7 @@ func TestAdministrationEventsTransportAndIdlePool(t *testing.T) {
 }
 
 func TestAdministrationEventsCloseOnAuthorizationLoss(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"exact session", "live owner", "grant", "members permission"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()

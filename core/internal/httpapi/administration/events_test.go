@@ -113,6 +113,7 @@ func TestStreamReceiptAuthorizationLossClosesWithoutJSON(t *testing.T) {
 }
 
 func TestStreamReceiptTransportChangesEndAndReconnect(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []string{"ready", "completed", "interrupted"} {
 		t.Run(terminal, func(t *testing.T) {
 			t.Parallel()

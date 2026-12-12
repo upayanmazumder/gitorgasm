@@ -19,6 +19,7 @@ type WindowLimiter struct {
 	lastSweep time.Time
 }
 
+// NewWindowLimiter allows limit events per key in each window; now is the clock, injectable for tests.
 func NewWindowLimiter(limit int, window time.Duration, now func() time.Time) *WindowLimiter {
 	return &WindowLimiter{limit: limit, window: window, now: now, events: map[string][]time.Time{}}
 }
@@ -93,10 +94,12 @@ type ttlEntry[V any] struct {
 	expires time.Time
 }
 
+// NewTTLCache keeps at most max entries, each for ttl; now is the clock, injectable for tests.
 func NewTTLCache[V any](ttl time.Duration, max int, now func() time.Time) *TTLCache[V] {
 	return &TTLCache[V]{ttl: ttl, max: max, now: now, entries: map[string]ttlEntry[V]{}}
 }
 
+// Get returns the value for key if it has not expired, and drops it if it has.
 func (c *TTLCache[V]) Get(key string) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -109,6 +112,7 @@ func (c *TTLCache[V]) Get(key string) (V, bool) {
 	return e.value, true
 }
 
+// Set stores value for key until the TTL passes; when full it drops expired entries, then arbitrary ones.
 func (c *TTLCache[V]) Set(key string, value V) {
 	now := c.now()
 	c.mu.Lock()

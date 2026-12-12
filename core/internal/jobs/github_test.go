@@ -36,6 +36,7 @@ type fakeGitHub struct {
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
+	t.Helper()
 	mux := http.NewServeMux()
 	appAuth := func(r *http.Request) bool {
 		raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")

@@ -107,6 +107,7 @@ func testScorer() *scorer.Runner {
 
 // with returns a copy that reports failures on t, for use inside a subtest.
 func (h *harness) with(t *testing.T) *harness {
+	t.Helper()
 	c := *h
 	c.t = t
 	return &c
