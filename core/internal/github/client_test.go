@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"testing"
@@ -83,5 +84,23 @@ func TestVerifySignature(t *testing.T) {
 	}
 	if VerifySignature([]byte("other"), body, valid) {
 		t.Fatal("accepted a signature made with another secret")
+	}
+}
+
+func TestTransportErrorKeepsContextCause(t *testing.T) {
+	c := New(&config.GitHub{APIBaseURL: "http://127.0.0.1:1", WebBaseURL: "http://127.0.0.1:1"})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:1/x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.do(ctx, "test", "app", req, nil)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Kind != KindTransient {
+		t.Fatalf("err = %v, want a transient APIError", err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want it to match context.Canceled", err)
 	}
 }

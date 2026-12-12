@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -837,4 +838,33 @@ func TestAdministrationJobCannotDiscoverOrExecuteAnotherInstallation(t *testing.
 	}
 	a.run(context.Background(), t, id)
 	assertAdminResults(t, a, id, "completed", "first=invited:invitation_sent")
+}
+
+// endsAfterWrite reports an ended context from Err without closing Done, so an in-flight GitHub
+// call still completes; this models the job deadline passing just after GitHub applied a write.
+type endsAfterWrite struct {
+	context.Context
+	ended atomic.Bool
+}
+
+func (c *endsAfterWrite) Err() error {
+	if c.ended.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+func TestAdministrationKeepsWriteOutcomeWhenJobEndsRightAfter(t *testing.T) {
+	f := newOrgGitHub()
+	f.user("first", 20, "User")
+	f.user("second", 21, "User")
+	a := newAdminFixture(t, f)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
+	ctx := &endsAfterWrite{Context: t.Context()}
+	f.onWrite = func(string) { ctx.ended.Store(true) }
+	_ = a.worker.Work(ctx, &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id, InstallationID: instID}})
+	assertAdminResults(t, a, id, "interrupted", "first=invited:invitation_sent second=not_attempted:interrupted")
+	if writes, _ := f.recorded(); len(writes) != 1 {
+		t.Fatalf("writes = %v, want only the first invitation", writes)
+	}
 }
