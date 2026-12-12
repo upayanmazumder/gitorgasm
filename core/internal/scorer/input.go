@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -33,15 +32,10 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 		return err
 	}
 	defer rows.Close()
-	name, err := json.Marshal(organization)
+	sw, err := beginSignals(w, organization, query)
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(w, `{"organization":%s,"query":%s,"signals":[`, name, query); err != nil {
-		return err
-	}
-	enc := json.NewEncoder(w)
-	first := true
 	for rows.Next() {
 		var id int64
 		var login, kind, repo string
@@ -50,13 +44,7 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 		if err := rows.Scan(&id, &login, &kind, &repo, &at, &metadata); err != nil {
 			return err
 		}
-		if !first {
-			if _, err := io.WriteString(w, ","); err != nil {
-				return err
-			}
-		}
-		first = false
-		if err := enc.Encode(signal{UserID: id, UserLogin: login, Type: kind, Repo: repo, EventTimestamp: at, Metadata: metadata}); err != nil {
+		if err := sw.write(signal{UserID: id, UserLogin: login, Type: kind, Repo: repo, EventTimestamp: at, Metadata: metadata}); err != nil {
 			return err
 		}
 	}
@@ -64,14 +52,14 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 		return err
 	}
 	rows.Close()
-	if _, err := io.WriteString(w, `],"teams":[`); err != nil {
-		return err
-	}
 	if public {
 		// Public boards carry no teams or memberships.
-		_, err = io.WriteString(w, `],"memberships":[]}`)
+		return sw.endWithoutPeople()
+	}
+	if err := sw.openTeams(); err != nil {
 		return err
 	}
+	enc := sw.enc
 	if err := writeTeams(ctx, w, enc, q, installationID, userID, worker); err != nil {
 		return err
 	}
