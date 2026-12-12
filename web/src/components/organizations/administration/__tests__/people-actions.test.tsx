@@ -1,7 +1,6 @@
 import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ACTION_LABELS } from '../draft';
 import {
   choose,
   mockApi,
@@ -11,7 +10,9 @@ import {
   renderPeople,
   review,
   selectOption,
-} from './people-test-helpers';
+} from '@/test/helpers/people-test-helpers';
+
+import { ACTION_LABELS } from '../draft';
 
 afterEach(() => vi.restoreAllMocks());
 

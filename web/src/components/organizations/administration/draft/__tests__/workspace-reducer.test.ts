@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Frozen, Person, WorkspaceState } from '../types';
-import { initialWorkspace, workspaceReducer, type WorkspaceAction } from '../workspace-reducer';
+import type { Frozen, Person, WorkspaceAction, WorkspaceState } from '../types';
+import { initialWorkspace, workspaceReducer } from '../workspace-reducer';
 
 const alice: Person = { login: 'alice', key: 'alice', id: null, member: false };
 const frozen: Frozen = {

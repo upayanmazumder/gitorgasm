@@ -57,7 +57,7 @@ impl<'a> Compiled<'a> {
         }
         let mut zero = [false; ZeroPointKind::COUNT];
         for condition in &rules.zero_point_conditions {
-            zero[condition.kind as usize] = condition.enabled;
+            zero[condition.kind.index()] = condition.enabled;
         }
         Ok(Self {
             rules,
@@ -74,17 +74,17 @@ impl<'a> Compiled<'a> {
 
     fn excluded(&self, s: &Signal) -> bool {
         let m = &s.metadata;
-        (self.zero[ZeroPointKind::BotActivity as usize] && m.is_bot == Some(true))
-            || (self.zero[ZeroPointKind::SelfReview as usize]
+        (self.zero[ZeroPointKind::BotActivity.index()] && m.is_bot == Some(true))
+            || (self.zero[ZeroPointKind::SelfReview.index()]
                 && s.kind == SignalType::Review
                 && m.is_self_review == Some(true))
-            || (self.zero[ZeroPointKind::SelfMerge as usize]
+            || (self.zero[ZeroPointKind::SelfMerge.index()]
                 && s.kind == SignalType::PrMerge
                 && m.is_self_merge == Some(true))
-            || (self.zero[ZeroPointKind::IssueClosedNoPr as usize]
+            || (self.zero[ZeroPointKind::IssueClosedNoPr.index()]
                 && s.kind == SignalType::IssueClose
                 && m.has_linked_pr != Some(true))
-            || (self.zero[ZeroPointKind::PrClosedNoMerge as usize] && s.kind == SignalType::PrCloseNoMerge)
+            || (self.zero[ZeroPointKind::PrClosedNoMerge.index()] && s.kind == SignalType::PrCloseNoMerge)
     }
 
     pub(super) fn points(&self, s: &Signal, state: &mut State, day: Date, week: (i32, u32)) -> (f64, f64) {

@@ -8,7 +8,8 @@ import { adminGet } from './admin-get';
 import { operationDetailKey } from './keys';
 import { invalidateSettledOperation } from './operation-cache';
 import { isActive } from './operation-status';
-import { operationSchema, type Operation } from './schemas';
+import { operationSchema } from './schemas';
+import type { Operation } from './types';
 import { useOperationStream } from './use-operation-stream';
 
 // Matches the operation id pattern in contracts/openapi/components/administration.yaml.

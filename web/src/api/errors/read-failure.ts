@@ -1,19 +1,9 @@
-import { SERVICE_UNAVAILABLE, SESSION_ENDED } from '@/components/common/copy';
+import { SERVICE_UNAVAILABLE, SESSION_ENDED } from '@/lib/copy';
 
 import { isApiError } from './api-error';
 import { REAUTHENTICATION_CODE, scoreStateMessage } from './codes';
 import { isServiceUnavailable } from './service-unavailable';
-
-export interface ReadFailure {
-  message: string;
-  signIn: boolean;
-  // True when access to the organization was refused or the organization is not visible.
-  denied?: boolean;
-  // True when the cause is only a failed or unreachable read, with no specific advice.
-  generic?: boolean;
-  // True when the organization does not exist for this user, so page copy about it would mislead.
-  notFound?: boolean;
-}
+import type { ReadFailure } from './types';
 
 export const ORGANIZATION_NOT_FOUND_CODE = 'organization_not_found';
 

@@ -1,6 +1,7 @@
-import { MAX_IMPORT_BYTES, type ImportResult } from './import-result';
+import { MAX_IMPORT_BYTES } from './import-result';
 import { parseCsv } from './parse-csv';
 import { parseJson } from './parse-json';
+import type { ImportResult } from './types';
 
 function fileFormat(file: File): 'csv' | 'json' | null {
   const name = file.name.toLowerCase();

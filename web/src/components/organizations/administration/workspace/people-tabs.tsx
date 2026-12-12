@@ -5,7 +5,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { AuditPanel } from '../audit';
 import { InvitationsCard } from './invitations-card';
 import { PeopleDirectory } from './people-directory';
-import { usePeopleTab, type PeopleTab } from './people-tab';
+import { usePeopleTab } from './people-tab';
+import type { PeopleTab } from './types';
 
 interface Props {
   login: string;

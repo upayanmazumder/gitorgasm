@@ -17,8 +17,9 @@ import {
 import { useIsMobile } from '@/hooks';
 import { formatDate, formatInstantRange, localZoneLabel, parseInstant } from '@/utils/time';
 
-import { hasTimes, toInstants, toRangeValue, type RangeValue } from './date-range';
+import { hasTimes, toInstants, toRangeValue } from './date-range';
 import { TimeSelect } from './time-select';
+import type { RangeValue } from './types';
 
 interface Props {
   start: string;

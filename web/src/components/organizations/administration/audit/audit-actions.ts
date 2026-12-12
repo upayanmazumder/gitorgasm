@@ -1,3 +1,5 @@
+import type { AuditAction, AuditActionFilter } from './types';
+
 export const AUDIT_ACTIONS = [
   'organization.administration_requested',
   'organization.administration_planned',
@@ -9,10 +11,6 @@ export const AUDIT_ACTIONS = [
   'organization.scoring_preset_deleted',
   'organization.scoring_preset_activated',
 ] as const;
-
-export type AuditAction = (typeof AUDIT_ACTIONS)[number];
-
-export type AuditActionFilter = 'all' | AuditAction;
 
 function label(action: AuditAction): string {
   const text = action.replace('organization.', '').replaceAll('_', ' ');

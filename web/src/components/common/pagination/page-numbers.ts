@@ -1,4 +1,4 @@
-export type PageItem = number | 'gap-start' | 'gap-end';
+import type { PageItem } from './types';
 
 // First, last and the current page's neighbours; gaps collapse the rest.
 export function pageItems(page: number, totalPages: number): PageItem[] {

@@ -8,7 +8,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-export type SectionId = 'overview' | 'scores' | 'analytics' | 'repositories' | 'people' | 'access';
+import type { SectionId } from './types';
 
 interface NavItem {
   id: SectionId;

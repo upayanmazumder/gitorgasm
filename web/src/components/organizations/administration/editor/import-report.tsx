@@ -1,12 +1,7 @@
 import { Notice } from '@/components/common';
 
-import { people as countPeople, type ImportError, type ImportIssue } from '../draft';
-
-export type ImportSource = { kind: 'paste' } | { kind: 'file'; name: string };
-
-export type ImportOutcome =
-  | { error: ImportError; row?: number }
-  | { invalid: ImportIssue[]; added: number; duplicates: number; total: number; overflow: boolean };
+import { people as countPeople, type ImportError } from '../draft';
+import type { ImportOutcome, ImportSource } from './types';
 
 interface Props {
   source: ImportSource;

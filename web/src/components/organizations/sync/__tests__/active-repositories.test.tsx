@@ -1,16 +1,13 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { checkpoint, processing, settled, syncStatus } from '@/test/fixtures/sync';
+
 import { processingProgress } from '../processing';
 import { ProcessingNotice } from '../processing-notice';
-import {
-  processingSchema,
-  syncStatusSchema,
-  type ActiveRepository,
-  type Processing,
-} from '../schemas';
+import { processingSchema, syncStatusSchema } from '../schemas';
 import { SyncActivity } from '../sync-activity';
-import { checkpoint, processing, settled, syncStatus } from './fixtures';
+import type { ActiveRepository, Processing } from '../types';
 
 const running = { state: 'running', retry_at: null } as const;
 const phases = ['commits', 'pulls', 'issues', 'comments', 'review_comments'] as const;

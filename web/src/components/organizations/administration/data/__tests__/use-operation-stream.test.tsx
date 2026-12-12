@@ -2,10 +2,11 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import { act, cleanup, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mockApi, operation, peoplePage, receiptId } from '../../__tests__/people-test-helpers';
+import { mockApi, operation, peoplePage, receiptId } from '@/test/helpers/people-test-helpers';
+import { ReceiptSource, renderReceipt } from '@/test/helpers/stream-test-helpers';
+
 import { invitationKeys, memberKeys, operationDetailKey, operationKeys, teamKeys } from '../keys';
 import { useInvitations } from '../use-invitations';
-import { ReceiptSource, renderReceipt } from './stream-test-helpers';
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });

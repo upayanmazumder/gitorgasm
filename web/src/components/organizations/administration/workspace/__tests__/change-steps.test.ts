@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { Operation } from '../../data';
 import type { Phase } from '../../draft';
-import { currentStep, type ChangeStep } from '../change-steps';
+import { currentStep } from '../change-steps';
+import type { ChangeStep } from '../types';
 
 // Only the phase name and operation mode decide the step; other fields are irrelevant here.
 const phase = (name: Phase['name']) => ({ name }) as Phase;

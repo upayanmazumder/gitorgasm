@@ -4,13 +4,13 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '@/api';
+import { processing, settled, syncStatus } from '@/test/fixtures/sync';
 
 import { processingProgress } from '../processing';
 import { processingMessage } from '../processing-message';
 import { syncStatusSchema } from '../schemas';
 import { SyncActivity } from '../sync-activity';
 import { useSyncStatus } from '../use-sync-status';
-import { processing, settled, syncStatus } from './fixtures';
 
 const running = { state: 'running', retry_at: null } as const;
 const retrying = { state: 'retrying', retry_at: '2026-12-03T10:30:00+05:30' } as const;

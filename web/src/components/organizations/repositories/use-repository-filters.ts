@@ -4,12 +4,11 @@ import { parseAsInteger, parseAsStringLiteral, useQueryStates } from 'nuqs';
 
 import { useSortParam } from '@/components/common';
 
+import type { RepositoryKind, Visibility } from './types';
+
 export const REPOSITORY_SORTS = ['name', 'pushed', 'stars'] as const;
 export const VISIBILITIES = ['all', 'public', 'private'] as const;
 export const KINDS = ['all', 'source', 'fork', 'archived'] as const;
-
-export type Visibility = (typeof VISIBILITIES)[number];
-export type RepositoryKind = (typeof KINDS)[number];
 
 export function useRepositoryFilters() {
   const sort = useSortParam(REPOSITORY_SORTS, { key: 'name', order: 'asc' });

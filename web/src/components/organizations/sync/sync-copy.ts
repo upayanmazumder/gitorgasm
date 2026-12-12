@@ -1,6 +1,6 @@
 import type { StatusTone } from '@/components/common';
 
-import type { SyncStatus } from './schemas';
+import type { SyncStatus } from './types';
 
 type SyncError = NonNullable<SyncStatus['error']>;
 

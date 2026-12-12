@@ -15,7 +15,7 @@ import { formatCount } from '@/utils/number';
 import { ScoreBoard } from '../../scores/results/score-board';
 import { useTopScore } from '../../scores/results/use-top-score';
 import type { PublicScores } from '../data';
-import type { PublicScoreView } from './use-public-score-params';
+import type { PublicScoreView } from './types';
 
 const VIEWS: { value: PublicScoreView; label: string }[] = [
   { value: 'contributors', label: 'Contributors' },

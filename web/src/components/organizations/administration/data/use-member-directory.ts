@@ -12,8 +12,8 @@ import type { QueryParams } from '@/api/transport';
 import { adminGet } from './admin-get';
 import { memberKeys } from './keys';
 import { membersPageSchema } from './schemas';
+import type { MemberRole } from './types';
 
-export type MemberRole = 'all' | 'member' | 'admin';
 type MemberParams = QueryParams<'/v1/organizations/{login}/administration/members'>;
 
 // The server orders members by login, so a page is a stable slice of the directory.

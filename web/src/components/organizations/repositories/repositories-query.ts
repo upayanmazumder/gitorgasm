@@ -2,14 +2,12 @@ import { queryOptions } from '@tanstack/react-query';
 import type { AxiosInstance } from 'axios';
 
 import { request } from '@/api';
-import type { QueryParams } from '@/api/transport';
 import { apiRoutes, createQueryKeys } from '@/lib';
 
 import { repositoriesSchema } from './schemas';
+import type { RepositoryParams } from './types';
 
 export const repositoryKeys = createQueryKeys('organization-repositories');
-
-export type RepositoryParams = QueryParams<'/v1/organizations/{login}/repositories'>;
 
 export function repositoriesQueryOptions(
   login: string,

@@ -5,7 +5,7 @@ import { pageInfoSchema } from '@/components/common';
 
 import { roleSchema } from './request-schema';
 
-const kindSchema = z.enum([
+export const kindSchema = z.enum([
   'invite',
   'team_membership',
   'organization_role',
@@ -59,7 +59,7 @@ export const teamsPageSchema = z.object({
   next_cursor: z.string().nullable(),
 });
 
-const summarySchema = z.object({
+export const summarySchema = z.object({
   id: z.string(),
   kind: kindSchema,
   mode: z.enum(['plan', 'execute']),
@@ -85,7 +85,7 @@ const resultStatusSchema = z.enum([
   'not_attempted',
 ]);
 
-const resultSchema = z.object({
+export const resultSchema = z.object({
   target_kind: z.enum(['login', 'invitation', 'team']),
   target_ref: z.string(),
   login: z.string().nullable(),
@@ -128,13 +128,3 @@ export const invitationsPageSchema = z.object({
   page: pageInfoSchema,
   state: peopleStateSchema,
 }) satisfies z.ZodType<components['schemas']['AdministrationInvitationPage']>;
-
-export type Invitation = z.infer<typeof invitationsPageSchema>['data'][number];
-
-export type Kind = z.infer<typeof kindSchema>;
-export type Role = z.infer<typeof roleSchema>;
-export type Capability = z.infer<typeof accessSchema>['data'];
-export type Operation = z.infer<typeof operationSchema>['data'];
-export type OperationSummary = z.infer<typeof summarySchema>;
-export type TargetResult = z.infer<typeof resultSchema>;
-export type ResultStatus = TargetResult['status'];

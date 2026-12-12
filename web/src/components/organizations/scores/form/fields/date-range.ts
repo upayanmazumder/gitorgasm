@@ -1,5 +1,3 @@
-import type { DateRange } from 'react-day-picker';
-
 import {
   combineLocal,
   isLocalMidnight,
@@ -11,14 +9,10 @@ import {
   type LocalTime,
 } from '@/utils/time';
 
+import type { RangeValue } from './types';
+
 export const DEFAULT_START: LocalTime = { hour12: 9, minute: 0, meridiem: 'AM' };
 export const DEFAULT_END: LocalTime = { hour12: 5, minute: 0, meridiem: 'PM' };
-
-export interface RangeValue {
-  range: DateRange | undefined;
-  startTime: LocalTime;
-  endTime: LocalTime;
-}
 
 export function hasTimes(start: string, end: string): boolean {
   return [start, end].some(value => {

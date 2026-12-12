@@ -9,7 +9,7 @@ import {
   type PerPage,
   type TableSort,
 } from '@/components/common';
-import type { OrgMode } from '@/components/shell/org-mode';
+import type { OrgMode } from '@/components/shell/types';
 import { githubRepositoryUrl } from '@/lib/github';
 import { formatCount } from '@/utils/number';
 

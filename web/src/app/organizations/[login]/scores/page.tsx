@@ -8,10 +8,9 @@ import {
   publicScoresQueryOptions,
   PublicScoresView,
 } from '@/components/organizations/public';
-import { ScoresView } from '@/components/organizations/scores';
-import { scoresQueryOptions } from '@/components/organizations/scores/data/scores-query';
+import { scoresQueryOptions, ScoresView } from '@/components/organizations/scores';
+import { getOrgAccess } from '@/components/organizations/sync/org-access';
 import { getQueryClient } from '@/lib';
-import { getOrgAccess } from '@/lib/org-access';
 
 interface Props {
   params: Promise<{ login: string }>;

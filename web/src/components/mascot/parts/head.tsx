@@ -1,4 +1,4 @@
-import type { MascotFace } from '../poses';
+import type { MascotFace } from '../types';
 import { FUR, INK, LIGHT, SHADE } from './colors';
 import { MascotFaceEyes } from './face';
 

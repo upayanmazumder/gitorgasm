@@ -1,3 +1,5 @@
+import type { Period, PeriodRange } from './types';
+
 export const PERIOD_OPTIONS = [
   { value: '7d', label: '7 days', days: 7 },
   { value: '30d', label: '30 days', days: 30 },
@@ -6,15 +8,8 @@ export const PERIOD_OPTIONS = [
   { value: 'all', label: 'All time', days: null },
 ] as const;
 
-export type Period = (typeof PERIOD_OPTIONS)[number]['value'];
-
 export const PERIOD_VALUES = PERIOD_OPTIONS.map(option => option.value);
 export const DEFAULT_PERIOD: Period = '30d';
-
-export interface PeriodRange {
-  from?: string;
-  to?: string;
-}
 
 export function periodOption(period: Period) {
   return PERIOD_OPTIONS.find(option => option.value === period) ?? PERIOD_OPTIONS[1];

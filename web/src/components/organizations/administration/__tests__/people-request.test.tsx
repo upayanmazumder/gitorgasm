@@ -10,7 +10,7 @@ import {
   renderPeople,
   review,
   selectOption,
-} from './people-test-helpers';
+} from '@/test/helpers/people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

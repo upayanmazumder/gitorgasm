@@ -1,25 +1,6 @@
 import { normalizeInstant } from '@/utils/time';
 
-import type { ActiveRepository, Processing, SyncStatus } from './schemas';
-
-export type Stage = 'ingestion' | 'scoring';
-type StageState = Processing['ingestion']['state'];
-export type OutstandingState = Exclude<StageState, 'idle' | 'complete'>;
-
-export interface ProcessingProgress {
-  stage: Stage;
-  state: OutstandingState;
-  // A not-before time for the next attempt. It never says when work finishes.
-  retryAt: string | null;
-  // Handled repositories include skipped ones. Only the ingestion stage owns this run.
-  coverage: { completed: number; total: number } | null;
-  // Checkpointed ingestion detail, at most 8, in server order. Empty unless ingestion is working.
-  activeRepositories: ActiveRepository[];
-  // Failed work has stopped: nothing will change until someone starts a new run.
-  terminal: boolean;
-}
-
-export type ProcessingSubject = 'scores' | 'activity';
+import type { Processing, ProcessingProgress, Stage, StageState, SyncStatus } from './types';
 
 const working: Record<StageState, boolean> = {
   idle: false,

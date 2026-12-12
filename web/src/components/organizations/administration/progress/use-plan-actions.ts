@@ -13,8 +13,7 @@ import {
 } from '../data';
 import { rejectionMessage } from '../data/rejection-copy';
 import { useOperationActions } from '../data/use-operation-actions';
-import { buildRequest } from '../draft';
-import { draftFromPlan } from '../draft/retry-draft';
+import { buildRequest, draftFromPlan } from '../draft';
 
 interface Attempt {
   kind: 'confirm' | 'plan';

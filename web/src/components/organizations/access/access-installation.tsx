@@ -1,7 +1,7 @@
 import { KeyValueList, SectionCard, StatusLabel } from '@/components/common';
 import { Button } from '@/components/ui';
 
-import type { InstallationAccess } from './schemas';
+import type { InstallationAccess } from './types';
 
 interface Props {
   access: InstallationAccess;

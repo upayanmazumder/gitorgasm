@@ -1,15 +1,13 @@
 import Link from 'next/link';
 
 import { ExternalLink, UserAvatar, type Column } from '@/components/common';
-import type { OrgMode } from '@/components/shell/org-mode';
+import type { OrgMode } from '@/components/shell/types';
 import { githubUserUrl } from '@/lib/github';
 import { routes } from '@/lib/routes';
 import { formatCount, formatScore } from '@/utils/number';
 import { displayLogin } from '@/utils/text';
 
-import type { ContributorScore, RepositoryScore, ScoreView, TeamScore } from '../data';
-
-export type ScoreRow = ContributorScore | RepositoryScore | TeamScore;
+import type { ScoreRow, ScoreView } from '../data';
 
 const NAME_HEADER: Record<ScoreView, string> = {
   contributors: 'Contributor',

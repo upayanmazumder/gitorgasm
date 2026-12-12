@@ -1,10 +1,10 @@
 import { cookies } from 'next/headers';
 import { dehydrate, HydrationBoundary } from '@tanstack/react-query';
 
-import { syncStatusQueryOptions } from '@/components/organizations/sync/sync-query';
+import { syncStatusQueryOptions } from '@/components/organizations/sync';
+import { getOrgAccess } from '@/components/organizations/sync/org-access';
 import { AppShell } from '@/components/shell';
 import { getQueryClient } from '@/lib';
-import { getOrgAccess } from '@/lib/org-access';
 
 interface Props {
   children: React.ReactNode;

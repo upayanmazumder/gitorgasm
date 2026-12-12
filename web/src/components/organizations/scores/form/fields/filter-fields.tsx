@@ -19,7 +19,8 @@ import {
 
 import { defaultForm } from '../form-query';
 import type { ScoreFormValues } from '../types';
-import { textField, type FormFieldsProps } from './form-fields';
+import { textField } from './form-fields';
+import type { FormFieldsProps } from './types';
 
 function hasExtras(form: ScoreFormValues): boolean {
   return (

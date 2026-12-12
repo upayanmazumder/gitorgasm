@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { daily, repositoryBoard, teamBoard } from '@/test/fixtures/scores';
+
 import { scoreResultSchemaFor } from '../data/schemas';
-import { daily, repositoryBoard, teamBoard } from './fixtures';
 
 const contributors = scoreResultSchemaFor('contributors');
 

@@ -1,7 +1,6 @@
 import type { Operation } from '../data';
 import type { Phase } from '../draft';
-
-export type ChangeStep = 'setup' | 'review' | 'confirm' | 'progress';
+import type { ChangeStep } from './types';
 
 export const CHANGE_STEPS: readonly ChangeStep[] = ['setup', 'review', 'confirm', 'progress'];
 

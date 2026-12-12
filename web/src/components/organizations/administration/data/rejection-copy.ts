@@ -1,4 +1,4 @@
-import type { Rejection } from './classify-enqueue-error';
+import type { Rejection } from './types';
 
 export function rejectionMessage(rejection: Rejection, org: string): string {
   switch (rejection) {

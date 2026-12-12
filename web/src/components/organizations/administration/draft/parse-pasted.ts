@@ -1,10 +1,6 @@
-import {
-  finishImport,
-  MAX_IMPORT_BYTES,
-  type ImportIssue,
-  type ImportResult,
-} from './import-result';
+import { finishImport, MAX_IMPORT_BYTES } from './import-result';
 import { normalizeLogin } from './login-rule';
+import type { ImportIssue, ImportResult } from './types';
 
 export function parsePasted(text: string): ImportResult {
   if (new TextEncoder().encode(text).length > MAX_IMPORT_BYTES) {

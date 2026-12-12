@@ -3,7 +3,7 @@ import { SectionCard } from '@/components/common';
 import { FEATURE_LABELS, isEventRequirement, permissionLabel } from './access-labels';
 import { CapabilityRow } from './capability-row';
 import { PeopleCapability } from './people-capability';
-import type { InstallationAccess } from './schemas';
+import type { InstallationAccess } from './types';
 
 type Feature = keyof InstallationAccess['capabilities'];
 

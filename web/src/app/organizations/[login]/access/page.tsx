@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 
 import { AccessView } from '@/components/organizations/access';
 import { PublicSectionLocked } from '@/components/organizations/public';
-import { getOrgAccess } from '@/lib/org-access';
+import { getOrgAccess } from '@/components/organizations/sync/org-access';
 
 interface Props {
   params: Promise<{ login: string }>;

@@ -2,8 +2,8 @@
 
 import type { ComponentProps } from 'react';
 
-import { SIGN_IN_WITH_GITHUB } from '@/components/common';
 import { Button } from '@/components/ui';
+import { SIGN_IN_WITH_GITHUB } from '@/lib/copy';
 
 import { useSignIn } from './sign-in-context';
 

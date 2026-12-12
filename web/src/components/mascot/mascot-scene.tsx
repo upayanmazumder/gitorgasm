@@ -1,5 +1,5 @@
 import { MascotFigure } from './mascot-figure';
-import type { MascotPose } from './poses';
+import type { MascotPose } from './types';
 
 interface Props {
   pose: MascotPose;

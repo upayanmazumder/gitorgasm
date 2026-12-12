@@ -4,7 +4,8 @@ import { parseAsInteger, parseAsStringLiteral, useQueryStates } from 'nuqs';
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui';
 
-import { DEFAULT_PERIOD, PERIOD_OPTIONS, PERIOD_VALUES, type Period } from './period';
+import { DEFAULT_PERIOD, PERIOD_OPTIONS, PERIOD_VALUES } from './period';
+import type { Period } from './types';
 
 export function usePeriod() {
   const [params, setParams] = useQueryStates(

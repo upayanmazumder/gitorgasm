@@ -8,7 +8,8 @@ import { Button } from '@/components/ui';
 import { ActiveRepositories, ProcessingNotice, type ProcessingProgress } from '../../sync';
 import type { ScoreResult } from '../data';
 import { resultsBadge, resultsMessage } from './results-status';
-import { ScoreTabs, type BoardControls } from './score-tabs';
+import { ScoreTabs } from './score-tabs';
+import type { BoardControls } from './types';
 
 interface Props {
   login: string;

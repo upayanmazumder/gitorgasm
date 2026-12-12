@@ -6,8 +6,7 @@ import { Notice, Timestamp } from '@/components/common';
 import { Button } from '@/components/ui';
 
 import type { Operation } from '../data';
-import { buildRequest, requiredAcknowledgment } from '../draft';
-import { draftFromPlan } from '../draft/retry-draft';
+import { buildRequest, draftFromPlan, requiredAcknowledgment } from '../draft';
 import { AcknowledgeField } from './acknowledge-field';
 import { usePlanActions } from './use-plan-actions';
 

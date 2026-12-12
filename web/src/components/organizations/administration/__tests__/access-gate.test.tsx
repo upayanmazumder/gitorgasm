@@ -2,8 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
-
-import { capability, mockApi, peoplePage, renderPeople } from './people-test-helpers';
+import { capability, mockApi, peoplePage, renderPeople } from '@/test/helpers/people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 

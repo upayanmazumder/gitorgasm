@@ -1,5 +1,7 @@
 import type * as z from 'zod';
 
+import type { QueryParams } from '@/api/transport';
+
 import type { scoreQuerySchema } from './query-schema';
 import type {
   contributorScoreSchema,
@@ -21,3 +23,14 @@ export type ScoreTotals = Pick<
   ContributorScore,
   'score' | 'counts' | 'breakdown' | 'additions' | 'deletions'
 >;
+
+export interface ScoreRequest {
+  view: ScoreView;
+  page: number;
+  per_page: 10 | 25 | 50 | 100;
+  q: string;
+  sort?: QueryParams<'/v1/organizations/{login}/scores'>['sort'];
+  order?: 'asc' | 'desc';
+  // A validated custom query; null reads the default board.
+  applied?: ScoreQuery | null;
+}

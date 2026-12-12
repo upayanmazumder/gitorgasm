@@ -3,11 +3,10 @@ import { dehydrate, HydrationBoundary } from '@tanstack/react-query';
 
 import { serverClient } from '@/api/server';
 import { DEFAULT_PER_PAGE } from '@/components/common';
-import { ContributorView } from '@/components/organizations/contributors';
-import { contributorQueryOptions } from '@/components/organizations/contributors/data/contributor-query';
+import { contributorQueryOptions, ContributorView } from '@/components/organizations/contributors';
 import { PublicSectionLocked } from '@/components/organizations/public';
+import { getOrgAccess } from '@/components/organizations/sync/org-access';
 import { getQueryClient } from '@/lib';
-import { getOrgAccess } from '@/lib/org-access';
 
 interface Props {
   params: Promise<{ login: string; userID: string }>;

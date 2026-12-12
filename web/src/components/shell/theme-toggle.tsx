@@ -4,7 +4,7 @@ import { Monitor, Moon, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 
 import { Button } from '@/components/ui/button';
-import { useMounted } from '@/hooks/use-mounted';
+import { useMounted } from '@/hooks';
 
 const NEXT = { light: 'dark', dark: 'system', system: 'light' } as const;
 const ICON = { light: Sun, dark: Moon, system: Monitor };

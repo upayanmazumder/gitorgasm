@@ -1,4 +1,4 @@
-import type { MascotFace } from '../poses';
+import type { MascotFace } from '../types';
 import { INK, PAPER } from './colors';
 
 const HAPPY = 'M54 63 Q60.5 55 67 63 M85 63 Q91.5 55 98 63';

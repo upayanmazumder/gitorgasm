@@ -5,8 +5,9 @@ import type { ReactNode } from 'react';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 
 import { AppSidebar } from './app-sidebar';
-import { OrgModeProvider, type OrgMode } from './org-mode';
+import { OrgModeProvider } from './org-mode';
 import { TopBar } from './top-bar';
+import type { OrgMode } from './types';
 
 interface Props {
   defaultOpen: boolean;

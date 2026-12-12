@@ -6,9 +6,8 @@ import {
   publicOverviewQueryOptions,
   publicRepositoriesQueryOptions,
   publicScoresQueryOptions,
-  type PublicRepositoryParams,
-  type PublicScoreParams,
 } from './public-queries';
+import type { PublicRepositoryParams, PublicScoreParams } from './types';
 
 export function usePublicOverview(login: string) {
   return useQuery(publicOverviewQueryOptions(login));

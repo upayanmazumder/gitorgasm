@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useSyncStatus } from '../../sync';
-import { scoresQueryOptions, type ScoreRequest } from './scores-query';
+import { scoresQueryOptions } from './scores-query';
+import type { ScoreRequest } from './types';
 import { usePresets } from './use-presets';
 
 export function useScores(login: string, req: ScoreRequest) {

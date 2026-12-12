@@ -1,5 +1,5 @@
 import type { Kind, Role } from '../data';
-import type { Frozen } from './types';
+import type { Acknowledgment, Described, Frozen } from './types';
 
 export { buildRequest, validateDraft } from './operation-input';
 
@@ -21,8 +21,6 @@ export function people(count: number) {
   return count === 1 ? '1 person' : `${count} people`;
 }
 
-export type Acknowledgment = 'owner' | 'outsiders' | 'destructive';
-
 // Access-changing actions are acknowledged at local review and again before a preview is applied.
 export function requiredAcknowledgment({ body, unconfirmed }: Frozen): Acknowledgment | null {
   if (body.kind === 'organization_role' && body.role === 'admin') return 'owner';
@@ -35,14 +33,6 @@ export function requiredAcknowledgment({ body, unconfirmed }: Frozen): Acknowled
   if (body.kind === 'organization_role') return 'owner';
   if (body.kind === 'team_membership' && unconfirmed.length > 0) return 'outsiders';
   return null;
-}
-
-// The shape that both a reviewed request and a stored receipt can describe.
-export interface Described {
-  kind: Kind;
-  count: number;
-  role: Role | null;
-  teamName: string | null;
 }
 
 export function describedFrozen({ body, teamName }: Frozen): Described {

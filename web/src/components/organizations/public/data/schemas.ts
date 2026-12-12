@@ -5,7 +5,6 @@ import { pageInfoSchema } from '@/components/common';
 
 import { countSchema, countsSchema } from '../../analytics/data/schemas';
 import { scoreRowSchemas } from '../../scores/data/schemas';
-import type { ContributorScore, RepositoryScore } from '../../scores/data/types';
 
 type Schemas = components['schemas'];
 
@@ -65,7 +64,7 @@ export const publicRepositoriesSchema = z.object({
   page: pageInfoSchema,
 }) satisfies z.ZodType<{ data: Schemas['PublicRepository'][]; page: Schemas['PageInfo'] }>;
 
-const publicScoresEnvelope = z.object({
+export const publicScoresEnvelope = z.object({
   login: z.string(),
   source: z.enum(['installation', 'report']),
   page: pageInfoSchema,
@@ -77,10 +76,3 @@ const publicScoresEnvelope = z.object({
 // The rows array is validated against the requested board only.
 export const publicScoresSchemaFor = (view: 'contributors' | 'repositories') =>
   publicScoresEnvelope.extend({ data: z.array(scoreRowSchemas[view]) });
-
-export type PublicReportStatus = z.infer<typeof publicReportStatusSchema>;
-export type PublicOrganization = z.infer<typeof publicOrganizationSchema>;
-export type PublicOverview = z.infer<typeof publicOverviewSchema>;
-export type PublicScores = z.infer<typeof publicScoresEnvelope> & {
-  data: (ContributorScore | RepositoryScore)[];
-};

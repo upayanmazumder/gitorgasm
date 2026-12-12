@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 
 import { auditKeys, invitationKeys, memberKeys, operationKeys, teamKeys } from './keys';
 import { isActive } from './operation-status';
-import type { Operation } from './schemas';
+import type { Operation } from './types';
 
 export function invalidateSettledOperation(
   client: QueryClient,

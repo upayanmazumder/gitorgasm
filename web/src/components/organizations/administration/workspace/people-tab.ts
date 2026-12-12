@@ -1,8 +1,8 @@
 import { parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from 'nuqs';
 
-const TABS = ['members', 'requests', 'audit'] as const;
+import type { PeopleTab } from './types';
 
-export type PeopleTab = (typeof TABS)[number];
+export const TABS = ['members', 'requests', 'audit'] as const;
 
 const parsers = {
   tab: parseAsStringLiteral(TABS).withDefault('members'),

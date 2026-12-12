@@ -1,21 +1,12 @@
-//! Checks scoring rules, shared totals, and team scope.
+//! Checks scoring rules, shared totals, and error contracts.
 #![allow(clippy::float_cmp)]
 
 use gitorgasm_scoring::{
-    Metadata, Ruleset, ScoreQuery, ScoringCatalog, ScoringError, Signal, SignalType, TeamDefinition, TeamMembership,
-    team_leaderboard,
+    Ruleset, ScoreQuery, ScoringCatalog, ScoringError, SignalType, TeamDefinition, TeamMembership,
 };
 
-fn signal(user_id: i64, kind: SignalType, repo: &str, timestamp: &str) -> Signal {
-    Signal {
-        user_id,
-        user_login: format!("user-{user_id}"),
-        kind,
-        repo: repo.into(),
-        event_timestamp: timestamp.into(),
-        metadata: Metadata::default(),
-    }
-}
+mod common;
+use crate::common::user_signal as signal;
 
 #[test]
 fn balanced_defaults_reward_review_and_pr_without_double_scoring_across_views() {
@@ -98,116 +89,6 @@ fn balanced_defaults_reward_review_and_pr_without_double_scoring_across_views() 
 }
 
 #[test]
-fn membership_only_teams_distinguish_unrestricted_empty_and_qualified_repositories() {
-    let signals = [signal(7, SignalType::Commit, "org/api", "2026-01-05T10:00:00Z")];
-    let membership = |slug: &str, repository_names| TeamMembership {
-        user_id: 7,
-        team_slug: slug.into(),
-        team_name: slug.into(),
-        repository_names,
-    };
-    let memberships = [
-        membership("unrestricted", None),
-        membership("assigned", Some(vec!["org/api".into()])),
-        membership("no-repositories", Some(vec![])),
-        membership("other-owner", Some(vec!["other/api".into()])),
-    ];
-    let rows = team_leaderboard(&signals, &Ruleset::balanced_default(), &[], &memberships).unwrap();
-    assert_eq!(
-        rows.iter()
-            .map(|row| (row.team_slug.as_str(), row.totals.score, row.member_count))
-            .collect::<Vec<_>>(),
-        vec![
-            ("unrestricted", 1.0, 1),
-            ("assigned", 1.0, 1),
-            ("no-repositories", 0.0, 1),
-            ("other-owner", 0.0, 1)
-        ]
-    );
-}
-
-#[test]
-fn definitions_override_membership_restrictions_and_change_cached_team_results() {
-    let signals = vec![signal(1, SignalType::Commit, "org/api", "2026-01-05T10:00:00Z")];
-    let membership = TeamMembership {
-        user_id: 1,
-        team_slug: "dev".into(),
-        team_name: "Old name".into(),
-        repository_names: Some(vec!["org/api".into()]),
-    };
-    let definition = |repository_names| TeamDefinition {
-        team_slug: "dev".into(),
-        team_name: "Developers".into(),
-        repository_names,
-    };
-    let mut catalog = ScoringCatalog::default();
-    catalog
-        .replace_organization(
-            "org",
-            signals.clone(),
-            vec![definition(Some(vec![]))],
-            vec![membership.clone()],
-        )
-        .unwrap();
-    let query = ScoreQuery::default();
-    let first = catalog.query("org", &query).unwrap().clone();
-    assert_eq!(first.teams[0].team_name, "Developers");
-    assert_eq!(first.teams[0].totals.score, 0.0);
-    assert_eq!(first.teams[0].member_count, 1);
-    assert_eq!(catalog.query("org", &query).unwrap(), &first);
-    catalog
-        .replace_organization("org", signals, vec![definition(None)], vec![membership])
-        .unwrap();
-    let second = catalog.query("org", &query).unwrap();
-    assert_eq!(second.teams[0].totals.score, 1.0);
-    assert_eq!(second.contributors, first.contributors);
-    assert_eq!(second.repositories, first.repositories);
-}
-
-#[test]
-fn equal_timestamp_quotas_and_equal_scores_retain_input_and_definition_order() {
-    use gitorgasm_scoring::DailyQuota;
-
-    let at = "2026-01-05T10:00:00Z";
-    let signals = vec![
-        signal(1, SignalType::Commit, "org/z", at),
-        signal(1, SignalType::Commit, "org/a", at),
-    ];
-    let definitions = ["z", "a"].map(|slug| TeamDefinition {
-        team_slug: slug.into(),
-        team_name: slug.into(),
-        repository_names: None,
-    });
-    let memberships = ["a", "z"].map(|slug| TeamMembership {
-        user_id: 1,
-        team_slug: slug.into(),
-        team_name: slug.into(),
-        repository_names: None,
-    });
-    let mut catalog = ScoringCatalog::default();
-    catalog
-        .replace_organization("org", signals, definitions.into(), memberships.into())
-        .unwrap();
-    let mut query = ScoreQuery::default();
-    query.rules.daily_quotas = vec![DailyQuota {
-        kind: SignalType::Commit,
-        limit: 1,
-    }];
-    let first = catalog.query("org", &query).unwrap().clone();
-    assert_eq!(first.repositories[0].repo_name, "org/z");
-    assert_eq!(first.repositories[0].totals.score, 1.0);
-    assert_eq!(first.repositories[1].repo_name, "org/a");
-    assert_eq!(first.repositories[1].totals.score, 0.0);
-    assert_eq!(first.teams[0].team_slug, "z");
-    assert_eq!(first.teams[1].team_slug, "a");
-    assert_eq!(first.teams[0].totals.score, 1.0);
-    assert_eq!(first.teams[1].totals.score, 1.0);
-    assert_eq!([first.teams[0].rank, first.teams[1].rank], [1, 1]);
-    catalog.clear_cache("org").unwrap();
-    assert_eq!(catalog.query("org", &query).unwrap(), &first);
-}
-
-#[test]
 fn bots_and_self_reviews_count_but_do_not_score() {
     let at = "2026-01-05T10:00:00Z";
     let mut bot = signal(1, SignalType::PrMerge, "api", at);
@@ -269,28 +150,6 @@ fn rules_reject_non_finite_or_negative_inputs_and_scores_count_all_events() {
 }
 
 #[test]
-fn teams_apply_repository_scope_once_per_user() {
-    let signals = vec![
-        signal(1, SignalType::PrOpen, "api", "2026-01-05T10:00:00Z"),
-        signal(1, SignalType::PrOpen, "web", "2026-01-05T11:00:00Z"),
-    ];
-    let membership = TeamMembership {
-        user_id: 1,
-        team_slug: "one".into(),
-        team_name: "One".into(),
-        repository_names: Some(vec!["api".into()]),
-    };
-    let mut catalog = ScoringCatalog::default();
-    catalog
-        .replace_organization("org", signals, vec![], vec![membership.clone(), membership])
-        .unwrap();
-    let scored = catalog.query("org", &ScoreQuery::default()).unwrap();
-    assert_eq!(scored.contributors[0].totals.score, 8.0);
-    assert_eq!(scored.teams[0].totals.score, 4.0);
-    assert_eq!(scored.teams[0].member_count, 1);
-}
-
-#[test]
 fn utc_day_month_rollovers_reset_quotas_and_first_activity_multipliers() {
     use gitorgasm_scoring::{DailyQuota, MultiplierKind, MultiplierRule};
 
@@ -346,23 +205,6 @@ fn iso_week_counts_continue_across_calendar_year_then_reset_on_monday() {
     let boards = catalog.query("org", &query).unwrap();
     assert_eq!(boards.contributors[0].totals.score, 2.5);
     assert_eq!(boards.contributors[0].totals.counts.commits, 3);
-}
-
-#[test]
-fn nanosecond_order_and_equal_instant_input_order_choose_latest_login() {
-    let mut later = signal(1, SignalType::Commit, "api", "2024-02-29T23:59:59.123000002Z");
-    later.user_login = "later".into();
-    let mut earlier = signal(1, SignalType::Commit, "api", "2024-02-29T23:59:59.123000001Z");
-    earlier.user_login = "earlier".into();
-    let mut tied = signal(1, SignalType::Commit, "api", "2024-03-01T01:59:59.123000002+02:00");
-    tied.user_login = "last-tied".into();
-    let mut catalog = ScoringCatalog::default();
-    catalog
-        .replace_organization("org", vec![later, earlier, tied], vec![], vec![])
-        .unwrap();
-    let boards = catalog.query("org", &ScoreQuery::default()).unwrap();
-    assert_eq!(boards.contributors[0].user_login, "last-tied");
-    assert_eq!(boards.contributors[0].totals.score, 3.0);
 }
 
 #[test]

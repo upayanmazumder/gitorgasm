@@ -4,7 +4,7 @@ import { LoadingRows } from '@/components/common';
 import { Button, RadioGroup, ScrollArea } from '@/components/ui';
 
 import { ReadError } from '../../feedback';
-import type { Invitation } from '../data/schemas';
+import type { Invitation } from '../data/types';
 import { useInvitations } from '../data/use-invitations';
 import { InvitationRow } from './invitation-row';
 

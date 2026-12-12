@@ -1,4 +1,4 @@
-export type { ImportError, ImportIssue, ImportResult } from './import-result';
+export type { ImportError, ImportIssue, ImportResult } from './types';
 export { MAX_IMPORT_BYTES } from './import-result';
 export { parsePasted } from './parse-pasted';
 export { blockedNote, blockedReason, mergePeople, personNote, togglePerson } from './people';
@@ -12,8 +12,17 @@ export {
   requiredAcknowledgment,
   ROLE_LABELS,
   validateDraft,
-  type Acknowledgment,
 } from './request';
-export { canRetryPeople, retryDraft } from './retry-draft';
-export type { Actor, Draft, DraftError, Frozen, Person, Phase, Team } from './types';
-export { initialWorkspace, workspaceReducer, type WorkspaceAction } from './workspace-reducer';
+export { canRetryPeople, draftFromPlan, retryDraft } from './retry-draft';
+export type {
+  Actor,
+  Acknowledgment,
+  Draft,
+  DraftError,
+  Frozen,
+  Person,
+  Phase,
+  Team,
+  WorkspaceAction,
+} from './types';
+export { initialWorkspace, workspaceReducer } from './workspace-reducer';

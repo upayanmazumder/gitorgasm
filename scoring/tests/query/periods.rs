@@ -2,7 +2,7 @@ use gitorgasm_scoring::{Period, PeriodInstant, PeriodPreset, ScoreQuery, Scoring
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::signal;
+use crate::common::signal;
 
 fn instant(value: &str) -> PeriodInstant {
     value.parse().unwrap()

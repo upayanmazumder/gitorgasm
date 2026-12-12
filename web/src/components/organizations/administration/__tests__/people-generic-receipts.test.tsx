@@ -1,8 +1,15 @@
 import { act, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  mockApi,
+  operation,
+  pageOf,
+  receiptId,
+  renderPeople,
+} from '@/test/helpers/people-test-helpers';
+
 import type { Operation, TargetResult } from '../data';
-import { mockApi, operation, pageOf, receiptId, renderPeople } from './people-test-helpers';
 
 interface ReceiptCase {
   kind: Operation['kind'];

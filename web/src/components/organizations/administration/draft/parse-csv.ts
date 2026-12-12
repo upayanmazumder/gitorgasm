@@ -1,10 +1,6 @@
-import {
-  finishImport,
-  USERNAME_COLUMNS,
-  type ImportIssue,
-  type ImportResult,
-} from './import-result';
+import { finishImport, USERNAME_COLUMNS } from './import-result';
 import { normalizeLogin } from './login-rule';
+import type { ImportIssue, ImportResult } from './types';
 
 interface CsvRecord {
   row: number;

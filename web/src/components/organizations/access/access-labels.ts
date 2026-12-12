@@ -1,6 +1,4 @@
-import type { InstallationAccess } from './schemas';
-
-export type Requirement = InstallationAccess['requirements'][number];
+import type { Requirement } from './types';
 
 export const FEATURE_LABELS: Record<Requirement['feature'], string> = {
   sync: 'Syncing repositories',

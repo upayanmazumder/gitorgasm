@@ -2,7 +2,7 @@
 
 import { LoadingRows, Notice, SectionCard, Timestamp } from '@/components/common';
 import { Button } from '@/components/ui';
-import { useNow } from '@/hooks/use-now';
+import { useNow } from '@/hooks';
 import { parseInstant } from '@/utils/time';
 
 import { ReadError } from '../feedback';
@@ -10,8 +10,9 @@ import { SyncActivity } from './sync-activity';
 import { SyncCompactProgress } from './sync-compact-progress';
 import { SyncNowButton } from './sync-now-button';
 import { SyncSummary } from './sync-summary';
+import type { SyncStatusQuery } from './types';
 import { useSyncNow } from './use-sync-now';
-import { syncStatusPending, type SyncStatusQuery } from './use-sync-status';
+import { syncStatusPending } from './use-sync-status';
 
 interface Props {
   login: string;

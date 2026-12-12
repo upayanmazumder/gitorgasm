@@ -2,10 +2,11 @@ import { render, screen } from '@testing-library/react';
 import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { describe, expect, it, vi } from 'vitest';
 
+import { daily } from '@/test/fixtures/scores';
+import { checkpoint, processing, syncStatus } from '@/test/fixtures/sync';
+
 import { processingProgress } from '../../sync';
-import { checkpoint, processing, syncStatus } from '../../sync/__tests__/fixtures';
 import { ScoreResults } from '../results';
-import { daily } from './fixtures';
 
 const progress = processingProgress(
   syncStatus({

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 
-import type { SyncStatus } from './schemas';
+import type { SyncStatus } from './types';
 
 // Reloads published data when the scoring state changes, not for every repository checkpoint.
 export function usePublicationRefetch(status: SyncStatus | undefined, refetch: () => unknown) {

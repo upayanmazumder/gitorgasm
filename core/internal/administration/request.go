@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -123,47 +122,8 @@ func ParseRequest(body []byte) (Request, error) {
 		return Request{}, invalidRequest()
 	}
 	if seen["payload"] {
-		req.Payload = &TeamPayload{}
-		p := req.Payload
-		if _, err := strictObject(payload, map[string]any{"name": &p.Name, "description": &p.Description, "privacy": &p.Privacy}); err != nil {
+		if req.Payload, err = parsePayload(payload); err != nil {
 			return Request{}, err
-		}
-		if p.Name != nil {
-			name := strings.TrimSpace(*p.Name)
-			if !validText(name, 100, false) || name == "" {
-				return Request{}, invalidRequest()
-			}
-			p.Name = &name
-		}
-		if p.Description != nil && !validText(*p.Description, 1024, true) {
-			return Request{}, invalidRequest()
-		}
-		if p.Privacy != nil && *p.Privacy != "closed" && *p.Privacy != "secret" {
-			return Request{}, invalidRequest()
-		}
-		// PostgreSQL JSONB renders literal Unicode/HTML, escapes quotes/backslashes/
-		// newlines, and adds spaces after colons and commas.
-		size, count := 2, 0
-		for _, field := range [...]struct {
-			key   string
-			value *string
-		}{{"name", p.Name}, {"description", p.Description}, {"privacy", p.Privacy}} {
-			if field.value == nil {
-				continue
-			}
-			if count > 0 {
-				size += 2
-			}
-			count++
-			size += len(field.key) + 6 + len(*field.value)
-			for _, r := range *field.value {
-				if r == '"' || r == '\\' || r == '\n' {
-					size++
-				}
-			}
-		}
-		if size > 4096 {
-			return Request{}, invalidRequest()
 		}
 	}
 	expectedTarget := TargetLogin
@@ -228,49 +188,9 @@ func ParseRequest(body []byte) (Request, error) {
 	default:
 		return Request{}, invalidRequest()
 	}
-	if len(targets) == 0 {
-		return Request{}, invalidRequest()
-	}
-	seenTargets := make(map[string]bool, len(targets))
-	for _, raw := range targets {
-		var target Target
-		keys, err := strictObject(raw, map[string]any{"kind": &target.Kind, "login": &target.Login, "id": &target.ID, "slug": &target.Slug})
-		if err != nil || target.Kind != expectedTarget {
-			return Request{}, invalidRequest()
-		}
-		switch target.Kind {
-		case TargetLogin:
-			if !keys["login"] || keys["id"] || keys["slug"] {
-				return Request{}, invalidRequest()
-			}
-			target.Login = strings.TrimPrefix(strings.TrimSpace(target.Login), "@")
-			if !loginPattern.MatchString(target.Login) {
-				return Request{}, &InputError{Code: CodeInvalidLogin, Message: "Each username must be a safe GitHub username, not a URL or path."}
-			}
-			target.Ref = strings.ToLower(target.Login)
-		case TargetInvitation:
-			if !keys["id"] || target.ID <= 0 || keys["login"] || keys["slug"] {
-				return Request{}, invalidRequest()
-			}
-			target.Ref = strconv.FormatInt(target.ID, 10)
-		case TargetTeam:
-			if !keys["slug"] || keys["login"] || keys["id"] {
-				return Request{}, invalidRequest()
-			}
-			target.Slug = strings.ToLower(strings.TrimSpace(target.Slug))
-			if !teamPattern.MatchString(target.Slug) {
-				return Request{}, invalidRequest()
-			}
-			target.Ref = target.Slug
-		}
-		if seenTargets[target.Ref] {
-			continue
-		}
-		seenTargets[target.Ref] = true
-		req.Targets = append(req.Targets, target)
-		if len(req.Targets) > MaxTargets {
-			return Request{}, &InputError{Code: CodeTooManyTargets, Message: "Choose at most 50 unique GitHub usernames."}
-		}
+	req.Targets, err = parseTargets(targets, expectedTarget)
+	if err != nil {
+		return Request{}, err
 	}
 	return req, nil
 }

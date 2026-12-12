@@ -7,7 +7,7 @@ import { SignInButton } from '@/components/auth';
 import { Notice, Timestamp } from '@/components/common';
 import { celebrate, MascotScene } from '@/components/mascot';
 import { Button } from '@/components/ui';
-import { useBecame } from '@/hooks/use-became';
+import { useBecame } from '@/hooks';
 
 import type { Operation } from '../data';
 import { describeRequest } from '../draft';

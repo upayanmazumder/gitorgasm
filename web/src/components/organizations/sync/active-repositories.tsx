@@ -3,7 +3,7 @@ import { useId } from 'react';
 import { DataTable, Timestamp, type Column } from '@/components/common';
 import { formatCount } from '@/utils/number';
 
-import type { ActiveRepository } from './schemas';
+import type { ActiveRepository } from './types';
 
 const phaseLabel: Record<ActiveRepository['phase'], string> = {
   commits: 'Commits',

@@ -85,6 +85,3 @@ export const operationRequestSchema = z
     value => new TextEncoder().encode(JSON.stringify(value)).length <= 16 * 1024,
     'Requests must not exceed 16 KiB.'
   );
-
-export type OperationRequest = z.infer<typeof operationRequestSchema>;
-export type TeamPayload = z.infer<typeof teamPayloadSchema>;

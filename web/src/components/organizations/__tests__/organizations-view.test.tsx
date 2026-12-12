@@ -3,8 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
-
-import { organization, setup, user } from './organizations-test-helpers';
+import { organization, setup, user } from '@/test/helpers/organizations-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 

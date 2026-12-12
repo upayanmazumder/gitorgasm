@@ -1,5 +1,6 @@
-import { AFTER_FIRST_SYNC, EmptyState } from '@/components/common';
+import { EmptyState } from '@/components/common';
 import { LinkButton } from '@/components/ui';
+import { AFTER_FIRST_SYNC } from '@/lib/copy';
 import { routes } from '@/lib/routes';
 
 import type { SyncStatus } from '../sync';

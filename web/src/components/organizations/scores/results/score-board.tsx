@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 
 import { DataTable, type TableSort } from '@/components/common';
-import type { OrgMode } from '@/components/shell/org-mode';
+import type { OrgMode } from '@/components/shell/types';
 
-import type { ScoreView } from '../data';
-import { rowName, scoreColumns, type ScoreRow } from './score-columns';
+import type { ScoreRow, ScoreView } from '../data';
+import { rowName, scoreColumns } from './score-columns';
 import { ScoreDetails } from './score-details';
 
 const CAPTION: Record<ScoreView, string> = {

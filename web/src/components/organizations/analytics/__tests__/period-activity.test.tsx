@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { NuqsTestingAdapter, type OnUrlUpdateFunction } from 'nuqs/adapters/testing';
 import { describe, expect, it, vi } from 'vitest';
 
-import { syncStatus } from '../../sync/__tests__/fixtures';
+import { syncStatus } from '@/test/fixtures/sync';
+
 import type { Overview } from '../data';
 import { PeriodActivity } from '../period-activity';
 

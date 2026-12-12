@@ -2,15 +2,15 @@ import type { Metadata } from 'next';
 import { dehydrate, HydrationBoundary } from '@tanstack/react-query';
 
 import { serverClient } from '@/api/server';
-import { overviewQueryOptions } from '@/components/organizations/analytics/data/overview-query';
+import { overviewQueryOptions } from '@/components/organizations/analytics';
 import { OverviewView } from '@/components/organizations/overview';
 import {
   publicOrganizationQueryOptions,
   publicOverviewQueryOptions,
   PublicOverviewView,
 } from '@/components/organizations/public';
+import { getOrgAccess } from '@/components/organizations/sync/org-access';
 import { getQueryClient } from '@/lib';
-import { getOrgAccess } from '@/lib/org-access';
 
 interface Props {
   params: Promise<{ login: string }>;

@@ -1,5 +1,4 @@
 import {
-  AFTER_FIRST_SYNC,
   DataTable,
   ExternalLink,
   Pagination,
@@ -7,6 +6,7 @@ import {
   usePageParams,
   type Column,
 } from '@/components/common';
+import { AFTER_FIRST_SYNC } from '@/lib/copy';
 import { githubRepositoryUrl } from '@/lib/github';
 import { formatCount } from '@/utils/number';
 

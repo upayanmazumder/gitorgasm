@@ -1,7 +1,12 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { mockApi, peoplePage, renderPeople, selectOption } from './people-test-helpers';
+import {
+  mockApi,
+  peoplePage,
+  renderPeople,
+  selectOption,
+} from '@/test/helpers/people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 

@@ -1,14 +1,7 @@
 import { isApiError, isServiceUnavailable, REAUTHENTICATION_CODE } from '@/api';
 
 import { type Capability } from '../data';
-
-export type BlockedKind =
-  'signed_out' | 'reauthorize' | 'no_access' | NonNullable<Capability['reason']>;
-
-export interface NoticeCopy {
-  heading: string;
-  body: string[];
-}
+import type { BlockedKind, NoticeCopy } from './types';
 
 // Only these three failures prove that what you can do is unavailable. Anything else may be transient.
 export function definitiveBlock(error: unknown): BlockedKind | null {

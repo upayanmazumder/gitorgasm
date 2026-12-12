@@ -2,8 +2,7 @@ import { useMemo } from 'react';
 
 import { canonical, type ScoreQuery } from '../data';
 import { defaultForm, toQuery, type ScoreFormValues } from '../form';
-
-export type Draft = { query: ScoreQuery } | { error: string };
+import type { Draft } from './types';
 
 export const DEFAULT_KEY = canonical(toQuery(defaultForm));
 

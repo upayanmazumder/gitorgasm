@@ -1,13 +1,13 @@
 'use client';
 
 import {
-  NO_ACTIVITY_IN_PERIOD,
   periodOption,
   smallestPeriodContaining,
   usePeriod,
   type Period,
 } from '@/components/common';
 import { Button } from '@/components/ui';
+import { NO_ACTIVITY_IN_PERIOD } from '@/lib/copy';
 import { formatUtcDay } from '@/utils/time';
 
 interface Props {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { canonical, type ScoreQuery } from '../data';
-import type { Draft } from './draft';
+import type { Draft } from './types';
 
 const AUTO_APPLY_MS = 500;
 

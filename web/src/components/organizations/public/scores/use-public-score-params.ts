@@ -5,10 +5,9 @@ import { parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } f
 import { usePageParams, useSortParam } from '@/components/common';
 
 import { SCORE_SORTS } from '../../scores/state/use-score-params';
+import type { PublicScoreView } from './types';
 
-const PUBLIC_VIEWS = ['contributors', 'repositories'] as const;
-
-export type PublicScoreView = (typeof PUBLIC_VIEWS)[number];
+export const PUBLIC_VIEWS = ['contributors', 'repositories'] as const;
 
 // Public boards have no team view, so the URL accepts only the two the API serves.
 export function usePublicScoreParams() {
