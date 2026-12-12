@@ -112,7 +112,8 @@ describe('Scores with queue progress', () => {
       screen.queryByText('Scores are not ready yet. Check again after the next update.')
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check progress again' })).toBeInTheDocument();
-    await waitFor(() => expect(calls.scores).toBeGreaterThanOrEqual(2));
+    // The first status only sets the baseline: an unpublished board is not loaded twice (WP-04).
+    expect(calls.scores).toBe(1);
 
     const before = calls.scores;
     await tick(3_000);
