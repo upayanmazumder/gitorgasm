@@ -45,6 +45,10 @@ export function SyncIndicator({ login }: { login: string }) {
           <SyncPanel login={login} query={status} size="compact" />
         </PopoverContent>
       </Popover>
+      {/* A changed aria-label is not announced, so a run that fails while the page is open says so here. */}
+      <span role="status" className="sr-only">
+        {failed ? 'Sync failed' : ''}
+      </span>
     </div>
   );
 }

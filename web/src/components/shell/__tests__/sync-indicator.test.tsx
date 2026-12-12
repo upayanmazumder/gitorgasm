@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { api } from '@/api';
 import { syncStatusQueryOptions } from '@/components/organizations/sync';
 import { TooltipProvider } from '@/components/ui';
 import { syncStatus } from '@/test/fixtures/sync';
@@ -22,5 +24,26 @@ describe('SyncIndicator', () => {
       </QueryClientProvider>
     );
     expect(html).toContain('Up to date');
+  });
+
+  it('announces a sync that fails while the page is open', async () => {
+    // Keep the mounted query from replacing the seeded data with a live request.
+    vi.spyOn(api, 'request').mockReturnValue(new Promise(() => {}));
+    const client = new QueryClient();
+    const key = syncStatusQueryOptions('acme').queryKey;
+    client.setQueryData(key, syncStatus({ state: 'running', succeeded_at: null }));
+    render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <SyncIndicator login="acme" />
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
+
+    act(() => client.setQueryData(key, syncStatus({ state: 'failed' })));
+    await waitFor(() => expect(status).toHaveTextContent('Sync failed'));
+    expect(screen.getByRole('status')).toBe(status);
   });
 });
