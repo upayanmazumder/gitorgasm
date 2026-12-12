@@ -71,7 +71,7 @@ pub struct Metadata {
 
 /// One contribution event attributed to a user.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Signal {
     /// GitHub user id.
     pub user_id: i64,
