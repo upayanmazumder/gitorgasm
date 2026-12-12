@@ -59,13 +59,13 @@ func TestNextLink(t *testing.T) {
 
 func TestLinksOutsideAPIHostAreRefused(t *testing.T) {
 	c := New(&config.GitHub{APIBaseURL: "https://api.github.com", RequestTimeout: time.Second})
-	if _, err := c.newRequest(context.Background(), "GET", "https://evil.example/installation/repositories", nil); err == nil {
+	if _, err := c.newRequest(t.Context(), "GET", "https://evil.example/installation/repositories", nil); err == nil {
 		t.Fatal("followed a link to another host; the token would leak")
 	}
-	if _, err := c.newRequest(context.Background(), "GET", "https://api.github.com.evil.example/x", nil); err == nil {
+	if _, err := c.newRequest(t.Context(), "GET", "https://api.github.com.evil.example/x", nil); err == nil {
 		t.Fatal("followed a look-alike host")
 	}
-	if _, err := c.newRequest(context.Background(), "GET", "https://api.github.com/installation/repositories?page=2", nil); err != nil {
+	if _, err := c.newRequest(t.Context(), "GET", "https://api.github.com/installation/repositories?page=2", nil); err != nil {
 		t.Fatalf("refused a valid link: %v", err)
 	}
 }

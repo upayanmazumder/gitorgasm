@@ -1,7 +1,6 @@
 package jobs_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/riverqueue/river"
@@ -19,7 +18,7 @@ const acmeInstallation = `"installation":{"id":10,"repository_selection":"all","
 // ADR 0009: an installation payload may narrow access but never restore it; the sync re-reads GitHub.
 func TestInstallationWebhooksNeverRestoreAccessFromThePayload(t *testing.T) {
 	pool, gh := setup(t, &fakeGitHub{})
-	ctx := context.Background()
+	ctx := t.Context()
 	seedStale(t, pool)
 	worker := testdb.Worker(t, pool)
 	tw := rivertest.NewWorker(t, riverpgxv5.New(worker), &river.Config{}, &webhook.Worker{Pool: worker, Deliveries: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh})

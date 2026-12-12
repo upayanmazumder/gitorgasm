@@ -29,7 +29,7 @@ func New(t testing.TB) *pgxpool.Pool {
 		}
 		t.Skip("TEST_DATABASE_URL is not set; run `make test`")
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
 		t.Fatalf("connect admin: %v", err)
@@ -37,7 +37,7 @@ func New(t testing.TB) *pgxpool.Pool {
 	// Cleanups run last-in first-out, so the database is dropped before admin closes,
 	// and each is registered as soon as its resource exists, so an early Fatal leaks nothing.
 	t.Cleanup(func() {
-		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer cancel()
 		_ = admin.Close(cctx)
 	})
@@ -51,7 +51,7 @@ func New(t testing.TB) *pgxpool.Pool {
 		t.Fatalf("create database: %v", err)
 	}
 	t.Cleanup(func() {
-		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer cancel()
 		if _, err := admin.Exec(cctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name)); err != nil {
 			t.Logf("drop database %s: %v", name, err)
@@ -130,13 +130,13 @@ func runtimePool(t testing.TB, owner *pgxpool.Pool, role string) *pgxpool.Pool {
 	if role == "gitorgasm_worker" {
 		maxConns = 3
 	}
-	pool, err := db.Open(context.Background(), u.String(), db.Limits{
+	pool, err := db.Open(t.Context(), u.String(), db.Limits{
 		MaxConns: maxConns, StatementTimeout: 15 * time.Second, LockTimeout: 5 * time.Second, IdleInTxTimeout: 30 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("open %s database: %v", role, err)
 	}
-	if err := db.ValidateRuntimeRole(context.Background(), pool, role); err != nil {
+	if err := db.ValidateRuntimeRole(t.Context(), pool, role); err != nil {
 		pool.Close()
 		t.Fatal(err)
 	}

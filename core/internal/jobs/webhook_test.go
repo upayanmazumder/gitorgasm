@@ -1,7 +1,6 @@
 package jobs_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -24,7 +23,7 @@ import (
 func TestWebhookWorkerAppliesEvents(t *testing.T) {
 	f := &fakeGitHub{}
 	pool, gh := setup(t, f)
-	ctx := context.Background()
+	ctx := t.Context()
 	seedStale(t, pool)
 	userID, err := identity.UpsertUser(ctx, pool, &models.User{ID: 7, Login: "alice"})
 	if err != nil {
@@ -96,7 +95,7 @@ func TestWebhookWorkerAppliesEvents(t *testing.T) {
 func countRows(t *testing.T, pool *pgxpool.Pool, table string) int {
 	t.Helper()
 	var n int
-	if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&n); err != nil {
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&n); err != nil {
 		t.Fatalf("count %s: %v", table, err)
 	}
 	return n

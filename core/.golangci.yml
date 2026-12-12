@@ -26,6 +26,9 @@ linters:
       default-signifies-exhaustive: true
     sloglint:
       no-mixed-args: true
+    usetesting:
+      context-background: true
+      context-todo: true
     gosec:
       excludes:
         - G104 # unchecked errors are already covered by errcheck

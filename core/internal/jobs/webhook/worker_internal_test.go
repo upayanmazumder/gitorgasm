@@ -10,7 +10,7 @@ import (
 
 func TestFinishFailedRecordsAfterContextEnds(t *testing.T) {
 	pool := testdb.New(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := webhooks.InsertWebhookDelivery(ctx, pool, webhooks.WebhookDelivery{DeliveryID: "d-late", Event: "push", Payload: []byte(`{}`)}); err != nil {
 		t.Fatal(err)
 	}

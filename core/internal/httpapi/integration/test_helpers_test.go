@@ -90,7 +90,7 @@ func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner
 	if err != nil {
 		t.Fatalf("load contract: %v", err)
 	}
-	if err := doc.Validate(context.Background()); err != nil {
+	if err := doc.Validate(t.Context()); err != nil {
 		t.Fatalf("contract is invalid: %v", err)
 	}
 	router, err := gorillamux.NewRouter(doc)

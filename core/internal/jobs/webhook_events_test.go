@@ -1,7 +1,6 @@
 package jobs_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/riverqueue/river"
@@ -33,7 +32,7 @@ func TestWebhookEventsEnqueueTheirFollowUp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool, gh := setup(t, &fakeGitHub{})
-			ctx := context.Background()
+			ctx := t.Context()
 			seedStale(t, pool)
 			worker := testdb.Worker(t, pool)
 			tw := rivertest.NewWorker(t, riverpgxv5.New(worker), &river.Config{}, &webhook.Worker{Pool: worker, Deliveries: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh})

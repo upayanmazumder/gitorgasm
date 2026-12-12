@@ -1,7 +1,6 @@
 package integration_test
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -36,7 +35,7 @@ func TestWebhookIngestion(t *testing.T) {
 		t.Fatalf("first=%v second=%v", first, second)
 	}
 	var deliveries, queued int
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE installation_id = 10`).Scan(&deliveries); err != nil {
 		t.Fatal(err)
 	}

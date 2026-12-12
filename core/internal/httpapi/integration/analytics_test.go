@@ -1,7 +1,6 @@
 package integration_test
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -22,8 +21,8 @@ func seedAnalyticsCoverage(h *harness, installationID int64, end time.Time) {
 
 func rebuildAnalytics(t *testing.T, h *harness, installationID int64, repositories ...int64) {
 	t.Helper()
-	if err := pgx.BeginFunc(context.Background(), h.pool, func(tx pgx.Tx) error {
-		return analyticsstore.RebuildRepositories(context.Background(), tx, installationID, repositories)
+	if err := pgx.BeginFunc(t.Context(), h.pool, func(tx pgx.Tx) error {
+		return analyticsstore.RebuildRepositories(t.Context(), tx, installationID, repositories)
 	}); err != nil {
 		t.Fatal(err)
 	}
