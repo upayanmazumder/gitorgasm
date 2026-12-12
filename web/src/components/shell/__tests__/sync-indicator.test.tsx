@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -45,5 +45,21 @@ describe('SyncIndicator', () => {
     act(() => client.setQueryData(key, syncStatus({ state: 'failed' })));
     await waitFor(() => expect(status).toHaveTextContent('Sync failed'));
     expect(screen.getByRole('status')).toBe(status);
+  });
+
+  it('stays icon-only and names the state on the button', () => {
+    vi.spyOn(api, 'request').mockReturnValue(new Promise(() => {}));
+    const client = new QueryClient();
+    client.setQueryData(syncStatusQueryOptions('acme').queryKey, syncStatus());
+    render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <SyncIndicator login="acme" />
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    const button = screen.getByRole('button', { name: 'Sync status: Up to date. Show details' });
+    const words = within(button).getAllByText('Up to date');
+    for (const word of words) expect(word.closest('.sr-only')).not.toBeNull();
   });
 });

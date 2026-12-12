@@ -57,11 +57,7 @@ export function SearchField({ label, value, updating = false, onChange, onClear 
           aria-label="Search progress"
           className={updating ? undefined : 'sr-only'}
         >
-          {updating && (
-            <StatusLabel tone="working" focusable={false}>
-              Updating
-            </StatusLabel>
-          )}
+          {updating && <StatusLabel tone="working">Updating</StatusLabel>}
         </div>
       </div>
     </Field>

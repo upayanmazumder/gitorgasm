@@ -393,6 +393,30 @@ function route(req, url, body) {
       repositories.map(r => ({ ...r, login: r.name })),
       url
     );
+  // One granted and one missing permission, and one subscribed and one missing event, so every
+  // status word on the access page renders.
+  if (rest === '/access') {
+    return {
+      installation_id: 7,
+      repository_selection: 'all',
+      suspended: false,
+      permissions: { contents: 'read', metadata: 'read' },
+      events: ['push'],
+      requirements: [
+        { key: 'contents', required: 'read', granted: 'read', satisfied: true, feature: 'sync' },
+        { key: 'issues', required: 'read', granted: '', satisfied: false, feature: 'ingest' },
+        {
+          key: 'pull_request',
+          required: 'subscribed',
+          granted: '',
+          satisfied: false,
+          feature: 'incremental_ingest',
+        },
+      ],
+      capabilities: { sync: true, ingest: false, team_scores: false, people: true },
+      checked_at: '2026-12-04T09:00:00Z',
+    };
+  }
   if (rest === '/administration') {
     return {
       data: {

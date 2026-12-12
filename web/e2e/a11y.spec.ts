@@ -9,6 +9,7 @@ const pages = {
   analytics: '/organizations/acme/analytics',
   people: '/organizations/acme/people',
   repositories: '/organizations/acme/repositories',
+  access: '/organizations/acme/access',
   publicOverview: '/organizations/globex',
   publicScores: '/organizations/globex/scores',
 };
@@ -37,6 +38,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
         expect(await violations(page)).toEqual([]);
       });
     }
+
+    test('access statuses show their word', async ({ page }) => {
+      await page.goto(pages.access);
+      const permissions = page.getByRole('region', { name: 'Permissions' });
+      await expect(permissions.getByText('Granted', { exact: true }).last()).toBeVisible();
+      await expect(permissions.getByText('Missing', { exact: true }).first()).toBeVisible();
+      await expect(page.getByText('Not subscribed', { exact: true }).first()).toBeVisible();
+      await expect(page.getByText('Active', { exact: true }).first()).toBeVisible();
+    });
 
     test('the people change sheet has no axe violations', async ({ page }) => {
       await page.goto(pages.people);

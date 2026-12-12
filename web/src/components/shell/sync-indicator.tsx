@@ -37,7 +37,7 @@ export function SyncIndicator({ login }: { login: string }) {
           aria-label={`Sync status: ${label}. Show details`}
           className="cursor-pointer rounded-md"
         >
-          <StatusLabel tone={tone} focusable={false}>
+          <StatusLabel tone={tone} compact>
             {label}
           </StatusLabel>
         </PopoverTrigger>
