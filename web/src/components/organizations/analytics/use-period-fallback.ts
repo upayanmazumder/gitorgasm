@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useEffectEvent } from 'react';
 
 import { smallestPeriodContaining, usePeriod } from '@/components/common';
 
@@ -15,9 +15,9 @@ export function usePeriodFallback(overview: Overview | undefined) {
     overview && !chosen && overview.last_activity_at && eventTotal(overview.counts) === 0
       ? smallestPeriodContaining(overview.last_activity_at, overview.state.data_as_of)
       : null;
+  // setPeriod changes identity on every render; target alone decides when to widen.
+  const widen = useEffectEvent((period: NonNullable<typeof target>) => void setPeriod(period));
   useEffect(() => {
-    if (target) void setPeriod(target);
-    // setPeriod changes identity on every render; target alone decides.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (target) widen(target);
   }, [target]);
 }
