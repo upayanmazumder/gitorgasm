@@ -75,6 +75,7 @@ func TestRepositorySearchQueryValidation(t *testing.T) {
 		{name: "invalid UTF-8", query: "q=%FF"},
 		{name: "malformed escape", query: "q=%ZZ"},
 		{name: "semicolon", query: "q=api;other=x"},
+		{name: "query string over 4096 bytes", query: "q=api" + strings.Repeat("&", 4100)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := h.with(t)

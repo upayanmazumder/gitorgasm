@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,6 +166,7 @@ func TestAnalyticsValidationIsolationAndPending(t *testing.T) {
 		{"repeated", "/analytics/overview?from=2026-01-01T00:00:00Z&from=2026-01-02T00:00:00Z"},
 		{"malformed", "/analytics/overview?from=yesterday"},
 		{"empty", "/analytics/overview?from="},
+		{"query string over 4096 bytes", "/analytics/overview" + "?" + strings.Repeat("&", 4100)},
 		{"equal", "/analytics/overview?from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00Z"},
 		{"reversed", "/analytics/overview?from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z"},
 		{"wildcard", "/contributors/%25"}, {"negative", "/contributors/-1"}, {"zero", "/contributors/0"},
