@@ -12,7 +12,11 @@ use protocol::{Capped, Failure, Request};
 const MAX_INPUT_BYTES: u64 = 512 << 20;
 
 fn read_json<T: DeserializeOwned>(input: impl Read) -> Result<T, Failure> {
-    let mut de = serde_json::Deserializer::from_reader(BufReader::new(Capped::new(input, MAX_INPUT_BYTES)));
+    read_json_capped(input, MAX_INPUT_BYTES)
+}
+
+fn read_json_capped<T: DeserializeOwned>(input: impl Read, cap: u64) -> Result<T, Failure> {
+    let mut de = serde_json::Deserializer::from_reader(BufReader::new(Capped::new(input, cap)));
     let value = serde_path_to_error::deserialize(&mut de)?;
     de.end()?;
     Ok(value)
