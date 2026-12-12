@@ -6,7 +6,7 @@ import { POLL_INTERVAL_MS } from '@/constants';
 import { useBecame, usePageVisible } from '@/hooks';
 
 import { publicKeys, publicOrganizationQueryOptions } from './public-queries';
-import type { PublicOrganization } from './schemas';
+import type { PublicOrganization } from './types';
 
 function reportPending(organization: PublicOrganization | undefined) {
   const status = organization?.report?.status;

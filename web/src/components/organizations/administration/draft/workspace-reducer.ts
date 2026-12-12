@@ -1,24 +1,4 @@
-import type { Rejection, Role } from '../data';
-import type { Draft, DraftError, Frozen, Person, Team, WorkspaceState } from './types';
-
-export type WorkspaceAction =
-  | { type: 'setKind'; kind: Draft['kind'] }
-  | { type: 'setPeople'; people: Person[] }
-  | { type: 'setTeam'; team: Team | null }
-  | { type: 'setRole'; role: Role | null }
-  | { type: 'setInvitation'; invitation: Draft['invitation'] }
-  | { type: 'setPayload'; payload: Draft['payload'] }
-  | { type: 'review'; errors: DraftError[]; frozen: Frozen | null }
-  | { type: 'edit' }
-  | { type: 'acknowledge'; value: boolean }
-  | { type: 'ackMissing' }
-  | { type: 'submit'; idempotencyKey: string }
-  | { type: 'enqueued' }
-  | { type: 'rejected'; rejection: Rejection }
-  | { type: 'uncertain'; rateLimited: boolean }
-  | { type: 'resend' }
-  | { type: 'discard' }
-  | { type: 'loadRetry'; draft: Draft };
+import type { Draft, WorkspaceAction, WorkspaceState } from './types';
 
 function emptyDraft(kind: Draft['kind']): Draft {
   return { kind, people: [], team: null, role: null };

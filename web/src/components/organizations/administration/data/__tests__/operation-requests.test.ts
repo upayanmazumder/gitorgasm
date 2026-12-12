@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { operationRequestSchema, type OperationRequest } from '../request-schema';
+import { operationRequestSchema } from '../request-schema';
+import type { OperationRequest } from '../types';
 
 const login = { kind: 'login' as const, login: 'alice' };
 const requests: OperationRequest[] = [

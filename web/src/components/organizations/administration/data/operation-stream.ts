@@ -4,7 +4,8 @@ import { administrationPath } from './admin-get';
 import { operationDetailKey } from './keys';
 import { invalidateSettledOperation } from './operation-cache';
 import { isActive } from './operation-status';
-import { operationReceiptSchema, type Operation } from './schemas';
+import { operationReceiptSchema } from './schemas';
+import type { Operation } from './types';
 
 export function subscribeToOperation(
   client: QueryClient,

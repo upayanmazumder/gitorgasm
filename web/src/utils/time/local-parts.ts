@@ -1,10 +1,6 @@
 import { addDays, startOfDay } from 'date-fns';
 
-export interface LocalTime {
-  hour12: number;
-  minute: number;
-  meridiem: 'AM' | 'PM';
-}
+import type { LocalTime } from './types';
 
 export function toLocalTime(d: Date): LocalTime {
   const hours = d.getHours();

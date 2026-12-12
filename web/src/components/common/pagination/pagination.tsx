@@ -6,9 +6,9 @@ import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-r
 import { Button } from '@/components/ui';
 import { formatCount } from '@/utils/number';
 
-import type { PerPage } from './constants';
 import { pageItems } from './page-numbers';
 import { PageSizeSelect } from './page-size-select';
+import type { PerPage } from './types';
 
 interface PageInfo {
   page: number;

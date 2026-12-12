@@ -1,16 +1,6 @@
 import { isApiError, REAUTHENTICATION_CODE } from '@/api';
 
-export type Rejection =
-  | 'invalid'
-  | 'conflict'
-  | 'too_many'
-  | 'origin'
-  | 'access_changed'
-  | 'signed_out'
-  | 'reauthenticate';
-
-export type EnqueueFailure =
-  { kind: 'uncertain'; rateLimited: boolean } | { kind: 'rejected'; rejection: Rejection };
+import type { EnqueueFailure, Rejection } from './types';
 
 function rejected(rejection: Rejection): EnqueueFailure {
   return { kind: 'rejected', rejection };

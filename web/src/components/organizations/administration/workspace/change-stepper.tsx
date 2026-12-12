@@ -2,7 +2,8 @@ import { Check } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
-import { CHANGE_STEPS, STEP_LABELS, type ChangeStep } from './change-steps';
+import { CHANGE_STEPS, STEP_LABELS } from './change-steps';
+import type { ChangeStep } from './types';
 
 export function ChangeStepper({ current }: { current: ChangeStep }) {
   const position = CHANGE_STEPS.indexOf(current);

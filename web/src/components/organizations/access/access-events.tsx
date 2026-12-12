@@ -1,7 +1,7 @@
 import { SectionCard, StatusLabel } from '@/components/common';
 
 import { eventLabel, isEventRequirement } from './access-labels';
-import type { InstallationAccess } from './schemas';
+import type { InstallationAccess } from './types';
 
 function missingEvents(access: InstallationAccess): string[] {
   const missing = access.requirements

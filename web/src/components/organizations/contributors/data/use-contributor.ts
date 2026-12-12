@@ -1,12 +1,10 @@
-import { keepPreviousData, useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { DEFAULT_PERIOD, periodRange, usePageParams, type Period } from '@/components/common';
 
 import { contributorQueryOptions, heatmapQueryOptions } from './contributor-query';
-import { contributorIDSchema, type Contributor, type Heatmap } from './schemas';
-
-export type ProfileQuery = UseQueryResult<Contributor>;
-export type HeatmapQuery = UseQueryResult<Heatmap>;
+import { contributorIDSchema } from './schemas';
+import type { HeatmapQuery, ProfileQuery } from './types';
 
 interface ContributorQueries {
   profile: ProfileQuery;

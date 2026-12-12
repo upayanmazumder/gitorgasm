@@ -12,8 +12,9 @@ import {
   type ImportResult,
   type Person,
 } from '../draft';
-import { ImportReport, type ImportOutcome, type ImportSource } from './import-report';
+import { ImportReport } from './import-report';
 import { PasteForm, UploadField } from './import-sources';
+import type { ImportOutcome, ImportSource } from './types';
 
 const pasteSchema = z.object({
   text: z

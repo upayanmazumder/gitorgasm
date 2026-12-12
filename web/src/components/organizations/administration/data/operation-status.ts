@@ -1,4 +1,4 @@
-import type { Operation } from './schemas';
+import type { Operation } from './types';
 
 export function isActive(operation: Pick<Operation, 'status'>) {
   return (

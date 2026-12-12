@@ -15,7 +15,7 @@ import {
 import { Button } from '@/components/ui';
 
 import { ReadError } from '../../feedback';
-import type { AuditEntry } from '../data/audit-schema';
+import type { AuditEntry } from '../data/types';
 import { useAudit } from '../data/use-audit';
 import { ACTION_OPTIONS } from './audit-actions';
 import { useAuditFilters } from './use-audit-filters';

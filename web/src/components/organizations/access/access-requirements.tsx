@@ -2,13 +2,8 @@
 
 import { DataTable, SectionCard, StatusLabel, type Column } from '@/components/common';
 
-import {
-  FEATURE_LABELS,
-  isEventRequirement,
-  permissionLabel,
-  type Requirement,
-} from './access-labels';
-import type { InstallationAccess } from './schemas';
+import { FEATURE_LABELS, isEventRequirement, permissionLabel } from './access-labels';
+import type { InstallationAccess, Requirement } from './types';
 
 const columns: Column<Requirement>[] = [
   {

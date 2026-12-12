@@ -1,9 +1,4 @@
-import type { ScoreFormValues } from '../types';
-
-export interface FormFieldsProps {
-  form: ScoreFormValues;
-  set: <K extends keyof ScoreFormValues>(key: K, value: ScoreFormValues[K]) => void;
-}
+import type { FormFieldsProps } from './types';
 
 export function textField(
   { form, set }: FormFieldsProps,

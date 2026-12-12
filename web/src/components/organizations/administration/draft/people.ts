@@ -1,19 +1,5 @@
 import type { Kind } from '../data';
-import type { Actor, Person } from './types';
-
-export interface IncomingPerson {
-  login: string;
-  id: number | null;
-  member: boolean;
-}
-
-export interface MergeResult {
-  people: Person[];
-  added: number;
-  duplicates: number;
-  total: number;
-  overflow: boolean;
-}
+import type { Actor, BlockedReason, IncomingPerson, MergeResult, Person } from './types';
 
 export function mergePeople(
   existing: readonly Person[],
@@ -61,8 +47,6 @@ export function togglePerson(
   const key = incoming.login.toLowerCase();
   return people.filter(person => person.key !== key);
 }
-
-export type BlockedReason = 'member' | 'self';
 
 export function blockedReason(person: Person, kind: Kind, actor: Actor): BlockedReason | null {
   if (kind === 'invite' && person.member) return 'member';

@@ -33,8 +33,6 @@ interface SheetState {
   onOpenChange: (open: boolean) => void;
 }
 
-export type PeopleWorkspaceState = ReturnType<typeof usePeopleWorkspace>;
-
 export function usePeopleWorkspace(login: string, capability: Capability, sheet: SheetState) {
   const client = useQueryClient();
   const [state, dispatch] = useReducer(workspaceReducer, initialWorkspace);

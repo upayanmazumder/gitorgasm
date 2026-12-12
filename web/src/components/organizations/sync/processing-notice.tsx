@@ -3,8 +3,8 @@ import { LinkButton } from '@/components/ui';
 import { routes } from '@/lib/routes';
 
 import { ActiveRepositories } from './active-repositories';
-import type { ProcessingProgress, ProcessingSubject } from './processing';
 import { processingMessage } from './processing-message';
+import type { ProcessingProgress, ProcessingSubject } from './types';
 
 interface Props {
   progress: ProcessingProgress;

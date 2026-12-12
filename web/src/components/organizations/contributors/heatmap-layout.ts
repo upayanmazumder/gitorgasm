@@ -1,5 +1,7 @@
 import { parseUtcDay } from '@/utils/time';
 
+import type { MonthLabel } from './types';
+
 export const LEVELS = ['bg-chart-track', 'bg-chart-1/30', 'bg-chart-1/60', 'bg-chart-1'] as const;
 
 export function intensity(count: number, maximum: number): string {
@@ -14,11 +16,6 @@ const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone:
 
 export function firstWeekday(day: string): number {
   return parseUtcDay(day)?.getUTCDay() ?? 0;
-}
-
-export interface MonthLabel {
-  column: number;
-  label: string;
 }
 
 // One label per column where a new month starts, read from the first day in that column.

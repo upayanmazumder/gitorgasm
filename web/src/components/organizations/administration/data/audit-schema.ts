@@ -3,7 +3,7 @@ import * as z from 'zod';
 import type { components } from '@/api/generated/schema';
 import { pageInfoSchema } from '@/components/common';
 
-const auditEntrySchema = z.object({
+export const auditEntrySchema = z.object({
   id: z.number().int(),
   occurred_at: z.iso.datetime({ offset: true }),
   actor_user_id: z.number().int().nullable(),
@@ -17,5 +17,3 @@ export const auditPageSchema = z.object({
   data: z.array(auditEntrySchema),
   page: pageInfoSchema,
 }) satisfies z.ZodType<components['schemas']['AdministrationAuditPage']>;
-
-export type AuditEntry = z.infer<typeof auditEntrySchema>;

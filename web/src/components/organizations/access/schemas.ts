@@ -30,5 +30,3 @@ export const installationAccessSchema = z.object({
   }),
   checked_at: z.iso.datetime({ offset: true }),
 });
-
-export type InstallationAccess = z.infer<typeof installationAccessSchema>;

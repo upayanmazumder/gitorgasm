@@ -2,7 +2,8 @@
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui';
 
-import { PER_PAGE_OPTIONS, type PerPage } from './constants';
+import { PER_PAGE_OPTIONS } from './constants';
+import type { PerPage } from './types';
 
 interface Props {
   value: number;

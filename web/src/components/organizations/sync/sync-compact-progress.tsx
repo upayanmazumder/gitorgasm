@@ -1,8 +1,8 @@
 import { StatusLabel } from '@/components/common';
 
-import { processingProgress, type Stage } from './processing';
+import { processingProgress } from './processing';
 import { coverageMessage } from './processing-message';
-import type { SyncStatus } from './schemas';
+import type { Stage, SyncStatus } from './types';
 
 const stageLabel: Record<Stage, { working: string; stopped: string }> = {
   ingestion: { working: 'Collecting activity', stopped: 'Collecting activity stopped' },

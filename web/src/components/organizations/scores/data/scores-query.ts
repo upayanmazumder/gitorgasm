@@ -7,23 +7,12 @@ import { apiRoutes, createQueryKeys } from '@/lib';
 
 import { parseScoreQuery } from './query-schema';
 import { scoreResultSchemaFor } from './schemas';
-import type { ScoreQuery, ScoreView } from './types';
+import type { ScoreQuery, ScoreRequest } from './types';
 
 export const scoresKeys = createQueryKeys('scores');
 export const presetKeys = createQueryKeys('score-presets');
 
 const CALCULATE_TIMEOUT_MS = 30_000;
-
-export interface ScoreRequest {
-  view: ScoreView;
-  page: number;
-  per_page: 10 | 25 | 50 | 100;
-  q: string;
-  sort?: QueryParams<'/v1/organizations/{login}/scores'>['sort'];
-  order?: 'asc' | 'desc';
-  // A validated custom query; null reads the default board.
-  applied?: ScoreQuery | null;
-}
 
 // Equal queries must share a cache entry whatever key order the form produced.
 export const canonical = (query: ScoreQuery) =>

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { operation } from '@/test/helpers/people-test-helpers';
 
-import { operationSchema, operationsPageSchema, type Kind } from '../schemas';
+import { operationSchema, operationsPageSchema } from '../schemas';
+import type { Kind } from '../types';
 
 const kinds: Kind[] = [
   'invite',

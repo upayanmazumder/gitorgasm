@@ -13,11 +13,7 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
-export interface Option<T extends string> {
-  value: T;
-  label: string;
-  description?: string;
-}
+import type { Option } from './types';
 
 interface Props<T extends string> {
   legend: string;

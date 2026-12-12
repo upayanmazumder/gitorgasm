@@ -2,8 +2,8 @@ import { Notice } from '@/components/common';
 
 import { contributionWorkPending, processingProgress } from './processing';
 import { ProcessingNotice } from './processing-notice';
-import type { SyncStatus } from './schemas';
 import { peopleErrorReason, scoringNote, syncErrorReason } from './sync-copy';
+import type { SyncStatus } from './types';
 import { peopleSyncPending } from './use-sync-status';
 
 // Work in progress and failures, below the summary. Only queue work speaks in the live region.

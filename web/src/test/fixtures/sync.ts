@@ -2,7 +2,7 @@ import type {
   ActiveRepository,
   Processing,
   SyncStatus,
-} from '@/components/organizations/sync/schemas';
+} from '@/components/organizations/sync/types';
 
 export const settled = { state: 'idle', retry_at: null } as const;
 

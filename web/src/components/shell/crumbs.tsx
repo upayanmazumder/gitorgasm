@@ -15,7 +15,8 @@ import {
 import { routes } from '@/lib/routes';
 
 import { activeSection, isContributorPath, SECTION_LABELS } from './nav-items';
-import { useOrgMode, type OrgMode } from './org-mode';
+import { useOrgMode } from './org-mode';
+import type { OrgMode } from './types';
 
 interface Crumb {
   label: string;

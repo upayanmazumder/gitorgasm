@@ -54,7 +54,3 @@ export const overviewSchema = z.object({
   ),
   ...lastActivityShape,
 }) satisfies z.ZodType<components['schemas']['AnalyticsOverview']>;
-
-export type Counts = z.infer<typeof countsSchema>;
-export type AnalyticsState = z.infer<typeof analyticsStateSchema>;
-export type Overview = z.infer<typeof overviewSchema>;

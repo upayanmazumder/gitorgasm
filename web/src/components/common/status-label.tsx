@@ -6,7 +6,7 @@ import { CircleAlert, CircleCheck, CircleDot, CircleX, Info, LoaderCircle } from
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
-export type StatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'error' | 'working';
+import type { StatusTone } from './types';
 
 const ICONS = {
   neutral: CircleDot,

@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
-import { OrgModeProvider, type OrgMode } from '../org-mode';
+import { OrgModeProvider } from '../org-mode';
 import { OrgNav } from '../sidebar-nav';
+import type { OrgMode } from '../types';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/organizations/globex' }));
 

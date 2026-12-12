@@ -1,9 +1,9 @@
 export { syncStatusQueryOptions } from './sync-query';
 export { useSyncStatus, syncKeys, syncStatusPending } from './use-sync-status';
 export { scoringStateSchema } from './schemas';
-export type { SyncStatus } from './schemas';
+export type { SyncStatus } from './types';
 export { processingProgress } from './processing';
-export type { ProcessingProgress } from './processing';
+export type { ProcessingProgress } from './types';
 export { provisionalScores } from './processing-message';
 export { ActiveRepositories } from './active-repositories';
 export { ProcessingNotice } from './processing-notice';

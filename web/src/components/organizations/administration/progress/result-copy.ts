@@ -1,4 +1,5 @@
-import type { Kind, Operation, ResultStatus, TargetResult } from '../data';
+import type { Kind, Operation, ResultStatus } from '../data';
+import type { ResultGroup } from './types';
 
 // Display order: what needs attention first, then what succeeded.
 const GROUP_ORDER: readonly ResultStatus[] = [
@@ -62,12 +63,6 @@ const SUMMARY_TERMS: Partial<Record<ResultStatus, string>> = {
 // An invitation can report succeeded or invited. Both mean the same to the user.
 function groupOf(kind: Kind, status: ResultStatus): ResultStatus {
   return kind === 'invite' && status === 'succeeded' ? 'invited' : status;
-}
-
-export interface ResultGroup {
-  status: ResultStatus;
-  label: string;
-  results: TargetResult[];
 }
 
 export function groupResults({

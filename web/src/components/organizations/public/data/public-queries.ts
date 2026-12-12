@@ -2,7 +2,6 @@ import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 import type { AxiosInstance } from 'axios';
 
 import { request } from '@/api';
-import type { QueryParams } from '@/api/transport';
 import { apiRoutes, createQueryKeys } from '@/lib';
 
 import {
@@ -11,13 +10,9 @@ import {
   publicRepositoriesSchema,
   publicScoresSchemaFor,
 } from './schemas';
+import type { PublicRepositoryParams, PublicScoreParams } from './types';
 
 export const publicKeys = createQueryKeys('public-organization');
-
-export type PublicRepositoryParams = QueryParams<'/v1/public/organizations/{login}/repositories'>;
-export type PublicScoreParams = QueryParams<'/v1/public/organizations/{login}/scores'> & {
-  view: 'contributors' | 'repositories';
-};
 
 export function publicOrganizationQueryOptions(login: string, client?: AxiosInstance) {
   // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the transport only picks the origin

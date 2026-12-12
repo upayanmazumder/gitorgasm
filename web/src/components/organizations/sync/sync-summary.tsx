@@ -1,7 +1,7 @@
 import { KeyValueList, StatusLabel, Timestamp } from '@/components/common';
 
-import type { SyncStatus } from './schemas';
 import { repositoryBadge } from './sync-copy';
+import type { SyncStatus } from './types';
 import { peopleSyncPending } from './use-sync-status';
 
 function PeopleValue({ people }: { people: SyncStatus['people'] }) {

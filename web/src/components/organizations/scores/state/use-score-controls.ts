@@ -9,8 +9,6 @@ import { usePresetActions } from './use-preset-actions';
 import { useScoreExport } from './use-score-export';
 import { useScoreParams } from './use-score-params';
 
-export type ScoreControls = ReturnType<typeof useScoreControls>;
-
 export function useScoreControls(login: string) {
   const params = useScoreParams();
   const [applied, setApplied] = useState<ScoreQuery | null>(null);

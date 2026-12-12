@@ -3,11 +3,8 @@
 import { useEffect, useRef } from 'react';
 import { keepPreviousData, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 
-import {
-  repositoriesQueryOptions,
-  repositoryKeys,
-  type RepositoryParams,
-} from './repositories-query';
+import { repositoriesQueryOptions, repositoryKeys } from './repositories-query';
+import type { RepositoryParams } from './types';
 
 // Rows from another organization must never stand in for the one being loaded.
 function filterLogin(queryKey: QueryKey | undefined): unknown {

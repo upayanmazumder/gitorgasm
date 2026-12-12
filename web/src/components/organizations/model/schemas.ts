@@ -19,5 +19,3 @@ export const organizationsSchema = z.object({
     })
   ),
 });
-
-export type Organization = z.infer<typeof organizationsSchema>['data'][number];

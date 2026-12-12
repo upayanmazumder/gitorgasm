@@ -1,19 +1,13 @@
 'use client';
 
-import {
-  Pagination,
-  SearchField,
-  TableToolbar,
-  useSearchParam,
-  type PerPage,
-  type TableSort,
-} from '@/components/common';
+import { Pagination, SearchField, TableToolbar, useSearchParam } from '@/components/common';
 import { Badge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { formatCount } from '@/utils/number';
 
-import { canonical, type ScoreQuery, type ScoreResult, type ScoreView } from '../data';
+import { canonical, type ScoreResult, type ScoreView } from '../data';
 import { BoardEmpty } from './board-empty';
 import { ScoreBoard } from './score-board';
+import type { BoardControls } from './types';
 import { useTopScore } from './use-top-score';
 
 const VIEWS: { value: ScoreView; label: string }[] = [
@@ -21,17 +15,6 @@ const VIEWS: { value: ScoreView; label: string }[] = [
   { value: 'repositories', label: 'Repositories' },
   { value: 'teams', label: 'Teams' },
 ];
-
-export interface BoardControls {
-  view: ScoreView;
-  q: string;
-  sort: TableSort;
-  applied: ScoreQuery | null;
-  onViewChange: (view: ScoreView) => void;
-  onPageChange: (page: number) => void;
-  onPerPageChange: (perPage: PerPage) => void;
-  onShowLastYear: () => void;
-}
 
 interface Props {
   login: string;

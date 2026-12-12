@@ -60,7 +60,3 @@ export const heatmapSchema = z
   }, 'Expected consecutive server-provided UTC days.') satisfies z.ZodType<
   components['schemas']['ContributorHeatmap']
 >;
-
-export type Contributor = z.infer<typeof contributorSchema>;
-export type Repository = z.infer<typeof repositorySchema>;
-export type Heatmap = z.infer<typeof heatmapSchema>;

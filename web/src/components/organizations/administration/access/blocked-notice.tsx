@@ -3,7 +3,8 @@ import { ErrorState } from '@/components/common';
 import { Button, LinkButton } from '@/components/ui';
 import { routes } from '@/lib/routes';
 
-import { noticeCopy, type BlockedKind } from './access-copy';
+import { noticeCopy } from './access-copy';
+import type { BlockedKind } from './types';
 
 interface Props {
   kind: BlockedKind;

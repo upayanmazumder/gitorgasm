@@ -1,6 +1,6 @@
 import { FilterSelect } from '@/components/common';
 
-import type { RepositoryKind, Visibility } from './use-repository-filters';
+import type { RepositoryKind, Visibility } from './types';
 
 const VISIBILITY_OPTIONS: { value: Visibility; label: string }[] = [
   { value: 'all', label: 'All' },

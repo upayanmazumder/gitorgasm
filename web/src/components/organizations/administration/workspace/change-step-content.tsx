@@ -2,7 +2,7 @@ import type { Capability } from '../data';
 import { RequestEditor } from '../editor';
 import { OperationProgress } from '../progress';
 import { RequestReview } from '../review';
-import type { PeopleWorkspaceState } from './use-people-workspace';
+import type { PeopleWorkspaceState } from './types';
 
 interface Props {
   login: string;

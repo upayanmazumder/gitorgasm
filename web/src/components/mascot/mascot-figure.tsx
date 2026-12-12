@@ -6,7 +6,8 @@ import { MascotHead } from './parts/head';
 import { MascotLimb } from './parts/limb';
 import { MascotPivot } from './parts/pivot';
 import { Ball, Magnifier, QuestionMark, RingAway, Zzz } from './parts/props';
-import { POSES, type MascotPose } from './poses';
+import { POSES } from './poses';
+import type { MascotPose } from './types';
 
 interface Props {
   pose: MascotPose;

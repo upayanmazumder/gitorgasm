@@ -1,15 +1,14 @@
 'use client';
 
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 
 import { POLL_INTERVAL_MS } from '@/constants';
 import { usePageVisible } from '@/hooks';
 
 import { contributionWorkPending } from './processing';
-import type { SyncStatus } from './schemas';
 import { syncKeys, syncStatusQueryOptions } from './sync-query';
+import type { SyncStatus } from './types';
 
-export type SyncStatusQuery = UseQueryResult<SyncStatus, Error>;
 export { syncKeys };
 
 export function peopleSyncPending(people: SyncStatus['people']) {

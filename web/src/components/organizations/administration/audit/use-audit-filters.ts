@@ -4,7 +4,8 @@ import { parseAsInteger, parseAsStringLiteral, useQueryStates } from 'nuqs';
 
 import { useSortParam } from '@/components/common';
 
-import { AUDIT_ACTIONS, type AuditActionFilter } from './audit-actions';
+import { AUDIT_ACTIONS } from './audit-actions';
+import type { AuditActionFilter } from './types';
 
 const ACTIONS = ['all', ...AUDIT_ACTIONS] as const;
 

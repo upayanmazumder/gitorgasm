@@ -7,9 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/api';
 import { processing, syncStatus } from '@/test/fixtures/sync';
 
-import type { SyncStatus } from '../schemas';
 import { SyncPanel } from '../sync-panel';
-import type { SyncStatusQuery } from '../use-sync-status';
+import type { SyncStatus, SyncStatusQuery } from '../types';
 
 function queryFor(data: SyncStatus): SyncStatusQuery {
   return {

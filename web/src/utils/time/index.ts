@@ -14,6 +14,6 @@ export {
   startOfLocalDay,
   toLocalTime,
 } from './local-parts';
-export type { LocalTime } from './local-parts';
+export type { LocalTime } from './types';
 export { normalizeInstant, parseInstant, toServerInstant } from './parse';
 export { formatUtcDay, parseUtcDay } from './utc-day';

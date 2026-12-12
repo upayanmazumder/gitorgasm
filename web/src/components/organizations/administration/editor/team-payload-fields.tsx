@@ -1,6 +1,6 @@
 import { Field, FieldDescription, FieldLabel, Input, Textarea } from '@/components/ui';
 
-import type { TeamPayload } from '../data/request-schema';
+import type { TeamPayload } from '../data/types';
 import { CheckField } from './check-field';
 import { PrivacySelect } from './privacy-select';
 

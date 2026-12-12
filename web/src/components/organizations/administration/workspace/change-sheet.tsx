@@ -13,7 +13,7 @@ import type { Capability } from '../data';
 import { ChangeStepContent } from './change-step-content';
 import { ChangeStepper } from './change-stepper';
 import { currentStep, STEP_HINTS } from './change-steps';
-import type { PeopleWorkspaceState } from './use-people-workspace';
+import type { PeopleWorkspaceState } from './types';
 
 interface Props {
   login: string;

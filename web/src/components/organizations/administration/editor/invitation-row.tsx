@@ -1,7 +1,7 @@
 import { Timestamp, UserAvatar } from '@/components/common';
 import { RadioGroupItem } from '@/components/ui';
 
-import type { Invitation } from '../data/schemas';
+import type { Invitation } from '../data/types';
 
 interface Props {
   invitation: Invitation;

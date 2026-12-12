@@ -1,4 +1,10 @@
-import type { OutstandingState, ProcessingProgress, ProcessingSubject, Stage } from './processing';
+import type {
+  OutstandingState,
+  ProcessingMessage,
+  ProcessingProgress,
+  ProcessingSubject,
+  Stage,
+} from './types';
 
 const headline: Record<Stage, Record<OutstandingState, string>> = {
   ingestion: {
@@ -32,12 +38,6 @@ interface MessageOptions {
   previousFailure?: boolean;
   // The ready scores are a partial snapshot that final scores will replace.
   provisional?: boolean;
-}
-
-export interface ProcessingMessage {
-  text: string;
-  // Not-before instant of the next attempt. It never says when work finishes.
-  at?: string;
 }
 
 // One sentence group for the single live announcement. Repository counts stay out of it,

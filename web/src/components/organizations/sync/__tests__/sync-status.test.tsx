@@ -1,9 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { syncStatusSchema, type SyncStatus } from '../schemas';
+import { syncStatusSchema } from '../schemas';
 import { SyncActivity } from '../sync-activity';
 import { SyncSummary } from '../sync-summary';
+import type { SyncStatus } from '../types';
 import { peopleSyncPending, syncStatusPending } from '../use-sync-status';
 
 const complete: SyncStatus = {
