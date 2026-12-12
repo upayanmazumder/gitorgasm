@@ -124,7 +124,7 @@ src/
     text.ts             # pluralize, displayLogin
   constants/            # App-wide constants (no logic)
     api.ts              # API_TIMEOUT_MS, QUERY_STALE_TIME_MS, QUERY_GC_TIME_MS
-    env.ts              # IS_PRODUCTION, IS_DEVELOPMENT, IS_TEST
+    env.ts              # IS_DEVELOPMENT
     index.ts
   test/
     setup.ts            # Vitest global setup (@testing-library/jest-dom)

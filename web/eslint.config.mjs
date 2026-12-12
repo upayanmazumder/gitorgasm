@@ -34,6 +34,21 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  // App code reads validated values from src/env.ts and build-time flags from constants/env.ts.
+  {
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['src/env.ts', 'src/constants/env.ts', 'src/**/__tests__/**', 'src/test/**'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'process',
+          property: 'env',
+          message: 'Import from @/env or @/constants instead.',
+        },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;
