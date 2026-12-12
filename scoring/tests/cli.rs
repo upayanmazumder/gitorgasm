@@ -1,4 +1,10 @@
 //! Checks the score process protocol and query validation.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers fail by panicking"
+)]
 
 use std::io::Write;
 use std::process::{Command, Stdio};

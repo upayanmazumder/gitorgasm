@@ -1,4 +1,10 @@
 //! Checks team definitions, membership precedence, and repository scope.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers fail by panicking"
+)]
 
 use gitorgasm_scoring::{ScoreQuery, SignalType, TeamDefinition, TeamMembership, score};
 

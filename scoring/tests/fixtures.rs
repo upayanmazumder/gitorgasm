@@ -2,6 +2,12 @@
 //!
 //! Each `<name>.input.json` has a `<name>.expected.json` holding the exact stdout. After an
 //! intended output change, run with `UPDATE_FIXTURES=1` and review the diff.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers fail by panicking"
+)]
 
 use std::fs;
 use std::path::Path;

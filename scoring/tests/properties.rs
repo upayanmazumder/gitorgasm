@@ -1,4 +1,10 @@
 //! Property checks over bounded rules, signals and periods.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers fail by panicking"
+)]
 
 use gitorgasm_scoring::{
     ContributionCounts, Period, PeriodInstant, Ruleset, ScoreQuery, Signal, SignalType, TeamDefinition, TeamMembership,

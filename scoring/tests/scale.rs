@@ -1,4 +1,10 @@
 //! Checks that large contribution sets retain all scored events.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers fail by panicking"
+)]
 
 use gitorgasm_scoring::{ScoreQuery, Signal, SignalType, score};
 

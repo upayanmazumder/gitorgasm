@@ -1,4 +1,10 @@
 //! Checks input ordering and deterministic ties.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers fail by panicking"
+)]
 
 use gitorgasm_scoring::{ScoreQuery, SignalType, TeamDefinition, TeamMembership, score};
 
