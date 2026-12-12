@@ -12,21 +12,10 @@ import {
 import { formatCount } from '@/utils/number';
 
 import type { Counts } from './data';
+import { COUNT_LABELS } from './model/count-labels';
 import { eventTotal } from './model/event-total';
 
 type Kind = keyof Counts;
-
-const LABELS: Record<Kind, string> = {
-  commit: 'Commits',
-  pr_open: 'PRs opened',
-  pr_merge: 'PRs merged',
-  pr_close_no_merge: 'PRs closed',
-  review: 'Reviews',
-  review_comment: 'Review comments',
-  comment: 'Comments',
-  issue_open: 'Issues opened',
-  issue_close: 'Issues closed',
-};
 
 const chartConfig = {
   count: { label: 'Contributions', color: 'var(--chart-1)' },
@@ -44,9 +33,9 @@ const columns: Column<Row>[] = [
 ];
 
 export function ActivityChart({ counts }: { counts: Counts }) {
-  const rows: Row[] = (Object.keys(LABELS) as Kind[]).map(kind => ({
+  const rows: Row[] = (Object.keys(COUNT_LABELS) as Kind[]).map(kind => ({
     kind,
-    label: LABELS[kind],
+    label: COUNT_LABELS[kind],
     count: counts[kind],
   }));
 
