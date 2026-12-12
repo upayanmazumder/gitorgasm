@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
 
-import { useOperation } from '../use-operation';
+import { useOperation } from '@/components/organizations/administration/data/use-operation';
 
 export class ReceiptSource extends EventTarget {
   static instances: ReceiptSource[] = [];

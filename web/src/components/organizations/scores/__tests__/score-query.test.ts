@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '@/api';
+import { rules } from '@/test/fixtures/scores';
 
 import { MAX_QUERY_BYTES, parseScoreQuery } from '../data';
 import { defaultForm, fromQuery, toQuery } from '../form';
 import { errorMessage } from '../state';
-import { rules } from './fixtures';
 
 describe('toQuery', () => {
   it('leaves named periods unanchored so the server uses the latest ingest', () => {

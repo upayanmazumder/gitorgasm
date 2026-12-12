@@ -3,7 +3,6 @@ import type { UserEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
-
 import {
   actor,
   choose,
@@ -14,7 +13,7 @@ import {
   selectOption,
   upload as uploadFile,
   type Call,
-} from './people-test-helpers';
+} from '@/test/helpers/people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 

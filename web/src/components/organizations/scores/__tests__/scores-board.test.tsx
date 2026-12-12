@@ -5,9 +5,9 @@ import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '@/api';
+import { daily } from '@/test/fixtures/scores';
 
 import { ScoresView } from '../scores-view';
-import { daily } from './fixtures';
 
 vi.mock('../../authorization', () => ({ useOwnerAccess: () => ({ data: false, isError: false }) }));
 vi.mock('../../sync/use-sync-status', () => ({

@@ -1,6 +1,5 @@
+import { OrganizationsView } from '@/components/organizations/organizations-view';
 import { renderWithProviders } from '@/test/render';
-
-import { OrganizationsView } from '../organizations-view';
 
 export const user = { github_id: 7, login: 'alice', name: 'Alice', avatar_url: null };
 export const organization = {

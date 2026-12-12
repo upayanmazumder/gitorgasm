@@ -4,10 +4,13 @@ import type { OnUrlUpdateFunction } from 'nuqs/adapters/testing';
 import { expect, vi } from 'vitest';
 
 import { api } from '@/api';
+import type {
+  Capability,
+  Operation,
+  TargetResult,
+} from '@/components/organizations/administration/data';
+import { PeopleView } from '@/components/organizations/administration/people-view';
 import { renderWithProviders } from '@/test/render';
-
-import type { Capability, Operation, TargetResult } from '../data';
-import { PeopleView } from '../people-view';
 
 export const actor = { github_id: 7, login: 'Owner' };
 

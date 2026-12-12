@@ -3,7 +3,6 @@ import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
-
 import {
   confirmInvite,
   mockApi,
@@ -11,7 +10,7 @@ import {
   pageOf,
   receiptId,
   renderPeople,
-} from './people-test-helpers';
+} from '@/test/helpers/people-test-helpers';
 
 afterEach(() => {
   vi.restoreAllMocks();

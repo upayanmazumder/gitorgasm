@@ -2,7 +2,6 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { PublicOverviewView } from '../overview/public-overview-view';
 import {
   missing,
   mockPublicApi,
@@ -10,7 +9,9 @@ import {
   overview,
   renderPublic,
   reportOrganization,
-} from './public-test-helpers';
+} from '@/test/helpers/public-test-helpers';
+
+import { PublicOverviewView } from '../overview/public-overview-view';
 
 afterEach(() => vi.restoreAllMocks());
 

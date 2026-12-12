@@ -1,4 +1,4 @@
-import type { ScoreResult } from '../data';
+import type { ScoreResult } from '@/components/organizations/scores/data';
 
 export const counts = {
   commits: 1,

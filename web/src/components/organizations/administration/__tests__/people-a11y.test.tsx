@@ -11,7 +11,7 @@ import {
   receiptId,
   renderPeople,
   review,
-} from './people-test-helpers';
+} from '@/test/helpers/people-test-helpers';
 
 afterEach(() => vi.restoreAllMocks());
 

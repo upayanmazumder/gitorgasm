@@ -5,9 +5,9 @@ import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
+import { mockApi, pageOf, selectOption } from '@/test/helpers/people-test-helpers';
 
-import { mockApi, pageOf, selectOption } from '../__tests__/people-test-helpers';
-import { AuditPanel } from './audit-panel';
+import { AuditPanel } from '../audit-panel';
 
 const entry = {
   id: 4,

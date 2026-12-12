@@ -5,11 +5,11 @@ import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
+import { daily } from '@/test/fixtures/scores';
 import { checkpoint, processing, settled, syncStatus } from '@/test/fixtures/sync';
 
 import type { SyncStatus } from '../../sync';
 import { ScoresView } from '../scores-view';
-import { daily } from './fixtures';
 
 vi.mock('../../authorization', () => ({ useOwnerAccess: () => ({ data: false, isError: false }) }));
 
