@@ -12,13 +12,22 @@ export function useSearchParam() {
     { history: 'replace' }
   );
   const [text, setText] = useState(params.q);
+  const [seen, setSeen] = useState(params.q);
+  const [sent, setSent] = useState<string | null>(null);
+
+  // Back, forward and links change q from outside; take their value so the debounce cannot undo them.
+  if (params.q !== seen) {
+    setSeen(params.q);
+    if (params.q === sent) setSent(null);
+    else setText(params.q);
+  }
 
   useEffect(() => {
     if (text === params.q) return;
-    const timer = window.setTimeout(
-      () => void setParams({ q: text === '' ? null : text, page: null }),
-      DEBOUNCE_MS
-    );
+    const timer = window.setTimeout(() => {
+      setSent(text);
+      void setParams({ q: text === '' ? null : text, page: null });
+    }, DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [text, params.q, setParams]);
 
@@ -29,6 +38,7 @@ export function useSearchParam() {
     setText,
     clear: () => {
       setText('');
+      if (params.q !== '') setSent('');
       void setParams({ q: null, page: null });
     },
   };
