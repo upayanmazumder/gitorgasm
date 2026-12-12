@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -83,22 +85,27 @@ func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner
 		Log: slog.New(slog.DiscardHandler), Now: time.Now, Scorer: runner,
 	}
 
+	router, err := contractRouter()
+	if err != nil {
+		t.Fatalf("contract: %v", err)
+	}
+	return &harness{t: t, pool: pool, api: apiPool, worker: workerPool, system: systemPool, srv: s.Handler(), router: router, server: s}
+}
+
+// contractRouter parses and validates the contract once per test binary; the router is read-only.
+var contractRouter = sync.OnceValues(func() (routers.Router, error) {
 	// v1.yaml indexes the per-domain files under paths/ and components/.
 	loader := openapi3.NewLoader()
 	loader.IsExternalRefsAllowed = true
 	doc, err := loader.LoadFromFile("../../../../contracts/openapi/v1.yaml")
 	if err != nil {
-		t.Fatalf("load contract: %v", err)
+		return nil, fmt.Errorf("load: %w", err)
 	}
-	if err := doc.Validate(t.Context()); err != nil {
-		t.Fatalf("contract is invalid: %v", err)
+	if err := doc.Validate(context.Background()); err != nil {
+		return nil, fmt.Errorf("invalid: %w", err)
 	}
-	router, err := gorillamux.NewRouter(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &harness{t: t, pool: pool, api: apiPool, worker: workerPool, system: systemPool, srv: s.Handler(), router: router, server: s}
-}
+	return gorillamux.NewRouter(doc)
+})
 
 // testScorer runs the binary that `make test` builds and exports as SCORING_BIN.
 func testScorer() *scorer.Runner {
