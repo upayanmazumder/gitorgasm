@@ -1,10 +1,9 @@
 //! Checks team definitions, membership precedence, and repository scope.
-#![allow(clippy::float_cmp)]
 
 use gitorgasm_scoring::{ScoreQuery, SignalType, TeamDefinition, TeamMembership, score};
 
 mod common;
-use crate::common::user_signal as signal;
+use crate::common::{assert_score, user_signal as signal};
 
 #[test]
 fn membership_only_teams_distinguish_unrestricted_empty_and_qualified_repositories() {
@@ -55,10 +54,10 @@ fn definitions_override_membership_restrictions() {
     let query = ScoreQuery::default();
     let first = score(&signals, &[definition(Some(vec![]))], &memberships, &query).unwrap();
     assert_eq!(first.teams[0].team_name, "Developers");
-    assert_eq!(first.teams[0].totals.score, 0.0);
+    assert_score(first.teams[0].totals.score, 0.0);
     assert_eq!(first.teams[0].member_count, 1);
     let second = score(&signals, &[definition(None)], &memberships, &query).unwrap();
-    assert_eq!(second.teams[0].totals.score, 1.0);
+    assert_score(second.teams[0].totals.score, 1.0);
     assert_eq!(second.contributors, first.contributors);
     assert_eq!(second.repositories, first.repositories);
 }
@@ -76,7 +75,7 @@ fn teams_apply_repository_scope_once_per_user() {
         repository_names: Some(vec!["api".into()]),
     };
     let scored = score(&signals, &[], &[membership.clone(), membership], &ScoreQuery::default()).unwrap();
-    assert_eq!(scored.contributors[0].totals.score, 8.0);
-    assert_eq!(scored.teams[0].totals.score, 4.0);
+    assert_score(scored.contributors[0].totals.score, 8.0);
+    assert_score(scored.teams[0].totals.score, 4.0);
     assert_eq!(scored.teams[0].member_count, 1);
 }

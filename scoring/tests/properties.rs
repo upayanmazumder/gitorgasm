@@ -1,5 +1,4 @@
 //! Property checks over bounded rules, signals and periods.
-#![allow(clippy::float_cmp)]
 
 use gitorgasm_scoring::{
     ContributionCounts, Period, PeriodInstant, Ruleset, ScoreQuery, Signal, SignalType, TeamDefinition, TeamMembership,
@@ -177,7 +176,7 @@ fn assert_competition_ranks(rows: &[(f64, u32)]) {
         let above = rows.iter().filter(|(other, _)| other > score).count();
         assert_eq!(*rank as usize, above + 1, "row {i}");
         for (other, other_rank) in rows {
-            assert_eq!(other == score, other_rank == rank);
+            assert_eq!(other.to_bits() == score.to_bits(), other_rank == rank);
         }
     }
 }
