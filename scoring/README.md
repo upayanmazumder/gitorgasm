@@ -86,3 +86,7 @@ Rust callers use `PeriodInstant` for `start`, `end`, and `as_of`: `"2024-02-29T0
 ## Deterministic scale check
 
 `cargo run --release --bin score-bench -- --limit-seconds 60` scores 100,000 generated events through `score` and exits nonzero if scoring time exceeds 60 seconds. It reports real contributor/repository/team counts and measured elapsed seconds; there is no precomputed answer. The generated input and event order are deterministic. The timer measures scoring, not generation or compilation. Integration tests: `cargo test --locked` from `scoring/`.
+
+## Output fixtures
+
+`tests/fixtures/<name>.input.json` is piped to the `score` binary and its stdout must equal `<name>.expected.json` byte for byte, so renamed fields, a changed breakdown or a different float format fail the build. After an intended output change, run `UPDATE_FIXTURES=1 cargo test --locked --test fixtures` and review the diff. `tests/golden` holds older fixtures that no test reads; leave them as they are.
