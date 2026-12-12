@@ -178,6 +178,7 @@ func TestAnalyticsValidationIsolationAndPending(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			h := h.with(t)
 			rec := h.do("GET", base+tc.path, session, nil, nil)
 			if rec.Code != http.StatusBadRequest || decode[struct {
 				Error struct {

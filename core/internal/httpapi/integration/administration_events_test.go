@@ -217,6 +217,7 @@ func TestAdministrationEventsPreheaderErrorsRemainJSON(t *testing.T) {
 		{"no session", "", op.ID + "/events", "unauthenticated", http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			h := h.with(t)
 			rec := h.do(http.MethodGet, administrationEventsBase+"/"+tc.suffix, tc.session, nil, nil)
 			if rec.Code != tc.status || decode[adminError](t, rec).Error.Code != tc.code || !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
 				t.Fatalf("preheader error = %d %s", rec.Code, rec.Body)

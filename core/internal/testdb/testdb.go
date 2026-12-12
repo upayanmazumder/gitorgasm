@@ -34,16 +34,29 @@ func New(t testing.TB) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("connect admin: %v", err)
 	}
+	// Cleanups run last-in first-out, so the database is dropped before admin closes,
+	// and each is registered as soon as its resource exists, so an early Fatal leaks nothing.
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = admin.Close(cctx)
+	})
 	if err := db.ProvisionRoles(ctx, admin, db.RolePasswords{
 		API: "gitorgasm_api", Worker: "gitorgasm_worker", System: "gitorgasm_system",
 	}); err != nil {
-		_ = admin.Close(ctx)
 		t.Fatalf("provision roles: %v", err)
 	}
 	name := "gitorgasm_test_" + strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(secure.RandomToken()[:12]))
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatalf("create database: %v", err)
 	}
+	t.Cleanup(func() {
+		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(cctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name)); err != nil {
+			t.Logf("drop database %s: %v", name, err)
+		}
+	})
 	u, err := url.Parse(base)
 	if err != nil {
 		t.Fatalf("parse url: %v", err)
@@ -67,12 +80,6 @@ func New(t testing.TB) *pgxpool.Pool {
 			runtimePool.Close()
 		}
 		pool.Close()
-		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(cctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name)); err != nil {
-			t.Logf("drop database %s: %v", name, err)
-		}
-		_ = admin.Close(cctx)
 	})
 	if err := db.Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("migrate: %v", err)

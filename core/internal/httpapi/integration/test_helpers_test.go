@@ -105,6 +105,13 @@ func testScorer() *scorer.Runner {
 	return scorer.New(os.Getenv("SCORING_BIN"), 2, 5*time.Second)
 }
 
+// with returns a copy that reports failures on t, for use inside a subtest.
+func (h *harness) with(t *testing.T) *harness {
+	c := *h
+	c.t = t
+	return &c
+}
+
 // do sends a request and validates the response against the OpenAPI contract.
 func (h *harness) do(method, path, session string, body []byte, hdr map[string]string) *httptest.ResponseRecorder {
 	h.t.Helper()

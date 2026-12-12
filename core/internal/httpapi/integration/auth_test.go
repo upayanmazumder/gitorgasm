@@ -36,6 +36,7 @@ func TestOAuthRejectsUntrustedCallbacks(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			h := h.with(t)
 			headers := map[string]string{}
 			if tc.cookie != "" {
 				headers["Cookie"] = oauthCookieName + "=" + tc.cookie

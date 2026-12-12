@@ -46,6 +46,7 @@ func TestScoreCSVUsesSameQueryAndNeutralizesTextNotNumbers(t *testing.T) {
 	}
 	for _, view := range []string{"contributors", "repositories", "teams"} {
 		t.Run(view, func(t *testing.T) {
+			h := h.with(t)
 			rec := h.do("POST", "/v1/organizations/acme/scores/export?view="+view, alice, body, map[string]string{"Origin": appOrigin})
 			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/csv; charset=utf-8" || rec.Header().Get("Content-Disposition") != `attachment; filename="gitorgasm-`+view+`.csv"` {
 				t.Fatalf("export=%d headers=%v body=%s", rec.Code, rec.Header(), rec.Body)
