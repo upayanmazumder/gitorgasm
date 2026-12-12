@@ -61,7 +61,8 @@ export function ActivityChart({ counts }: { counts: Counts }) {
           <Bar dataKey="count" fill="var(--color-count)" radius={4} />
         </BarChart>
       </ChartContainer>
-      <div className="sr-only">
+      {/* The table's scroll container would be a 1px scroll region that axe flags as unfocusable. */}
+      <div className="sr-only [&_[data-slot=table-container]]:overflow-visible">
         <DataTable
           caption="Contributions by type"
           columns={columns}

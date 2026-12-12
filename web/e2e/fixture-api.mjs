@@ -70,6 +70,11 @@ const kinds = {
   issue_close: 0,
 };
 
+function holdsLastActivity(url) {
+  const from = url.searchParams.get('from');
+  return from !== null && Date.parse(from) <= Date.parse(LAST_ACTIVITY);
+}
+
 function paged(list, url, extra = {}) {
   const perPage = Number(url.searchParams.get('per_page') ?? 25);
   const page = Number(url.searchParams.get('page') ?? 1);
@@ -375,8 +380,10 @@ function route(req, url, body) {
       repository_count: repositories.length,
       member_count: members.length,
       team_count: 3,
-      active_contributors: 0,
-      counts: kinds,
+      // Only a range that reaches the last activity has events, so the chart renders there.
+      ...(holdsLastActivity(url)
+        ? { active_contributors: 4, counts: { ...kinds, commit: 42, pr_open: 6, review: 9 } }
+        : { active_contributors: 0, counts: kinds }),
       top_contributors: [],
       last_activity_at: LAST_ACTIVITY,
     };
