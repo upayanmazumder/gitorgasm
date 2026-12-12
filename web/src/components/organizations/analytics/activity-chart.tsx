@@ -12,6 +12,7 @@ import {
 import { formatCount } from '@/utils/number';
 
 import type { Counts } from './data';
+import { eventTotal } from './model/event-total';
 
 type Kind = keyof Counts;
 
@@ -41,10 +42,6 @@ const columns: Column<Row>[] = [
   { id: 'kind', header: 'Activity', cell: row => row.label },
   { id: 'count', header: 'Contributions', cell: row => formatCount(row.count), align: 'end' },
 ];
-
-export function eventTotal(counts: Counts): number {
-  return Object.values(counts).reduce((total, count) => total + count, 0);
-}
 
 export function ActivityChart({ counts }: { counts: Counts }) {
   const rows: Row[] = (Object.keys(LABELS) as Kind[]).map(kind => ({

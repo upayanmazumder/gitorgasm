@@ -1,4 +1,4 @@
-export { eventTotal } from './activity-chart';
+export { eventTotal } from './model/event-total';
 export { AnalyticsView } from './analytics-view';
 export { overviewQueryOptions } from './data/overview-query';
 export type { Overview } from './data/types';

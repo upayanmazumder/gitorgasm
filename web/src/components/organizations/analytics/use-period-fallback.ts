@@ -4,8 +4,8 @@ import { useEffect } from 'react';
 
 import { smallestPeriodContaining, usePeriod } from '@/components/common';
 
-import { eventTotal } from './activity-chart';
 import type { Overview } from './data';
+import { eventTotal } from './model/event-total';
 
 // The default period can be empty for an organization that was quiet lately. Widen it once to the
 // smallest period that holds the last activity. A period someone picked is left alone.
