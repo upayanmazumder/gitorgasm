@@ -72,7 +72,9 @@ func TestSyncSnoozesOnRateLimitWithoutTombstoning(t *testing.T) {
 		t.Fatalf("active repos = %v", got)
 	}
 	var lastErr *string
-	_ = pool.QueryRow(context.Background(), `SELECT last_error FROM sync_state WHERE installation_id = $1`, instID).Scan(&lastErr)
+	if err := pool.QueryRow(context.Background(), `SELECT last_error FROM sync_state WHERE installation_id = $1`, instID).Scan(&lastErr); err != nil {
+		t.Fatal(err)
+	}
 	if lastErr == nil || *lastErr != "github_rate_limited" {
 		t.Fatalf("last_error = %v", lastErr)
 	}

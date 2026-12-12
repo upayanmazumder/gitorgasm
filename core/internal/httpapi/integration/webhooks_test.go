@@ -37,8 +37,12 @@ func TestWebhookIngestion(t *testing.T) {
 	}
 	var deliveries, queued int
 	ctx := context.Background()
-	_ = h.pool.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE installation_id = 10`).Scan(&deliveries)
-	_ = h.pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'process_webhook'`).Scan(&queued)
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE installation_id = 10`).Scan(&deliveries); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'process_webhook'`).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
 	if deliveries != 1 || queued != 1 {
 		t.Fatalf("deliveries=%d queued=%d, want 1 and 1", deliveries, queued)
 	}

@@ -14,6 +14,9 @@ type WindowLimiter struct {
 	now    func() time.Time
 	mu     sync.Mutex
 	events map[string][]time.Time
+	// lastSweep limits the scan for fully expired keys to once per window, so a request
+	// does not walk every key; expired keys live at most two windows.
+	lastSweep time.Time
 }
 
 func NewWindowLimiter(limit int, window time.Duration, now func() time.Time) *WindowLimiter {
@@ -32,9 +35,12 @@ func (l *WindowLimiter) Reserve(key string) (at time.Time, ok bool, retryAfter t
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for k, times := range l.events { // Bounds memory: drop keys whose events all expired.
-		if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {
-			delete(l.events, k)
+	if now.Sub(l.lastSweep) >= l.window {
+		l.lastSweep = now
+		for k, times := range l.events { // Bounds memory: drop keys whose events all expired.
+			if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {
+				delete(l.events, k)
+			}
 		}
 	}
 	times := l.events[key]

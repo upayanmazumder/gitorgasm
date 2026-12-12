@@ -24,6 +24,10 @@ const (
 	invalidInputExit = 2
 	maxOutputBytes   = 32 << 20
 	maxDetailBytes   = 300
+	// waitDelay bounds Wait after the process exits or is killed, in case a stray child keeps a pipe open.
+	waitDelay = 2 * time.Second
+	// validateTimeout bounds a query check, which reads no events and should finish at once.
+	validateTimeout = 5 * time.Second
 )
 
 // Runner bounds concurrent score processes so requests cannot exhaust CPU, memory, or connections.
@@ -171,7 +175,10 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 		return err
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(ctx, validateTimeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, r.bin, "--validate-query") //nolint:gosec // binary path comes from validated config
+	cmd.WaitDelay = waitDelay
 	cmd.Stdin = bytes.NewReader(query)
 	stderr := &truncWriter{max: maxStderrBytes}
 	cmd.Stderr = stderr
@@ -186,6 +193,7 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMessage, resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, input.Close()) }()
 	cmd := exec.CommandContext(ctx, r.bin) //nolint:gosec // binary path comes from validated config
+	cmd.WaitDelay = waitDelay
 	cmd.Stdin = input.file
 	stdout := &limitedBuffer{limit: r.maxOutput}
 	stderr := &truncWriter{max: maxStderrBytes}

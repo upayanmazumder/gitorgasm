@@ -241,3 +241,17 @@ func TestPrepareUserInputRequiresReservation(t *testing.T) {
 		t.Fatal("input prepared without a reservation")
 	}
 }
+
+func TestValidateDoesNotWaitForStrayChildPipes(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "score")
+	// The background sleep inherits stderr, so Wait would block until it exits without WaitDelay.
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nsleep 30 &\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := New(bin, 1, time.Second)
+	begin := time.Now()
+	_ = r.Validate(t.Context(), 10, 1, fast)
+	if elapsed := time.Since(begin); elapsed > 10*time.Second {
+		t.Fatalf("Validate waited %s for a stray child", elapsed)
+	}
+}
