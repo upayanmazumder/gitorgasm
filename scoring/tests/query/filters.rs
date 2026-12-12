@@ -2,7 +2,7 @@ use gitorgasm_scoring::{
     ContributorScore, FilterPreset, ScoreQuery, ScoringCatalog, SignalFilter, SignalType, TeamMembership,
 };
 
-use super::{assert_score, signal};
+use crate::common::{assert_score, signal};
 
 #[test]
 fn filters_search_and_rules_compose_before_scoring() {

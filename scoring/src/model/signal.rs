@@ -36,7 +36,7 @@ pub enum SignalType {
 
 impl SignalType {
     /// Number of signal types. Per-type counters are arrays of this length.
-    pub const COUNT: usize = 10;
+    pub(crate) const COUNT: usize = 10;
 
     pub(crate) fn index(self) -> usize {
         self as usize

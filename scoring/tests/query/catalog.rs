@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 
 use gitorgasm_scoring::{ContributorScore, ScoreQuery, ScoringCatalog, ScoringError, SignalType};
 
-use super::{assert_score, signal};
+use crate::common::{assert_score, signal};
 
 #[test]
 fn organizations_are_isolated_and_replacement_invalidates_only_their_cache() {

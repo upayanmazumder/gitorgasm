@@ -90,7 +90,11 @@ pub enum ZeroPointKind {
 
 impl ZeroPointKind {
     /// Number of zero-point condition kinds.
-    pub const COUNT: usize = 5;
+    pub(crate) const COUNT: usize = 5;
+
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// A zero-point condition and whether it is enabled.

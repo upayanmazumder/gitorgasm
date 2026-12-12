@@ -2,10 +2,12 @@
 #![allow(clippy::float_cmp)]
 
 use gitorgasm_scoring::{
-    Metadata, Period, PeriodInstant, Ruleset, ScoreQuery, ScoringCatalog, Signal, SignalType, ZeroPointCondition,
-    ZeroPointKind,
+    Period, PeriodInstant, Ruleset, ScoreQuery, ScoringCatalog, Signal, SignalType, ZeroPointCondition, ZeroPointKind,
 };
 use proptest::prelude::*;
+
+mod common;
+use crate::common::user_signal;
 
 const KINDS: [SignalType; 10] = [
     SignalType::Commit,
@@ -56,17 +58,11 @@ fn signal_strategy(kinds: &'static [SignalType]) -> impl Strategy<Value = Signal
         proptest::option::of(any::<bool>()),
         proptest::option::of(prop::sample::select(vec!["approved", "commented", "changes_requested"])),
     )
-        .prop_map(move |(user_id, kind, repo, offset, is_bot, state)| Signal {
-            user_id,
-            user_login: format!("user-{user_id}"),
-            kind: kinds[kind],
-            repo: format!("org/repo-{repo}"),
-            event_timestamp: timestamp(offset),
-            metadata: Metadata {
-                is_bot,
-                state: state.map(str::to_owned),
-                ..Metadata::default()
-            },
+        .prop_map(move |(user_id, kind, repo, offset, is_bot, state)| {
+            let mut signal = user_signal(user_id, kinds[kind], &format!("org/repo-{repo}"), &timestamp(offset));
+            signal.metadata.is_bot = is_bot;
+            signal.metadata.state = state.map(str::to_owned);
+            signal
         })
 }
 

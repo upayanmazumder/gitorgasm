@@ -1,17 +1,21 @@
 //! Checks that large contribution sets retain all scored events.
 
-use gitorgasm_scoring::{Metadata, ScoreQuery, ScoringCatalog, Signal, SignalType};
+use gitorgasm_scoring::{ScoreQuery, ScoringCatalog, Signal, SignalType};
+
+mod common;
+use crate::common::signal;
 
 #[test]
 fn scores_ten_thousand_events_without_dropping_events_or_views() {
     let signals: Vec<Signal> = (0..10_000)
-        .map(|i| Signal {
-            user_id: i64::from(i % 100),
-            user_login: format!("member-{}", i % 100),
-            kind: SignalType::Commit,
-            repo: format!("repo-{}", i % 20),
-            event_timestamp: format!("2026-01-{:02}T{:02}:00:00Z", i / 1000 + 1, i / 100 % 10),
-            metadata: Metadata::default(),
+        .map(|i| {
+            signal(
+                i64::from(i % 100),
+                &format!("member-{}", i % 100),
+                &format!("repo-{}", i % 20),
+                SignalType::Commit,
+                &format!("2026-01-{:02}T{:02}:00:00Z", i / 1000 + 1, i / 100 % 10),
+            )
         })
         .collect();
     let mut catalog = ScoringCatalog::default();
