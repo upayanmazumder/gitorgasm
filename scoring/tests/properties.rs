@@ -2,7 +2,8 @@
 #![allow(clippy::float_cmp)]
 
 use gitorgasm_scoring::{
-    Period, PeriodInstant, Ruleset, ScoreQuery, Signal, SignalType, ZeroPointCondition, ZeroPointKind,
+    ContributionCounts, Period, PeriodInstant, Ruleset, ScoreQuery, Signal, SignalType, TeamDefinition, TeamMembership,
+    ZeroPointCondition, ZeroPointKind,
 };
 use proptest::prelude::*;
 
@@ -104,6 +105,69 @@ fn rules_strategy() -> impl Strategy<Value = Ruleset> {
         })
 }
 
+fn count_vector(counts: &ContributionCounts) -> [u32; 6] {
+    [
+        counts.commits,
+        counts.pull_requests,
+        counts.reviews,
+        counts.review_comments,
+        counts.issues,
+        counts.comments,
+    ]
+}
+
+fn sum_counts<'a>(rows: impl Iterator<Item = &'a ContributionCounts>) -> [u32; 6] {
+    rows.fold([0; 6], |mut sum, counts| {
+        for (total, value) in sum.iter_mut().zip(count_vector(counts)) {
+            *total += value;
+        }
+        sum
+    })
+}
+
+/// Signals whose timestamps are all distinct, so their order in the input carries no meaning.
+fn distinct_signals() -> impl Strategy<Value = Vec<Signal>> {
+    prop::collection::vec(signal_strategy(&KINDS), 0..60).prop_map(|mut signals| {
+        for (i, signal) in signals.iter_mut().enumerate() {
+            let offset = i64::try_from(i).unwrap() * 3_607;
+            signal.event_timestamp = timestamp(offset % SPAN_SECONDS);
+        }
+        signals
+    })
+}
+
+fn teams_strategy() -> impl Strategy<Value = (Vec<TeamDefinition>, Vec<TeamMembership>)> {
+    let restriction = proptest::option::of(prop::collection::btree_set(0..4_usize, 0..4));
+    (
+        prop::collection::vec(restriction, 1..4),
+        prop::collection::vec((1..=6_i64, 0..4_usize), 0..12),
+    )
+        .prop_map(|(restrictions, members)| {
+            let teams: Vec<_> = restrictions
+                .into_iter()
+                .enumerate()
+                .map(|(i, repos)| TeamDefinition {
+                    team_slug: format!("team-{i}"),
+                    team_name: format!("Team {i}"),
+                    repository_names: repos.map(|r| r.into_iter().map(|n| format!("org/repo-{n}")).collect()),
+                })
+                .collect();
+            let memberships = members
+                .into_iter()
+                .map(|(user_id, team)| {
+                    let team = team % teams.len();
+                    TeamMembership {
+                        user_id,
+                        team_slug: format!("team-{team}"),
+                        team_name: format!("Team {team}"),
+                        repository_names: None,
+                    }
+                })
+                .collect();
+            (teams, memberships)
+        })
+}
+
 fn score(signals: &[Signal], query: &ScoreQuery) -> gitorgasm_scoring::Scoreboards {
     gitorgasm_scoring::score(signals, &[], &[], query).unwrap()
 }
@@ -199,5 +263,61 @@ proptest! {
         let json = serde_json::to_string(&query).unwrap();
         let back: ScoreQuery = serde_json::from_str(&json).unwrap();
         prop_assert_eq!(back, query);
+    }
+
+    #[test]
+    fn input_order_does_not_change_the_output(
+        (signals, shuffled) in distinct_signals().prop_flat_map(|signals| {
+            let shuffled = Just(signals.clone()).prop_shuffle();
+            (Just(signals), shuffled)
+        }),
+        (teams, memberships) in teams_strategy(),
+    ) {
+        let query = ScoreQuery::default();
+        let a = gitorgasm_scoring::score(&signals, &teams, &memberships, &query).unwrap();
+        let b = gitorgasm_scoring::score(&shuffled, &teams, &memberships, &query).unwrap();
+        prop_assert_eq!(serde_json::to_string(&a).unwrap(), serde_json::to_string(&b).unwrap());
+    }
+
+    #[test]
+    fn contributor_and_repository_views_count_the_same_events(
+        signals in prop::collection::vec(signal_strategy(&KINDS), 0..60),
+        rules in rules_strategy(),
+    ) {
+        let query = ScoreQuery { rules, ..ScoreQuery::default() };
+        let boards = score(&signals, &query);
+        prop_assert_eq!(
+            sum_counts(boards.contributors.iter().map(|r| &r.totals.counts)),
+            sum_counts(boards.repositories.iter().map(|r| &r.totals.counts))
+        );
+        let lines = |rows: &mut dyn Iterator<Item = (i64, i64)>| rows.fold((0, 0), |s, r| (s.0 + r.0, s.1 + r.1));
+        prop_assert_eq!(
+            lines(&mut boards.contributors.iter().map(|r| (r.totals.additions, r.totals.deletions))),
+            lines(&mut boards.repositories.iter().map(|r| (r.totals.additions, r.totals.deletions)))
+        );
+    }
+
+    #[test]
+    fn team_counts_never_exceed_their_members_counts(
+        signals in prop::collection::vec(signal_strategy(&KINDS), 0..60),
+        (teams, memberships) in teams_strategy(),
+    ) {
+        let boards = gitorgasm_scoring::score(&signals, &teams, &memberships, &ScoreQuery::default()).unwrap();
+        for team in &boards.teams {
+            let mut members: Vec<i64> = memberships
+                .iter()
+                .filter(|m| m.team_slug == team.team_slug)
+                .map(|m| m.user_id)
+                .collect();
+            members.sort_unstable();
+            members.dedup();
+            prop_assert_eq!(team.member_count as usize, members.len());
+            let member_sum = sum_counts(
+                boards.contributors.iter().filter(|c| members.contains(&c.user_id)).map(|c| &c.totals.counts),
+            );
+            for (team_count, member_count) in count_vector(&team.totals.counts).into_iter().zip(member_sum) {
+                prop_assert!(team_count <= member_count, "{} {:?} > {:?}", team.team_slug, team.totals.counts, member_sum);
+            }
+        }
     }
 }
