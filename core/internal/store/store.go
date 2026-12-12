@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,3 +22,7 @@ type DBTX interface {
 
 // MaxErrorText matches the CHECK on sync_state.last_error and webhook_deliveries.last_error.
 const MaxErrorText = 2000
+
+// SyncGap is the least time between two full syncs of one organization, and between two full
+// contribution collections of it. Each organization has its own clock.
+const SyncGap = 24 * time.Hour

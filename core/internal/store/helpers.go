@@ -2,9 +2,21 @@ package store
 
 import (
 	"context"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
+
+var likeEscapes = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// LikePattern returns a substring LIKE/ILIKE pattern for s with backslash escapes,
+// or "" when s is empty. Use it with ESCAPE '\'.
+func LikePattern(s string) string {
+	if s == "" {
+		return ""
+	}
+	return "%" + likeEscapes.Replace(s) + "%"
+}
 
 // LockScoringInput serializes every change to an installation's scoring input (contributions,
 // membership and rules) for the rest of the transaction.

@@ -175,55 +175,8 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 		return p.checkpoint(nil, nil, nil, nil)
 	}
 	if p.cursor.NestedStep == "" || p.cursor.NestedStep == "detail" {
-		p.state.Commit = &commit
-		detail, known := p.cache[commit.SHA]
-		if known {
-			commitDetailMemoryHit.Inc()
-		} else if p.options.CommitDetail != nil {
-			var err error
-			detail, known, err = p.options.CommitDetail(ctx, commit.SHA)
-			if err != nil {
-				return err
-			}
-			if known {
-				commitDetailDurableHit.Inc()
-			}
-		}
-		fact, answered := p.facts[commit.SHA]
-		var details []models.ContributionCommitDetail
-		if !known {
-			commitDetailCacheMiss.Inc()
-			if answered {
-				detail = fact.Detail
-			} else {
-				var response models.ContributionCommit
-				if _, err := p.api.GetPage(ctx, p.base+"/commits/"+url.PathEscape(commit.SHA), "repos/get-commit", &response); err != nil {
-					return err
-				}
-				if response.SHA != commit.SHA || response.Stats == nil || response.Stats.Additions == nil || response.Stats.Deletions == nil {
-					return fmt.Errorf("github commits: missing immutable statistics")
-				}
-				detail = models.ContributionCommitDetail{SHA: commit.SHA, Additions: *response.Stats.Additions, Deletions: *response.Stats.Deletions}
-			}
-			details = []models.ContributionCommitDetail{detail}
-		}
-		if !validCommitDetail(commit.SHA, &detail) {
-			return fmt.Errorf("github commits: invalid immutable statistics")
-		}
-		p.cache[commit.SHA] = detail
-		if answered && (fact.Merged || fact.Complete) {
-			// One checkpoint carries the event and any new statistics. A merged pull request
-			// ends the REST list early because no later page can change the flag.
-			if err := p.finishCommit(commit, detail, fact.Merged, details, since); err != nil {
-				return err
-			}
-			commitAssociationGraphQL.Inc()
-			return nil
-		}
-		p.state.Detail = &detail
-		p.cursor.NestedStep = "commit_associations"
-		p.cursor.NestedURL = p.base + "/commits/" + url.PathEscape(commit.SHA) + "/pulls?per_page=100"
-		if err := p.checkpoint(nil, details, nil, nil); err != nil {
+		done, err := p.collectCommitDetail(ctx, commit, since)
+		if err != nil || done {
 			return err
 		}
 	} else if p.cursor.NestedStep == "commit_associations" && validCommitDetail(commit.SHA, p.state.Detail) {
@@ -233,25 +186,7 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 	if p.cursor.NestedStep != "commit_associations" || p.state.Detail == nil || p.cursor.NestedURL == "" {
 		return fmt.Errorf("github commits: incomplete association checkpoint")
 	}
-	return contributionPages(ctx, p.api, p.cursor.NestedURL, "repos/list-pull-requests-associated-with-commit", func(pulls []models.ContributionPull, next string) (bool, error) {
-		for _, pull := range pulls {
-			if pull.ID <= 0 || pull.Number <= 0 {
-				return false, fmt.Errorf("github commit associations: missing pull identity")
-			}
-			if pull.MergedAt != nil && pull.MergedAt.Before(p.window.Until) {
-				p.state.Merged = true
-			}
-		}
-		if next != "" {
-			p.cursor.NestedURL = next
-			return false, p.checkpoint(nil, nil, nil, nil)
-		}
-		if err := p.finishCommit(commit, *p.state.Detail, p.state.Merged, nil, since); err != nil {
-			return false, err
-		}
-		commitAssociationREST.Inc()
-		return false, nil
-	})
+	return p.collectCommitAssociations(ctx, commit, since)
 }
 
 // finishCommit emits the commit event once its statistics and merge state are final.
@@ -268,8 +203,4 @@ func (p *contributionPass) finishCommit(commit models.ContributionCommit, detail
 	}
 	p.recordCommitProcessed()
 	return nil
-}
-
-func validCommitDetail(sha string, detail *models.ContributionCommitDetail) bool {
-	return detail != nil && detail.SHA == sha && detail.Additions >= 0 && detail.Deletions >= 0
 }

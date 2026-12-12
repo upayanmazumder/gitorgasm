@@ -1,16 +1,12 @@
 package administration
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"net/url"
 
 	"github.com/jackc/pgx/v5"
 
-	domain "github.com/upayanmazumder/gitorgasm/core/internal/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/internal/paging"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/requestid"
@@ -23,10 +19,6 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 )
 
-const maxRequestBody = 16 << 10
-
-var errTeamNotFound = errors.New("target team not found")
-
 type operationResponse struct {
 	Data adminstore.Operation `json:"data"`
 }
@@ -35,74 +27,23 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	if !validateQuery(w, r) {
 		return
 	}
-	keys := r.Header.Values("Idempotency-Key")
-	key, valid := domain.ParseIdempotencyKey(r.Header.Get("Idempotency-Key"))
-	if len(keys) != 1 || !valid {
-		response.Error(w, r, http.StatusBadRequest, "invalid_idempotency_key", "send one UUID Idempotency-Key header")
-		return
-	}
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		response.Error(w, r, http.StatusUnsupportedMediaType, "invalid_request", "the request must use application/json")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			response.Error(w, r, http.StatusRequestEntityTooLarge, "request_too_large", "administration requests must not exceed 16 KiB")
-		} else {
-			response.Error(w, r, http.StatusBadRequest, "invalid_request", "the request body could not be read")
-		}
-		return
-	}
-	input, err := domain.ParseRequest(body)
-	if err != nil {
-		if invalid, ok := errors.AsType[*domain.InputError](err); ok {
-			response.Error(w, r, http.StatusBadRequest, invalid.Code, invalid.Message)
-		} else {
-			response.Error(w, r, http.StatusBadRequest, "invalid_request", "invalid administration request")
-		}
+	input, key, ok := decodeSubmit(w, r)
+	if !ok {
 		return
 	}
 	access := h.authorize(w, r, u, true)
 	if access == nil {
 		return
 	}
-	var teamError error
-	if input.Kind == domain.KindTeamMembership {
-		var exists bool
-		err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
-			var err error
-			exists, err = adminstore.HasIdempotencyKey(r.Context(), tx, u.UserID, access.InstallationID, key)
-			return err
-		})
-		if err != nil {
-			response.InternalError(h.Log, w, r, errors.New("administration idempotency lookup failed"))
-			return
-		}
-		if !exists {
-			_, teamError = h.GitHub.OrganizationTeam(r.Context(), access.Token, access.Organization, input.TeamSlug)
-			if github.IsKind(teamError, github.KindNotFound) {
-				teamError = errTeamNotFound
-			}
-		}
+	teamError, ok := h.probeTeam(w, r, u, access, key, input)
+	if !ok {
+		return
 	}
-	targets := make([]adminstore.TargetInput, len(input.Targets))
-	for i, target := range input.Targets {
-		targets[i] = adminstore.TargetInput{Kind: target.Kind, Ref: target.Ref}
-		if target.Kind == "login" {
-			login := target.Login
-			targets[i].Login = &login
-		}
-	}
-	payload := json.RawMessage(`{}`)
-	if input.Payload != nil {
-		payload, err = json.Marshal(input.Payload)
-		if err != nil {
-			response.InternalError(h.Log, w, r, errors.New("administration payload encoding failed"))
-			return
-		}
+	targets := targetInputs(input.Targets)
+	payload, err := payloadJSON(input.Payload)
+	if err != nil {
+		response.InternalError(h.Log, w, r, errors.New("administration payload encoding failed"))
+		return
 	}
 	var operation adminstore.Operation
 	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
