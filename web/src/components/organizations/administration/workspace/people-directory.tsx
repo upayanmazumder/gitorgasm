@@ -40,6 +40,7 @@ function columns(org: string): Column<Member>[] {
           <UserAvatar login={row.login} githubId={row.id} size="sm" />
           <Link
             href={routes.org(org).contributor(row.id)}
+            prefetch={false}
             className="font-medium wrap-anywhere underline-offset-4 hover:underline"
           >
             {row.login}
