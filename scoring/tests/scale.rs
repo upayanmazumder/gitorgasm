@@ -1,6 +1,6 @@
 //! Checks that large contribution sets retain all scored events.
 
-use gitorgasm_scoring::{ScoreQuery, ScoringCatalog, Signal, SignalType};
+use gitorgasm_scoring::{ScoreQuery, Signal, SignalType, score};
 
 mod common;
 use crate::common::signal;
@@ -18,9 +18,7 @@ fn scores_ten_thousand_events_without_dropping_events_or_views() {
             )
         })
         .collect();
-    let mut catalog = ScoringCatalog::default();
-    catalog.replace_organization("large", signals, vec![], vec![]).unwrap();
-    let scores = catalog.query("large", &ScoreQuery::default()).unwrap();
+    let scores = score(&signals, &[], &[], &ScoreQuery::default()).unwrap();
     assert_eq!(scores.contributors.len(), 100);
     assert_eq!(scores.repositories.len(), 20);
     assert_eq!(scores.teams.len(), 0);
@@ -40,5 +38,4 @@ fn scores_ten_thousand_events_without_dropping_events_or_views() {
             .sum::<u64>(),
         10_000
     );
-    assert_eq!(catalog.cache_stats("large").unwrap().entries, 1);
 }

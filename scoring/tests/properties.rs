@@ -2,7 +2,7 @@
 #![allow(clippy::float_cmp)]
 
 use gitorgasm_scoring::{
-    Period, PeriodInstant, Ruleset, ScoreQuery, ScoringCatalog, Signal, SignalType, ZeroPointCondition, ZeroPointKind,
+    Period, PeriodInstant, Ruleset, ScoreQuery, Signal, SignalType, ZeroPointCondition, ZeroPointKind,
 };
 use proptest::prelude::*;
 
@@ -104,10 +104,8 @@ fn rules_strategy() -> impl Strategy<Value = Ruleset> {
         })
 }
 
-fn score(signals: Vec<Signal>, query: &ScoreQuery) -> gitorgasm_scoring::Scoreboards {
-    let mut catalog = ScoringCatalog::default();
-    catalog.replace_organization("org", signals, vec![], vec![]).unwrap();
-    catalog.query("org", query).unwrap().clone()
+fn score(signals: &[Signal], query: &ScoreQuery) -> gitorgasm_scoring::Scoreboards {
+    gitorgasm_scoring::score(signals, &[], &[], query).unwrap()
 }
 
 fn assert_competition_ranks(rows: &[(f64, u32)]) {
@@ -129,7 +127,7 @@ proptest! {
         rules in rules_strategy(),
     ) {
         let query = ScoreQuery { rules, ..ScoreQuery::default() };
-        let boards = score(signals, &query);
+        let boards = score(&signals, &query);
         for row in &boards.contributors {
             prop_assert!(row.totals.score.is_finite());
             prop_assert!(row.totals.score >= 0.0);
@@ -158,8 +156,8 @@ proptest! {
             period: Period::Custom { start: instant(start), end: instant(end) },
             ..ScoreQuery::default()
         };
-        let wide = score(signals.clone(), &wide);
-        let narrow = score(signals, &narrow);
+        let wide = score(&signals, &wide);
+        let narrow = score(&signals, &narrow);
         for row in &narrow.contributors {
             let outer_row = wide.contributors.iter().find(|w| w.user_id == row.user_id);
             prop_assert!(outer_row.is_some());
@@ -179,7 +177,7 @@ proptest! {
         rules in rules_strategy(),
     ) {
         let query = ScoreQuery { rules, ..ScoreQuery::default() };
-        let boards = score(signals, &query);
+        let boards = score(&signals, &query);
         let contributors: Vec<_> = boards.contributors.iter().map(|r| (r.totals.score, r.rank)).collect();
         assert_competition_ranks(&contributors);
         let repositories: Vec<_> = boards.repositories.iter().map(|r| (r.totals.score, r.rank)).collect();

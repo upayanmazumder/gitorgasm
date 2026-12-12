@@ -5,14 +5,13 @@ This Rust crate scores a complete snapshot of one organization's GitHub contribu
 ## Module structure
 
 - `model/` defines signals, totals, leaderboard rows, and nested scoring rules.
-- `engine/` keeps event aggregation separate from point calculation, team membership, and public leaderboard adapters.
-- `query/catalog/` separates snapshot selection and scoring from FIFO result-cache bookkeeping.
+- `engine/` keeps event aggregation separate from point calculation and team membership.
+- `query/` holds the options, period and filter types and the `score` entry point.
 - `bin/score_command/` owns request/error protocol types and stdin/stdout execution.
 - `bin/benchmark/` owns timing and its deterministic workload.
 - Binary entrypoints only delegate to their private command modules.
 - Each domain uses `mod.rs` for explicit exports. `lib.rs` exposes the crate API.
-- Tests group query behavior by catalog, filter, and period.
-- Public leaderboard functions pass borrowed signal iterators to the engine without temporary reference lists.
+- Tests group query behavior by filter and period.
 
 ## Default scoring
 
@@ -76,14 +75,12 @@ Date/time parsing and calendar arithmetic use the maintained `time` crate. Signa
 Period boundaries retain the existing relaxed timestamp input forms: unpadded components, component whitespace, `UTC`, colonless offsets, and signed expanded years. Query serialization normalizes to UTC `Z` with 0/3/6/9 fractional digits. Explicit leap-second boundaries remain ordered after the preceding second and before the next minute; this does not enable leap-second signal ingestion.
 Out-of-range period dates or overflowing UTC conversions are invalid input, not scorer panics.
 
-## Query API, presets and cache
+## Query API
 
-`ScoringCatalog::replace_organization(name, signals, teams, memberships)` replaces one snapshot and invalidates only its cached results. `catalog.query(name, &ScoreQuery::default())` scores the default; custom periods use `Period::Custom { start, end }`, and relative periods use `Period::Preset { preset, as_of }`. `team_leaderboard(signals, rules, definitions, memberships)` provides the team-only adapter. `SignalFilter` selects users, repositories, types, bots and search. Catalog `save_preset`/`query_preset` retain options in process only, not persistent storage or the one-shot CLI.
+`score(&signals, &teams, &memberships, &ScoreQuery::default())` scores one organization's snapshot and returns the contributor, repository and team boards. Custom periods use `Period::Custom { start, end }`, and relative periods use `Period::Preset { preset, as_of }`. `SignalFilter` selects users, repositories, types, bots and search. The crate keeps no state between calls: the Go core caches results per scoring generation (ADR 0004), and each CLI request scores once.
 
 Rust callers use `PeriodInstant` for `start`, `end`, and `as_of`: `"2024-02-29T00:00:00Z".parse::<PeriodInstant>()?`, or `PeriodInstant::try_from(offset_datetime)?` for an ordinary `time::OffsetDateTime` (years outside ±262,142 are rejected). The small boundary type retains explicit leap-second metadata; date validity, UTC normalization, ISO weeks, and calendar arithmetic belong to `time`, not a separate calendar implementation.
 
-Each organization has a bounded FIFO result cache, default capacity 32 complete queries; use `ScoringCatalog::new(nonzero_capacity)` to customize. An exact query cache hit returns the prior result. Replacing a snapshot or `clear_cache(name)` invalidates it; `cache_stats(name)` exposes hits, successful misses, and entries. Cache lifetime is the catalog process. A one-shot CLI request owns a fresh catalog and never reuses previous request results.
-
 ## Deterministic scale check
 
-`cargo run --release --bin score-bench -- --limit-seconds 60` scores 100,000 generated events with the real catalog and exits nonzero if scoring time exceeds 60 seconds. It reports real contributor/repository/team counts and measured elapsed seconds; there is no precomputed answer. The generated input and event order are deterministic. The timer measures scoring, not generation or compilation. Integration tests: `cargo test --locked` from `scoring/`.
+`cargo run --release --bin score-bench -- --limit-seconds 60` scores 100,000 generated events through `score` and exits nonzero if scoring time exceeds 60 seconds. It reports real contributor/repository/team counts and measured elapsed seconds; there is no precomputed answer. The generated input and event order are deterministic. The timer measures scoring, not generation or compilation. Integration tests: `cargo test --locked` from `scoring/`.

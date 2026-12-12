@@ -1,7 +1,5 @@
-//! Organization, period, filter, preset, and cache behavior.
+//! Filter and period behavior of the scoring entry point.
 
-#[path = "query/catalog.rs"]
-mod catalog;
 #[path = "query/filters.rs"]
 mod filters;
 #[path = "query/periods.rs"]
