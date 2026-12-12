@@ -167,6 +167,14 @@ func (r *targetRunner) cancelled() (bool, error) {
 	return requested, err
 }
 
+func (r *targetRunner) active() bool {
+	return r.ctx.Err() == nil
+}
+
+func (r *targetRunner) paced() bool {
+	return wait(r.ctx, r.interval) == nil
+}
+
 func (r *targetRunner) setRemaining(outcome targetOutcome) {
 	r.remainingCode = outcome.code
 	if outcome.remainingCode != "" {
@@ -182,15 +190,15 @@ func (r *targetRunner) runPlan() (bool, error) {
 			return false, nil
 		}
 		access, ok := r.checkAccess()
-		if !ok || r.ctx.Err() != nil {
-			return false, nil //nolint:nilerr // access lost or context ended; the interrupted finalizer records the remaining code
+		if !ok || !r.active() {
+			return false, nil
 		}
 		prepared, outcome, err := r.worker.precheck(r.ctx, &r.op, access, target)
 		if err != nil {
 			return false, errExecution
 		}
-		if r.ctx.Err() != nil {
-			return false, nil //nolint:nilerr // context ended; the interrupted finalizer records the remaining code
+		if !r.active() {
+			return false, nil
 		}
 		prediction := outcome
 		if prediction.status == "" && !prediction.stop {
@@ -219,21 +227,21 @@ func (r *targetRunner) runTargets() (bool, error) {
 			return false, nil
 		}
 		access, ok := r.checkAccess()
-		if !ok || r.ctx.Err() != nil {
-			return false, nil //nolint:nilerr // context ended while pacing; the interrupted finalizer records the remaining code
+		if !ok || !r.active() {
+			return false, nil
 		}
 		prepared, outcome, err := r.worker.precheck(r.ctx, &r.op, access, target)
 		if err != nil {
 			return false, errExecution
 		}
-		if r.ctx.Err() != nil {
-			return false, nil //nolint:nilerr // access lost or context ended; the interrupted finalizer records the remaining code
+		if !r.active() {
+			return false, nil
 		}
 		if outcome.status == "" && !outcome.stop {
 			// Pace only writes, then recheck the exact current session, grant, live
 			// installation and Owner AFTER every potentially slow precondition.
-			if err := wait(r.ctx, r.interval); err != nil {
-				return false, nil //nolint:nilerr // context ended; the interrupted finalizer records the remaining code
+			if !r.paced() {
+				return false, nil
 			}
 			if stop, err := r.cancelled(); err != nil {
 				return false, errExecution
@@ -241,8 +249,8 @@ func (r *targetRunner) runTargets() (bool, error) {
 				return false, nil
 			}
 			access, ok = r.checkAccess()
-			if !ok || r.ctx.Err() != nil {
-				return false, nil //nolint:nilerr // cancellation requested; the operation is finalized as cancelled
+			if !ok || !r.active() {
+				return false, nil
 			}
 			if err := r.withWorker(func(tx pgx.Tx) error {
 				return adminstore.StartTarget(r.ctx, tx, r.id, position)
@@ -254,8 +262,8 @@ func (r *targetRunner) runTargets() (bool, error) {
 			}
 			outcome = r.worker.writeTarget(r.ctx, &r.op, access, prepared)
 		}
-		if r.ctx.Err() != nil {
-			return false, nil //nolint:nilerr // context ended; the interrupted finalizer records the remaining code
+		if !r.active() {
+			return false, nil
 		}
 		if outcome.status != "" {
 			err := r.withWorker(func(tx pgx.Tx) error {

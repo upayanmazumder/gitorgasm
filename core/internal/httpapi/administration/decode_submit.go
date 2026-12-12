@@ -66,7 +66,7 @@ func (h *Handler) probeTeam(w http.ResponseWriter, r *http.Request, u *identity.
 		})
 		if err != nil {
 			response.InternalError(h.Log, w, r, errors.New("administration idempotency lookup failed"))
-			return nil, false //nolint:nilerr // the failure is already written as the response
+			return err, false
 		}
 		if !exists {
 			_, teamError = h.GitHub.OrganizationTeam(r.Context(), access.Token, access.Organization, input.TeamSlug)
