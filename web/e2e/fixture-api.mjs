@@ -350,6 +350,7 @@ function route(req, url, body) {
       started_at: DATA_AS_OF,
       finished_at: DATA_AS_OF,
       succeeded_at: DATA_AS_OF,
+      next_sync_at: null,
       repositories_seen: repositories.length,
       error: null,
       people,
