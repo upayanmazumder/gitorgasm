@@ -76,11 +76,13 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /v2/organizations/{login}/administration/operations/{id}/cancel", sessions.RequireSession(administration.CancelOperation))
 	mux.HandleFunc("GET /v2/organizations/{login}/administration/operations/{id}/events", sessions.RequireSession(administration.Events))
 
-	mux.HandleFunc("GET /v1/public/organizations/{login}", public.Organization)
-	mux.HandleFunc("POST /v1/public/organizations/{login}/report", public.RequestReport)
-	mux.HandleFunc("GET /v1/public/organizations/{login}/overview", public.Overview)
-	mux.HandleFunc("GET /v1/public/organizations/{login}/scores", public.Scores)
-	mux.HandleFunc("GET /v1/public/organizations/{login}/repositories", public.Repositories)
+	// Anonymous callers share a few database connections, so they cannot starve signed-in requests.
+	anonymous := admission.NewConcurrency(publicdata.MaxConcurrent)
+	mux.HandleFunc("GET /v1/public/organizations/{login}", anonymous.Limit(public.Organization))
+	mux.HandleFunc("POST /v1/public/organizations/{login}/report", anonymous.Limit(public.RequestReport))
+	mux.HandleFunc("GET /v1/public/organizations/{login}/overview", anonymous.Limit(public.Overview))
+	mux.HandleFunc("GET /v1/public/organizations/{login}/scores", anonymous.Limit(public.Scores))
+	mux.HandleFunc("GET /v1/public/organizations/{login}/repositories", anonymous.Limit(public.Repositories))
 
 	mux.HandleFunc("POST /webhooks/github", s.requireGitHub(webhooks.Handler()))
 	return mux
