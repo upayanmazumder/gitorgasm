@@ -200,3 +200,44 @@ func TestCalculateReleasesInputAfterEveryOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestTryReserveNeverWaits(t *testing.T) {
+	bin, release := fakeBinary(t)
+	r := New(bin, 2, 5*time.Second)
+	holder := startHolder(t, r, 10, 1)
+	begin := time.Now()
+	if res := r.TryReserve(10, 1); res != nil {
+		t.Fatal("same tenant reserved a second slot")
+	}
+	if time.Since(begin) > 100*time.Millisecond {
+		t.Fatalf("TryReserve waited %s", time.Since(begin))
+	}
+	other := r.TryReserve(11, 2)
+	if other == nil {
+		t.Fatal("another tenant could not reserve the free slot")
+	}
+	if r.TryReserve(12, 3) != nil {
+		t.Fatal("reserved more slots than the runner has")
+	}
+	other.Release()
+	other.Release()
+	release()
+	if err := <-holder; err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []*tenantLimiter{r.users, r.installations} {
+		l.mu.Lock()
+		n := len(l.held)
+		l.mu.Unlock()
+		if n != 0 || len(r.slots) != 0 {
+			t.Fatalf("leaked entries=%d process slots=%d", n, len(r.slots))
+		}
+	}
+}
+
+func TestPrepareUserInputRequiresReservation(t *testing.T) {
+	r := New("unused", 1, time.Second)
+	if _, err := r.PrepareUserInput(t.Context(), nil, nil, 10, 1, "acme", fast); err == nil {
+		t.Fatal("input prepared without a reservation")
+	}
+}

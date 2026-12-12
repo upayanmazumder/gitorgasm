@@ -28,7 +28,7 @@ func (s *Server) routes() *http.ServeMux {
 	webhooks := &webhook.Handler{Deliveries: s.Deliveries, Jobs: s.Jobs, Cfg: s.Cfg, Log: s.Log}
 	administration := &administration.Handler{
 		Pool: s.Pool, Jobs: s.Jobs, GitHub: s.GitHub, Keyring: s.Keyring, TokenRefreshSkew: s.Cfg.TokenRefreshSkew, Log: s.Log, Now: s.Now,
-		Search: administration.NewSearchGuard(s.Now),
+		Search: administration.NewSearchGuard(s.Now), Draining: s.Draining,
 	}
 
 	public := &publicdata.Handler{

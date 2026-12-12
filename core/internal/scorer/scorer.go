@@ -88,6 +88,82 @@ func (r *Runner) acquire(ctx context.Context, installationID, userID int64) (fun
 	}
 }
 
+// tryAcquire takes the same slots as acquire but never waits.
+func (r *Runner) tryAcquire(installationID, userID int64) (func(), bool) {
+	var releases []func()
+	releaseAll := func() {
+		for _, release := range slices.Backward(releases) {
+			release()
+		}
+	}
+	for _, step := range []struct {
+		limiter *tenantLimiter
+		key     tenantKey
+		skip    bool
+	}{
+		{r.users, tenantKey{kindUser, userID}, userID == 0},
+		{r.installations, tenantKey{kindInstallation, installationID}, installationID == 0},
+	} {
+		if step.skip {
+			continue
+		}
+		release, ok := step.limiter.tryAcquire(step.key)
+		if !ok {
+			releaseAll()
+			return nil, false
+		}
+		releases = append(releases, release)
+	}
+	select {
+	case r.slots <- struct{}{}:
+		releases = append(releases, func() { <-r.slots })
+		return releaseAll, true
+	default:
+		releaseAll()
+		return nil, false
+	}
+}
+
+// Reservation holds scorer slots taken before a snapshot transaction opens, so a request never
+// waits for a slot while it holds a pooled database connection.
+type Reservation struct {
+	release func()
+}
+
+// Reserve waits up to the runner's wait for the caller's slots.
+func (r *Runner) Reserve(ctx context.Context, installationID, userID int64) (*Reservation, error) {
+	release, err := r.acquire(ctx, installationID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return &Reservation{release: release}, nil
+}
+
+// TryReserve takes the caller's slots only if they are free now; it returns nil otherwise.
+func (r *Runner) TryReserve(installationID, userID int64) *Reservation {
+	release, ok := r.tryAcquire(installationID, userID)
+	if !ok {
+		return nil
+	}
+	return &Reservation{release: release}
+}
+
+// Release frees slots that no input took over; calls after the first, or on nil, do nothing.
+func (res *Reservation) Release() {
+	if res == nil || res.release == nil {
+		return
+	}
+	release := res.release
+	res.release = nil
+	release()
+}
+
+func (res *Reservation) take() func() {
+	release := res.release
+	res.release = nil
+	return release
+}
+
 // Validate checks a query without reading events. The caller's installation and user share the tenant limits.
 func (r *Runner) Validate(ctx context.Context, installationID, userID int64, query json.RawMessage) error {
 	release, err := r.acquire(ctx, installationID, userID)

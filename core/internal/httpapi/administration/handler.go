@@ -2,6 +2,7 @@
 package administration
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,8 @@ type Handler struct {
 	Log              *slog.Logger
 	Now              func() time.Time
 	Search           *SearchGuard
+	// Draining is cancelled when the server starts shutting down; open receipt streams end then.
+	Draining context.Context
 }
 
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, u *identity.SessionUser, requireOwner bool) *domain.Access {
