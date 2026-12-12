@@ -43,10 +43,10 @@ Top findings:
 Decisions needed, and how the fix branch settled them:
 
 - **RS-02** Kept: an empty repository list means no repositories. Go always sends the list, and sync publishes only after full pagination, so a missing list does not happen in practice. `scoring/README.md` documents it and a Go test locks it.
-- **GS-01** Not enabled. Forwarded headers stay untrusted. The missing prerequisite is one trusted path for the visitor address; the repository has no edge (Cloudflare or Traefik) config that proves it.
+- **GS-01** Not enabled. Forwarded headers stay untrusted. Missing evidence: an origin lock to Cloudflare, Traefik's trusted ranges, and a header Cloudflare overwrites (it appends to `X-Forwarded-For`, so the leftmost entry stays client-controlled). See the GS-01 disposition.
 - **GS-04** App-enforced. Owner checks stay live in the API; no database owner marker was added. Documented and tested.
 - **RS-05** Removed, after every production, test and benchmark caller was moved to the one remaining entry point.
-- **WA-01** (raised during the fix) Show the status word beside the icon, or keep it hover-only and change the design doc. Open until the owner answers.
+- **WA-01** (raised during the fix) Owner chose the visible word. Every status label shows it; only the top-bar sync button stays icon-only, with the state in its accessible name.
 
 ## 2. Skill coverage
 
@@ -212,7 +212,7 @@ All items were gathered read-only on 2026-12-12 between 11:00 and 11:25 UTC, and
 - **Failure**: Production sets no TRUST_FORWARDED_CLIENT_IP (PROD-11), so every request gets source key "" and only the global limit of 30 reports per hour per process (`core/internal/httpapi/publicdata/handler.go:36`) applies. One anonymous client that sends `POST /v1/public/organizations/{random}/report` with the expected `Origin` header can spend that allowance, and everyone else gets 429. Whether the edge (Cloudflare/Traefik) overwrites X-Forwarded-For stays an Assumption; owner decision needed before enabling TRUST_FORWARDED_CLIENT_IP.
 - **Proposal**: Set `TRUST_FORWARDED_CLIENT_IP=true` in `deploy/kustomize/base/config.env` once the edge is confirmed to overwrite X-Forwarded-For. Or key on `CF-Connecting-IP` when the Cloudflare edge is trusted.
 - **Check**: `PROD-11`
-- **Disposition**: Blocked. Per-visitor limit stays off. Global 30/hour limit and new 4-request public concurrency bound do not read headers. Prerequisite: one trusted path for the visitor address (API reachable only through the Vercel proxy or Cloudflare with origin locked to it and Traefik trusting its ranges); repo has no Traefik/Cloudflare config
+- **Disposition**: Blocked. Per-visitor limit stays off; forwarded headers stay untrusted. Global 30/hour limit and the 4-request public concurrency bound read no headers. Missing evidence, none of it in the repo: (1) origin lock, proof the VPS accepts :443 only from Cloudflare (firewall to Cloudflare ranges, or authenticated origin pulls enforced at Traefik); without it a direct connection sets any header. (2) Traefik websecure forwardedHeaders.trustedIPs set to Cloudflare ranges (k3s HelmChartConfig in kube-system). (3) Cloudflare appends to a client-sent X-Forwarded-For, so the leftmost entry that TRUST_FORWARDED_CLIENT_IP reads stays client-controlled even after (1) and (2); a safe key needs CF-Connecting-IP, which only becomes trustworthy with (1). (4) The web app's /api rewrite to API_ORIGIN is a second path whose forwarded header from the Vercel proxy is unverified
 
 ### GS-03 Anonymous public read routes have no rate or concurrency limit
 
@@ -793,7 +793,7 @@ All items were gathered read-only on 2026-12-12 between 11:00 and 11:25 UTC, and
 - **Failure**: A sighted mouse or touch user who does not hover sees only a coloured icon for Granted/Missing, Active/Suspended or Subscribed. The words appear only in a hover or focus tooltip.
 - **Proposal**: Render `{children}` as visible text beside the `aria-hidden` icon in `StatusLabel` and drop the tooltip and `tabIndex`. Add an explicit `compact` variant for the `SyncIndicator` trigger.
 - **Check**: static
-- **Disposition**: Blocked. Needs an owner decision, asked in the task thread on 2026-12-12: show the status word beside the icon (design-system.md) or keep hover-only (the component comment) and change the design doc. No code changed for it.
+- **Disposition**: Fixed. Owner decision 2026-12-12: show the word. status-label.tsx renders icon plus visible word; new compact prop keeps icon-only form for the top-bar sync button only (its accessible name states the state); focusable prop removed. Tests: common/__tests__/status-label.test.tsx, access-view.test.tsx (Granted, Missing, Active, Subscribed, Suspended visible), sync-indicator.test.tsx (icon-only with name); e2e fixture serves /access and a11y.spec.ts sweeps it in both themes. design-system.md updated
 
 ### WA-06 The e2e axe sweep misses routes, the dark theme and open overlays
 
@@ -1064,12 +1064,12 @@ Every finding has one outcome. "Partial" means part was fixed and the Dispositio
 
 | Outcome | Count | Findings |
 |---|---|---|
-| Fixed | 63 | GC-01, GC-02, GC-03, GC-04, GC-05, GC-06, GC-07, GC-08, GC-09, GC-10, GC-11, GS-03, GS-05, GS-06, GS-07, GS-08, GT-01, GT-02, GT-03, GT-05, GT-07, GT-09, GT-11, GT-13, GT-14, GT-15, GT-18, GT-20, GT-21, RS-01, RS-04, RS-05, RS-06, RS-08, RS-09, RS-10, RS-12, RS-13, RS-14, WA-02, WA-04, WA-05, WA-09, WA-11, WA-12, WA-13, WA-14, WA-15, WA-16, WP-01, WP-02, WP-03, WP-04, WP-05, WP-07, WP-08, WP-09, WP-10, WP-12, WP-13, WP-14, WP-16, WP-19 |
+| Fixed | 64 | GC-01, GC-02, GC-03, GC-04, GC-05, GC-06, GC-07, GC-08, GC-09, GC-10, GC-11, GS-03, GS-05, GS-06, GS-07, GS-08, GT-01, GT-02, GT-03, GT-05, GT-07, GT-09, GT-11, GT-13, GT-14, GT-15, GT-18, GT-20, GT-21, RS-01, RS-04, RS-05, RS-06, RS-08, RS-09, RS-10, RS-12, RS-13, RS-14, WA-01, WA-02, WA-04, WA-05, WA-09, WA-11, WA-12, WA-13, WA-14, WA-15, WA-16, WP-01, WP-02, WP-03, WP-04, WP-05, WP-07, WP-08, WP-09, WP-10, WP-12, WP-13, WP-14, WP-16, WP-19 |
 | Fixed (partial) | 18 | GS-02, GT-04, GT-06, GT-10, GT-12, GT-19, RS-07, RS-11, WA-03, WA-06, WA-07, WA-08, WA-10, WP-06, WP-11, WP-15, WP-17, WP-18 |
 | Intentional | 4 | GC-12, GS-04, RS-02, RS-03 |
 | Intentional (partial fix) | 1 | GT-16 |
 | Refuted (as flaky) | 1 | GT-08 |
-| Blocked | 2 | GS-01, WA-01 |
+| Blocked | 1 | GS-01 |
 | Total | 89 | |
 
 Verification run on the fix branch is listed in the pull request. Browser and axe checks run in CI's e2e job, because this machine has no Chromium.
