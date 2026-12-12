@@ -11,6 +11,9 @@ import { checkpoint, processing, settled, syncStatus } from '@/test/fixtures/syn
 import type { SyncStatus } from '../../sync';
 import { ScoresView } from '../scores-view';
 
+// The search field keeps its own status region mounted; these tests are about the score notice.
+const NOTICE = { name: (name: string) => name !== 'Search progress' };
+
 vi.mock('../../authorization', () => ({ useOwnerAccess: () => ({ data: false, isError: false }) }));
 
 const running = { state: 'running', retry_at: null } as const;
@@ -59,8 +62,8 @@ const COLD = 'Collecting activity from GitHub. No scores are ready yet.';
 
 // The loading skeleton is also a status region, so wait for the processing one.
 async function coldStatus() {
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(COLD));
-  return screen.getByRole('status');
+  await waitFor(() => expect(screen.getByRole('status', NOTICE)).toHaveTextContent(COLD));
+  return screen.getByRole('status', NOTICE);
 }
 
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -123,7 +126,7 @@ describe('Scores with queue progress', () => {
     await tick(3_000);
     expect(await screen.findByText('alice')).toBeInTheDocument();
     expect(screen.getByText('Up to date')).toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status', NOTICE)).not.toBeInTheDocument();
     expect(screen.queryByText(/\bof 10\b/)).not.toBeInTheDocument();
   });
 
@@ -139,8 +142,8 @@ describe('Scores with queue progress', () => {
     });
     renderScores();
     expect(await screen.findByText('alice')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(1));
-    const status = screen.getByRole('status');
+    await waitFor(() => expect(screen.getAllByRole('status', NOTICE)).toHaveLength(1));
+    const status = screen.getByRole('status', NOTICE);
     expect(status).toHaveTextContent(
       "Collecting activity hit a problem. We'll try again. The last try failed. Showing the last ready scores."
     );
@@ -168,7 +171,9 @@ describe('Scores with queue progress', () => {
       expect(asOf.querySelector('time')).toHaveAttribute('datetime', '2026-12-01T00:00:00.000Z');
     } else {
       expect(screen.queryByText(/Data up to/)).not.toBeInTheDocument();
-      expect(screen.getByRole('status')).toHaveTextContent('Showing the last ready scores.');
+      expect(screen.getByRole('status', NOTICE)).toHaveTextContent(
+        'Showing the last ready scores.'
+      );
     }
   });
 
@@ -246,7 +251,7 @@ describe('Scores with queue progress', () => {
         screen.getByRole('group', { name: 'Repositories being collected now' })
       ).toHaveTextContent('36,214')
     );
-    expect(screen.getByRole('status')).toHaveTextContent(COLD);
+    expect(screen.getByRole('status', NOTICE)).toHaveTextContent(COLD);
   });
 
   it('labels early results, keeps their rows and checkpoints, then lets final scores replace them', async () => {
@@ -270,13 +275,13 @@ describe('Scores with queue progress', () => {
     renderScores();
 
     expect(await screen.findByText('alice')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(1));
-    expect(screen.getByRole('status')).toHaveTextContent(
+    await waitFor(() => expect(screen.getAllByRole('status', NOTICE)).toHaveLength(1));
+    expect(screen.getByRole('status', NOTICE)).toHaveTextContent(
       'Collecting activity from GitHub. These are early results from the data collected so far. Final scores will replace them.'
     );
     expect(screen.getByText('Early results')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
-    expect(screen.getByRole('status')).not.toHaveTextContent('Showing the last ready');
+    expect(screen.getByRole('status', NOTICE)).not.toHaveTextContent('Showing the last ready');
     expect(
       screen.getByRole('group', { name: 'Repositories being collected now' })
     ).toHaveTextContent('acme/monolith');

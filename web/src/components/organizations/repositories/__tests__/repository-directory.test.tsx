@@ -95,7 +95,7 @@ describe('RepositoryDirectory search', () => {
     await user.type(input, 'abcde');
     expect(input).toHaveValue('abcde');
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('status')).toHaveTextContent('Updating');
+    expect(screen.getByRole('status', { name: 'Search progress' })).toHaveTextContent('Updating');
 
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(spy).toHaveBeenCalledTimes(1);
@@ -108,7 +108,7 @@ describe('RepositoryDirectory search', () => {
     await act(async () => pending.resolve(page(['abcdef'])));
     await screen.findByText('acme/abcdef');
     expect(screen.queryByText('acme/alpha')).not.toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Search progress' })).toBeEmptyDOMElement();
   });
 
   it('resets to page one with the committed search and disables paging while updating', async () => {
