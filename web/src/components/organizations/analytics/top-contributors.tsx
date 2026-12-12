@@ -1,9 +1,5 @@
-import {
-  AFTER_FIRST_SYNC,
-  BarList,
-  NO_ACTIVITY_THIS_PERIOD,
-  SectionCard,
-} from '@/components/common';
+import { BarList, SectionCard } from '@/components/common';
+import { AFTER_FIRST_SYNC, NO_ACTIVITY_THIS_PERIOD } from '@/lib/copy';
 
 import type { Overview } from './data';
 import { eventsLabel, toTopContributorItems } from './model';

@@ -5,11 +5,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '@/api';
+import { processing, syncStatus } from '@/test/fixtures/sync';
 
 import type { SyncStatus } from '../schemas';
 import { SyncPanel } from '../sync-panel';
 import type { SyncStatusQuery } from '../use-sync-status';
-import { processing, syncStatus } from './fixtures';
 
 function queryFor(data: SyncStatus): SyncStatusQuery {
   return {

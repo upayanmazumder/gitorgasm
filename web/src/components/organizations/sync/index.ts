@@ -1,3 +1,4 @@
+export { syncStatusQueryOptions } from './sync-query';
 export { useSyncStatus, syncKeys, syncStatusPending } from './use-sync-status';
 export { scoringStateSchema } from './schemas';
 export type { SyncStatus } from './schemas';

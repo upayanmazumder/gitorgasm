@@ -1,5 +1,6 @@
-import { BarList, NO_ACTIVITY_THIS_PERIOD, SectionCard, type Period } from '@/components/common';
+import { BarList, SectionCard, type Period } from '@/components/common';
 import { LinkButton } from '@/components/ui';
+import { NO_ACTIVITY_THIS_PERIOD } from '@/lib/copy';
 import { routes } from '@/lib/routes';
 
 import { eventsLabel, PeriodActivity, toTopContributorItems, type Overview } from '../analytics';

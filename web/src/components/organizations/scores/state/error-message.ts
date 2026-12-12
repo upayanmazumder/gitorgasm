@@ -1,5 +1,5 @@
 import { isApiError, isServiceUnavailable, scoreStateMessage } from '@/api';
-import { SERVICE_UNAVAILABLE, SESSION_ENDED } from '@/components/common/copy';
+import { SERVICE_UNAVAILABLE, SESSION_ENDED } from '@/lib/copy';
 
 export function errorMessage(error: unknown, fallback: string): string {
   if (!isApiError(error)) return fallback;

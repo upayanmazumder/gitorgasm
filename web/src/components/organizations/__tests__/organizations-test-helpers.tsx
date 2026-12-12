@@ -1,8 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '@testing-library/react';
-
-import { SignInProvider } from '@/components/auth';
-import { TooltipProvider } from '@/components/ui';
+import { renderWithProviders } from '@/test/render';
 
 import { OrganizationsView } from '../organizations-view';
 
@@ -17,15 +13,5 @@ export const organization = {
 };
 
 export function setup() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={client}>
-      <SignInProvider>
-        <TooltipProvider>
-          <OrganizationsView />
-        </TooltipProvider>
-      </SignInProvider>
-    </QueryClientProvider>
-  );
-  return client;
+  return renderWithProviders(<OrganizationsView />).client;
 }

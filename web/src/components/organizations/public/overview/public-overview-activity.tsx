@@ -1,5 +1,6 @@
-import { BarList, KeyValueList, NO_ACTIVITY_THIS_PERIOD, SectionCard } from '@/components/common';
+import { BarList, KeyValueList, SectionCard } from '@/components/common';
 import { LinkButton } from '@/components/ui';
+import { NO_ACTIVITY_THIS_PERIOD } from '@/lib/copy';
 import { routes } from '@/lib/routes';
 import { formatCount } from '@/utils/number';
 import { displayLogin } from '@/utils/text';

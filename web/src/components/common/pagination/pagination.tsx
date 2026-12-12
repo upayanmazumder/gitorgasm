@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 
 import { Button } from '@/components/ui';
-import { formatCount } from '@/utils';
+import { formatCount } from '@/utils/number';
 
 import type { PerPage } from './constants';
 import { pageItems } from './page-numbers';

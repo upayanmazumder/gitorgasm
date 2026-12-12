@@ -2,7 +2,7 @@
 
 import { LoadingRows, Notice, SectionCard, Timestamp } from '@/components/common';
 import { Button } from '@/components/ui';
-import { useNow } from '@/hooks/use-now';
+import { useNow } from '@/hooks';
 import { parseInstant } from '@/utils/time';
 
 import { ReadError } from '../feedback';

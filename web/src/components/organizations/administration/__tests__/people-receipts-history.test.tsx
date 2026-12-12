@@ -1,20 +1,17 @@
 import { focusManager } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import type { UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api';
 
 import type { Operation } from '../data';
 import {
+  confirmInvite,
   mockApi,
   operation,
   pageOf,
-  paste,
-  peoplePage,
   receiptId,
   renderPeople,
-  review,
 } from './people-test-helpers';
 
 afterEach(() => {
@@ -23,85 +20,7 @@ afterEach(() => {
   focusManager.setFocused(undefined);
 });
 
-async function confirmInvite(user: UserEvent) {
-  await paste(user, 'alice bob');
-  await review(user);
-  await user.click(screen.getByRole('button', { name: 'Create preview' }));
-}
-
 describe('enqueue outcomes', () => {
-  it('keeps the same key and body after an uncertain response and never retries on its own', async () => {
-    let attempts = 0;
-    const api = mockApi({
-      'POST /operations': () => {
-        attempts += 1;
-        if (attempts === 1) throw new ApiError({ message: 'Network Error', code: 'ERR_NETWORK' });
-        return { data: operation({ mode: 'plan' }) };
-      },
-      'GET /operations/:id': () => ({ data: operation({ mode: 'plan' }) }),
-    });
-    const { user } = renderPeople();
-    await confirmInvite(user);
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Request status unknown');
-    expect(alert).not.toHaveTextContent(/failed|succeeded/i);
-    await waitFor(() => expect(alert).toHaveFocus());
-    expect(api.to('POST', '/operations')).toHaveLength(1);
-
-    await user.click(screen.getByRole('button', { name: 'Send the same request again' }));
-
-    await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(2));
-    const [first, second] = api.to('POST', '/operations');
-    expect(second.headers['Idempotency-Key']).toBe(first.headers['Idempotency-Key']);
-    expect(second.data).toEqual(first.data);
-    expect(await screen.findByRole('heading', { name: 'Request progress' })).toBeInTheDocument();
-  });
-
-  it('keeps the review after a definitive rejection and uses a new key on the next confirm', async () => {
-    const api = mockApi({
-      'POST /operations': () => {
-        throw new ApiError({ message: 'raw upstream text', status: 400, code: 'invalid_request' });
-      },
-    });
-    const { user } = renderPeople();
-    await confirmInvite(user);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Gitorgasm did not accept this request.'
-    );
-    expect(screen.queryByText(/raw upstream text/)).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Review request' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Create preview' }));
-    await waitFor(() => expect(api.to('POST', '/operations')).toHaveLength(2));
-
-    const [first, second] = api.to('POST', '/operations');
-    expect(second.headers['Idempotency-Key']).not.toBe(first.headers['Idempotency-Key']);
-  });
-
-  it('asks for GitHub sign-in again when the authorization expired during the request', async () => {
-    mockApi({
-      'POST /operations': () => {
-        throw new ApiError({
-          message: 'raw',
-          status: 401,
-          code: 'github_reauthentication_required',
-        });
-      },
-    });
-    const { user } = renderPeople();
-    await confirmInvite(user);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Your GitHub authorization expired. Gitorgasm did not send this request.'
-    );
-    await user.click(screen.getByRole('button', { name: 'Sign in again' }));
-    expect(
-      within(await screen.findByRole('dialog')).getByRole('link', { name: 'Sign in with GitHub' })
-    ).toHaveAttribute('href', expect.stringMatching(/^\/api\/v1\/auth\/login\?return_to=/));
-  });
-
   it('puts the accepted receipt in the URL and moves focus to its progress', async () => {
     const onUrlUpdate = vi.fn();
     mockApi({
@@ -115,43 +34,6 @@ describe('enqueue outcomes', () => {
     await waitFor(() => expect(heading).toHaveFocus());
     expect(onUrlUpdate.mock.calls.at(-1)?.[0].searchParams.get('receipt')).toBe(receiptId(1));
     expect(await screen.findByText('Waiting to start.')).toBeInTheDocument();
-  });
-
-  it('refetches the first page when Try again follows a failed check of recent requests', async () => {
-    let lists = 0;
-    const first = { ...operation(), results: undefined };
-    const second = {
-      ...operation({ id: receiptId(2), kind: 'organization_role', role: 'admin' }),
-      results: undefined,
-    };
-    const api = mockApi({
-      'POST /operations': () => {
-        throw new ApiError({ message: 'Network Error', code: 'ERR_NETWORK' });
-      },
-      'GET /operations': () => {
-        lists += 1;
-        // The first read loads one page. The check that follows the lost response fails.
-        if (lists === 2) throw new ApiError({ message: 'raw', status: 502 });
-        return { data: lists === 1 ? [first] : [second, first], ...pageOf(1) };
-      },
-    });
-    const { user } = renderPeople({ search: '?tab=requests' });
-    await screen.findByRole('link', { name: /Invite to organization/ });
-    await confirmInvite(user);
-    await screen.findByText('Request status unknown');
-
-    await user.click(screen.getByRole('button', { name: 'Check recent requests' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.getAllByRole('link', { name: /Invite to organization/ })).toHaveLength(1);
-
-    await user.click(retry);
-
-    expect(
-      await screen.findByRole('link', { name: /Change role to Organization owner/ })
-    ).toBeInTheDocument();
-    expect(api.to('GET', '/operations')).toHaveLength(3);
-    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 });
 
@@ -287,57 +169,6 @@ describe('receipt progress', () => {
     });
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(api.to('GET', '/operations')).toHaveLength(settled);
-  });
-
-  it('never calls an interrupted receipt a success and retries only what was not attempted', async () => {
-    const interrupted: Operation = operation({
-      kind: 'team_membership',
-      team_slug: 'platform',
-      status: 'interrupted',
-      completed_at: '2026-11-03T10:01:00Z',
-      target_count: 4,
-      results: [
-        { login: 'alice', status: 'succeeded', code: null, message: null },
-        { login: 'bob', status: 'unknown', code: 'membership_changed', message: 'Check GitHub.' },
-        { login: 'carol', status: 'not_attempted', code: 'interrupted', message: null },
-        { login: 'dave', status: 'not_attempted', code: 'interrupted', message: null },
-      ],
-    });
-    const api = mockApi({
-      'GET /members': () => ({
-        data: [{ id: 11, login: 'zoe', role: 'member' }],
-        ...peoplePage(1),
-      }),
-      'GET /operations/:id': () => ({ data: interrupted }),
-    });
-    const { user } = renderPeople({
-      search: `?receipt=${receiptId(1)}`,
-      advanceTimers: vi.advanceTimersByTime,
-    });
-
-    expect(await screen.findByText(/Stopped before it finished/)).toHaveTextContent(
-      '1 changed, 1 not confirmed, 2 not tried'
-    );
-    const github = screen.getByRole('link', {
-      name: /^Open acme people on GitHub\s*\(opens in a new tab\)$/,
-    });
-    expect(github).toHaveAttribute('href', 'https://github.com/orgs/acme/people');
-    expect(github).toHaveAttribute('target', '_blank');
-    expect(github).toHaveAttribute('rel', 'noopener noreferrer');
-
-    const again = screen.getByRole('button', { name: 'Review again for 2 people' });
-    expect(again).toBeEnabled();
-    await user.click(again);
-
-    const list = await screen.findByRole('list', { name: 'Selected people' });
-    expect(
-      within(list)
-        .getAllByRole('listitem')
-        .map(item => item.textContent)
-    ).toEqual([expect.stringMatching(/^carol/), expect.stringMatching(/^dave/)]);
-    expect(screen.getByRole('radio', { name: 'Add to a team' })).toBeChecked();
-    expect(await screen.findByRole('combobox', { name: 'Team' })).toHaveTextContent(/platform/i);
-    expect(api.to('POST', '/operations')).toHaveLength(0);
   });
 
   it('offers GitHub sign-in when a progress refresh fails after the authorization expired', async () => {

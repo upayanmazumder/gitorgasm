@@ -1,12 +1,8 @@
 import type { ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '@testing-library/react';
-import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
-import { SignInProvider } from '@/components/auth';
-import { TooltipProvider } from '@/components/ui';
+import { renderWithProviders } from '@/test/render';
 
 const INSTANT = '2026-12-04T00:00:00Z';
 
@@ -101,14 +97,5 @@ export function mockPublicApi(handlers: Handlers) {
 }
 
 export function renderPublic(ui: ReactNode) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <NuqsTestingAdapter hasMemory>
-      <QueryClientProvider client={client}>
-        <SignInProvider>
-          <TooltipProvider>{ui}</TooltipProvider>
-        </SignInProvider>
-      </QueryClientProvider>
-    </NuqsTestingAdapter>
-  );
+  return renderWithProviders(ui);
 }

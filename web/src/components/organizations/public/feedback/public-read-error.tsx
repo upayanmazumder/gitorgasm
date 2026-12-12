@@ -1,6 +1,7 @@
 import { isServiceUnavailable } from '@/api';
-import { ErrorState, SERVICE_UNAVAILABLE } from '@/components/common';
+import { ErrorState } from '@/components/common';
 import { Button } from '@/components/ui';
+import { SERVICE_UNAVAILABLE } from '@/lib/copy';
 
 interface Props {
   error: unknown;

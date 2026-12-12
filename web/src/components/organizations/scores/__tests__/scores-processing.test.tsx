@@ -5,9 +5,9 @@ import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
+import { checkpoint, processing, settled, syncStatus } from '@/test/fixtures/sync';
 
 import type { SyncStatus } from '../../sync';
-import { checkpoint, processing, settled, syncStatus } from '../../sync/__tests__/fixtures';
 import { ScoresView } from '../scores-view';
 import { daily } from './fixtures';
 

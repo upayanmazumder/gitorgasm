@@ -1,12 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { NuqsTestingAdapter, type OnUrlUpdateFunction } from 'nuqs/adapters/testing';
+import type { OnUrlUpdateFunction } from 'nuqs/adapters/testing';
 import { expect, vi } from 'vitest';
 
 import { api } from '@/api';
-import { SignInProvider } from '@/components/auth';
-import { TooltipProvider } from '@/components/ui';
+import { renderWithProviders } from '@/test/render';
 
 import type { Capability, Operation, TargetResult } from '../data';
 import { PeopleView } from '../people-view';
@@ -151,19 +149,8 @@ interface Options {
 }
 
 export function renderPeople({ search = '', onUrlUpdate, advanceTimers }: Options = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const user = advanceTimers ? userEvent.setup({ advanceTimers }) : userEvent.setup();
-  render(
-    <NuqsTestingAdapter searchParams={search} onUrlUpdate={onUrlUpdate} hasMemory>
-      <QueryClientProvider client={client}>
-        <SignInProvider>
-          <TooltipProvider>
-            <PeopleView login="acme" />
-          </TooltipProvider>
-        </SignInProvider>
-      </QueryClientProvider>
-    </NuqsTestingAdapter>
-  );
+  const { client } = renderWithProviders(<PeopleView login="acme" />, { search, onUrlUpdate });
   return { user, client };
 }
 
@@ -194,6 +181,12 @@ export async function paste(user: UserEvent, usernames: string) {
 export async function review(user: UserEvent) {
   await user.click(screen.getByRole('button', { name: 'Review request' }));
   await screen.findByRole('heading', { name: 'Review request' });
+}
+
+export async function confirmInvite(user: UserEvent) {
+  await paste(user, 'alice bob');
+  await review(user);
+  await user.click(screen.getByRole('button', { name: 'Create preview' }));
 }
 
 // Base UI selects are listboxes, not native selects.

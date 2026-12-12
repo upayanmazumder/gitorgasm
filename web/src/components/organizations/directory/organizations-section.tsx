@@ -1,5 +1,6 @@
-import { ErrorState, LoadingCards, SERVICE_UNAVAILABLE } from '@/components/common';
+import { ErrorState, LoadingCards } from '@/components/common';
 import { Button } from '@/components/ui';
+import { SERVICE_UNAVAILABLE } from '@/lib/copy';
 
 import type { Organization } from '../model';
 import { EmptyOrganizations } from './empty-organizations';

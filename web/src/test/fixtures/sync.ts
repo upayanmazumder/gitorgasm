@@ -1,4 +1,8 @@
-import type { ActiveRepository, Processing, SyncStatus } from '../schemas';
+import type {
+  ActiveRepository,
+  Processing,
+  SyncStatus,
+} from '@/components/organizations/sync/schemas';
 
 export const settled = { state: 'idle', retry_at: null } as const;
 

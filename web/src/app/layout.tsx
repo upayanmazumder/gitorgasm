@@ -3,7 +3,8 @@ import { NuqsAdapter } from 'nuqs/adapters/next/app';
 
 import './globals.css';
 
-import { QueryProvider, SignInProvider, ThemeProvider } from '@/components/providers';
+import { SignInProvider } from '@/components/auth';
+import { QueryProvider, ThemeProvider } from '@/components/providers';
 import { Toaster } from '@/components/ui';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib';

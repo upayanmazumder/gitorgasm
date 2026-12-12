@@ -1,8 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { checkpoint, processing, syncStatus } from '@/test/fixtures/sync';
+
 import { processingProgress } from '../../sync';
-import { checkpoint, processing, syncStatus } from '../../sync/__tests__/fixtures';
 import type { AnalyticsState } from '../data';
 import { DataStatus } from '../display';
 

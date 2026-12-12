@@ -1,4 +1,4 @@
-// Reports user-facing literals of 4+ words that appear in more than one file: shared copy belongs in components/common/copy.ts.
+// Reports user-facing literals of 4+ words that appear in more than one file: shared copy belongs in src/lib/copy.ts.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
@@ -69,8 +69,6 @@ for (const [text, hits] of found) {
   for (const hit of hits) console.error(`  ${hit.file}:${hit.line}`);
 }
 if (failed) {
-  console.error(
-    'Move shared copy to src/components/common/copy.ts, or list it in scripts/copy-allowlist.txt.'
-  );
+  console.error('Move shared copy to src/lib/copy.ts, or list it in scripts/copy-allowlist.txt.');
   process.exit(1);
 }

@@ -14,6 +14,6 @@ export {
   validateDraft,
   type Acknowledgment,
 } from './request';
-export { canRetryPeople, retryDraft } from './retry-draft';
+export { canRetryPeople, draftFromPlan, retryDraft } from './retry-draft';
 export type { Actor, Draft, DraftError, Frozen, Person, Phase, Team } from './types';
 export { initialWorkspace, workspaceReducer, type WorkspaceAction } from './workspace-reducer';

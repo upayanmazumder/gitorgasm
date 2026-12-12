@@ -3,8 +3,8 @@ export {
   publicOverviewQueryOptions,
   publicRepositoriesQueryOptions,
   publicScoresQueryOptions,
-  useRequestReport,
-} from './data';
+} from './data/public-queries';
+export { useRequestReport } from './data/use-request-report';
 export { PublicSectionLocked } from './locked/public-section-locked';
 export { PublicOverviewView } from './overview/public-overview-view';
 export { PublicRepositoriesView } from './repositories/public-repositories-view';

@@ -1,7 +1,7 @@
 'use client';
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useNow } from '@/hooks/use-now';
+import { useNow } from '@/hooks';
 import { cn } from '@/lib/utils';
 import {
   formatDate,

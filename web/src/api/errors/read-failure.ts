@@ -1,4 +1,4 @@
-import { SERVICE_UNAVAILABLE, SESSION_ENDED } from '@/components/common/copy';
+import { SERVICE_UNAVAILABLE, SESSION_ENDED } from '@/lib/copy';
 
 import { isApiError } from './api-error';
 import { REAUTHENTICATION_CODE, scoreStateMessage } from './codes';

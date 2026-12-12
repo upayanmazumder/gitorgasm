@@ -2,8 +2,9 @@
 
 import { useId, useState } from 'react';
 
-import { AFTER_FIRST_SYNC, EmptyState, SectionCard, UtcDay } from '@/components/common';
+import { EmptyState, SectionCard, UtcDay } from '@/components/common';
 import { Slider } from '@/components/ui';
+import { AFTER_FIRST_SYNC } from '@/lib/copy';
 import { cn } from '@/lib/utils';
 import { formatCount } from '@/utils/number';
 import { pluralize } from '@/utils/text';

@@ -3,8 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { POLL_INTERVAL_MS } from '@/constants';
-import { usePageVisible } from '@/hooks';
-import { useBecame } from '@/hooks/use-became';
+import { useBecame, usePageVisible } from '@/hooks';
 
 import { publicKeys, publicOrganizationQueryOptions } from './public-queries';
 import type { PublicOrganization } from './schemas';

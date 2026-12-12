@@ -1,4 +1,3 @@
-import { SIGN_IN_WITH_GITHUB } from '@/components/common';
 import {
   Button,
   Dialog,
@@ -10,7 +9,8 @@ import {
   DialogTitle,
   LinkButton,
 } from '@/components/ui';
-import { routes } from '@/lib/routes';
+import { routes } from '@/lib';
+import { SIGN_IN_WITH_GITHUB } from '@/lib/copy';
 
 interface Props {
   open: boolean;

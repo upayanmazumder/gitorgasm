@@ -6,8 +6,7 @@ import { StatusLabel, Timestamp } from '@/components/common';
 import { celebrate } from '@/components/mascot';
 import { SyncPanel, syncStatusPending, useSyncStatus } from '@/components/organizations/sync';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useBecame } from '@/hooks/use-became';
-import { useMounted } from '@/hooks/use-mounted';
+import { useBecame, useMounted } from '@/hooks';
 
 // The shell renders above the page's data boundary. Reading the query during server rendering would
 // create it empty, and the seeded status below could then never replace it in that pass.

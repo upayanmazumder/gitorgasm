@@ -8,10 +8,12 @@ import {
   publicRepositoriesQueryOptions,
   PublicRepositoriesView,
 } from '@/components/organizations/public';
-import { RepositoriesView } from '@/components/organizations/repositories';
-import { repositoriesQueryOptions } from '@/components/organizations/repositories/repositories-query';
+import {
+  repositoriesQueryOptions,
+  RepositoriesView,
+} from '@/components/organizations/repositories';
+import { getOrgAccess } from '@/components/organizations/sync/org-access';
 import { getQueryClient } from '@/lib';
-import { getOrgAccess } from '@/lib/org-access';
 
 interface Props {
   params: Promise<{ login: string }>;

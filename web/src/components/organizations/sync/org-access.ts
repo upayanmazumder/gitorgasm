@@ -4,10 +4,10 @@ import { cache } from 'react';
 
 import { isApiError, request } from '@/api';
 import { serverClient } from '@/api/server';
-import { syncStatusSchema, type SyncStatus } from '@/components/organizations/sync/schemas';
 import type { OrgMode } from '@/components/shell/org-mode';
+import { apiRoutes } from '@/lib/routes';
 
-import { apiRoutes } from './routes';
+import { syncStatusSchema, type SyncStatus } from './schemas';
 
 // Reading sync status doubles as the access probe: a visitor who may not read the organization privately gets public mode.
 export const getOrgAccess = cache(
