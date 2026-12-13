@@ -2,8 +2,9 @@ import { useState } from 'react';
 
 import { useOwnerAccess } from '../../authorization';
 import { canonical, useScores, type ScoreQuery } from '../data';
-import { defaultForm, lastYearForm } from '../form';
+import { defaultForm, lastYearForm, toQuery } from '../form';
 import { DEFAULT_KEY, useDraft } from './draft';
+import { formFromUrl, SCORE_PERIODS } from './score-url';
 import { useAutoApply } from './use-auto-apply';
 import { usePresetActions } from './use-preset-actions';
 import { useScoreExport } from './use-score-export';
@@ -11,7 +12,15 @@ import { useScoreParams } from './use-score-params';
 
 export function useScoreControls(login: string) {
   const params = useScoreParams();
-  const [applied, setApplied] = useState<ScoreQuery | null>(null);
+  // A hand-typed invalid range leaves the default board applied and the form showing its error.
+  const [applied, setApplied] = useState<ScoreQuery | null>(() => {
+    try {
+      const query = toQuery(formFromUrl(params));
+      return canonical(query) === DEFAULT_KEY ? null : query;
+    } catch {
+      return null;
+    }
+  });
   const scores = useScores(login, {
     view: params.view,
     page: params.page,
@@ -22,7 +31,7 @@ export function useScoreControls(login: string) {
     applied,
   });
   const owner = useOwnerAccess(login);
-  const [form, setForm] = useState(defaultForm);
+  const [form, setForm] = useState(() => formFromUrl(params));
   const [message, setMessage] = useState('');
   const { draft, dirty } = useDraft(form, applied);
   const { board } = scores;
@@ -34,10 +43,11 @@ export function useScoreControls(login: string) {
     refetchOwner: () => void owner.refetch(),
   });
 
-  const { setPage } = params;
+  const { setPage, setPeriodParams } = params;
   function apply(query: ScoreQuery) {
     setApplied(canonical(query) === DEFAULT_KEY ? null : query);
     setPage(1);
+    setPeriodParams({ period: urlPeriod(form.period), start: form.start, end: form.end });
   }
   const exporter = useScoreExport(login, applied, () => setMessage(''));
   // Custom queries wait while scores are early results: the server refuses them until final.
@@ -92,7 +102,14 @@ export function useScoreControls(login: string) {
       setApplied(null);
       setForm(defaultForm);
       setPage(1);
+      setPeriodParams({ period: null, start: null, end: null });
       setMessage('Showing default scores.');
     },
   };
+}
+
+function urlPeriod(period: string) {
+  return (SCORE_PERIODS as readonly string[]).includes(period)
+    ? (period as (typeof SCORE_PERIODS)[number])
+    : null;
 }

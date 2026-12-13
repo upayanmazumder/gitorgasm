@@ -11,7 +11,13 @@ import {
   PublicScoresView,
   publicScoreUrlParsers,
 } from '@/components/organizations/public';
-import { scoresQueryOptions, ScoresView, scoreUrlParsers } from '@/components/organizations/scores';
+import {
+  formFromUrl,
+  scoresQueryOptions,
+  ScoresView,
+  scoreUrlParsers,
+  toQuery,
+} from '@/components/organizations/scores';
 import { getOrgAccess } from '@/components/organizations/sync/org-access';
 import { getQueryClient } from '@/lib';
 
@@ -47,10 +53,21 @@ export default async function Page({ params, searchParams }: Props) {
     );
   }
   const url = loadScoreUrl(search);
-  await qc.prefetchQuery({
-    ...scoresQueryOptions(login, { ...url, page: pageNumber(url.page) }, client),
-    retry: false,
-  });
+  const board = { ...url, page: pageNumber(url.page) };
+  let prefetch = scoresQueryOptions(login, board, client);
+  if (url.period !== 'last30_days') {
+    // A hand-typed invalid range falls back to the default board; the client shows the form error.
+    try {
+      prefetch = scoresQueryOptions(
+        login,
+        { ...board, applied: toQuery(formFromUrl(url)) },
+        client
+      );
+    } catch {
+      // Keep the default prefetch.
+    }
+  }
+  await qc.prefetchQuery({ ...prefetch, retry: false });
   return (
     <HydrationBoundary state={dehydrate(qc)}>
       <ScoresView login={login} />

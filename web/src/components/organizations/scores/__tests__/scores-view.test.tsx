@@ -17,10 +17,10 @@ vi.mock('../../sync/use-sync-status', () => ({
 }));
 afterEach(() => vi.restoreAllMocks());
 
-function renderScores() {
+function renderScores(searchParams = '') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <NuqsTestingAdapter hasMemory>
+    <NuqsTestingAdapter hasMemory searchParams={searchParams}>
       <QueryClientProvider client={client}>
         <ScoresView login="acme" />
       </QueryClientProvider>
@@ -256,6 +256,27 @@ describe('ScoresView', () => {
         }),
         responseType: 'blob',
       })
+    );
+  });
+
+  it('restores a long preset from the URL and calculates it', async () => {
+    const spy = vi.spyOn(api, 'request').mockImplementation(async config => {
+      if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (!/\/scores(\/query)?$/.test(config.url ?? '')) return unhandled(config);
+      return { data: daily };
+    });
+    renderScores('?period=last90_days');
+    expect(await screen.findByLabelText('Period')).toHaveTextContent('Last 90 days');
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: 'POST',
+          url: '/v1/organizations/acme/scores/query',
+          data: expect.objectContaining({
+            period: { kind: 'preset', preset: 'last90_days' },
+          }),
+        })
+      )
     );
   });
 });
