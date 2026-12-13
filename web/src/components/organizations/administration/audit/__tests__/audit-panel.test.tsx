@@ -13,6 +13,8 @@ const entry = {
   id: 4,
   occurred_at: '2026-11-03T10:00:00Z',
   actor_user_id: 7,
+  actor_login: null,
+  actor_github_id: null,
   action: 'organization.administration_requested',
   target: 'administration_operation:receipt',
   metadata: { kind: 'team_create', target_count: 1 },
