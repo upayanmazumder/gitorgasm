@@ -9,6 +9,10 @@ DELETE FROM webhook_deliveries WHERE delivery_id IN (
      AND (processed_at IS NOT NULL OR received_at < sqlc.arg(unprocessed_before)::timestamptz)
    LIMIT sqlc.arg(batch)::bigint);
 
+-- name: PurgeStalePublicReports :execrows
+DELETE FROM public_reports WHERE login_key IN (
+  SELECT login_key FROM public_reports WHERE requested_at < sqlc.arg(before)::timestamptz LIMIT sqlc.arg(batch)::bigint);
+
 -- name: LiveInstallations :many
 -- Suspended installations stay listed: only a live GitHub read can lift a stored suspension.
 SELECT github_id, (suspended_at IS NOT NULL)::boolean AS suspended FROM installations WHERE deleted_at IS NULL ORDER BY github_id;

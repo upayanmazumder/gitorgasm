@@ -81,6 +81,24 @@ func (q *Queries) PurgeExpiredSessions(ctx context.Context, db DBTX, arg PurgeEx
 	return result.RowsAffected(), nil
 }
 
+const purgeStalePublicReports = `-- name: PurgeStalePublicReports :execrows
+DELETE FROM public_reports WHERE login_key IN (
+  SELECT login_key FROM public_reports WHERE requested_at < $1::timestamptz LIMIT $2::bigint)
+`
+
+type PurgeStalePublicReportsParams struct {
+	Before time.Time
+	Batch  int64
+}
+
+func (q *Queries) PurgeStalePublicReports(ctx context.Context, db DBTX, arg PurgeStalePublicReportsParams) (int64, error) {
+	result, err := db.Exec(ctx, purgeStalePublicReports, arg.Before, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeWebhookDeliveries = `-- name: PurgeWebhookDeliveries :execrows
 DELETE FROM webhook_deliveries WHERE delivery_id IN (
   SELECT delivery_id FROM webhook_deliveries
