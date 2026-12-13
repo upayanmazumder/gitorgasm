@@ -64,7 +64,9 @@ describe('PublicRepositoriesView', () => {
     mockPublicApi({ '': reportOrganization, '/repositories': pageOf([repository]) });
     renderPublic(<PublicRepositoriesView login="globex" />);
 
-    expect(await screen.findByText('globex/anvil')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('link', { name: 'Open globex/anvil on GitHub' })
+    ).toHaveTextContent('anvil');
     expect(screen.getByRole('columnheader', { name: /Last push/ })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: /Synced/ })).not.toBeInTheDocument();
   });
