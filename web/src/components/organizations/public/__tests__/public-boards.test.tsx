@@ -47,6 +47,26 @@ describe('PublicScoresView', () => {
   });
 });
 
+describe('PublicScoresView with nothing scored', () => {
+  it('offers no search over an empty board', async () => {
+    mockPublicApi({
+      '': reportOrganization,
+      '/scores': {
+        ...scores,
+        data: [],
+        page: pageOf([]).page,
+        totals: { contributors: 0, repositories: 0 },
+      },
+    });
+    renderPublic(<PublicScoresView login="globex" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'No scored activity in the last 30 days' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox', { name: 'Find in table' })).not.toBeInTheDocument();
+  });
+});
+
 describe('PublicRepositoriesView', () => {
   const repository = {
     github_id: 1,
