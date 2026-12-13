@@ -5,7 +5,7 @@ import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
-import { boardFor, daily } from '@/test/fixtures/scores';
+import { boardFor, daily, teamBoard, totals } from '@/test/fixtures/scores';
 import { unhandled } from '@/test/unhandled';
 
 import { ScoresView } from '../scores-view';
@@ -278,5 +278,25 @@ describe('ScoresView', () => {
         })
       )
     );
+  });
+
+  it('explains an idle teams board and counts one member in the singular', async () => {
+    const idle = {
+      ...teamBoard,
+      data: [{ ...totals, score: 0, teamSlug: 'solo', teamName: 'Solo team', memberCount: 1 }],
+    };
+    vi.spyOn(api, 'request').mockImplementation(async config => {
+      if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (!config.url?.endsWith('/scores')) return unhandled(config);
+      const view = (config.params as { view?: string } | undefined)?.view;
+      return { data: view === 'teams' ? idle : boardFor(view) };
+    });
+    renderScores('?view=teams');
+    expect(await screen.findByText('1 member')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /^No team recorded activity between .+\. Teams are listed with zero scores\.$/
+      )
+    ).toBeInTheDocument();
   });
 });
