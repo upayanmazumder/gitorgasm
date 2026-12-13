@@ -11,6 +11,7 @@ import {
   usePeriod,
   UserAvatar,
 } from '@/components/common';
+import { useSetCrumbTitle } from '@/components/shell';
 import { LinkButton } from '@/components/ui';
 import { githubUserUrl } from '@/lib/github';
 import { displayLogin } from '@/utils/text';
@@ -29,6 +30,7 @@ export function ContributorView({ login, userID }: Props) {
   const [period] = usePeriod();
   const { profile, heatmap, validID } = useContributor(login, userID, period);
   const first = isReadDenied(profile.error) ? undefined : profile.data;
+  useSetCrumbTitle(first ? displayLogin(first.user_login, first.user_id) : null);
 
   return (
     <PageBody>
