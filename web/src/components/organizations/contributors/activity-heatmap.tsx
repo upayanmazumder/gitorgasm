@@ -7,7 +7,7 @@ import { Slider } from '@/components/ui';
 import { AFTER_FIRST_SYNC } from '@/lib/copy';
 import { cn } from '@/lib/utils';
 import { formatCount } from '@/utils/number';
-import { formatUtcDay } from '@/utils/time';
+import { formatInstantRange, formatUtcDay, parseInstant } from '@/utils/time';
 
 import { eventsLabel } from '../analytics';
 import type { Heatmap } from './data';
@@ -32,13 +32,16 @@ export function ActivityHeatmap({ heatmap }: Props) {
   const labelId = useId();
   const maximum = Math.max(0, ...days.map(day => day.count));
   const day = days[selected];
+  const from = parseInstant(heatmap.from);
+  const to = parseInstant(heatmap.to);
+  const covers = from && to ? ` Covers ${formatInstantRange(from, to)}.` : '';
   const valueText = (index: number) =>
     days[index] ? `${formatUtcDay(days[index].date)}: ${eventsLabel(days[index].count)}` : '';
 
   return (
     <SectionCard
       title="Daily activity"
-      description="Each square is one day. Days are counted in UTC."
+      description={`Each square is one day, counted in UTC.${covers}`}
     >
       {!days.length || !day ? (
         <EmptyState

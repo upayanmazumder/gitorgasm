@@ -7,10 +7,12 @@ import {
   PageHeader,
   PageSkeleton,
   PeriodSelect,
+  Timestamp,
   usePeriod,
+  UserAvatar,
 } from '@/components/common';
 import { LinkButton } from '@/components/ui';
-import { routes } from '@/lib/routes';
+import { githubUserUrl } from '@/lib/github';
 import { displayLogin } from '@/utils/text';
 
 import { DataStatus, PeriodLabel } from '../analytics/display';
@@ -31,18 +33,42 @@ export function ContributorView({ login, userID }: Props) {
   return (
     <PageBody>
       <PageHeader
-        title={first ? displayLogin(first.user_login, first.user_id) : 'Contributor'}
+        title={
+          first ? (
+            <span className="flex items-center gap-3">
+              <UserAvatar login={first.user_login} githubId={first.user_id} size="lg" />
+              {displayLogin(first.user_login, first.user_id)}
+            </span>
+          ) : (
+            'Contributor'
+          )
+        }
         description={isOrganizationMissing(profile.error) ? undefined : 'Contributor activity'}
         actions={
           <>
             <PeriodSelect />
-            <LinkButton variant="outline" href={routes.org(login).analytics}>
-              Back to analytics
-            </LinkButton>
+            {first && (
+              <LinkButton external variant="outline" href={githubUserUrl(first.user_login)}>
+                View on GitHub
+              </LinkButton>
+            )}
           </>
         }
-        meta={first && <PeriodLabel from={first.from} to={first.to} />}
+        // All time is requested from the server's history floor, not this person's first day.
+        meta={
+          first &&
+          (period === 'all' ? (
+            <span>All time</span>
+          ) : (
+            <PeriodLabel from={first.from} to={first.to} />
+          ))
+        }
       />
+      {first?.last_activity_at && (
+        <p className="text-sm text-muted-foreground">
+          Last recorded activity <Timestamp value={first.last_activity_at} />
+        </p>
+      )}
       {!validID ? (
         <ErrorState
           pose="shrug"
