@@ -65,6 +65,9 @@ GRANT SELECT, INSERT ON public.announcements TO gitorgasm_system;
 GRANT USAGE ON SEQUENCE public.notifications_id_seq, public.announcements_id_seq TO gitorgasm_system;
 -- Fan-out sends organization notifications only to members still in the synced member list.
 GRANT SELECT (installation_id, github_user_id) ON public.organization_members TO gitorgasm_system;
+-- and only while the latest people sync of the organization published successfully.
+GRANT SELECT (installation_id, last_started_at, last_succeeded_at, last_finished_at, last_error_code)
+    ON public.people_sync_state TO gitorgasm_system;
 -- The weekly digest reads rollup counts.
 GRANT SELECT (installation_id, repository_id, day, kind, is_bot, event_count)
     ON public.contribution_daily_rollups

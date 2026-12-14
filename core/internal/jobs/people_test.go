@@ -20,6 +20,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/people"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	storenotifications "github.com/upayanmazumder/gitorgasm/core/internal/store/notifications"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
@@ -191,10 +192,33 @@ func TestPeoplePublishesRolesAndResumesFailedNestedPages(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT last_succeeded_at FROM people_sync_state WHERE installation_id=$1`, instID).Scan(&succeeded); err != nil {
 		t.Fatal(err)
 	}
+	// Members 7 and 8 hold grants; organization events reach them only on a published member list.
+	if _, err := pool.Exec(ctx, `WITH added AS (INSERT INTO users (github_id, login) VALUES (7, 'seven'), (8, 'eight') RETURNING id)
+		INSERT INTO user_installations (user_id, installation_id) SELECT id, $1 FROM added`, instID); err != nil {
+		t.Fatal(err)
+	}
+	notifications := storenotifications.NewSystem(testdb.System(t, pool))
+	fanOut := func(key string) int {
+		t.Helper()
+		got, err := notifications.FanOutInstallation(ctx, storenotifications.InstallationFanOut{
+			InstallationID: instID, VerifiedAfter: time.Now().Add(-time.Hour), Category: "org_scores_ready",
+			DedupeKey: key, Title: "t", Body: "b", URL: "/"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(got)
+	}
+	if n := fanOut("published"); n != 2 {
+		t.Fatalf("after a published people sync: %d recipients, want 2", n)
+	}
 	f.changed.Store(true)
 	f.fail.Store(http.StatusBadGateway)
 	if err := runPeople(t, worker); !github.IsKind(err, github.KindTransient) {
 		t.Fatalf("failed page: %v", err)
+	}
+	// The failed pass recorded its error: someone GitHub removed may still be listed, so nobody is notified.
+	if n := fanOut("after-failure"); n != 0 {
+		t.Fatalf("after a failed people sync: %d recipients, want 0", n)
 	}
 	var resource string
 	var teamID int64
@@ -241,6 +265,9 @@ func TestPeoplePublishesRolesAndResumesFailedNestedPages(t *testing.T) {
 	}
 	if got := peopleString(t, pool, `SELECT name FROM teams WHERE installation_id=$1 AND github_id=20`); got != "Core Updated" {
 		t.Fatalf("completed pass team=%s", got)
+	}
+	if n := fanOut("after-recovery"); n != 2 {
+		t.Fatalf("after the people sync recovered: %d recipients, want 2", n)
 	}
 	var generation int64
 	var ingested, asOf time.Time
