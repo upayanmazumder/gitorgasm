@@ -24,10 +24,15 @@ const (
 	peopleSyncPatience = 24 * time.Hour
 )
 
+// Pusher sends one Web Push message; *push.Sender is the production implementation.
+type Pusher interface {
+	Send(ctx context.Context, sub push.Subscription, p push.Payload) error
+}
+
 // Delivery holds what every fan-out worker needs. A nil Push skips sending; the inbox row is the record.
 type Delivery struct {
 	Notifications *storenotifications.System
-	Push          *push.Sender
+	Push          Pusher
 	Log           *slog.Logger
 	// GrantMaxAge is the session lifetime: a grant GitHub has not confirmed within it receives no
 	// organization notifications, as its holder could not open the organization either.
@@ -115,8 +120,19 @@ func (w *InstallationWorker) Work(ctx context.Context, job *river.Job[queue.Noti
 	if err != nil {
 		return err
 	}
-	w.send(ctx, recipients, push.Payload{Title: a.Title, Body: a.Body, URL: a.URL, Tag: a.DedupeKey})
+	w.send(ctx, recipients, organizationPush)
 	return nil
+}
+
+// organizationPush is the only push an organization event sends. The member mirror can lag a removal
+// (a queued people sync coalesces into a running one that fetched pages earlier), so a push may reach
+// someone GitHub already removed. It therefore names no organization and carries no detail; the inbox
+// shows the event only to a caller whose access the API re-checks with GitHub.
+var organizationPush = push.Payload{
+	Title: "Gitorgasm",
+	Body:  "There is new activity in your organizations. Open Gitorgasm to see it.",
+	URL:   "/organizations",
+	Tag:   "organization-activity",
 }
 
 // AnnouncementWorker delivers a stored announcement to every user.

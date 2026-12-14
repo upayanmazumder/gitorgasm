@@ -23,7 +23,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 
 - Install Gitorgasm as an app from the browser. Pages you opened before still work offline, with a
   note that shows when the data was saved.
-- A notification inbox in the top bar, with Web Push alerts on the devices you turn on.
+- A notification inbox in the top bar, with Web Push alerts on the devices you turn on. Alerts
+  about an organization name no organization; the details wait in your inbox.
 - Notifications for sync failures, new scores, access changes, added or removed repositories, a
   Monday digest of last week's activity, product updates and release notes.
 - Notification settings per category and per organization, at Settings > Notifications.
