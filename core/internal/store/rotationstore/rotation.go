@@ -44,12 +44,16 @@ func RotateBatch(ctx context.Context, pool *pgxpool.Pool, keyring *secure.Keyrin
 			if s.GithubRefreshSealed != nil {
 				plaintext, err := keyring.Open(s.KeyVersion, s.GithubRefreshSealed, aad)
 				if err != nil {
+					clear(token)
 					return errors.New("cannot decrypt session credentials for rotation")
 				}
 				refresh = keyring.Seal(plaintext, aad)
+				clear(plaintext)
 			}
+			sealedToken := keyring.Seal(token, aad)
+			clear(token)
 			if err := queries.ResealSession(ctx, tx, rotationstoredb.ResealSessionParams{
-				IDHash: s.IDHash, KeyVersion: keyring.Version(), GithubTokenSealed: keyring.Seal(token, aad), GithubRefreshSealed: refresh}); err != nil {
+				IDHash: s.IDHash, KeyVersion: keyring.Version(), GithubTokenSealed: sealedToken, GithubRefreshSealed: refresh}); err != nil {
 				return err
 			}
 			rotated++

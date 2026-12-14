@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -175,6 +176,18 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 		return err
 	}
 	defer release()
+	return r.validateQuery(ctx, query)
+}
+
+// ValidateReserved checks a query using an existing reservation without acquiring a second slot.
+func (r *Runner) ValidateReserved(ctx context.Context, reserved *Reservation, query json.RawMessage) error {
+	if reserved == nil || reserved.release == nil {
+		return errors.New("score query validation: reservation already consumed")
+	}
+	return r.validateQuery(ctx, query)
+}
+
+func (r *Runner) validateQuery(ctx context.Context, query json.RawMessage) error {
 	ctx, cancel := context.WithTimeout(ctx, validateTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.bin, "--validate-query") //nolint:gosec // binary path comes from validated config
@@ -192,18 +205,20 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 // Calculate consumes input after its snapshot transaction closes, releasing it on every outcome.
 func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMessage, resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, input.Close()) }()
-	cmd := exec.CommandContext(ctx, r.bin) //nolint:gosec // binary path comes from validated config
+	childCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(childCtx, r.bin) //nolint:gosec // binary path comes from validated config
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = input.file
-	stdout := &limitedBuffer{limit: r.maxOutput}
+	stdout := &limitedBuffer{limit: r.maxOutput, onExceed: cancel}
 	stderr := &truncWriter{max: maxStderrBytes}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	waitErr := cmd.Run()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	if stdout.exceeded {
 		return nil, fmt.Errorf("score calculation: output exceeds %d bytes", r.maxOutput)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if err := exitError("score calculation", waitErr, stderr); err != nil {
 		return nil, err
@@ -222,7 +237,11 @@ func exitError(op string, err error, stderr *truncWriter) error {
 	}
 	detail, _, _ := strings.Cut(stderr.buf.String(), "\n")
 	if len(detail) > maxDetailBytes {
-		detail = detail[:maxDetailBytes]
+		cut := maxDetailBytes
+		for cut > 0 && !utf8.RuneStart(detail[cut]) {
+			cut--
+		}
+		detail = detail[:cut]
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == invalidInputExit {
@@ -236,12 +255,20 @@ type limitedBuffer struct {
 	buffer   bytes.Buffer
 	limit    int
 	exceeded bool
+	onExceed func()
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.exceeded {
+		return len(p), nil
+	}
 	if b.buffer.Len()+len(p) > b.limit {
 		b.exceeded = true
-		return 0, errors.New("output limit exceeded")
+		if b.onExceed != nil {
+			b.onExceed()
+		}
+		// Discard excess bytes so the child cannot block on a full pipe before termination.
+		return len(p), nil
 	}
 	return b.buffer.Write(p)
 }

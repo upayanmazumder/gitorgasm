@@ -41,12 +41,12 @@ func resolvePeriod(q scoreQuery) (periodBounds, error) {
 	case "all":
 		return periodBounds{}, nil
 	case "custom":
-		start, _, err := periodInstant(period["start"])
+		start, startLeap, err := periodInstant(period["start"])
 		if err != nil {
 			return periodBounds{}, err
 		}
-		end, _, err := periodInstant(period["end"])
-		if err != nil || !start.Before(end) {
+		end, endLeap, err := periodInstant(period["end"])
+		if err != nil || !instantBefore(start, startLeap, end, endLeap) {
 			return periodBounds{}, errInvalidPeriod
 		}
 		return periodBounds{Start: &start, End: &end}, nil
@@ -57,7 +57,7 @@ func resolvePeriod(q scoreQuery) (periodBounds, error) {
 		}
 		preset, _ := period["preset"].(string)
 		start, err := presetStart(preset, end, leap)
-		if err != nil || !start.Before(end) {
+		if err != nil || !instantBefore(start, false, end, leap) {
 			return periodBounds{}, errInvalidPeriod
 		}
 		return periodBounds{Start: &start, End: &end}, nil
@@ -114,4 +114,22 @@ func periodInstant(value any) (time.Time, bool, error) {
 		parsed = parsed.Add(time.Second)
 	}
 	return parsed, leap, nil
+}
+
+// instantBefore mirrors scoring's PeriodInstant ordering: (unix_second, leap_second, nanosecond).
+func instantBefore(a time.Time, aLeap bool, b time.Time, bLeap bool) bool {
+	aSec, bSec := a.Unix(), b.Unix()
+	if aLeap {
+		aSec--
+	}
+	if bLeap {
+		bSec--
+	}
+	if aSec != bSec {
+		return aSec < bSec
+	}
+	if aLeap != bLeap {
+		return !aLeap && bLeap
+	}
+	return a.Nanosecond() < b.Nanosecond()
 }

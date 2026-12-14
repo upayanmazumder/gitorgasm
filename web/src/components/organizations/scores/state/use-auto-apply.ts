@@ -25,5 +25,5 @@ export function useAutoApply(
     const timer = setTimeout(settle, AUTO_APPLY_MS);
     return () => clearTimeout(timer);
   }, [key, settled, held]);
-  return key !== settled;
+  return { pending: key !== settled, markSettled: setSettled };
 }

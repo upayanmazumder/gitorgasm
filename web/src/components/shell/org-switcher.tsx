@@ -27,7 +27,9 @@ export function OrgSwitcher({ login }: { login: string | null }) {
   if (signedOut) return null;
   const section = login ? activeSection(pathname, login) : 'overview';
   const label = login ?? 'Choose organization';
-  const current = organizations.data?.find(org => org.login === login);
+  const current = organizations.data?.find(
+    org => login !== null && org.login.toLowerCase() === login.toLowerCase()
+  );
 
   return (
     <SidebarMenu>

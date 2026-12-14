@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -127,6 +128,24 @@ func (r *Runner) prepareInput(ctx context.Context, tx pgx.Tx, installationID, us
 	return r.writeInputFile(ctx, tx, release, installationID, userID, worker, public, organization, query)
 }
 
+// maxInputBytes matches the Rust score binary's MAX_INPUT_BYTES cap (512 MiB).
+const maxInputBytes = 512 << 20
+
+type limitedWriter struct {
+	w       io.Writer
+	written int64
+	limit   int64
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	if l.written+int64(len(p)) > l.limit {
+		return 0, fmt.Errorf("score input exceeds %d bytes", l.limit)
+	}
+	n, err := l.w.Write(p)
+	l.written += int64(n)
+	return n, err
+}
+
 func (r *Runner) writeInputFile(ctx context.Context, tx pgx.Tx, release func(), installationID, userID int64, worker, public bool, organization string, query json.RawMessage) (*Input, error) {
 	file, err := os.CreateTemp("", "gitorgasm-score-*")
 	if err != nil {
@@ -134,7 +153,7 @@ func (r *Runner) writeInputFile(ctx context.Context, tx pgx.Tx, release func(), 
 		return nil, err
 	}
 	input := &Input{file: file, release: release}
-	buffered := bufio.NewWriterSize(file, 64<<10)
+	buffered := bufio.NewWriterSize(&limitedWriter{w: file, limit: maxInputBytes}, 64<<10)
 	if err := writeInput(ctx, buffered, tx, installationID, userID, worker, public, organization, query); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}

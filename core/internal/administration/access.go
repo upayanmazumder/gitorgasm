@@ -153,7 +153,7 @@ func (a *Authorizer) check(ctx context.Context, userID int64, sessionHash []byte
 	token, err := manager.Valid(ctx, userID, sessionHash)
 	if err != nil {
 		if failure, ok := errors.AsType[*authn.TokenError](err); ok {
-			return nil, &AccessError{Status: failure.Status, Code: failure.Code, Message: failure.Message}
+			return nil, &AccessError{Status: failure.Status, Code: failure.Code, Message: failure.Message, RetryAfter: failure.RetryAfter}
 		}
 		return nil, internalAccessError()
 	}

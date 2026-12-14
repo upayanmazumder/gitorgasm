@@ -3,7 +3,9 @@
 package github
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -28,9 +30,22 @@ type Client struct {
 
 // New builds an OpenTelemetry-instrumented GitHub client.
 func New(cfg *config.GitHub) *Client {
+	base, _ := url.Parse(cfg.APIBaseURL)
 	return &Client{
-		cfg:    cfg,
-		http:   &http.Client{Timeout: cfg.RequestTimeout, Transport: otelhttp.NewTransport(http.DefaultTransport)},
+		cfg: cfg,
+		http: &http.Client{
+			Timeout:   cfg.RequestTimeout,
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return fmt.Errorf("stopped after %d redirects", len(via))
+				}
+				if base == nil || req.URL.Scheme != base.Scheme || req.URL.Host != base.Host {
+					return fmt.Errorf("refusing redirect outside %s", cfg.APIBaseURL)
+				}
+				return nil
+			},
+		},
 		now:    time.Now,
 		tokens: make(map[int64]installationToken),
 	}

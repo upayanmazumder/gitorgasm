@@ -81,6 +81,18 @@ func (s *Handler) presetOwner(w http.ResponseWriter, r *http.Request, u *identit
 	return actor.InstallationID, true
 }
 
+// presetValidationAnchor is a non-midnight UTC instant so calendar presets never collapse to start == end.
+var presetValidationAnchor = time.Date(2026, time.June, 15, 12, 0, 0, 0, time.UTC)
+
+func (s *Handler) validatePresetQuery(w http.ResponseWriter, r *http.Request, id, userID int64, stored scoreQuery) bool {
+	anchored := stored.withAsOf(presetValidationAnchor)
+	if _, err := resolvePeriod(anchored); err != nil {
+		response.Error(w, r, http.StatusBadRequest, "invalid_query", "score query is invalid")
+		return false
+	}
+	return s.validateQuery(w, r, id, userID, anchored.encode())
+}
+
 func (s *Handler) SavePreset(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
 	id, ok := s.presetOwner(w, r, u)
 	if !ok {
@@ -106,9 +118,9 @@ func (s *Handler) SavePreset(w http.ResponseWriter, r *http.Request, u *identity
 		s.scoreError(w, r, err)
 		return
 	}
-	// Validation needs an anchor for named periods; any instant checks the shape.
+	// Validation needs an anchor for named periods; a fixed non-midnight instant avoids UTC midnight flakes.
 	if (stored["rules"] != nil || unchanged == nil || !sameQuery(unchanged, query)) &&
-		!s.validateQuery(w, r, id, u.UserID, stored.withAsOf(s.Now()).encode()) {
+		!s.validatePresetQuery(w, r, id, u.UserID, stored) {
 		return
 	}
 	preset, ok := s.mutatePreset(w, r, u, id, "saved", func(tx pgx.Tx) (scores.ScoringPreset, int64, error) {
@@ -164,7 +176,7 @@ func (s *Handler) ActivatePreset(w http.ResponseWriter, r *http.Request, u *iden
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "score query is invalid")
 		return
 	}
-	if !s.validateQuery(w, r, id, u.UserID, decoded.withAsOf(s.Now()).encode()) {
+	if !s.validatePresetQuery(w, r, id, u.UserID, decoded) {
 		return
 	}
 	preset, ok := s.mutatePreset(w, r, u, id, "activated", func(tx pgx.Tx) (scores.ScoringPreset, int64, error) {

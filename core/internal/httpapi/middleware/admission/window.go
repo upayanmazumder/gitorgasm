@@ -30,6 +30,8 @@ func (l *WindowLimiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 	return ok, retryAfter
 }
 
+const maxWindowKeys = 10_000
+
 // Reserve records one event for key like Allow and returns the event's timestamp, which
 // RefundAt accepts to remove exactly this event.
 func (l *WindowLimiter) Reserve(key string) (at time.Time, ok bool, retryAfter time.Duration) {
@@ -37,14 +39,15 @@ func (l *WindowLimiter) Reserve(key string) (at time.Time, ok bool, retryAfter t
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now.Sub(l.lastSweep) >= l.window {
-		l.lastSweep = now
-		for k, times := range l.events { // Bounds memory: drop keys whose events all expired.
-			if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {
-				delete(l.events, k)
-			}
+		l.sweep(now)
+	}
+	times, exists := l.events[key]
+	if !exists && len(l.events) >= maxWindowKeys {
+		l.sweep(now)
+		if len(l.events) >= maxWindowKeys {
+			return time.Time{}, false, l.window
 		}
 	}
-	times := l.events[key]
 	for len(times) > 0 && now.Sub(times[0]) >= l.window {
 		times = times[1:]
 	}
@@ -56,6 +59,15 @@ func (l *WindowLimiter) Reserve(key string) (at time.Time, ok bool, retryAfter t
 	return now, true, 0
 }
 
+func (l *WindowLimiter) sweep(now time.Time) {
+	l.lastSweep = now
+	for k, times := range l.events { // Bounds memory: drop keys whose events all expired.
+		if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {
+			delete(l.events, k)
+		}
+	}
+}
+
 // RefundAt removes the event Reserve recorded at at. It does nothing once that event has
 // left the window, so a later event's charge is never removed in its place.
 func (l *WindowLimiter) RefundAt(key string, at time.Time) {
@@ -64,7 +76,12 @@ func (l *WindowLimiter) RefundAt(key string, at time.Time) {
 	times := l.events[key]
 	for i, t := range slices.Backward(times) {
 		if t.Equal(at) {
-			l.events[key] = append(times[:i], times[i+1:]...)
+			next := append(times[:i], times[i+1:]...)
+			if len(next) == 0 {
+				delete(l.events, key)
+			} else {
+				l.events[key] = next
+			}
 			return
 		}
 	}
@@ -76,7 +93,11 @@ func (l *WindowLimiter) Refund(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if times := l.events[key]; len(times) > 0 {
-		l.events[key] = times[:len(times)-1]
+		if len(times) == 1 {
+			delete(l.events, key)
+		} else {
+			l.events[key] = times[:len(times)-1]
+		}
 	}
 }
 

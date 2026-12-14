@@ -58,7 +58,7 @@ func (w *ProvisionalWorker) Work(ctx context.Context, job *river.Job[queue.Score
 		if err != nil {
 			return err
 		}
-		if !state.InputProvisional || state.ScoredGeneration >= state.Generation {
+		if !state.InputProvisional || state.ScoredGeneration >= state.Generation || state.DataAsOf == nil {
 			return errAlreadyScored
 		}
 		generation, asOf = state.Generation, *state.DataAsOf

@@ -56,13 +56,18 @@ export function toQuery(form: ScoreFormValues): ScoreQuery {
   } else {
     period = { kind: 'preset', preset: form.period };
   }
-  let rules: object | undefined;
+  let rules: Record<string, unknown> | undefined;
   if (form.rules.trim()) {
+    let parsed: unknown;
     try {
-      rules = JSON.parse(form.rules) as object;
+      parsed = JSON.parse(form.rules);
     } catch {
       throw new Error('Scoring rules must be valid JSON.');
     }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error('Scoring rules must be a JSON object.');
+    }
+    rules = parsed as Record<string, unknown>;
   }
   const edited = parseScoreQuery(
     JSON.stringify({
@@ -78,7 +83,7 @@ export function toQuery(form: ScoreFormValues): ScoreQuery {
           .filter(Boolean),
         excludeBots: form.excludeBots,
       },
-      ...(rules ? { rules } : {}),
+      ...(rules !== undefined ? { rules } : {}),
     })
   );
   return form.sourceQuery ? preserveQuery(form, fromQuery(form.sourceQuery), edited) : edited;

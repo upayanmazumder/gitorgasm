@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -94,13 +95,24 @@ func rateResourceLabel(hdr http.Header) string {
 	}
 }
 
-// newRequest confines absolute pagination URLs to the API host so credentials cannot leak.
+// newRequest confines absolute and relative paths to the API host so credentials cannot leak.
 func (c *Client) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
-	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
-		if !strings.HasPrefix(path, c.cfg.APIBaseURL+"/") {
-			return nil, fmt.Errorf("refusing to follow link outside %s", c.cfg.APIBaseURL)
-		}
-		return http.NewRequestWithContext(ctx, method, path, body)
+	base, err := url.Parse(c.cfg.APIBaseURL)
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		return nil, fmt.Errorf("invalid API base URL %q", c.cfg.APIBaseURL)
 	}
-	return http.NewRequestWithContext(ctx, method, c.cfg.APIBaseURL+path, body)
+	var raw string
+	switch {
+	case strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://"):
+		raw = path
+	case strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//"):
+		raw = c.cfg.APIBaseURL + path
+	default:
+		return nil, fmt.Errorf("refusing invalid API path %q", path)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != base.Scheme || parsed.Host != base.Host {
+		return nil, fmt.Errorf("refusing to follow link outside %s", c.cfg.APIBaseURL)
+	}
+	return http.NewRequestWithContext(ctx, method, raw, body)
 }
