@@ -30,7 +30,7 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 		t.Fatal(err)
 	}
 	users := map[string]int64{}
-	for i, name := range []string{"builtin", "muted", "override", "noinbox", "outsider"} {
+	for i, name := range []string{"builtin", "muted", "override", "noinbox", "outsider", "former", "stale"} {
 		id, err := identity.UpsertUser(ctx, owner, &models.User{ID: int64(i + 1), Login: name})
 		if err != nil {
 			t.Fatal(err)
@@ -44,6 +44,18 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// former left acme on GitHub but kept a grant row; stale is a member whose grant GitHub last
+	// confirmed 30 days ago. Neither may receive acme's notifications.
+	if _, err := owner.Exec(ctx, `INSERT INTO organization_members (installation_id, github_user_id, login, role)
+		SELECT CASE WHEN u.login = 'outsider' THEN 20 ELSE 10 END, u.github_id, u.login, 'member'
+		FROM users u WHERE u.login <> 'former'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `UPDATE user_installations SET verified_at = now() - interval '30 days' WHERE user_id = $1`,
+		users["stale"]); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-7 * 24 * time.Hour)
 	// muted: account default push off. override: account default push off, organization push on.
 	// noinbox: account default on, organization inbox off. builtin: no rows.
 	if _, err := owner.Exec(ctx, `INSERT INTO notification_preferences (user_id, installation_id, category, push, inbox) VALUES
@@ -55,7 +67,7 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	worker := &InstallationWorker{Notifications: system, Log: slog.New(slog.DiscardHandler)}
+	worker := &InstallationWorker{Notifications: system, Log: slog.New(slog.DiscardHandler), GrantMaxAge: 7 * 24 * time.Hour}
 	args := ScoresReady(10, "acme", 7)
 	job := &river.Job[queue.NotifyInstallation]{JobRow: &rivertype.JobRow{}, Args: args}
 	if err := worker.Work(ctx, job); err != nil {
@@ -76,7 +88,7 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 	want := []int64{users["builtin"], users["muted"], users["override"]}
 	slices.Sort(want)
 	if !slices.Equal(inboxes, want) {
-		t.Fatalf("inbox rows for %v, want %v (noinbox and outsider excluded)", inboxes, want)
+		t.Fatalf("inbox rows for %v, want %v (noinbox, outsider, former and stale excluded)", inboxes, want)
 	}
 	// The same job again inserts nothing and so pushes to nobody.
 	if err := worker.Work(ctx, job); err != nil {
@@ -89,7 +101,7 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 
 	// Push resolution: organization row, then account default, then on.
 	recipients, err := system.FanOutInstallation(ctx, storenotifications.InstallationFanOut{
-		InstallationID: 10, Category: "org_scores_ready", DedupeKey: "scores:10:8", Title: "t", Body: "b", URL: "/"})
+		InstallationID: 10, VerifiedAfter: since, Category: "org_scores_ready", DedupeKey: "scores:10:8", Title: "t", Body: "b", URL: "/"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,15 +113,30 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 		t.Fatalf("push choices = %v", push)
 	}
 	again, err := system.FanOutInstallation(ctx, storenotifications.InstallationFanOut{
-		InstallationID: 10, Category: "org_scores_ready", DedupeKey: "scores:10:8", Title: "t", Body: "b", URL: "/"})
+		InstallationID: 10, VerifiedAfter: since, Category: "org_scores_ready", DedupeKey: "scores:10:8", Title: "t", Body: "b", URL: "/"})
 	if err != nil || len(again) != 0 {
 		t.Fatalf("repeated fan-out returned %v, err %v", again, err)
 	}
 	// An account default inbox off applies when no organization row exists.
 	failed, err := system.FanOutInstallation(ctx, storenotifications.InstallationFanOut{
-		InstallationID: 10, Category: "org_sync_failed", DedupeKey: "sync_failed:10:x", Title: "t", Body: "b", URL: "/"})
+		InstallationID: 10, VerifiedAfter: since, Category: "org_sync_failed", DedupeKey: "sync_failed:10:x", Title: "t", Body: "b", URL: "/"})
 	if err != nil || len(failed) != 3 || slices.ContainsFunc(failed, func(r storenotifications.Recipient) bool { return r.UserID == users["noinbox"] }) {
 		t.Fatalf("sync failure recipients = %v, err %v", failed, err)
+	}
+
+	// A personal account notifies only its owner, whatever other grants exist.
+	personal := &models.Installation{ID: 30, RepositorySelection: "all", Account: &models.Account{ID: 1, Login: "builtin", Type: "User"}}
+	if err := tenancy.UpsertInstallation(ctx, owner, personal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO user_installations (user_id, installation_id) VALUES ($1, 30), ($2, 30)`,
+		users["builtin"], users["muted"]); err != nil {
+		t.Fatal(err)
+	}
+	solo, err := system.FanOutInstallation(ctx, storenotifications.InstallationFanOut{
+		InstallationID: 30, VerifiedAfter: since, Category: "org_scores_ready", DedupeKey: "scores:30:1", Title: "t", Body: "b", URL: "/"})
+	if err != nil || len(solo) != 1 || solo[0].UserID != users["builtin"] {
+		t.Fatalf("personal account recipients = %v, err %v", solo, err)
 	}
 }
 

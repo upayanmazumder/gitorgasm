@@ -1,6 +1,10 @@
 /v1/notifications:
   get:
     summary: List the caller's notifications, newest first.
+    description: |
+      An organization notification is listed, counted and markable only while the caller can access
+      that organization. Organization events reach only members whose access GitHub confirmed within
+      the session lifetime.
     security: [{ session: [] }]
     parameters:
       - { $ref: '../components/common.yaml#/parameters/Page' }

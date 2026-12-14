@@ -25,6 +25,9 @@ type Delivery struct {
 	Notifications *storenotifications.System
 	Push          *push.Sender
 	Log           *slog.Logger
+	// GrantMaxAge is the session lifetime: a grant GitHub has not confirmed within it receives no
+	// organization notifications, as its holder could not open the organization either.
+	GrantMaxAge time.Duration
 }
 
 // send pushes p to every subscription of the recipients that allow push. Send failures never fail the
@@ -91,8 +94,8 @@ func (w *InstallationWorker) Work(ctx context.Context, job *river.Job[queue.Noti
 		return river.JobCancel(errors.New("notify_installation: not an organization category"))
 	}
 	recipients, err := w.Notifications.FanOutInstallation(ctx, storenotifications.InstallationFanOut{
-		InstallationID: a.InstallationID, Category: a.Category, DedupeKey: a.DedupeKey,
-		Title: a.Title, Body: a.Body, URL: a.URL})
+		InstallationID: a.InstallationID, VerifiedAfter: time.Now().Add(-w.GrantMaxAge),
+		Category: a.Category, DedupeKey: a.DedupeKey, Title: a.Title, Body: a.Body, URL: a.URL})
 	if err != nil {
 		return err
 	}
