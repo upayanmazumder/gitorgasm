@@ -15,7 +15,7 @@ export function CategoryTable({ state, onChange }: Props) {
   return (
     <SectionCard
       title="What to send"
-      description="Push reaches this and your other devices. It needs In app turned on."
+      description="Push reaches this and your other devices. It needs In app turned on. Organization alerts name no organization: the details wait in your inbox."
     >
       <ChoiceHeader />
       <ul className="divide-y">

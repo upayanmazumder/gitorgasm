@@ -1,9 +1,12 @@
 package notifications
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
+	gosync "sync"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/push"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	storenotifications "github.com/upayanmazumder/gitorgasm/core/internal/store/notifications"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
@@ -270,6 +274,67 @@ func TestFanOutWaitsForAPendingPeopleSync(t *testing.T) {
 	}
 	if err := owner.QueryRow(ctx, `SELECT count(*) FROM notifications`).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("a removed member was notified: %d rows, err %v", rows, err)
+	}
+}
+
+type capturedPush struct {
+	mu   gosync.Mutex
+	sent []push.Payload
+}
+
+func (c *capturedPush) Send(_ context.Context, _ push.Subscription, p push.Payload) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent = append(c.sent, p)
+	return nil
+}
+
+func TestOrganizationPushCarriesNoOrganizationDetail(t *testing.T) {
+	owner := testdb.New(t)
+	ctx := t.Context()
+	system := storenotifications.NewSystem(testdb.System(t, owner))
+	inst := &models.Installation{ID: 10, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme-secret-org", Type: "Organization"}}
+	if err := tenancy.UpsertInstallation(ctx, owner, inst); err != nil {
+		t.Fatal(err)
+	}
+	id, err := identity.UpsertUser(ctx, owner, &models.User{ID: 1, Login: "member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tenancy.ReplaceUserInstallations(ctx, owner, id, []int64{10}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO organization_members (installation_id, github_user_id, login, role)
+		VALUES (10, 1, 'member', 'member')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth)
+		VALUES ('https://fcm.googleapis.com/fcm/send/device', $1, 'k', 'a')`, id); err != nil {
+		t.Fatal(err)
+	}
+	confirmPeopleSync(t, owner, 10)
+
+	pusher := &capturedPush{}
+	worker := &InstallationWorker{Notifications: system, Push: pusher, Log: slog.New(slog.DiscardHandler), GrantMaxAge: time.Hour}
+	event := ScoresReady(10, "acme-secret-org", 7)
+	if err := worker.Work(ctx, &river.Job[queue.NotifyInstallation]{JobRow: &rivertype.JobRow{CreatedAt: time.Now()}, Args: event}); err != nil {
+		t.Fatal(err)
+	}
+	if len(pusher.sent) != 1 {
+		t.Fatalf("pushes = %d, want 1", len(pusher.sent))
+	}
+	p := pusher.sent[0]
+	for _, field := range []string{p.Title, p.Body, p.URL, p.Tag} {
+		for _, detail := range []string{"acme-secret-org", event.Title, event.Body, event.URL, event.DedupeKey} {
+			if strings.Contains(field, detail) {
+				t.Fatalf("organization push field %q carries %q", field, detail)
+			}
+		}
+	}
+	// The inbox keeps the details for members whose access is current.
+	var title string
+	if err := owner.QueryRow(ctx, `SELECT title FROM notifications WHERE user_id = $1`, id).Scan(&title); err != nil || title != event.Title {
+		t.Fatalf("inbox title = %q, err %v", title, err)
 	}
 }
 
