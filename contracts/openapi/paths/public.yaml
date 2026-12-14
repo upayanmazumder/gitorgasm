@@ -30,8 +30,9 @@
       409 `organization_installed` when Gitorgasm is installed (use the public data routes),
       503 `public_reports_disabled` when the server has no public GitHub token, and
       429 `public_report_rate_limited` with `Retry-After` when the allowance of 5 requests per hour per visitor
-      or of 30 requests per hour per process is spent. The per-visitor allowance applies only when the
-      deployment can identify the visitor from the forwarded address.
+      or of 30 requests per hour per process is spent, or during the 5-minute cooldown after a failed report.
+      The per-visitor allowance applies only when the deployment can identify the visitor from the forwarded
+      address.
       503 `busy` when too many anonymous requests are in flight; retry later.
     security: []
     parameters:

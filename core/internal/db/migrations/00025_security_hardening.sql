@@ -1,7 +1,25 @@
 -- +goose Up
--- Tighten public_read policies from FOR ALL to FOR SELECT so DELETE cannot match them even
--- outside a read-only transaction, align app_installation_actors with app_installation_allowed,
--- and enforce single-use administration plans at the database level.
+-- Enforce single-use administration plans at the database level, tighten public_read policies
+-- from FOR ALL to FOR SELECT and align app_installation_actors with app_installation_allowed.
+
+-- Drain in-flight confirmations before deduplicating and match INSERT FK lock order.
+LOCK TABLE public.administration_operations IN SHARE ROW EXCLUSIVE MODE;
+
+WITH ranked AS (
+    SELECT id,
+           row_number() OVER (PARTITION BY plan_of ORDER BY created_at ASC, id ASC) AS rn
+    FROM public.administration_operations
+    WHERE plan_of IS NOT NULL
+)
+UPDATE public.administration_operations op
+SET plan_of = NULL
+FROM ranked
+WHERE op.id = ranked.id AND ranked.rn > 1;
+
+DROP INDEX IF EXISTS public.administration_operations_plan_of_idx;
+CREATE UNIQUE INDEX administration_operations_plan_of_uidx
+    ON public.administration_operations (plan_of)
+    WHERE plan_of IS NOT NULL;
 
 DROP POLICY public_read ON public.repositories;
 CREATE POLICY public_read ON public.repositories FOR SELECT TO gitorgasm_api, gitorgasm_worker
@@ -45,22 +63,6 @@ AS $function$
     WHERE public.app_installation_allowed(target_installation)
 $function$;
 -- +goose StatementEnd
-
-WITH ranked AS (
-    SELECT id,
-           row_number() OVER (PARTITION BY plan_of ORDER BY created_at ASC, id ASC) AS rn
-    FROM public.administration_operations
-    WHERE plan_of IS NOT NULL
-)
-UPDATE public.administration_operations op
-SET plan_of = NULL
-FROM ranked
-WHERE op.id = ranked.id AND ranked.rn > 1;
-
-DROP INDEX IF EXISTS public.administration_operations_plan_of_idx;
-CREATE UNIQUE INDEX administration_operations_plan_of_uidx
-    ON public.administration_operations (plan_of)
-    WHERE plan_of IS NOT NULL;
 
 -- +goose Down
 DROP INDEX IF EXISTS public.administration_operations_plan_of_uidx;

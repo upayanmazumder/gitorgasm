@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -28,7 +30,7 @@ func TestUpgradePreservesDeployedData(t *testing.T) {
 	}
 }
 
-func testUpgradeFromVersion(t *testing.T, version int64) {
+func openUpgradeDB(t *testing.T, maxConns int32) (*pgxpool.Pool, *goose.Provider) {
 	t.Helper()
 	base := os.Getenv("TEST_DATABASE_URL")
 	if base == "" {
@@ -43,10 +45,12 @@ func testUpgradeFromVersion(t *testing.T, version int64) {
 		t.Fatal(err)
 	}
 	if err := ProvisionRoles(ctx, admin, RolePasswords{}); err != nil {
+		_ = admin.Close(ctx)
 		t.Fatal(err)
 	}
 	name := "gitorgasm_upgrade_" + strings.ToLower(strings.ReplaceAll(secure.RandomToken()[:12], "-", "_"))
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		_ = admin.Close(ctx)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -62,13 +66,13 @@ func testUpgradeFromVersion(t *testing.T, version int64) {
 		t.Fatal(err)
 	}
 	u.Path = "/" + name
-	pool, err := Open(ctx, u.String(), Limits{MaxConns: 2})
+	pool, err := Open(ctx, u.String(), Limits{MaxConns: maxConns})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer func() { _ = sqlDB.Close() }()
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	files, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +85,13 @@ func testUpgradeFromVersion(t *testing.T, version int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return pool, provider
+}
+
+func testUpgradeFromVersion(t *testing.T, version int64) {
+	t.Helper()
+	ctx := t.Context()
+	pool, provider := openUpgradeDB(t, 2)
 	if _, err := provider.UpTo(ctx, version); err != nil {
 		t.Fatalf("apply deployed migration: %v", err)
 	}
@@ -245,5 +256,149 @@ func assertRepositoryPublicationUpgrade(t *testing.T, pool *pgxpool.Pool) {
 	}
 	if _, err := pool.Exec(ctx, `UPDATE contribution_runs SET completed_at = now() WHERE installation_id = 301`); err != nil {
 		t.Fatalf("old writer cannot close a run with no publication markers: %v", err)
+	}
+}
+
+func TestUpgradeDeduplicatesConcurrentPlanConfirmation(t *testing.T) {
+	ctx := t.Context()
+	pool, provider := openUpgradeDB(t, 6)
+	if _, err := provider.UpTo(ctx, 24); err != nil {
+		t.Fatalf("apply migration 24: %v", err)
+	}
+
+	var userID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO users (github_id, login) VALUES (201, 'existing-user') RETURNING id`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (github_id, login, type) VALUES (101, 'old-login', 'Organization')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO installations (github_id, account_id, repository_selection) VALUES (301, 101, 'all')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO user_installations (user_id, installation_id) VALUES ($1, 301)`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO administration_operations (
+			id, installation_id, account_id, actor_user_id, session_hash, idempotency_key, fingerprint,
+			kind, mode, status, target_count, created_at, started_at, completed_at, plan_expires_at
+		) VALUES (
+			'plan-1', 301, 101, $1, decode(repeat('ab', 32), 'hex'),
+			'10000000-0000-4000-8000-000000000001', decode(repeat('cd', 32), 'hex'),
+			'invite', 'plan', 'ready', 1,
+			now() - interval '2 minutes', now() - interval '2 minutes', now() - interval '1 minute', now() + interval '1 hour'
+		)
+	`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO administration_operations (
+			id, installation_id, account_id, actor_user_id, session_hash, idempotency_key, fingerprint,
+			kind, mode, plan_of, status, target_count, created_at
+		) VALUES (
+			'confirm-1', 301, 101, $1, decode(repeat('ab', 32), 'hex'),
+			'10000000-0000-4000-8000-000000000002', decode(repeat('cd', 32), 'hex'),
+			'invite', 'execute', 'plan-1', 'queued', 1, now() - interval '30 seconds'
+		)
+	`, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO administration_operations (
+			id, installation_id, account_id, actor_user_id, session_hash, idempotency_key, fingerprint,
+			kind, mode, plan_of, status, target_count, created_at
+		) VALUES (
+			'confirm-2', 301, 101, $1, decode(repeat('ab', 32), 'hex'),
+			'10000000-0000-4000-8000-000000000003', decode(repeat('cd', 32), 'hex'),
+			'invite', 'execute', 'plan-1', 'queued', 1, now()
+		)
+	`, userID); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		t.Fatal(err)
+	}
+
+	migrateCtx, cancelMigrate := context.WithCancel(ctx)
+	migrateDone := make(chan struct{})
+	var migrateErr error
+	defer func() {
+		cancelMigrate()
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		<-migrateDone
+	}()
+	go func() {
+		defer close(migrateDone)
+		migrateErr = Migrate(migrateCtx, pool, slog.New(slog.DiscardHandler))
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT FROM pg_locks
+				WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				  AND relation = 'public.administration_operations'::regclass
+				  AND NOT granted
+			)
+		`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-migrateDone:
+			t.Fatalf("upgrade finished before waiting for uncommitted duplicate insert: %v", migrateErr)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for upgrade to block on administration_operations lock")
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit concurrent duplicate insert: %v", err)
+	}
+	<-migrateDone
+	if migrateErr != nil {
+		t.Fatalf("upgrade failed with concurrent duplicate confirmation: %v", migrateErr)
+	}
+
+	rows, err := pool.Query(ctx, `SELECT id FROM administration_operations WHERE plan_of = 'plan-1' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(confirmed) != 1 || confirmed[0] != "confirm-1" {
+		t.Fatalf("confirmations for plan-1 = %q, want [confirm-1]", confirmed)
+	}
+
+	var cleared bool
+	if err := pool.QueryRow(ctx, `SELECT plan_of IS NULL FROM administration_operations WHERE id = 'confirm-2'`).Scan(&cleared); err != nil || !cleared {
+		t.Fatalf("confirm-2 plan_of cleared = %t (err = %v), want true", cleared, err)
+	}
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO administration_operations (
+			id, installation_id, account_id, actor_user_id, session_hash, idempotency_key, fingerprint,
+			kind, mode, plan_of, status, target_count
+		) VALUES (
+			'confirm-3', 301, 101, $1, decode(repeat('ab', 32), 'hex'),
+			'10000000-0000-4000-8000-000000000004', decode(repeat('cd', 32), 'hex'),
+			'invite', 'execute', 'plan-1', 'queued', 1
+		)
+	`, userID)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("post-upgrade duplicate confirmation = %v, want unique violation 23505", err)
 	}
 }
