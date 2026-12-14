@@ -40,7 +40,10 @@ func (h *Handler) RequestReport(w http.ResponseWriter, r *http.Request) {
 			response.JSON(w, http.StatusOK, statusOf(*rep))
 			return
 		case rep.Status == publicreports.StatusFailed && rep.FinishedAt != nil && rep.FinishedAt.After(h.Now().Add(-failedReportCooldown)):
-			response.JSON(w, http.StatusOK, statusOf(*rep))
+			retry := rep.FinishedAt.Add(failedReportCooldown).Sub(h.Now())
+			seconds := max(int64(retry.Seconds())+1, 1)
+			w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+			response.Error(w, r, http.StatusTooManyRequests, "public_report_rate_limited", "report recently failed; try again later")
 			return
 		}
 	}

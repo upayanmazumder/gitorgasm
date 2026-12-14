@@ -47,3 +47,23 @@ func TestPublicReportLimitIsGlobalWhenVisitorIsUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicReportFailedCooldownReturns429WithRetryAfter(t *testing.T) {
+	h := newHarness(t)
+	h.server.Cfg.GitHubPublicToken = "token"
+	h.srv = h.server.Handler()
+
+	h.exec(`INSERT INTO public_reports (login_key, login, status, requested_at, finished_at, error_code)
+		VALUES ('brokenorg', 'brokenorg', 'failed', now() - interval '2 minutes', now() - interval '1 minute', 'not_found')`)
+
+	rec := h.do("POST", "/v1/public/organizations/brokenorg/report", "", nil, map[string]string{"Origin": appOrigin})
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("recent failed report = %d Retry-After %q, want 429 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+
+	h.exec(`UPDATE public_reports SET finished_at = now() - interval '10 minutes' WHERE login_key = 'brokenorg'`)
+	rec = h.do("POST", "/v1/public/organizations/brokenorg/report", "", nil, map[string]string{"Origin": appOrigin})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expired cooldown = %d, want 202", rec.Code)
+	}
+}

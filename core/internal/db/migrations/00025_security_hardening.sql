@@ -46,6 +46,17 @@ AS $function$
 $function$;
 -- +goose StatementEnd
 
+WITH ranked AS (
+    SELECT id,
+           row_number() OVER (PARTITION BY plan_of ORDER BY created_at ASC, id ASC) AS rn
+    FROM public.administration_operations
+    WHERE plan_of IS NOT NULL
+)
+UPDATE public.administration_operations op
+SET plan_of = NULL
+FROM ranked
+WHERE op.id = ranked.id AND ranked.rn > 1;
+
 DROP INDEX IF EXISTS public.administration_operations_plan_of_idx;
 CREATE UNIQUE INDEX administration_operations_plan_of_uidx
     ON public.administration_operations (plan_of)

@@ -155,11 +155,6 @@ func (s *Handler) snapshotAttempt(ctx context.Context, id, userID int64, decoded
 					return errScorerSlotNeeded
 				}
 			}
-			if !isDefaultPresetQuery(decoded) {
-				if err := s.Scorer.ValidateReserved(ctx, run.reserved, query); err != nil {
-					return err
-				}
-			}
 			login, err := tenancy.InstallationLogin(ctx, tx, id, userID)
 			if err != nil {
 				return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ func TestClassifyRateLimits(t *testing.T) {
 		wait   time.Duration
 	}{
 		{"retry-after without reset", 403, map[string]string{"Retry-After": "30", "X-RateLimit-Remaining": "0"}, `{}`, KindRateLimited, 30 * time.Second},
+		{"retry-after zero clamps to one second", 429, map[string]string{"Retry-After": "0"}, `{}`, KindRateLimited, time.Second},
+		{"retry-after caps at one hour", 429, map[string]string{"Retry-After": "86400"}, `{}`, KindRateLimited, time.Hour},
 		{"honor a later primary reset", 429, map[string]string{"Retry-After": "30", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(now.Unix()+90, 10)}, `{}`, KindRateLimited, 91 * time.Second},
 		{"honor a later secondary deadline", 403, map[string]string{"Retry-After": "120", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(now.Unix()+90, 10)}, `{}`, KindRateLimited, 120 * time.Second},
 		{"primary limit waits for reset", 403, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": strconv.FormatInt(now.Unix()+90, 10)}, `{}`, KindRateLimited, 91 * time.Second},
@@ -65,8 +68,34 @@ func TestLinksOutsideAPIHostAreRefused(t *testing.T) {
 	if _, err := c.newRequest(t.Context(), "GET", "https://api.github.com.evil.example/x", nil); err == nil {
 		t.Fatal("followed a look-alike host")
 	}
+	if _, err := c.newRequest(t.Context(), "GET", ".evil.example/x", nil); err == nil {
+		t.Fatal("accepted a schemeless host-suffix path")
+	}
+	if _, err := c.newRequest(t.Context(), "GET", "//evil.example/x", nil); err == nil {
+		t.Fatal("accepted a protocol-relative path")
+	}
 	if _, err := c.newRequest(t.Context(), "GET", "https://api.github.com/installation/repositories?page=2", nil); err != nil {
 		t.Fatalf("refused a valid link: %v", err)
+	}
+}
+
+func TestRedirectOutsideAPIHostIsRefused(t *testing.T) {
+	outside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer outside.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, outside.URL+"/leak", http.StatusFound)
+	}))
+	defer api.Close()
+
+	c := New(&config.GitHub{APIBaseURL: api.URL, RequestTimeout: time.Second})
+	req, err := c.newRequest(t.Context(), http.MethodGet, "/redirect", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.do(t.Context(), "test", "app", req, nil); err == nil {
+		t.Fatal("followed redirect outside API host")
 	}
 }
 

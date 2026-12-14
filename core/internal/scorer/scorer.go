@@ -176,18 +176,6 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 		return err
 	}
 	defer release()
-	return r.validateQuery(ctx, query)
-}
-
-// ValidateReserved checks a query using an existing reservation without acquiring a second slot.
-func (r *Runner) ValidateReserved(ctx context.Context, reserved *Reservation, query json.RawMessage) error {
-	if reserved == nil || reserved.release == nil {
-		return errors.New("score query validation: reservation already consumed")
-	}
-	return r.validateQuery(ctx, query)
-}
-
-func (r *Runner) validateQuery(ctx context.Context, query json.RawMessage) error {
 	ctx, cancel := context.WithTimeout(ctx, validateTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.bin, "--validate-query") //nolint:gosec // binary path comes from validated config

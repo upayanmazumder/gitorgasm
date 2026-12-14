@@ -155,6 +155,5 @@ func (w *Worker) preserveSource(ctx context.Context, conn *pgxpool.Conn, source 
 	}); err != nil {
 		return err
 	}
-	// Return an error rather than snoozing forever so River's backoff and MaxAttempts bound retries.
-	return fmt.Errorf("incremental ingest: source %s on repository %d is currently inaccessible", source.SourceScope, source.RepositoryID)
+	return river.JobSnooze(time.Minute)
 }
