@@ -104,6 +104,14 @@ func UpsertScoringPreset(ctx context.Context, tx pgx.Tx, installationID, userID 
 	saved, err := queries.UpsertScoringPreset(ctx, tx, scoresdb.UpsertScoringPresetParams{
 		InstallationID: installationID, Name: name, Query: query, MaxPresets: MaxScoringPresets, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
+		// A grant revoked after lockPresets also yields no row; that is a missing organization, not a full one.
+		granted, accessErr := queries.HasPresetAccess(ctx, tx, scoresdb.HasPresetAccessParams{InstallationID: installationID, UserID: userID})
+		if accessErr != nil {
+			return preset, 0, accessErr
+		}
+		if !granted {
+			return preset, 0, store.ErrNotFound
+		}
 		return preset, 0, ErrPresetLimit
 	}
 	if err != nil {

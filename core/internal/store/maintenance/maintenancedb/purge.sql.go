@@ -82,7 +82,7 @@ func (q *Queries) PurgeExpiredSessions(ctx context.Context, db DBTX, arg PurgeEx
 }
 
 const purgeStalePublicReports = `-- name: PurgeStalePublicReports :execrows
-DELETE FROM public_reports WHERE login_key IN (
+DELETE FROM public_reports WHERE requested_at < $1::timestamptz AND login_key IN (
   SELECT login_key FROM public_reports WHERE requested_at < $1::timestamptz LIMIT $2::bigint)
 `
 
@@ -91,6 +91,7 @@ type PurgeStalePublicReportsParams struct {
 	Batch  int64
 }
 
+// The outer age check is re-evaluated against a row a concurrent re-request refreshed, so it survives.
 func (q *Queries) PurgeStalePublicReports(ctx context.Context, db DBTX, arg PurgeStalePublicReportsParams) (int64, error) {
 	result, err := db.Exec(ctx, purgeStalePublicReports, arg.Before, arg.Batch)
 	if err != nil {

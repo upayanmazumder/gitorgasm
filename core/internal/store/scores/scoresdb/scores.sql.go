@@ -761,7 +761,7 @@ INSERT INTO scoring_presets (installation_id, name, query)
 SELECT $1::bigint, $2::text, $3::jsonb
 WHERE ((SELECT count(*) FROM scoring_presets WHERE installation_id = $1) < $4::bigint
 	OR EXISTS (SELECT 1 FROM scoring_presets WHERE installation_id = $1 AND name = $2))
-	-- lockPresets proves access first, so a missing row here still means the preset limit
+	-- A missing row means the preset limit, or a grant revoked after lockPresets; the caller tells them apart.
 	AND EXISTS (SELECT 1 FROM user_installations ui
 		WHERE ui.installation_id = $1::bigint AND ui.user_id = $5)
 ON CONFLICT (installation_id, name) DO UPDATE SET query = EXCLUDED.query, updated_at = now()

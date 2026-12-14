@@ -10,7 +10,8 @@ DELETE FROM webhook_deliveries WHERE delivery_id IN (
    LIMIT sqlc.arg(batch)::bigint);
 
 -- name: PurgeStalePublicReports :execrows
-DELETE FROM public_reports WHERE login_key IN (
+-- The outer age check is re-evaluated against a row a concurrent re-request refreshed, so it survives.
+DELETE FROM public_reports WHERE requested_at < sqlc.arg(before)::timestamptz AND login_key IN (
   SELECT login_key FROM public_reports WHERE requested_at < sqlc.arg(before)::timestamptz LIMIT sqlc.arg(batch)::bigint);
 
 -- name: LiveInstallations :many

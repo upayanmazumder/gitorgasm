@@ -35,7 +35,7 @@ INSERT INTO scoring_presets (installation_id, name, query)
 SELECT sqlc.arg(installation_id)::bigint, sqlc.arg(name)::text, sqlc.arg(query)::jsonb
 WHERE ((SELECT count(*) FROM scoring_presets WHERE installation_id = sqlc.arg(installation_id)) < sqlc.arg(max_presets)::bigint
 	OR EXISTS (SELECT 1 FROM scoring_presets WHERE installation_id = sqlc.arg(installation_id) AND name = sqlc.arg(name)))
-	-- lockPresets proves access first, so a missing row here still means the preset limit
+	-- A missing row means the preset limit, or a grant revoked after lockPresets; the caller tells them apart.
 	AND EXISTS (SELECT 1 FROM user_installations ui
 		WHERE ui.installation_id = sqlc.arg(installation_id)::bigint AND ui.user_id = sqlc.arg(user_id))
 ON CONFLICT (installation_id, name) DO UPDATE SET query = EXCLUDED.query, updated_at = now()
