@@ -64,6 +64,23 @@ test('another account on the same device gets none of the last account saved pag
   await expectOfflineScreen(page, context);
 });
 
+test('a read slower than the offline timeout still arrives when nothing is saved', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await page.goto('/organizations');
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await context.addCookies([{ name: 'fixture_slow', value: '1', url: baseURL! }]);
+  await page.reload();
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await expect(page.getByRole('button', { name: '3 unread notifications' })).toBeVisible({
+    timeout: 15_000,
+  });
+});
+
 test('starting a sign-in clears the saved pages', async ({ page, context }) => {
   await saveOverview(page);
   await page.goto('/api/v1/auth/login');

@@ -514,6 +514,11 @@ createServer((req, res) => {
     const payload = route(req, url, body);
     if (payload === undefined) return send(404, { code: 'not_found', message: 'not found' });
     if (payload instanceof Reply) return send(payload.status, payload.body);
+    // A browser context can ask for a slow inbox read, longer than the service worker's 4 s timeout.
+    const slow =
+      url.pathname === '/v1/notifications' &&
+      /(?:^|;\s*)fixture_slow=1/.test(req.headers.cookie ?? '');
+    if (slow) return setTimeout(() => send(200, payload), 6_000);
     send(200, payload);
   });
 }).listen(PORT, '127.0.0.1', () => console.log(`fixture API on ${PORT}`));

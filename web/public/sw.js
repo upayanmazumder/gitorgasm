@@ -89,25 +89,31 @@ async function stamp(response) {
   return new Response(body, { status: response.status, statusText: response.statusText, headers });
 }
 
-async function apiData(request) {
+async function remember(request, response, startedIn) {
   const url = new URL(request.url);
+  if (response.status === 200 && url.pathname === '/api/v1/me') {
+    await bindOwner(response);
+    await save(DATA, request, await stamp(response), epoch);
+  } else if (response.status === 200) {
+    await save(DATA, request, await stamp(response), startedIn);
+  } else if (response.status === 401 && url.pathname === '/api/v1/me') {
+    // A signed-out device keeps nothing of the last person's data.
+    await clearUserData();
+  }
+  return response;
+}
+
+// A saved copy answers a network failure or a read slower than DATA_TIMEOUT_MS. Without one, a slow
+// read is still awaited: live GitHub reads can take longer than the timeout and must not fail.
+async function apiData(request) {
   const startedIn = epoch;
+  const network = fetch(request).then(response => remember(request, response, startedIn));
+  network.catch(() => {});
   try {
-    const response = await withTimeout(fetch(request), DATA_TIMEOUT_MS);
-    if (response.status === 200 && url.pathname === '/api/v1/me') {
-      await bindOwner(response);
-      await save(DATA, request, await stamp(response), epoch);
-    } else if (response.status === 200) {
-      await save(DATA, request, await stamp(response), startedIn);
-    } else if (response.status === 401 && url.pathname === '/api/v1/me') {
-      // A signed-out device keeps nothing of the last person's data.
-      await clearUserData();
-    }
-    return response;
-  } catch (error) {
+    return await withTimeout(network, DATA_TIMEOUT_MS);
+  } catch {
     const cached = await caches.match(request, { cacheName: DATA });
-    if (cached) return cached;
-    throw error;
+    return cached ?? network;
   }
 }
 
