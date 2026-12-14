@@ -1,6 +1,7 @@
 package notifications
 
 import (
+	"errors"
 	"log/slog"
 	"slices"
 	"testing"
@@ -137,6 +138,67 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 		InstallationID: 30, VerifiedAfter: since, Category: "org_scores_ready", DedupeKey: "scores:30:1", Title: "t", Body: "b", URL: "/"})
 	if err != nil || len(solo) != 1 || solo[0].UserID != users["builtin"] {
 		t.Fatalf("personal account recipients = %v, err %v", solo, err)
+	}
+}
+
+func TestFanOutWaitsForAPendingPeopleSync(t *testing.T) {
+	owner := testdb.New(t)
+	ctx := t.Context()
+	system := storenotifications.NewSystem(testdb.System(t, owner))
+	inst := &models.Installation{ID: 10, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme", Type: "Organization"}}
+	if err := tenancy.UpsertInstallation(ctx, owner, inst); err != nil {
+		t.Fatal(err)
+	}
+	id, err := identity.UpsertUser(ctx, owner, &models.User{ID: 1, Login: "removed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tenancy.ReplaceUserInstallations(ctx, owner, id, []int64{10}); err != nil {
+		t.Fatal(err)
+	}
+	// GitHub removed the member; the webhook queued a people sync that has not run yet, so the mirror
+	// still lists them.
+	if _, err := owner.Exec(ctx, `INSERT INTO organization_members (installation_id, github_user_id, login, role)
+		VALUES (10, 1, 'removed', 'member')`); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := queue.NewInsertClient(testdb.Worker(t, owner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.Insert(ctx, queue.SyncPeople{InstallationID: 10}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	worker := &InstallationWorker{Notifications: system, Log: slog.New(slog.DiscardHandler), GrantMaxAge: time.Hour}
+	job := &river.Job[queue.NotifyInstallation]{JobRow: &rivertype.JobRow{CreatedAt: time.Now()}, Args: ScoresReady(10, "acme", 1)}
+	var snooze *river.JobSnoozeError
+	if err := worker.Work(ctx, job); !errors.As(err, &snooze) {
+		t.Fatalf("with a pending people sync: err = %v, want a snooze", err)
+	}
+	var rows int
+	if err := owner.QueryRow(ctx, `SELECT count(*) FROM notifications`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("notified during a pending people sync: %d rows, err %v", rows, err)
+	}
+
+	// An event that waited past the patience is dropped, not sent on stale membership.
+	job.CreatedAt = time.Now().Add(-25 * time.Hour)
+	var cancel *river.JobCancelError
+	if err := worker.Work(ctx, job); !errors.As(err, &cancel) {
+		t.Fatalf("after the patience: err = %v, want a cancel", err)
+	}
+
+	// The sync finished and removed the member: the event reaches nobody.
+	if _, err := owner.Exec(ctx, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'sync_people';
+		DELETE FROM organization_members WHERE github_user_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	job.CreatedAt = time.Now()
+	if err := worker.Work(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.QueryRow(ctx, `SELECT count(*) FROM notifications`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("a removed member was notified: %d rows, err %v", rows, err)
 	}
 }
 

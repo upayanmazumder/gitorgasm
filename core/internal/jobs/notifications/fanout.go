@@ -18,6 +18,10 @@ import (
 const (
 	sendConcurrency = 4
 	sendTimeout     = 10 * time.Second
+	// peopleSyncRecheck and peopleSyncPatience bound how long an organization event waits for a
+	// pending people sync; after the patience it is dropped rather than sent on stale membership.
+	peopleSyncRecheck  = 30 * time.Second
+	peopleSyncPatience = 24 * time.Hour
 )
 
 // Delivery holds what every fan-out worker needs. A nil Push skips sending; the inbox row is the record.
@@ -92,6 +96,18 @@ func (w *InstallationWorker) Work(ctx context.Context, job *river.Job[queue.Noti
 	a := job.Args
 	if !storenotifications.IsOrgCategory(a.Category) {
 		return river.JobCancel(errors.New("notify_installation: not an organization category"))
+	}
+	// A member removal queues a people sync and changes organization_members only when it finishes.
+	// Wait for it, so a person removed minutes ago gets nothing about the organization.
+	pending, err := w.Notifications.PeopleSyncPending(ctx, a.InstallationID)
+	if err != nil {
+		return err
+	}
+	if pending {
+		if time.Since(job.CreatedAt) > peopleSyncPatience {
+			return river.JobCancel(errors.New("notify_installation: people sync did not settle in time"))
+		}
+		return river.JobSnooze(peopleSyncRecheck)
 	}
 	recipients, err := w.Notifications.FanOutInstallation(ctx, storenotifications.InstallationFanOut{
 		InstallationID: a.InstallationID, VerifiedAfter: time.Now().Add(-w.GrantMaxAge),
