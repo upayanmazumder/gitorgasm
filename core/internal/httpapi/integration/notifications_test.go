@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 )
@@ -218,6 +219,45 @@ func TestNotificationsAreUserScoped(t *testing.T) {
 	}
 	if err := h.pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'notify_announcement'`).Scan(&queued); err != nil || queued != 1 {
 		t.Fatalf("announcement jobs = %d, err %v", queued, err)
+	}
+}
+
+func TestOrganizationNotificationsHideWhenAccessEnds(t *testing.T) {
+	h := newHarness(t)
+	alice := h.seedTenant(1, "acme", 100, 10, "api")
+	var aliceID, orgRow int64
+	if err := h.pool.QueryRow(t.Context(), `SELECT id FROM users WHERE github_id = 1`).Scan(&aliceID); err != nil {
+		t.Fatal(err)
+	}
+	h.exec(`INSERT INTO notifications (user_id, installation_id, category, title, body, url, dedupe_key)
+		VALUES ($1, 10, 'org_weekly_digest', 'Last week in acme', '12 commits', '/organizations/acme', 'org'),
+		       ($1, NULL, 'product_update', 'Hello', 'b', '/', 'global')`, aliceID)
+	if err := h.pool.QueryRow(t.Context(), `SELECT id FROM notifications WHERE dedupe_key = 'org'`).Scan(&orgRow); err != nil {
+		t.Fatal(err)
+	}
+	if got := decode[notificationPage](t, h.do("GET", "/v1/notifications", alice, nil, nil)); len(got.Data) != 2 || got.UnreadCount != 2 {
+		t.Fatalf("with access = %+v", got)
+	}
+
+	// GitHub no longer confirms Alice's grant: the organization's notification, its body included,
+	// leaves her inbox and its counts, and she cannot touch it.
+	h.exec(`DELETE FROM user_installations WHERE user_id = $1`, aliceID)
+	got := decode[notificationPage](t, h.do("GET", "/v1/notifications", alice, nil, nil))
+	if len(got.Data) != 1 || got.Data[0].Title != "Hello" || got.UnreadCount != 1 || got.Page.TotalItems != 1 {
+		t.Fatalf("after access ends = %+v", got)
+	}
+	if got := decode[notificationPage](t, h.do("GET", "/v1/notifications?unread=true", alice, nil, nil)); got.Page.TotalItems != 1 {
+		t.Fatalf("unread after access ends = %+v", got)
+	}
+	if rec := h.do("POST", "/v1/notifications/"+itoa(orgRow)+"/read", alice, nil, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusNotFound {
+		t.Fatalf("mark hidden read = %d, want 404", rec.Code)
+	}
+	if rec := h.do("POST", "/v1/notifications/read-all", alice, nil, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusNoContent {
+		t.Fatalf("read all = %d", rec.Code)
+	}
+	var hiddenRead *time.Time
+	if err := h.pool.QueryRow(t.Context(), `SELECT read_at FROM notifications WHERE id = $1`, orgRow).Scan(&hiddenRead); err != nil || hiddenRead != nil {
+		t.Fatalf("read-all touched a hidden notification: %v, err %v", hiddenRead, err)
 	}
 }
 

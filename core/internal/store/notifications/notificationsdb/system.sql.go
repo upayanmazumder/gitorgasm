@@ -87,11 +87,18 @@ WITH members AS (
 			true)::boolean AS push
 	FROM user_installations ui
 	JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+	JOIN accounts a ON a.github_id = i.account_id
+	JOIN users u ON u.id = ui.user_id
 	WHERE ui.installation_id = $2::bigint
+	  AND ui.verified_at >= $3::timestamptz
+	  AND CASE WHEN a.type = 'Organization'
+	           THEN EXISTS (SELECT FROM organization_members m
+	                         WHERE m.installation_id = ui.installation_id AND m.github_user_id = u.github_id)
+	           ELSE a.github_id = u.github_id END
 ), inserted AS (
 	INSERT INTO notifications (user_id, installation_id, category, title, body, url, dedupe_key)
-	SELECT m.user_id, $2::bigint, $1::text, $3::text,
-		$4::text, $5::text, $6::text
+	SELECT m.user_id, $2::bigint, $1::text, $4::text,
+		$5::text, $6::text, $7::text
 	FROM members m WHERE m.inbox
 	ON CONFLICT (user_id, dedupe_key) DO NOTHING
 	RETURNING user_id
@@ -102,6 +109,7 @@ SELECT inserted.user_id, m.push FROM inserted JOIN members m ON m.user_id = inse
 type FanOutInstallationParams struct {
 	Category       string
 	InstallationID int64
+	VerifiedAfter  time.Time
 	Title          string
 	Body           string
 	Url            string
@@ -114,12 +122,16 @@ type FanOutInstallationRow struct {
 }
 
 // System queries. They run on the BYPASSRLS system pool and only through System's fixed methods.
+// Recipients hold a grant that GitHub confirmed after verified_after, and are still members: in the
+// synced member list of an organization, or the owner of a personal account. A grant left behind by
+// someone who lost access and never came back gets nothing.
 // Preference order: the organization override, then the account default, then on.
 // Only new inbox rows push, so a repeated job pushes nothing twice.
 func (q *Queries) FanOutInstallation(ctx context.Context, db DBTX, arg FanOutInstallationParams) ([]FanOutInstallationRow, error) {
 	rows, err := db.Query(ctx, fanOutInstallation,
 		arg.Category,
 		arg.InstallationID,
+		arg.VerifiedAfter,
 		arg.Title,
 		arg.Body,
 		arg.Url,

@@ -81,6 +81,7 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 		Deliveries: webhooks.NewSystem(systemPool), Maintenance: maintenanceStore,
 		SoftStopTimeout: softStop, PublicToken: cfg.GitHubPublicToken,
 		Notifications: notifications.NewSystem(systemPool), Push: sender, ReleaseRepository: cfg.ReleaseRepository,
+		GrantMaxAge: cfg.SessionTTL,
 	})
 	if err != nil {
 		return err

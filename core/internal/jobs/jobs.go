@@ -49,6 +49,9 @@ type WorkerOptions struct {
 	Push *push.Sender
 	// ReleaseRepository is the owner/repo whose GitHub Releases become release notes.
 	ReleaseRepository string
+	// GrantMaxAge bounds how long ago GitHub must have confirmed a member's grant for them to receive
+	// organization notifications. The worker passes SESSION_TTL.
+	GrantMaxAge time.Duration
 	// SoftStopTimeout lets running jobs finish before their contexts are cancelled.
 	SoftStopTimeout time.Duration
 }
@@ -70,7 +73,7 @@ func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) 
 	river.AddWorker(workers, &maintenance.PurgeSessionsWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &maintenance.PurgeWebhookDeliveriesWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &maintenance.PurgePublicReportsWorker{Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
-	delivery := notifyjobs.Delivery{Notifications: opts.Notifications, Push: opts.Push, Log: opts.Logger}
+	delivery := notifyjobs.Delivery{Notifications: opts.Notifications, Push: opts.Push, Log: opts.Logger, GrantMaxAge: opts.GrantMaxAge}
 	river.AddWorker(workers, &notifyjobs.InstallationWorker{Delivery: delivery})
 	river.AddWorker(workers, &notifyjobs.AnnouncementWorker{Delivery: delivery})
 	river.AddWorker(workers, &notifyjobs.UserWorker{Delivery: delivery})

@@ -1668,7 +1668,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the caller's notifications, newest first. */
+        /**
+         * List the caller's notifications, newest first.
+         * @description An organization notification is listed, counted and markable only while the caller can access
+         *     that organization. Organization events reach only members whose access GitHub confirmed within
+         *     the session lifetime.
+         */
         get: {
             parameters: {
                 query?: {

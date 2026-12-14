@@ -40,14 +40,16 @@ type Recipient struct {
 	Push   bool
 }
 
-// InstallationFanOut is one organization event for every member of the installation.
+// InstallationFanOut is one organization event for every current member of the installation.
 type InstallationFanOut struct {
 	InstallationID int64
-	Category       string
-	DedupeKey      string
-	Title          string
-	Body           string
-	URL            string
+	// VerifiedAfter excludes grants that GitHub has not confirmed since then.
+	VerifiedAfter time.Time
+	Category      string
+	DedupeKey     string
+	Title         string
+	Body          string
+	URL           string
 }
 
 // Message is a notification for one user.
@@ -99,7 +101,7 @@ func Clip(s string, n int) string {
 func (s *System) FanOutInstallation(ctx context.Context, in InstallationFanOut) ([]Recipient, error) {
 	rows, err := queries.FanOutInstallation(ctx, s.pool, notificationsdb.FanOutInstallationParams{
 		Category: in.Category, InstallationID: in.InstallationID, Title: Clip(in.Title, MaxTitle),
-		Body: Clip(in.Body, MaxBody), Url: in.URL, DedupeKey: in.DedupeKey})
+		Body: Clip(in.Body, MaxBody), Url: in.URL, DedupeKey: in.DedupeKey, VerifiedAfter: in.VerifiedAfter})
 	if err != nil {
 		return nil, err
 	}

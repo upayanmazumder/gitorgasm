@@ -11,8 +11,12 @@ import (
 )
 
 const countNotifications = `-- name: CountNotifications :one
-SELECT count(*) FROM notifications
-WHERE user_id = $1::bigint AND (NOT $2::boolean OR read_at IS NULL)
+SELECT count(*) FROM notifications n
+WHERE n.user_id = $1::bigint AND (NOT $2::boolean OR n.read_at IS NULL)
+	AND (n.installation_id IS NULL OR EXISTS (
+		SELECT FROM user_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id))
 `
 
 type CountNotificationsParams struct {
@@ -28,7 +32,12 @@ func (q *Queries) CountNotifications(ctx context.Context, db DBTX, arg CountNoti
 }
 
 const countUnread = `-- name: CountUnread :one
-SELECT count(*) FROM notifications WHERE user_id = $1::bigint AND read_at IS NULL
+SELECT count(*) FROM notifications n
+WHERE n.user_id = $1::bigint AND n.read_at IS NULL
+	AND (n.installation_id IS NULL OR EXISTS (
+		SELECT FROM user_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id))
 `
 
 func (q *Queries) CountUnread(ctx context.Context, db DBTX, userID int64) (int64, error) {
@@ -97,6 +106,7 @@ LEFT JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at I
 LEFT JOIN accounts a ON a.github_id = i.account_id
 WHERE n.user_id = $1::bigint
 	AND (NOT $2::boolean OR n.read_at IS NULL)
+	AND (n.installation_id IS NULL OR i.github_id IS NOT NULL)
 ORDER BY n.created_at DESC, n.id DESC
 OFFSET $3::bigint LIMIT $4::bigint
 `
@@ -120,7 +130,8 @@ type ListNotificationsRow struct {
 }
 
 // API queries. They run under store.WithUser; RLS confines every row to app.user_id, and each
-// query names the user too.
+// query names the user too. An organization notification is visible only while the caller still
+// holds a grant on a live installation, so losing access hides its title and body too.
 // The organization login resolves only through the caller's current grant.
 func (q *Queries) ListNotifications(ctx context.Context, db DBTX, arg ListNotificationsParams) ([]ListNotificationsRow, error) {
 	rows, err := db.Query(ctx, listNotifications,
@@ -202,7 +213,12 @@ func (q *Queries) ListPreferences(ctx context.Context, db DBTX, userID int64) ([
 }
 
 const markAllNotificationsRead = `-- name: MarkAllNotificationsRead :exec
-UPDATE notifications SET read_at = now() WHERE user_id = $1::bigint AND read_at IS NULL
+UPDATE notifications n SET read_at = now()
+WHERE n.user_id = $1::bigint AND n.read_at IS NULL
+	AND (n.installation_id IS NULL OR EXISTS (
+		SELECT FROM user_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id))
 `
 
 func (q *Queries) MarkAllNotificationsRead(ctx context.Context, db DBTX, userID int64) error {
@@ -211,8 +227,12 @@ func (q *Queries) MarkAllNotificationsRead(ctx context.Context, db DBTX, userID 
 }
 
 const markNotificationRead = `-- name: MarkNotificationRead :execrows
-UPDATE notifications SET read_at = coalesce(read_at, now())
-WHERE id = $1::bigint AND user_id = $2::bigint
+UPDATE notifications n SET read_at = coalesce(n.read_at, now())
+WHERE n.id = $1::bigint AND n.user_id = $2::bigint
+	AND (n.installation_id IS NULL OR EXISTS (
+		SELECT FROM user_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id))
 `
 
 type MarkNotificationReadParams struct {
@@ -220,7 +240,7 @@ type MarkNotificationReadParams struct {
 	UserID int64
 }
 
-// A read notification keeps its first read time, but still counts as found.
+// A read notification keeps its first read time, but still counts as found. A hidden one is not found.
 func (q *Queries) MarkNotificationRead(ctx context.Context, db DBTX, arg MarkNotificationReadParams) (int64, error) {
 	result, err := db.Exec(ctx, markNotificationRead, arg.ID, arg.UserID)
 	if err != nil {

@@ -1,5 +1,6 @@
 -- API queries. They run under store.WithUser; RLS confines every row to app.user_id, and each
--- query names the user too.
+-- query names the user too. An organization notification is visible only while the caller still
+-- holds a grant on a live installation, so losing access hides its title and body too.
 
 -- name: ListNotifications :many
 -- The organization login resolves only through the caller's current grant.
@@ -10,23 +11,42 @@ LEFT JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at I
 LEFT JOIN accounts a ON a.github_id = i.account_id
 WHERE n.user_id = sqlc.arg(user_id)::bigint
 	AND (NOT sqlc.arg(unread_only)::boolean OR n.read_at IS NULL)
+	AND (n.installation_id IS NULL OR i.github_id IS NOT NULL)
 ORDER BY n.created_at DESC, n.id DESC
 OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint;
 
 -- name: CountNotifications :one
-SELECT count(*) FROM notifications
-WHERE user_id = sqlc.arg(user_id)::bigint AND (NOT sqlc.arg(unread_only)::boolean OR read_at IS NULL);
+SELECT count(*) FROM notifications n
+WHERE n.user_id = sqlc.arg(user_id)::bigint AND (NOT sqlc.arg(unread_only)::boolean OR n.read_at IS NULL)
+	AND (n.installation_id IS NULL OR EXISTS (
+		SELECT FROM user_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id));
 
 -- name: CountUnread :one
-SELECT count(*) FROM notifications WHERE user_id = sqlc.arg(user_id)::bigint AND read_at IS NULL;
+SELECT count(*) FROM notifications n
+WHERE n.user_id = sqlc.arg(user_id)::bigint AND n.read_at IS NULL
+	AND (n.installation_id IS NULL OR EXISTS (
+		SELECT FROM user_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id));
 
 -- name: MarkNotificationRead :execrows
--- A read notification keeps its first read time, but still counts as found.
-UPDATE notifications SET read_at = coalesce(read_at, now())
-WHERE id = sqlc.arg(id)::bigint AND user_id = sqlc.arg(user_id)::bigint;
+-- A read notification keeps its first read time, but still counts as found. A hidden one is not found.
+UPDATE notifications n SET read_at = coalesce(n.read_at, now())
+WHERE n.id = sqlc.arg(id)::bigint AND n.user_id = sqlc.arg(user_id)::bigint
+	AND (n.installation_id IS NULL OR EXISTS (
+		SELECT FROM user_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id));
 
 -- name: MarkAllNotificationsRead :exec
-UPDATE notifications SET read_at = now() WHERE user_id = sqlc.arg(user_id)::bigint AND read_at IS NULL;
+UPDATE notifications n SET read_at = now()
+WHERE n.user_id = sqlc.arg(user_id)::bigint AND n.read_at IS NULL
+	AND (n.installation_id IS NULL OR EXISTS (
+		SELECT FROM user_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id));
 
 -- name: ListPreferences :many
 -- An override for an organization the caller can no longer access has a null login.
