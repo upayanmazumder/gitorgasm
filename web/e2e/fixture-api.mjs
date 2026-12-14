@@ -514,10 +514,12 @@ createServer((req, res) => {
     const payload = route(req, url, body);
     if (payload === undefined) return send(404, { code: 'not_found', message: 'not found' });
     if (payload instanceof Reply) return send(payload.status, payload.body);
-    // A browser context can ask for a slow inbox read, longer than the service worker's 4 s timeout.
+    // A browser context can ask for a slow inbox read, longer than the service worker's 4 s timeout,
+    // or for a slow /v1/me that lands after another account signed in.
+    const cookie = req.headers.cookie ?? '';
     const slow =
-      url.pathname === '/v1/notifications' &&
-      /(?:^|;\s*)fixture_slow=1/.test(req.headers.cookie ?? '');
+      (url.pathname === '/v1/notifications' && /(?:^|;\s*)fixture_slow=1/.test(cookie)) ||
+      (url.pathname === '/v1/me' && /(?:^|;\s*)fixture_slow_me=1/.test(cookie));
     if (slow) return setTimeout(() => send(200, payload), 6_000);
     send(200, payload);
   });

@@ -112,6 +112,19 @@ func (s *System) FanOutInstallation(ctx context.Context, in InstallationFanOut) 
 	return out, nil
 }
 
+// PeopleSyncPending reports whether a people sync of the installation is queued or running. A member
+// removal reaches organization_members only through that job, so fan-out waits for it.
+func (s *System) PeopleSyncPending(ctx context.Context, installationID int64) (bool, error) {
+	var pending bool
+	// sqlc cannot express: river_job tables are not in the migrations schema
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT FROM river_job
+		 WHERE kind = 'sync_people' AND (args->>'installation_id')::bigint = $1
+		   AND state IN ('available', 'pending', 'retryable', 'running', 'scheduled'))`,
+		installationID).Scan(&pending)
+	return pending, err
+}
+
 // FanOutAnnouncement inserts the announcement into every user's inbox that allows its category.
 func (s *System) FanOutAnnouncement(ctx context.Context, announcementID int64) ([]Recipient, error) {
 	rows, err := queries.FanOutAnnouncement(ctx, s.pool, announcementID)

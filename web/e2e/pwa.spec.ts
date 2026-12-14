@@ -81,6 +81,43 @@ test('a read slower than the offline timeout still arrives when nothing is saved
   });
 });
 
+test('a slow /me from the previous account never takes over the saved data', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await saveOverview(page);
+  // Account A asks for /me from a second tab; the answer lands only after B has signed in.
+  await context.addCookies([{ name: 'fixture_slow_me', value: '1', url: baseURL! }]);
+  const other = await context.newPage();
+  await other.goto('/offline');
+  await other.evaluate(() => {
+    void fetch('/api/v1/me');
+  });
+  await other.waitForTimeout(300);
+  await context.clearCookies({ name: 'fixture_slow_me' });
+
+  await page.goto('/api/v1/auth/login');
+  await context.addCookies([{ name: 'fixture_user', value: '2', url: baseURL! }]);
+  await page.goto('/organizations/acme');
+  await page.waitForLoadState('networkidle');
+  // Let A's late answer arrive and be handled.
+  await page.waitForTimeout(7_000);
+
+  // A stale answer that took ownership would have cleared B's saved pages and saved A's identity.
+  const savedLogin = await page.evaluate(async () => {
+    const saved = await caches.match('/api/v1/me', { cacheName: 'gitorgasm-data-v1' });
+    const body: unknown = saved ? await saved.json() : null;
+    return body && typeof body === 'object' && 'login' in body ? String(body.login) : null;
+  });
+  expect(savedLogin).toBe('user-2');
+  await context.setOffline(true);
+  await page.goto('/organizations/acme');
+  await expect(page.getByRole('heading', { name: 'You are offline' })).toBeHidden();
+  await expect(page.getByText(/Showing data saved/)).toBeVisible();
+  await context.setOffline(false);
+});
+
 test('starting a sign-in clears the saved pages', async ({ page, context }) => {
   await saveOverview(page);
   await page.goto('/api/v1/auth/login');

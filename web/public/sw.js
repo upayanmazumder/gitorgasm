@@ -34,36 +34,58 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Raised on every clear: a response requested before it belongs to the previous session.
+// Raised the moment a clear is requested: a response requested before it belongs to an earlier
+// session and is never saved or bound.
 let epoch = 0;
 
-function clearUserData() {
-  epoch += 1;
+// Every cache write and delete runs here, one at a time, so a save that passed its epoch check
+// cannot land after a clear that followed it.
+let queue = Promise.resolve();
+function serial(task) {
+  const run = queue.then(task);
+  queue = run.catch(() => {});
+  return run;
+}
+
+function deleteUserCaches() {
   return Promise.all([caches.delete(DATA), caches.delete(PAGES), caches.delete(META)]);
 }
 
-async function save(cacheName, request, response, startedIn) {
-  if (startedIn !== epoch) return;
-  const cache = await caches.open(cacheName);
-  await cache.put(request, response);
+function clearUserData() {
+  epoch += 1;
+  return serial(deleteUserCaches);
+}
+
+function save(cacheName, request, response, startedIn) {
+  return serial(async () => {
+    if (startedIn !== epoch) return;
+    await (await caches.open(cacheName)).put(request, response);
+  });
 }
 
 // OAuth can replace the session cookie without a sign-out. /api/v1/me names the account, so the
 // first answer from a different account clears everything saved for the previous one. With no
 // owner stored, the caches were cleared at the last session start, so what they hold is this
-// account's and stays.
-async function bindOwner(response) {
-  let owner;
-  try {
-    owner = String((await response.clone().json()).github_id);
-  } catch {
-    return;
-  }
-  const stored = await caches.match(OWNER_KEY, { cacheName: META });
-  const previous = stored ? await stored.text() : null;
-  if (previous === owner) return;
-  if (previous !== null) await clearUserData();
-  await (await caches.open(META)).put(OWNER_KEY, new Response(owner));
+// account's and stays. An answer to a request made before the last clear names a past session
+// and is dropped, so a slow /me from the previous account can never take ownership.
+function bindOwner(request, response, stamped, startedIn) {
+  return serial(async () => {
+    if (startedIn !== epoch) return;
+    let owner;
+    try {
+      owner = String((await response.clone().json()).github_id);
+    } catch {
+      return;
+    }
+    const stored = await caches.match(OWNER_KEY, { cacheName: META });
+    const previous = stored ? await stored.text() : null;
+    if (previous !== null && previous !== owner) {
+      epoch += 1;
+      await deleteUserCaches();
+    }
+    if (previous !== owner) await (await caches.open(META)).put(OWNER_KEY, new Response(owner));
+    await (await caches.open(DATA)).put(request, stamped);
+  });
 }
 
 function withTimeout(promise, ms) {
@@ -92,8 +114,7 @@ async function stamp(response) {
 async function remember(request, response, startedIn) {
   const url = new URL(request.url);
   if (response.status === 200 && url.pathname === '/api/v1/me') {
-    await bindOwner(response);
-    await save(DATA, request, await stamp(response), epoch);
+    await bindOwner(request, response, await stamp(response), startedIn);
   } else if (response.status === 200) {
     await save(DATA, request, await stamp(response), startedIn);
   } else if (response.status === 401 && url.pathname === '/api/v1/me') {
