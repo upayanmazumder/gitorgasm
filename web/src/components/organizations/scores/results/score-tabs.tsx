@@ -23,12 +23,17 @@ interface Props {
   controls: BoardControls;
 }
 
-// Teams are listed even when idle, so a page of zeros says so instead of contradicting the other tabs.
+// Teams are listed even when idle, so a page of idle teams says so instead of contradicting the
+// other tabs. A zero score alone is not idleness: rules can award no points for counted events.
+// Search and paging narrow the rows, so the notice speaks only for the teams shown.
 function idleTeamsRange(view: ScoreView, result: ScoreResult): string | null {
   if (view !== 'teams' || result.data.length === 0) return null;
   const start = parseInstant(result.period.start);
   const end = parseInstant(result.period.end);
-  if (!start || !end || !result.data.every(row => row.score === 0)) return null;
+  const idle = result.data.every(
+    row => row.score === 0 && Object.values(row.counts).every(count => count === 0)
+  );
+  if (!start || !end || !idle) return null;
   return formatInstantRange(start, end);
 }
 
@@ -67,7 +72,8 @@ export function ScoreTabs({ login, result, controls }: Props) {
         </TableToolbar>
         {idleRange && (
           <Notice tone="info">
-            No team recorded activity between {idleRange}. Teams are listed with zero scores.
+            The teams shown recorded no activity between {idleRange}. They are listed with zero
+            scores.
           </Notice>
         )}
         <ScoreBoard

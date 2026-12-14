@@ -59,6 +59,7 @@ export function DataTable<T>({
         getKey={getKey}
         rowExpansion={rowExpansion}
         rowLabel={rowLabel}
+        sort={sort}
         open={open}
         onToggle={toggle}
       />

@@ -90,6 +90,28 @@ describe('PublicOverviewView', () => {
     expect(screen.queryByRole('button', { name: 'Refresh report' })).not.toBeInTheDocument();
   });
 
+  it('keeps the last good report when a refresh finds no organization', async () => {
+    mockPublicApi({
+      '': {
+        ...reportOrganization,
+        report: {
+          status: 'failed',
+          error_code: 'organization_not_found',
+          requested_at: '2026-12-04T00:00:00Z',
+          finished_at: '2026-12-04T00:01:00Z',
+          data_as_of: null,
+        },
+      },
+      '/overview': overview,
+    });
+    renderPublic(<PublicOverviewView login="globex" />);
+
+    expect(
+      await screen.findByText('Public GitHub activity from the last 30 days.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No GitHub organization named/)).not.toBeInTheDocument();
+  });
+
   it('offers a report when the organization has none and requests it', async () => {
     const spy = mockPublicApi({
       '': noReport,

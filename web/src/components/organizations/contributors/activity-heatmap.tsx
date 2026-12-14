@@ -7,7 +7,7 @@ import { Slider } from '@/components/ui';
 import { AFTER_FIRST_SYNC } from '@/lib/copy';
 import { cn } from '@/lib/utils';
 import { formatCount } from '@/utils/number';
-import { formatInstantRange, formatUtcDay, parseInstant } from '@/utils/time';
+import { formatUtcDay } from '@/utils/time';
 
 import { eventsLabel } from '../analytics';
 import type { Heatmap } from './data';
@@ -32,9 +32,13 @@ export function ActivityHeatmap({ heatmap }: Props) {
   const labelId = useId();
   const maximum = Math.max(0, ...days.map(day => day.count));
   const day = days[selected];
-  const from = parseInstant(heatmap.from);
-  const to = parseInstant(heatmap.to);
-  const covers = from && to ? ` Covers ${formatInstantRange(from, to)}.` : '';
+  // Days are UTC buckets, so the covered range is named from them, never in the viewer's zone.
+  const firstDay = days[0];
+  const lastDay = days.at(-1);
+  const covers =
+    firstDay && lastDay
+      ? ` Covers ${formatUtcDay(firstDay.date)} – ${formatUtcDay(lastDay.date)}.`
+      : '';
   const valueText = (index: number) =>
     days[index] ? `${formatUtcDay(days[index].date)}: ${eventsLabel(days[index].count)}` : '';
 

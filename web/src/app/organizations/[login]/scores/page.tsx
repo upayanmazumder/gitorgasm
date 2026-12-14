@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { dehydrate, HydrationBoundary } from '@tanstack/react-query';
 import { createLoader, type SearchParams } from 'nuqs/server';
 
+import { isApiError } from '@/api';
 import { serverClient } from '@/api/server';
 import { pageNumber } from '@/components/common';
 import {
@@ -54,7 +55,8 @@ export default async function Page({ params, searchParams }: Props) {
   }
   const url = loadScoreUrl(search);
   const board = { ...url, page: pageNumber(url.page) };
-  let prefetch = scoresQueryOptions(login, board, client);
+  const fallback = scoresQueryOptions(login, board, client);
+  let prefetch = fallback;
   if (url.period !== 'last30_days') {
     // A hand-typed invalid range falls back to the default board; the client shows the form error.
     try {
@@ -68,6 +70,11 @@ export default async function Page({ params, searchParams }: Props) {
     }
   }
   await qc.prefetchQuery({ ...prefetch, retry: false });
+  // Early results refuse a custom query, and the client then shows the default board, so send that.
+  const failed = qc.getQueryState(prefetch.queryKey)?.error;
+  if (prefetch !== fallback && isApiError(failed) && failed.code === 'scores_pending') {
+    await qc.prefetchQuery({ ...fallback, retry: false });
+  }
   return (
     <HydrationBoundary state={dehydrate(qc)}>
       <ScoresView login={login} />

@@ -45,6 +45,16 @@ export function periodRange(period: Period, dataAsOf: string | null): PeriodRang
   return { from: from.toISOString(), to: end };
 }
 
+// A calendar period whose first instant is the data's own clock has no elapsed time yet. The API
+// rejects an empty range, so callers answer it locally with zero activity.
+export function isEmptyRange(range: PeriodRange): boolean {
+  return (
+    range.from !== undefined &&
+    range.to !== undefined &&
+    Date.parse(range.from) >= Date.parse(range.to)
+  );
+}
+
 export function smallestPeriodContaining(lastActivityAt: string, dataAsOf: string | null): Period {
   const last = Date.parse(lastActivityAt);
   // Only rolling windows widen: a calendar period can be shorter than the one before it.

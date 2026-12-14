@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -60,9 +60,12 @@ const heatmap = {
 
 afterEach(() => vi.restoreAllMocks());
 
-function renderView(search: string) {
-  vi.spyOn(api, 'request').mockImplementation(async config => {
-    if (config.url === '/v1/organizations/acme/contributors/9') return { data: contributor };
+function renderView(search: string, profile: typeof contributor = contributor) {
+  const spy = vi.spyOn(api, 'request').mockImplementation(async config => {
+    if (config.url === '/v1/organizations/acme/contributors/9') {
+      const from = (config.params as { from?: string } | undefined)?.from;
+      return { data: from ? { ...profile, from, to: profile.state.data_as_of } : profile };
+    }
     if (config.url === '/v1/organizations/acme/contributors/9/heatmap') return { data: heatmap };
     return unhandled(config);
   });
@@ -74,6 +77,12 @@ function renderView(search: string) {
       </QueryClientProvider>
     </NuqsTestingAdapter>
   );
+  // Every request so far, reduced to its path and requested bounds.
+  return () =>
+    spy.mock.calls.map(([config]) => {
+      const params = config.params as { from?: string; start?: string } | undefined;
+      return { url: config.url, from: params?.from ?? params?.start };
+    });
 }
 
 describe('ContributorView', () => {
@@ -85,13 +94,44 @@ describe('ContributorView', () => {
       'https://github.com/alice'
     );
     expect(screen.queryByRole('link', { name: 'Back to analytics' })).not.toBeInTheDocument();
-    // The period select also reads All time; the header meta is the other one.
-    const labels = screen.getAllByText('All time').filter(el => !el.closest('[role="combobox"]'));
-    expect(labels).toHaveLength(1);
+    // The period select also reads All time; the header meta is the other one. It appears once the
+    // all-time read replaces the retained default-period data.
+    await waitFor(() =>
+      expect(
+        screen.getAllByText('All time').filter(el => !el.closest('[role="combobox"]'))
+      ).toHaveLength(1)
+    );
     expect(screen.queryByText(/2008/)).not.toBeInTheDocument();
     expect(screen.getByText(/^Last recorded activity/)).toBeInTheDocument();
     const repo = screen.getByRole('link', { name: 'Open acme/api on GitHub' });
     expect(repo).toHaveTextContent('api');
     expect(repo).toHaveAttribute('title', 'acme/api');
+  });
+
+  it('shows no heatmap for Today when the watermark is in the afternoon', async () => {
+    const afternoon = {
+      ...state,
+      last_ingested_at: '2026-12-01T15:30:00Z',
+      data_as_of: '2026-12-01T15:30:00Z',
+    };
+    const requests = renderView('?period=today', { ...contributor, state: afternoon });
+    expect(await screen.findByText('No complete days yet')).toBeInTheDocument();
+    expect(requests()).toContainEqual({
+      url: '/v1/organizations/acme/contributors/9',
+      from: '2026-12-01T00:00:00.000Z',
+    });
+    // The API rejects a heatmap starting on the watermark's own day; it is never asked for one.
+    expect(requests()).not.toContainEqual({
+      url: '/v1/organizations/acme/contributors/9/heatmap',
+      from: '2026-12-01T00:00:00.000Z',
+    });
+  });
+
+  it('answers an empty Today window without asking the API for an empty range', async () => {
+    // data_as_of is exactly UTC midnight, so Today has no elapsed time.
+    const requests = renderView('?period=today');
+    expect(await screen.findByText('No complete days yet')).toBeInTheDocument();
+    expect(requests().every(call => call.from === undefined)).toBe(true);
+    expect(screen.queryByRole('link', { name: 'Open acme/api on GitHub' })).not.toBeInTheDocument();
   });
 });

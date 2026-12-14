@@ -281,9 +281,19 @@ describe('ScoresView', () => {
   });
 
   it('explains an idle teams board and counts one member in the singular', async () => {
+    const noCounts = Object.fromEntries(Object.keys(totals.counts).map(key => [key, 0]));
     const idle = {
       ...teamBoard,
-      data: [{ ...totals, score: 0, teamSlug: 'solo', teamName: 'Solo team', memberCount: 1 }],
+      data: [
+        {
+          ...totals,
+          score: 0,
+          counts: noCounts,
+          teamSlug: 'solo',
+          teamName: 'Solo team',
+          memberCount: 1,
+        },
+      ],
     };
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
@@ -295,8 +305,24 @@ describe('ScoresView', () => {
     expect(await screen.findByText('1 member')).toBeInTheDocument();
     expect(
       screen.getByText(
-        /^No team recorded activity between .+\. Teams are listed with zero scores\.$/
+        /^The teams shown recorded no activity between .+\. They are listed with zero scores\.$/
       )
     ).toBeInTheDocument();
+  });
+
+  it('does not call a team idle when its events earned no points', async () => {
+    const unscored = {
+      ...teamBoard,
+      data: [{ ...totals, score: 0, teamSlug: 'solo', teamName: 'Solo team', memberCount: 1 }],
+    };
+    vi.spyOn(api, 'request').mockImplementation(async config => {
+      if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (!config.url?.endsWith('/scores')) return unhandled(config);
+      const view = (config.params as { view?: string } | undefined)?.view;
+      return { data: view === 'teams' ? unscored : boardFor(view) };
+    });
+    renderScores('?view=teams');
+    expect(await screen.findByText('1 member')).toBeInTheDocument();
+    expect(screen.queryByText(/recorded no activity/)).not.toBeInTheDocument();
   });
 });

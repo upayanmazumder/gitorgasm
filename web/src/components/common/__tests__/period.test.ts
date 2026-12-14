@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { periodRange, smallestPeriodContaining } from '../period';
+import { isEmptyRange, periodRange, smallestPeriodContaining } from '../period';
 
 const asOf = '2026-12-01T00:00:00.000Z';
 
 describe('periodRange', () => {
+  it('marks a calendar period that starts at the data clock as empty', () => {
+    expect(isEmptyRange(periodRange('today', asOf))).toBe(true);
+    expect(isEmptyRange(periodRange('today', '2026-12-01T15:30:00.000Z'))).toBe(false);
+    expect(isEmptyRange(periodRange('7d', asOf))).toBe(false);
+  });
+
   it('anchors windows to data_as_of', () => {
     expect(periodRange('7d', asOf)).toEqual({ from: '2026-11-24T00:00:00.000Z', to: asOf });
     expect(periodRange('12m', asOf)).toEqual({ from: '2025-12-01T00:00:00.000Z', to: asOf });

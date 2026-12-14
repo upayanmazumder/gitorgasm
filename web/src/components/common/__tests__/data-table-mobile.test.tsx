@@ -59,4 +59,21 @@ describe('DataTable on a phone', () => {
     const details = screen.getByText('Details of backend').parentElement!;
     expect(toggle).toHaveAttribute('aria-controls', details.id);
   });
+
+  it('keeps sorting reachable through a labelled select', async () => {
+    const onSortChange = vi.fn();
+    render(
+      <DataTable
+        caption="Repositories"
+        columns={COLUMNS}
+        rows={[{ id: '1', name: 'frontend', stars: 3 }]}
+        getKey={row => row.id}
+        sort={{ key: 'name', order: 'asc', onSortChange }}
+      />
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Sort by' }));
+    await user.click(await screen.findByRole('option', { name: 'Repository, descending' }));
+    expect(onSortChange).toHaveBeenCalledWith('name', 'desc');
+  });
 });

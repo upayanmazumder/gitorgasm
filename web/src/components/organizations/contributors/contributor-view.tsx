@@ -28,8 +28,8 @@ interface Props {
 
 export function ContributorView({ login, userID }: Props) {
   const [period] = usePeriod();
-  const { profile, heatmap, validID } = useContributor(login, userID, period);
-  const first = isReadDenied(profile.error) ? undefined : profile.data;
+  const { profile, data, heatmap, completeDays, validID } = useContributor(login, userID, period);
+  const first = isReadDenied(profile.error) ? undefined : data;
   useSetCrumbTitle(first ? displayLogin(first.user_login, first.user_id) : null);
 
   return (
@@ -56,10 +56,11 @@ export function ContributorView({ login, userID }: Props) {
             )}
           </>
         }
-        // All time is requested from the server's history floor, not this person's first day.
+        // All time is requested from the server's history floor, not this person's first day. While
+        // the all-time read loads, the retained data still belongs to the previous period's label.
         meta={
           first &&
-          (period === 'all' ? (
+          (period === 'all' && !profile.isPlaceholderData ? (
             <span>All time</span>
           ) : (
             <PeriodLabel from={first.from} to={first.to} />
@@ -92,7 +93,12 @@ export function ContributorView({ login, userID }: Props) {
           {first && (
             <>
               <DataStatus state={first.state} />
-              <ContributorProfile login={login} profile={profile} heatmap={heatmap} />
+              <ContributorProfile
+                login={login}
+                profile={first}
+                heatmap={heatmap}
+                completeDays={completeDays}
+              />
             </>
           )}
         </>

@@ -22,8 +22,9 @@ export function PublicOverviewView({ login }: { login: string }) {
   const error = overview.isError && !missing ? overview.error : organization.error;
   const asOf = data?.data_as_of ?? organization.data?.data_as_of;
   const report = organization.data?.report;
-  // A report for a login GitHub does not know: offer neither GitHub nor another report.
-  if (report?.status === 'failed' && report.error_code === 'organization_not_found') {
+  // A report for a login GitHub does not know: offer neither GitHub nor another report. A failed
+  // refresh keeps the last good report, so only an overview with no data reads as not found.
+  if (missing && report?.status === 'failed' && report.error_code === 'organization_not_found') {
     return (
       <PageBody>
         <PageHeader title={login} />
