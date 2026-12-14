@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -56,6 +57,7 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 		users["stale"]); err != nil {
 		t.Fatal(err)
 	}
+	confirmPeopleSync(t, owner, 10, 20)
 	since := time.Now().Add(-7 * 24 * time.Hour)
 	// muted: account default push off. override: account default push off, organization push on.
 	// noinbox: account default on, organization inbox off. builtin: no rows.
@@ -141,6 +143,74 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 	}
 }
 
+// confirmPeopleSync records a published people sync, so the member lists count.
+func confirmPeopleSync(t *testing.T, owner *pgxpool.Pool, installations ...int64) {
+	t.Helper()
+	if _, err := owner.Exec(t.Context(), `INSERT INTO people_sync_state
+		(installation_id, last_started_at, last_succeeded_at, last_finished_at)
+		SELECT id, now() - interval '1 minute', now(), now() FROM unnest($1::bigint[]) id
+		ON CONFLICT (installation_id) DO UPDATE SET last_started_at = EXCLUDED.last_started_at,
+			last_succeeded_at = EXCLUDED.last_succeeded_at, last_finished_at = EXCLUDED.last_finished_at,
+			last_error_code = NULL`, installations); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFanOutStopsWhenThePeopleSyncFailed(t *testing.T) {
+	owner := testdb.New(t)
+	ctx := t.Context()
+	system := storenotifications.NewSystem(testdb.System(t, owner))
+	inst := &models.Installation{ID: 10, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme", Type: "Organization"}}
+	if err := tenancy.UpsertInstallation(ctx, owner, inst); err != nil {
+		t.Fatal(err)
+	}
+	id, err := identity.UpsertUser(ctx, owner, &models.User{ID: 1, Login: "member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tenancy.ReplaceUserInstallations(ctx, owner, id, []int64{10}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO organization_members (installation_id, github_user_id, login, role)
+		VALUES (10, 1, 'member', 'member')`); err != nil {
+		t.Fatal(err)
+	}
+	fanOut := func(key string) int {
+		t.Helper()
+		got, err := system.FanOutInstallation(ctx, storenotifications.InstallationFanOut{
+			InstallationID: 10, VerifiedAfter: time.Now().Add(-time.Hour), Category: "org_scores_ready",
+			DedupeKey: key, Title: "t", Body: "b", URL: "/"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(got)
+	}
+	if n := fanOut("never-synced"); n != 0 {
+		t.Fatalf("a member list that never published notified %d people", n)
+	}
+	confirmPeopleSync(t, owner, 10)
+	if n := fanOut("published"); n != 1 {
+		t.Fatalf("after a published people sync: %d recipients, want 1", n)
+	}
+	// A later people sync failed for good (a GitHub 403 cancels it): the list may still hold someone
+	// GitHub already removed, so it no longer counts.
+	if _, err := owner.Exec(ctx, `UPDATE people_sync_state SET last_started_at = now() + interval '1 second',
+		last_finished_at = now() + interval '2 seconds', last_error_code = 'github_forbidden' WHERE installation_id = 10`); err != nil {
+		t.Fatal(err)
+	}
+	if n := fanOut("after-failure"); n != 0 {
+		t.Fatalf("after a failed people sync: %d recipients, want 0", n)
+	}
+	// A run that started and never recorded an end leaves the list unconfirmed too.
+	confirmPeopleSync(t, owner, 10)
+	if _, err := owner.Exec(ctx, `UPDATE people_sync_state SET last_started_at = now() + interval '1 second' WHERE installation_id = 10`); err != nil {
+		t.Fatal(err)
+	}
+	if n := fanOut("unfinished"); n != 0 {
+		t.Fatalf("with an unfinished people sync: %d recipients, want 0", n)
+	}
+}
+
 func TestFanOutWaitsForAPendingPeopleSync(t *testing.T) {
 	owner := testdb.New(t)
 	ctx := t.Context()
@@ -193,6 +263,7 @@ func TestFanOutWaitsForAPendingPeopleSync(t *testing.T) {
 		DELETE FROM organization_members WHERE github_user_id = 1`); err != nil {
 		t.Fatal(err)
 	}
+	confirmPeopleSync(t, owner, 10)
 	job.CreatedAt = time.Now()
 	if err := worker.Work(ctx, job); err != nil {
 		t.Fatal(err)

@@ -3,7 +3,9 @@
 -- name: FanOutInstallation :many
 -- Recipients hold a grant that GitHub confirmed after verified_after, and are still members: in the
 -- synced member list of an organization, or the owner of a personal account. A grant left behind by
--- someone who lost access and never came back gets nothing.
+-- someone who lost access and never came back gets nothing. The member list counts only when the
+-- latest people sync finished and published: a failed, cancelled or interrupted sync leaves it
+-- unconfirmed, and then no organization member is notified.
 -- Preference order: the organization override, then the account default, then on.
 -- Only new inbox rows push, so a repeated job pushes nothing twice.
 WITH members AS (
@@ -31,6 +33,11 @@ WITH members AS (
 	  AND CASE WHEN a.type = 'Organization'
 	           THEN EXISTS (SELECT FROM organization_members m
 	                         WHERE m.installation_id = ui.installation_id AND m.github_user_id = u.github_id)
+	                AND EXISTS (SELECT FROM people_sync_state s
+	                             WHERE s.installation_id = ui.installation_id AND s.last_error_code IS NULL
+	                               AND s.last_succeeded_at IS NOT NULL
+	                               AND s.last_finished_at = s.last_succeeded_at
+	                               AND s.last_started_at <= s.last_finished_at)
 	           ELSE a.github_id = u.github_id END
 ), inserted AS (
 	INSERT INTO notifications (user_id, installation_id, category, title, body, url, dedupe_key)
