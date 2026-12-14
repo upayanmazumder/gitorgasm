@@ -1,8 +1,10 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 
 import { IS_DEVELOPMENT } from '@/constants';
+
+import { EARLY_INSTALL_PROMPT_KEY } from './early-install-capture';
 
 interface InstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -26,7 +28,14 @@ export function usePwa() {
 }
 
 export function ServiceWorkerProvider({ children }: { children: ReactNode }) {
-  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+  // The provider renders no markup from this state, so reading the early event on the client is safe.
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(() =>
+    typeof window === 'undefined'
+      ? null
+      : ((window as unknown as Record<string, InstallPromptEvent | undefined>)[
+          EARLY_INSTALL_PROMPT_KEY
+        ] ?? null)
+  );
   const [updateReady, setUpdateReady] = useState(false);
 
   useEffect(() => {
@@ -64,12 +73,12 @@ export function ServiceWorkerProvider({ children }: { children: ReactNode }) {
       });
   }, []);
 
-  const promptInstall = async () => {
+  const promptInstall = useCallback(async () => {
     if (!installPrompt) return;
     await installPrompt.prompt();
     await installPrompt.userChoice;
     setInstallPrompt(null);
-  };
+  }, [installPrompt]);
 
   return (
     <PwaContext.Provider value={{ installPrompt, promptInstall, updateReady }}>

@@ -10,6 +10,28 @@ test('the manifest and icons make the app installable', async ({ request }) => {
   expect(icon.headers()['content-type']).toBe('image/png');
 });
 
+test('a pop-up offers to install the app and opens the browser dialog', async ({ page }) => {
+  // Fire the event while the page still loads, before React attaches its listener.
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+        prompt: async () => {
+          (window as unknown as { installPrompted: boolean }).installPrompted = true;
+        },
+        userChoice: Promise.resolve({ outcome: 'accepted' }),
+      });
+      window.dispatchEvent(event);
+    });
+  });
+  await page.goto('/organizations');
+  await expect(page.getByText('Install Gitorgasm')).toBeVisible();
+  await page.getByRole('button', { name: 'Install', exact: true }).click();
+  await page.waitForFunction(
+    () => (window as unknown as { installPrompted?: boolean }).installPrompted === true
+  );
+  await expect(page.getByText('Install Gitorgasm')).toBeHidden();
+});
+
 test('the bell shows the unread count', async ({ page }) => {
   await page.goto('/organizations');
   await expect(page.getByRole('button', { name: '3 unread notifications' })).toBeVisible();
