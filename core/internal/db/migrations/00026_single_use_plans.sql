@@ -1,10 +1,11 @@
 -- +goose Up
--- Enforce single-use administration plans. Old API pods keep confirming plans during the rollout.
--- SHARE ROW EXCLUSIVE waits for in-flight inserts and blocks new ones until commit, so no duplicate
--- lands between the deduplication and the unique index. It does not conflict with the ROW SHARE
--- lock that LockPlanForConfirmation holds, and this transaction locks no other table, so a
--- confirmation that waits here never holds a lock this migration needs.
-LOCK TABLE public.administration_operations IN SHARE ROW EXCLUSIVE MODE;
+-- Enforce single-use administration plans. Old API pods keep working during the rollout.
+-- Take ACCESS EXCLUSIVE before touching any row. It waits for every open transaction on the
+-- table to finish, including one that holds a row lock from FOR UPDATE and writes the row later
+-- (LockPlanForConfirmation, LockOperationForCancel). A weaker lock lets the deduplication wait on
+-- such a row while that transaction waits on this lock. This transaction locks no other table,
+-- so nothing that waits here holds a lock it needs. No duplicate lands before the unique index.
+LOCK TABLE public.administration_operations IN ACCESS EXCLUSIVE MODE;
 
 -- Keep the earliest confirmation of each plan.
 WITH ranked AS (
