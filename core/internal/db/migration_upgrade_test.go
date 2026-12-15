@@ -259,19 +259,44 @@ func assertRepositoryPublicationUpgrade(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
+// concurrentWriter is what an old API pod is doing on administration_operations when the upgrade starts.
+type concurrentWriter int
+
+const (
+	// It inserted a duplicate confirmation and has not committed yet.
+	insertPending concurrentWriter = iota
+	// It locked the plan with LockPlanForConfirmation and inserts the duplicate only after the upgrade waits.
+	planLockedBeforeInsert
+	// It locked the committed duplicate with LockOperationForCancel and runs RequestCancellation's
+	// UPDATE only after the upgrade waits.
+	cancelLockedBeforeUpdate
+)
+
 func TestUpgradeDeduplicatesConcurrentPlanConfirmation(t *testing.T) {
-	// An old API pod inserted a duplicate confirmation and has not committed yet.
-	t.Run("insert pending", func(t *testing.T) { testConcurrentPlanConfirmation(t, false) })
-	// An old API pod locked the plan with LockPlanForConfirmation and inserts only after the upgrade waits.
-	t.Run("plan locked before insert", func(t *testing.T) { testConcurrentPlanConfirmation(t, true) })
+	writers := []struct {
+		name   string
+		writer concurrentWriter
+	}{
+		{"insert pending", insertPending},
+		{"plan locked before insert", planLockedBeforeInsert},
+		{"cancel locked before update", cancelLockedBeforeUpdate},
+	}
+	// From 24 the writer meets migration 25 first. From 25 it meets migration 26 directly.
+	for _, from := range []int64{24, 25} {
+		for _, w := range writers {
+			t.Run(fmt.Sprintf("%s from %d", w.name, from), func(t *testing.T) {
+				testConcurrentPlanConfirmation(t, from, w.writer)
+			})
+		}
+	}
 }
 
-func testConcurrentPlanConfirmation(t *testing.T, lockFirst bool) {
+func testConcurrentPlanConfirmation(t *testing.T, from int64, writer concurrentWriter) {
 	t.Helper()
 	ctx := t.Context()
 	pool, provider := openUpgradeDB(t, 6)
-	if _, err := provider.UpTo(ctx, 24); err != nil {
-		t.Fatalf("apply migration 24: %v", err)
+	if _, err := provider.UpTo(ctx, from); err != nil {
+		t.Fatalf("apply migration %d: %v", from, err)
 	}
 
 	var userID int64
@@ -313,12 +338,7 @@ func testConcurrentPlanConfirmation(t *testing.T, lockFirst bool) {
 		t.Fatal(err)
 	}
 
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	insertDuplicate := func(ctx context.Context) error {
-		_, err := tx.Exec(ctx, `
+	const duplicateSQL = `
 			INSERT INTO administration_operations (
 				id, installation_id, account_id, actor_user_id, session_hash, idempotency_key, fingerprint,
 				kind, mode, plan_of, status, target_count, created_at
@@ -326,11 +346,41 @@ func testConcurrentPlanConfirmation(t *testing.T, lockFirst bool) {
 				'confirm-2', 301, 101, $1, decode(repeat('ab', 32), 'hex'),
 				'10000000-0000-4000-8000-000000000003', decode(repeat('cd', 32), 'hex'),
 				'invite', 'execute', 'plan-1', 'queued', 1, now()
-			)
-		`, userID)
+			)`
+	if writer == cancelLockedBeforeUpdate {
+		// Before the unique index, a second confirmation of the same plan was committed.
+		if _, err := pool.Exec(ctx, duplicateSQL, userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertDuplicate := func(ctx context.Context) error {
+		_, err := tx.Exec(ctx, duplicateSQL, userID)
 		return err
 	}
-	if lockFirst {
+	requestCancellation := func(ctx context.Context) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE administration_operations SET cancel_requested_at = now()
+			WHERE id = 'confirm-2' AND cancel_requested_at IS NULL
+		`)
+		return err
+	}
+	switch writer {
+	case cancelLockedBeforeUpdate:
+		// LockOperationForCancel holds a row lock on the duplicate execution.
+		var status string
+		err = tx.QueryRow(ctx, `
+			SELECT o.status FROM administration_operations o
+			JOIN installations i ON i.github_id = o.installation_id AND i.account_id = o.account_id AND i.deleted_at IS NULL
+			JOIN user_installations ui ON ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id
+			WHERE o.id = 'confirm-2' AND o.actor_user_id = $1 AND o.installation_id = 301
+			FOR UPDATE OF o
+		`, userID).Scan(&status)
+	case planLockedBeforeInsert:
 		// The same statement ConfirmPlan runs first: it holds ROW SHARE on administration_operations
 		// and ACCESS SHARE on installations and user_installations.
 		var mode string
@@ -341,7 +391,7 @@ func testConcurrentPlanConfirmation(t *testing.T, lockFirst bool) {
 			WHERE o.id = 'plan-1' AND o.actor_user_id = $1 AND o.installation_id = 301 AND o.account_id = 101
 			FOR UPDATE OF o
 		`, userID).Scan(&mode)
-	} else {
+	case insertPending:
 		err = insertDuplicate(ctx)
 	}
 	if err != nil {
@@ -365,11 +415,11 @@ func testConcurrentPlanConfirmation(t *testing.T, lockFirst bool) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var waiting bool
+		// Covers table, row and transaction waits; row and transaction locks carry no database in pg_locks.
 		if err := pool.QueryRow(ctx, `
 			SELECT EXISTS (
-				SELECT FROM pg_locks
-				WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
-				  AND NOT granted
+				SELECT FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'
 			)
 		`).Scan(&waiting); err != nil {
 			t.Fatal(err)
@@ -387,14 +437,22 @@ func testConcurrentPlanConfirmation(t *testing.T, lockFirst bool) {
 		}
 	}
 
-	if lockFirst {
-		insertCtx, cancelInsert := context.WithTimeout(ctx, 15*time.Second)
-		err := insertDuplicate(insertCtx)
-		cancelInsert()
-		if err != nil {
+	writeCtx, cancelWrite := context.WithTimeout(ctx, 15*time.Second)
+	switch writer {
+	case planLockedBeforeInsert:
+		if err := insertDuplicate(writeCtx); err != nil {
+			cancelWrite()
 			t.Fatalf("confirmation insert after the upgrade started waiting: %v", err)
 		}
+	case cancelLockedBeforeUpdate:
+		if err := requestCancellation(writeCtx); err != nil {
+			cancelWrite()
+			t.Fatalf("cancellation update after the upgrade started waiting: %v", err)
+		}
+	case insertPending:
+		// The duplicate was inserted before the upgrade started.
 	}
+	cancelWrite()
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit concurrent duplicate insert: %v", err)
 	}
@@ -418,6 +476,12 @@ func testConcurrentPlanConfirmation(t *testing.T, lockFirst bool) {
 	var cleared bool
 	if err := pool.QueryRow(ctx, `SELECT plan_of IS NULL FROM administration_operations WHERE id = 'confirm-2'`).Scan(&cleared); err != nil || !cleared {
 		t.Fatalf("confirm-2 plan_of cleared = %t (err = %v), want true", cleared, err)
+	}
+	if writer == cancelLockedBeforeUpdate {
+		var cancelled bool
+		if err := pool.QueryRow(ctx, `SELECT cancel_requested_at IS NOT NULL FROM administration_operations WHERE id = 'confirm-2'`).Scan(&cancelled); err != nil || !cancelled {
+			t.Fatalf("confirm-2 cancellation saved = %t (err = %v), want true", cancelled, err)
+		}
 	}
 
 	_, err = pool.Exec(ctx, `
