@@ -1,25 +1,7 @@
 -- +goose Up
--- Enforce single-use administration plans at the database level, tighten public_read policies
--- from FOR ALL to FOR SELECT and align app_installation_actors with app_installation_allowed.
-
--- Drain in-flight confirmations before deduplicating and match INSERT FK lock order.
-LOCK TABLE public.administration_operations IN SHARE ROW EXCLUSIVE MODE;
-
-WITH ranked AS (
-    SELECT id,
-           row_number() OVER (PARTITION BY plan_of ORDER BY created_at ASC, id ASC) AS rn
-    FROM public.administration_operations
-    WHERE plan_of IS NOT NULL
-)
-UPDATE public.administration_operations op
-SET plan_of = NULL
-FROM ranked
-WHERE op.id = ranked.id AND ranked.rn > 1;
-
-DROP INDEX IF EXISTS public.administration_operations_plan_of_idx;
-CREATE UNIQUE INDEX administration_operations_plan_of_uidx
-    ON public.administration_operations (plan_of)
-    WHERE plan_of IS NOT NULL;
+-- Tighten public_read policies from FOR ALL to FOR SELECT and align app_installation_actors with
+-- app_installation_allowed. Single-use plans follow in 00026, in their own transaction, so no
+-- transaction holds these policy locks and the administration_operations lock together.
 
 DROP POLICY public_read ON public.repositories;
 CREATE POLICY public_read ON public.repositories FOR SELECT TO gitorgasm_api, gitorgasm_worker
@@ -65,11 +47,6 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose Down
-DROP INDEX IF EXISTS public.administration_operations_plan_of_uidx;
-CREATE INDEX administration_operations_plan_of_idx
-    ON public.administration_operations (plan_of)
-    WHERE plan_of IS NOT NULL;
-
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.app_installation_actors(target_installation bigint)
 RETURNS TABLE (user_id bigint, login text, github_id bigint)
