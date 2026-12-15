@@ -87,7 +87,7 @@ func rateLimitDelay(hdr http.Header, now time.Time) time.Duration {
 	if !hasRetry && delay == 0 {
 		delay = time.Minute
 	}
-	return delay
+	return min(max(delay, time.Second), time.Hour)
 }
 
 func rateLimitReset(hdr http.Header) time.Time {

@@ -88,6 +88,9 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) error {
 	teamsLoaded := false
 	restarted := false
 	for run.Cursor.Resource != peoplestore.ResourceComplete {
+		if run.Cursor.PageNumber > 1000 {
+			return river.JobCancel(fmt.Errorf("people sync: %s exceeded 1000 pages", run.Cursor.Resource))
+		}
 		if w.Now().Sub(started) >= peopleBudget {
 			return river.JobSnooze(time.Second)
 		}

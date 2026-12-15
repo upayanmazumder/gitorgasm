@@ -95,6 +95,13 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 	if expired {
 		return Operation{}, false, ErrPlanExpired
 	}
+	var alreadyConfirmed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM administration_operations WHERE plan_of = $1)`, in.PlanID).Scan(&alreadyConfirmed); err != nil {
+		return Operation{}, false, err
+	}
+	if alreadyConfirmed {
+		return Operation{}, false, ErrPlanNotReady
+	}
 	next := NewOperation{
 		ID: in.ID, InstallationID: in.InstallationID, AccountID: in.AccountID,
 		ActorUserID: in.ActorUserID, SessionHash: in.SessionHash,

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { isApiError } from '@/api';
@@ -24,6 +24,7 @@ export function usePlanActions(login: string, operation: Operation, onOpen: (id:
   const client = useQueryClient();
   const actions = useOperationActions(login);
   const enqueue = useEnqueueOperation(login);
+  const inFlight = useRef(false);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [uncertain, setUncertain] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -62,25 +63,45 @@ export function usePlanActions(login: string, operation: Operation, onOpen: (id:
   }
 
   function send(next: Attempt) {
+    if (inFlight.current) return;
+    if (next.kind === 'plan') {
+      const draft = draftFromPlan(operation);
+      if (!draft) return;
+      inFlight.current = true;
+      setAttempt(next);
+      setUncertain(false);
+      setMessage(null);
+      enqueue.mutate(
+        { body: buildRequest(draft).body, idempotencyKey: next.key },
+        {
+          onSuccess: received,
+          onError: rejected,
+          onSettled: () => {
+            inFlight.current = false;
+          },
+        }
+      );
+      return;
+    }
+    inFlight.current = true;
     setAttempt(next);
     setUncertain(false);
     setMessage(null);
-    if (next.kind === 'confirm') {
-      actions.confirm.mutate(
-        { id: operation.id, idempotencyKey: next.key },
-        { onSuccess: received, onError: rejected }
-      );
-    } else {
-      const draft = draftFromPlan(operation);
-      if (!draft) return;
-      enqueue.mutate(
-        { body: buildRequest(draft).body, idempotencyKey: next.key },
-        { onSuccess: received, onError: rejected }
-      );
-    }
+    actions.confirm.mutate(
+      { id: operation.id, idempotencyKey: next.key },
+      {
+        onSuccess: received,
+        onError: rejected,
+        onSettled: () => {
+          inFlight.current = false;
+        },
+      }
+    );
   }
 
   function cancel() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setMessage(null);
     actions.cancel.mutate(operation.id, {
       onSuccess: received,
@@ -95,6 +116,9 @@ export function usePlanActions(login: string, operation: Operation, onOpen: (id:
             ? 'Cancellation was not confirmed. Check progress before trying again.'
             : 'Cancellation was rejected. Check current progress before another action.'
         );
+      },
+      onSettled: () => {
+        inFlight.current = false;
       },
     });
   }

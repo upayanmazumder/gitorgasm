@@ -441,3 +441,24 @@ func TestExpansionWriterCanStillCreateHistoricalLoginReceipt(t *testing.T) {
 		t.Fatalf("preceding release receipt = %+v (%v)", got, err)
 	}
 }
+
+func TestPlanCannotBeConfirmedTwiceWithDifferentKey(t *testing.T) {
+	f := newFixture(t)
+	plan := f.prepare(t, 1)
+
+	first := f.confirmation(plan.ID, 1)
+	confirmed, created, err := f.confirm(t, first)
+	if err != nil || !created {
+		t.Fatalf("first confirmation = %v created=%v", err, created)
+	}
+
+	replay, created, err := f.confirm(t, first)
+	if err != nil || created || replay.ID != confirmed.ID {
+		t.Fatalf("idempotent replay = %q created=%v (%v), want %q", replay.ID, created, err, confirmed.ID)
+	}
+
+	second := f.confirmation(plan.ID, 2)
+	if _, _, err := f.confirm(t, second); !errors.Is(err, adminstore.ErrPlanNotReady) {
+		t.Fatalf("second confirmation with new key = %v, want ErrPlanNotReady", err)
+	}
+}

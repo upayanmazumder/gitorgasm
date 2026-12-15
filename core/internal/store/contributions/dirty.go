@@ -132,8 +132,16 @@ func PublishDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (int64, 
 	return generation, err
 }
 
-// SkipDirtySource abandons unpublished work only; inaccessible source history remains dirty.
+// SkipDirtySource abandons unpublished work and moves the inaccessible source to the back of the queue
+// so it cannot starve newer dirty sources for the installation.
 func SkipDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) error {
-	return queries.DeleteUnpublishedDirtyRun(ctx, tx, contributionsdb.DeleteUnpublishedDirtyRunParams{
-		RunID: d.Run.ID, InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision})
+	if err := queries.DeleteUnpublishedDirtyRun(ctx, tx, contributionsdb.DeleteUnpublishedDirtyRunParams{
+		RunID: d.Run.ID, InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision}); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE contribution_dirty_sources
+		SET requested_at = now()
+		WHERE installation_id = $1 AND repository_id = $2 AND source_scope = $3 AND revision = $4`,
+		d.InstallationID, d.RepositoryID, d.SourceScope, d.Revision)
+	return err
 }

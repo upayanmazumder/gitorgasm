@@ -31,4 +31,16 @@ Rules that `node scripts/changelog.mjs check` enforces:
   Monday digest of last week's activity, product updates and release notes.
 - Notification settings per category and per organization, at Settings > Notifications.
 
+### Fixed
+
+- After a public report fails, asking for it again within 5 minutes now returns a "try again later"
+  answer instead of starting a new build.
+- Rate-limit and token-expiry errors in organization administration now tell you when to retry.
+- An administration plan can be confirmed only once. A second confirmation of the same plan is
+  refused instead of running the changes twice.
+
+### Security
+
+- Public data policies in the database now allow reading only, never writing.
+
 [Unreleased]: https://github.com/upayanmazumder/gitorgasm/commits/main

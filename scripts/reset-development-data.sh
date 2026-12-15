@@ -64,7 +64,7 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DO $reset$
 DECLARE
-  -- App migrations 1..24; River v0.51.1 main migrations 1..8.
+  -- App migrations 1..25; River v0.51.1 main migrations 1..8.
   -- River migration 7 dropped river_client / river_client_queue.
   data_tables constant text[] := ARRAY[
     'accounts', 'administration_operations', 'administration_targets', 'announcements', 'audit_events',
@@ -85,7 +85,7 @@ DECLARE
     'notifications_id_seq', 'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq',
     'users_id_seq'
   ];
-  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"6b1bd993fee4d748cb931adffaf4664c","app_installation_actors":"8872af6e8afaf778595d95422c22263b"}';
+  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"6b1bd993fee4d748cb931adffaf4664c","app_installation_actors":"5a743f3b19cf4b8114b8e702f04f1822"}';
   trigger_hashes constant jsonb := '{
     "staged_contributions.count_staged_checkpoint_events":"fa9c0d0a8a7f156449eedac9ca1fbe1e",
     "score_snapshots.require_provisional_snapshot":"0d54a577e59596576aa12878698750ad",
@@ -227,7 +227,8 @@ DECLARE
       "accounts"
     ],
     "polname": "public_read",
-    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "polcmd": "r",
+    "check_hash": null,
     "using_hash": "c575470f07e12fd09381ffd6b6fd0b83"
   },
   {
@@ -235,7 +236,8 @@ DECLARE
       "contribution_events"
     ],
     "polname": "public_read",
-    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "polcmd": "r",
+    "check_hash": null,
     "using_hash": "86ad1ac4fdd88213ed007b8bbc6d2f2a"
   },
   {
@@ -243,7 +245,8 @@ DECLARE
       "installations"
     ],
     "polname": "public_read",
-    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "polcmd": "r",
+    "check_hash": null,
     "using_hash": "59b7ac383cfbb242a84d8f99d18bbd25"
   },
   {
@@ -251,7 +254,8 @@ DECLARE
       "repositories"
     ],
     "polname": "public_read",
-    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "polcmd": "r",
+    "check_hash": null,
     "using_hash": "7223f2ad31e16492d39946e8ec0a7368"
   },
   {
@@ -259,7 +263,8 @@ DECLARE
       "score_snapshots"
     ],
     "polname": "public_read",
-    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "polcmd": "r",
+    "check_hash": null,
     "using_hash": "790deddc812ab567072be4e16f9269f9"
   },
   {
@@ -267,7 +272,8 @@ DECLARE
       "scoring_state"
     ],
     "polname": "public_read",
-    "check_hash": "68934a3e9455fa72420237eb05902327",
+    "polcmd": "r",
+    "check_hash": null,
     "using_hash": "55480cd310eec360cf0004cd841c8412"
   },
   {
@@ -422,6 +428,7 @@ BEGIN
   IF EXISTS (
       WITH expected AS (
           SELECT relation, spec->>'polname' AS policy,
+                 COALESCE(spec->>'polcmd', '*') AS polcmd,
                  spec->>'using_hash' AS using_hash, spec->>'check_hash' AS check_hash
           FROM jsonb_array_elements(policy_groups) spec
           CROSS JOIN LATERAL jsonb_array_elements_text(spec->'tables') relation
@@ -429,14 +436,14 @@ BEGIN
           SELECT c.relname::text AS relation, p.polname::text AS policy,
                  md5(pg_get_expr(p.polqual,p.polrelid)) AS using_hash,
                  md5(pg_get_expr(p.polwithcheck,p.polrelid)) AS check_hash,
-                 p.polcmd, p.polpermissive, p.polroles
+                 p.polcmd::text AS polcmd, p.polpermissive, p.polroles
           FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
           WHERE c.relnamespace = 'public'::regnamespace
       )
       SELECT FROM expected e FULL JOIN observed o USING (relation,policy)
       WHERE e.relation IS NULL OR o.relation IS NULL
          OR e.using_hash IS DISTINCT FROM o.using_hash OR e.check_hash IS DISTINCT FROM o.check_hash
-         OR o.polcmd <> '*' OR NOT o.polpermissive
+         OR o.polcmd IS DISTINCT FROM e.polcmd OR NOT o.polpermissive
          OR (SELECT array_agg(role ORDER BY role) FROM unnest(o.polroles) role)
             IS DISTINCT FROM (SELECT array_agg(oid ORDER BY oid) FROM pg_roles
                               WHERE rolname IN ('gitorgasm_api','gitorgasm_worker'))
@@ -447,7 +454,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Reset refused: missing, modified, or unexpected tenant isolation policy';
   END IF;
-  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]::bigint[]
+  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25]::bigint[]
      OR EXISTS (SELECT FROM public.goose_db_version WHERE NOT is_applied)
      OR (SELECT array_agg(version ORDER BY version) FROM public.river_migration WHERE line = 'main') IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8]::bigint[]
      OR EXISTS (SELECT FROM public.river_migration WHERE line <> 'main') THEN

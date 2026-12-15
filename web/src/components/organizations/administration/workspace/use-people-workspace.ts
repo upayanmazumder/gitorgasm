@@ -1,4 +1,4 @@
-import { useReducer } from 'react';
+import { useReducer, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { parseAsString, useQueryState } from 'nuqs';
 
@@ -39,10 +39,12 @@ export function usePeopleWorkspace(login: string, capability: Capability, sheet:
   const [receipt, setReceipt] = useQueryState('receipt', receiptParser);
   const operation = useOperation(login, receipt);
   const enqueue = useEnqueueOperation(login);
+  const submitting = useRef(false);
   const { focus, register } = usePendingFocus();
   const [, setTab] = usePeopleTab();
 
   function send(request: Frozen, idempotencyKey: string) {
+    submitting.current = true;
     enqueue.mutate(
       { idempotencyKey, body: request.body },
       {
@@ -65,6 +67,9 @@ export function usePeopleWorkspace(login: string, capability: Capability, sheet:
           }
           focus('enqueue-alert');
         },
+        onSettled: () => {
+          submitting.current = false;
+        },
       }
     );
   }
@@ -77,6 +82,7 @@ export function usePeopleWorkspace(login: string, capability: Capability, sheet:
   }
 
   function confirm() {
+    if (submitting.current) return;
     const { phase } = state;
     if (phase.name !== 'reviewing') return;
     if (requiredAcknowledgment(phase.request) && !phase.acknowledged) {
@@ -91,6 +97,7 @@ export function usePeopleWorkspace(login: string, capability: Capability, sheet:
   }
 
   function resend() {
+    if (submitting.current) return;
     const { phase } = state;
     if (phase.name !== 'uncertain') return;
     dispatch({ type: 'resend' });

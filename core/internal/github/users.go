@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
@@ -25,7 +26,15 @@ func (c *Client) GetAuthenticatedUser(ctx context.Context, userToken string) (*m
 func (c *Client) ListUserInstallations(ctx context.Context, userToken string) ([]models.Installation, error) {
 	var all []models.Installation
 	next := "/user/installations?per_page=100"
-	for next != "" {
+	seen := make(map[string]struct{})
+	for pages := 0; next != ""; pages++ {
+		if pages >= maxPaginationPages {
+			return nil, fmt.Errorf("pagination exceeded %d pages for apps/list-installations-for-authenticated-user", maxPaginationPages)
+		}
+		if _, dup := seen[next]; dup {
+			return nil, fmt.Errorf("pagination cycle detected for apps/list-installations-for-authenticated-user")
+		}
+		seen[next] = struct{}{}
 		req, err := c.newRequest(ctx, http.MethodGet, next, nil)
 		if err != nil {
 			return nil, err

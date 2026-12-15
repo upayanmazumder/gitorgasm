@@ -5,8 +5,9 @@ import type { ImportIssue, ImportResult } from './types';
 function usernameOf(item: unknown): unknown {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) return item;
   const record = item as Record<string, unknown>;
-  const column = USERNAME_COLUMNS.find(name => typeof record[name] === 'string');
-  return column === undefined ? item : record[column];
+  const byLower = new Map(Object.entries(record).map(([key, value]) => [key.toLowerCase(), value]));
+  const column = USERNAME_COLUMNS.find(name => typeof byLower.get(name) === 'string');
+  return column === undefined ? item : byLower.get(column);
 }
 
 export function parseJson(text: string): ImportResult {

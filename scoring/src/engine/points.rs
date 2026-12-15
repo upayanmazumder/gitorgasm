@@ -7,11 +7,18 @@ use crate::model::{MultiplierKind, Ruleset, Signal, SignalType, ZeroPointKind};
 
 const N: usize = SignalType::COUNT;
 
+struct CompiledMultiplier {
+    kind: MultiplierKind,
+    factor: f64,
+    applies_to: [bool; N],
+}
+
 pub(super) struct Compiled<'a> {
     rules: &'a Ruleset,
     base: [f64; N],
     quota: [Option<u32>; N],
     zero: [bool; ZeroPointKind::COUNT],
+    multipliers: Vec<CompiledMultiplier>,
     review: HashMap<&'a str, f64>,
 }
 
@@ -59,11 +66,27 @@ impl<'a> Compiled<'a> {
         for condition in &rules.zero_point_conditions {
             zero[condition.kind.index()] = condition.enabled;
         }
+        let multipliers = rules
+            .multipliers
+            .iter()
+            .map(|r| {
+                let mut applies_to = [false; N];
+                for kind in &r.applies_to {
+                    applies_to[kind.index()] = true;
+                }
+                CompiledMultiplier {
+                    kind: r.kind,
+                    factor: r.factor,
+                    applies_to,
+                }
+            })
+            .collect();
         Ok(Self {
             rules,
             base,
             quota,
             zero,
+            multipliers,
             review: rules
                 .review_state_weights
                 .iter()
@@ -118,8 +141,8 @@ impl<'a> Compiled<'a> {
         let excess = state.weekly[kind].saturating_sub(d.weekly_threshold);
         let fraction = d.floor_fraction.max(1.0 - f64::from(excess) * d.decay_factor);
         let mut points = self.base[kind] * fraction;
-        for multiplier in &self.rules.multipliers {
-            if !multiplier.applies_to.contains(&s.kind) {
+        for multiplier in &self.multipliers {
+            if !multiplier.applies_to[kind] {
                 continue;
             }
             let applies = match multiplier.kind {

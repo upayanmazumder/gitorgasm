@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { isApiError, request } from '@/api';
@@ -10,7 +11,9 @@ const organizationKeys = createQueryKeys('organizations');
 
 // The home page only needs to know whether someone is signed in, so it reads the session alone.
 export function useSession() {
-  return useQuery({
+  const client = useQueryClient();
+  const previousUser = useRef<number | null | undefined>(undefined);
+  const query = useQuery({
     queryKey: sessionKeys.all(),
     queryFn: async ({ signal }) => {
       try {
@@ -24,6 +27,20 @@ export function useSession() {
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
+
+  const currentUser = query.data === undefined ? undefined : (query.data?.github_id ?? null);
+  useEffect(() => {
+    if (currentUser === undefined) return;
+    const prev = previousUser.current;
+    previousUser.current = currentUser;
+    if (prev !== undefined && prev !== null && prev !== currentUser) {
+      void client.cancelQueries({ predicate: item => item.queryKey[0] !== 'session' });
+      client.removeQueries({ predicate: item => item.queryKey[0] !== 'session' });
+      client.getMutationCache().clear();
+    }
+  }, [client, currentUser]);
+
+  return query;
 }
 
 export function useOrganizationAuthorization() {

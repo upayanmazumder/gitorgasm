@@ -77,7 +77,7 @@ export function useScoreControls(login: string) {
     setMessage('');
     if ('query' in draft) setApplied(canonical(draft.query) === DEFAULT_KEY ? null : draft.query);
   }
-  const autoPending = useAutoApply(
+  const { pending: autoPending, markSettled } = useAutoApply(
     draft,
     query => {
       setMessage('');
@@ -124,6 +124,7 @@ export function useScoreControls(login: string) {
     // Export sends the applied query. It must match the form and the board on screen.
     exportReady: !autoPending && !dirty && 'query' in draft && !board.isPlaceholderData,
     reset: () => {
+      markSettled(DEFAULT_KEY);
       setApplied(null);
       setWaiting(false);
       setForm(defaultForm);

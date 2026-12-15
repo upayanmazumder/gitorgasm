@@ -3,7 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 status=0
-for file in *.sops.yaml; do
+for file in *.yaml; do
+  if [[ "$file" != *.sops.yaml ]]; then
+    if grep -qE '^kind:[[:space:]]*Secret([[:space:]]|$)' "$file"; then
+      echo "$file: unencrypted Secret manifest outside *.sops.yaml" >&2
+      status=1
+    fi
+    continue
+  fi
   if ! grep -q '^sops:' "$file"; then
     echo "$file: no sops metadata" >&2
     status=1
