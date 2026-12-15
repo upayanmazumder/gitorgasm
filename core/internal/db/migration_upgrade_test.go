@@ -260,6 +260,14 @@ func assertRepositoryPublicationUpgrade(t *testing.T, pool *pgxpool.Pool) {
 }
 
 func TestUpgradeDeduplicatesConcurrentPlanConfirmation(t *testing.T) {
+	// An old API pod inserted a duplicate confirmation and has not committed yet.
+	t.Run("insert pending", func(t *testing.T) { testConcurrentPlanConfirmation(t, false) })
+	// An old API pod locked the plan with LockPlanForConfirmation and inserts only after the upgrade waits.
+	t.Run("plan locked before insert", func(t *testing.T) { testConcurrentPlanConfirmation(t, true) })
+}
+
+func testConcurrentPlanConfirmation(t *testing.T, lockFirst bool) {
+	t.Helper()
 	ctx := t.Context()
 	pool, provider := openUpgradeDB(t, 6)
 	if _, err := provider.UpTo(ctx, 24); err != nil {
@@ -309,16 +317,34 @@ func TestUpgradeDeduplicatesConcurrentPlanConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO administration_operations (
-			id, installation_id, account_id, actor_user_id, session_hash, idempotency_key, fingerprint,
-			kind, mode, plan_of, status, target_count, created_at
-		) VALUES (
-			'confirm-2', 301, 101, $1, decode(repeat('ab', 32), 'hex'),
-			'10000000-0000-4000-8000-000000000003', decode(repeat('cd', 32), 'hex'),
-			'invite', 'execute', 'plan-1', 'queued', 1, now()
-		)
-	`, userID); err != nil {
+	insertDuplicate := func(ctx context.Context) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO administration_operations (
+				id, installation_id, account_id, actor_user_id, session_hash, idempotency_key, fingerprint,
+				kind, mode, plan_of, status, target_count, created_at
+			) VALUES (
+				'confirm-2', 301, 101, $1, decode(repeat('ab', 32), 'hex'),
+				'10000000-0000-4000-8000-000000000003', decode(repeat('cd', 32), 'hex'),
+				'invite', 'execute', 'plan-1', 'queued', 1, now()
+			)
+		`, userID)
+		return err
+	}
+	if lockFirst {
+		// The same statement ConfirmPlan runs first: it holds ROW SHARE on administration_operations
+		// and ACCESS SHARE on installations and user_installations.
+		var mode string
+		err = tx.QueryRow(ctx, `
+			SELECT o.mode FROM administration_operations o
+			JOIN installations i ON i.github_id = o.installation_id AND i.account_id = o.account_id AND i.deleted_at IS NULL
+			JOIN user_installations ui ON ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id
+			WHERE o.id = 'plan-1' AND o.actor_user_id = $1 AND o.installation_id = 301 AND o.account_id = 101
+			FOR UPDATE OF o
+		`, userID).Scan(&mode)
+	} else {
+		err = insertDuplicate(ctx)
+	}
+	if err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		t.Fatal(err)
 	}
@@ -343,7 +369,6 @@ func TestUpgradeDeduplicatesConcurrentPlanConfirmation(t *testing.T) {
 			SELECT EXISTS (
 				SELECT FROM pg_locks
 				WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
-				  AND relation = 'public.administration_operations'::regclass
 				  AND NOT granted
 			)
 		`).Scan(&waiting); err != nil {
@@ -354,14 +379,22 @@ func TestUpgradeDeduplicatesConcurrentPlanConfirmation(t *testing.T) {
 		}
 		select {
 		case <-migrateDone:
-			t.Fatalf("upgrade finished before waiting for uncommitted duplicate insert: %v", migrateErr)
+			t.Fatalf("upgrade finished before waiting for the open confirmation: %v", migrateErr)
 		case <-time.After(10 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for upgrade to block on administration_operations lock")
+			t.Fatal("timed out waiting for the upgrade to block on the open confirmation")
 		}
 	}
 
+	if lockFirst {
+		insertCtx, cancelInsert := context.WithTimeout(ctx, 15*time.Second)
+		err := insertDuplicate(insertCtx)
+		cancelInsert()
+		if err != nil {
+			t.Fatalf("confirmation insert after the upgrade started waiting: %v", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit concurrent duplicate insert: %v", err)
 	}
