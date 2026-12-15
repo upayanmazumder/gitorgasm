@@ -8,7 +8,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const image = 'index.docker.io/library/postgres:18.7-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411';
+const image = 'index.docker.io/library/postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58';
 const confirmation = 'RESET gitorgasm DEVELOPMENT DATA on reset-smoke';
 const dataTables = [
   'accounts', 'administration_operations', 'administration_targets', 'announcements', 'audit_events',
