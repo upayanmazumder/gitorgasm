@@ -58,5 +58,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
 ### Security
 
 - Public data policies in the database now allow reading only, never writing.
+- Updated semver, minimatch and Vite in the build and test tools to versions without known
+  vulnerabilities.
 
 [Unreleased]: https://github.com/upayanmazumder/gitorgasm/commits/main
