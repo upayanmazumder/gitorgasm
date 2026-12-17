@@ -68,6 +68,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/organizations/{login}/scores/query", sessions.RequireSession(scoring.Query))
 	mux.HandleFunc("POST /v1/organizations/{login}/scores/export", sessions.RequireSession(scoring.Export))
 	mux.HandleFunc("GET /v1/organizations/{login}/analytics/overview", sessions.RequireSession(activity.Overview))
+	mux.HandleFunc("GET /v1/organizations/{login}/contributors", sessions.RequireSession(activity.Contributors))
 	mux.HandleFunc("GET /v1/organizations/{login}/contributors/{userID}", sessions.RequireSession(activity.Contributor))
 	mux.HandleFunc("GET /v1/organizations/{login}/contributors/{userID}/heatmap", sessions.RequireSession(activity.Heatmap))
 	mux.HandleFunc("GET /v1/organizations/{login}/scores/presets", sessions.RequireSession(scoring.ListPresets))

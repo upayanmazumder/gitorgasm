@@ -30,6 +30,7 @@ type scoreResponse struct {
 	State       scores.ScoringState `json:"state"`
 	Fresh       bool                `json:"fresh"`
 	Provisional bool                `json:"provisional,omitempty"`
+	Stale       bool                `json:"stale,omitempty"`
 }
 
 // boardParams selects one page of one score board.

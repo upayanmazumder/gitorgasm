@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { api, ApiError } from '@/api';
 import { boardFor, daily, teamBoard, totals } from '@/test/fixtures/scores';
+import { pickRepository, repositoryOptions } from '@/test/helpers/score-test-helpers';
 import { unhandled } from '@/test/unhandled';
 
 import { ScoresView } from '../scores-view';
@@ -35,6 +36,7 @@ describe('ScoresView', () => {
     let scoreCalls = 0;
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (!config.url?.endsWith('/scores')) return unhandled(config);
       if (++scoreCalls === 1) throw new ApiError({ message: 'Bad gateway', status: 502 });
       return retried.promise;
@@ -50,6 +52,7 @@ describe('ScoresView', () => {
   it('keeps the score-specific copy when the organization has not been scored', async () => {
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (!config.url?.endsWith('/scores')) return unhandled(config);
       throw new ApiError({ message: 'raw upstream', code: 'scores_pending', status: 503 });
     });
@@ -63,6 +66,7 @@ describe('ScoresView', () => {
   it('classifies transport failures with the shared panel', async () => {
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (!config.url?.endsWith('/scores')) return unhandled(config);
       throw new ApiError({
         message: 'secret gateway detail',
@@ -80,6 +84,7 @@ describe('ScoresView', () => {
   it('offers access recovery when scores are denied', async () => {
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (!config.url?.endsWith('/scores')) return unhandled(config);
       throw new ApiError({ message: 'raw', status: 404 });
     });
@@ -119,6 +124,7 @@ describe('ScoresView', () => {
   it('shows validation guidance but not raw text from unknown calculation errors', async () => {
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (config.url?.endsWith('/query')) throw new Error('socket hang up 10.0.0.7');
       if (config.url?.endsWith('/scores')) return { data: daily };
       return unhandled(config);
@@ -127,11 +133,14 @@ describe('ScoresView', () => {
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
+    await user.click(screen.getByRole('button', { name: 'Import or export JSON' }));
     await user.type(screen.getByLabelText('Scoring rules (JSON)'), 'nope');
-    expect(await screen.findByText('Scoring rules must be valid JSON.')).toBeInTheDocument();
-    await user.clear(screen.getByLabelText('Scoring rules (JSON)'));
-    await user.type(screen.getByLabelText('Repository'), 'acme/api');
+    await user.click(screen.getByRole('button', { name: 'Apply JSON' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The JSON has a syntax error.');
+    await user.click(screen.getByRole('button', { name: 'Import or export JSON' }));
+    await pickRepository(user, 'acme/api');
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't calculate scores.");
+    expect(screen.queryByText(/10\.0\.0\.7/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
     expect(screen.queryByText(/socket hang up/)).not.toBeInTheDocument();
   });
@@ -139,6 +148,7 @@ describe('ScoresView', () => {
   it('exposes all boards, stable contributor links, details, and no nonowner mutations', async () => {
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (!config.url?.endsWith('/scores')) return unhandled(config);
       if (!config.url?.endsWith('/scores')) return unhandled(config);
       return { data: boardFor((config.params as { view?: string } | undefined)?.view) };
@@ -163,7 +173,7 @@ describe('ScoresView', () => {
     expect(screen.queryByRole('button', { name: 'Save current filters' })).not.toBeInTheDocument();
   });
 
-  it('keeps the previous board while a custom query calculates, then reports its failure', async () => {
+  it('keeps the previous board while a custom query calculates and while scores update', async () => {
     const pending = Promise.withResolvers<never>();
     // A request React Query has already cancelled never awaits the rejection, so mark it handled.
     pending.promise.catch(() => undefined);
@@ -171,6 +181,7 @@ describe('ScoresView', () => {
     let calculations = 0;
     vi.spyOn(api, 'request').mockImplementation(config => {
       if (config.url?.endsWith('/presets')) return Promise.resolve({ data: { data: [] } });
+      if (config.url?.endsWith('/repositories')) return Promise.resolve(repositoryOptions());
       if (config.url?.endsWith('/query'))
         return ++calculations === 1 ? Promise.resolve({ data: custom }) : pending.promise;
       if (config.url?.endsWith('/scores')) return Promise.resolve({ data: daily });
@@ -180,9 +191,9 @@ describe('ScoresView', () => {
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
-    await user.type(screen.getByLabelText('Repository'), 'acme/a');
+    await pickRepository(user, 'acme/api');
     await screen.findByRole('link', { name: 'bob' });
-    await user.type(screen.getByLabelText('Repository'), 'p');
+    await pickRepository(user, 'acme/web');
     await waitFor(() =>
       expect(screen.getByRole('form', { name: 'Score filters' })).toHaveAttribute(
         'aria-busy',
@@ -191,13 +202,16 @@ describe('ScoresView', () => {
     );
     expect(screen.getByRole('link', { name: 'bob' })).toBeInTheDocument();
     pending.reject(new ApiError({ message: 'pending', code: 'scores_pending', status: 503 }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/not ready yet/);
+    expect(await screen.findByText(/Scores are updating/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'bob' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('blocks export until the edited filters are on the board', async () => {
     const calculation = Promise.withResolvers<{ data: typeof daily }>();
     vi.spyOn(api, 'request').mockImplementation(config => {
       if (config.url?.endsWith('/presets')) return Promise.resolve({ data: { data: [] } });
+      if (config.url?.endsWith('/repositories')) return Promise.resolve(repositoryOptions());
       if (config.url?.endsWith('/query')) return calculation.promise;
       if (config.url?.endsWith('/scores')) return Promise.resolve({ data: daily });
       return unhandled(config);
@@ -208,7 +222,7 @@ describe('ScoresView', () => {
     expect(exportButton).toBeEnabled();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
-    await user.type(screen.getByLabelText('Repository'), 'acme/frontend');
+    await pickRepository(user, 'acme/frontend');
     // Before the pause applies the edit, export would send the old filters.
     expect(exportButton).toBeDisabled();
     // While the edit calculates, the board still shows the old filters.
@@ -226,6 +240,7 @@ describe('ScoresView', () => {
   it('uses the applied query and selected board for server CSV and surfaces its error', async () => {
     const spy = vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (config.url?.endsWith('/export'))
         throw new ApiError({ message: 'busy', code: 'scores_busy', status: 503 });
       // A filtered board is calculated by POST /scores/query and answers in the board's shape.
@@ -236,7 +251,7 @@ describe('ScoresView', () => {
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
-    await user.type(screen.getByLabelText('Repository'), 'acme/frontend');
+    await pickRepository(user, 'acme/frontend');
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
         expect.objectContaining({ url: expect.stringMatching(/\/query$/) })
@@ -262,6 +277,7 @@ describe('ScoresView', () => {
   it('restores a long preset from the URL and calculates it', async () => {
     const spy = vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (!/\/scores(\/query)?$/.test(config.url ?? '')) return unhandled(config);
       return { data: daily };
     });
@@ -297,6 +313,7 @@ describe('ScoresView', () => {
     };
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (!config.url?.endsWith('/scores')) return unhandled(config);
       const view = (config.params as { view?: string } | undefined)?.view;
       return { data: view === 'teams' ? idle : boardFor(view) };
@@ -317,6 +334,7 @@ describe('ScoresView', () => {
     };
     vi.spyOn(api, 'request').mockImplementation(async config => {
       if (config.url?.endsWith('/presets')) return { data: { data: [] } };
+      if (config.url?.endsWith('/repositories')) return repositoryOptions();
       if (!config.url?.endsWith('/scores')) return unhandled(config);
       const view = (config.params as { view?: string } | undefined)?.view;
       return { data: view === 'teams' ? unscored : boardFor(view) };

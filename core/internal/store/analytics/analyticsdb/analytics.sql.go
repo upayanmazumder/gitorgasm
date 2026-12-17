@@ -506,6 +506,60 @@ func (q *Queries) RebuildRepositoryRollups(ctx context.Context, db DBTX, arg Reb
 	return err
 }
 
+const searchContributors = `-- name: SearchContributors :many
+SELECT e.user_id,
+	(array_agg(e.user_login ORDER BY e.occurred_at DESC, e.repository_id DESC, e.event_id DESC))[1]::text AS user_login,
+	count(*)::bigint AS event_count
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+WHERE e.installation_id = $2
+GROUP BY e.user_id
+HAVING $3::text = '' OR bool_or(e.user_login ILIKE $3 ESCAPE '\')
+ORDER BY count(*) DESC, e.user_id
+LIMIT $4::bigint
+`
+
+type SearchContributorsParams struct {
+	UserID         int64
+	InstallationID int64
+	Search         string
+	RowLimit       int64
+}
+
+type SearchContributorsRow struct {
+	UserID     int64
+	UserLogin  string
+	EventCount int64
+}
+
+// All-time contributors whose current or any earlier login contains search, busiest first.
+func (q *Queries) SearchContributors(ctx context.Context, db DBTX, arg SearchContributorsParams) ([]SearchContributorsRow, error) {
+	rows, err := db.Query(ctx, searchContributors,
+		arg.UserID,
+		arg.InstallationID,
+		arg.Search,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchContributorsRow{}
+	for rows.Next() {
+		var i SearchContributorsRow
+		if err := rows.Scan(&i.UserID, &i.UserLogin, &i.EventCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const topContributors = `-- name: TopContributors :many
 SELECT e.user_id,
 	(array_agg(e.user_login ORDER BY e.occurred_at DESC, e.repository_id DESC, e.event_id DESC))[1]::text AS user_login,

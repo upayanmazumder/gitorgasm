@@ -69,10 +69,10 @@ describe('Scores board', () => {
     await screen.findByRole('link', { name: 'alice' });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'More filters' }));
-    await user.type(screen.getByLabelText('Repository'), 'acme/api');
+    await user.type(screen.getByLabelText('Only activity matching'), 'alice');
     await waitFor(() => expect(calls(spy, '/query')).toHaveLength(1));
     expect(calls(spy, '/query')[0]![0]).toMatchObject({
-      data: { filter: expect.objectContaining({ repositories: ['acme/api'] }) },
+      data: { filter: expect.objectContaining({ search: 'alice' }) },
     });
   });
 

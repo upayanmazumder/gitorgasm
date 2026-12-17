@@ -75,14 +75,15 @@ func RepositoriesChanged(installationID int64, login string, added, removed int6
 	}
 }
 
-// ScoresReady notifies the members that a scoring generation is final.
-func ScoresReady(installationID int64, login string, generation int64) queue.NotifyInstallation {
+// ScoresReady notifies the members that the visible score boards changed. The key allows one
+// notice per organization and UTC day, however often the boards change.
+func ScoresReady(installationID int64, login string, now time.Time) queue.NotifyInstallation {
 	return queue.NotifyInstallation{
 		InstallationID: installationID,
 		Category:       "org_scores_ready",
-		DedupeKey:      fmt.Sprintf("scores:%d:%d", installationID, generation),
-		Title:          "New scores for " + login,
-		Body:           "Contributor, repository and team scores are up to date.",
+		DedupeKey:      fmt.Sprintf("scores:%d:%s", installationID, now.UTC().Format(time.DateOnly)),
+		Title:          "Scores changed in " + login,
+		Body:           "Rankings moved since the last update.",
 		URL:            organizationPath(login) + "/scores",
 	}
 }

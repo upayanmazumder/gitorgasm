@@ -1,13 +1,12 @@
 import { useState } from 'react';
 
-import { isApiError } from '@/api';
-
 import { useOwnerAccess } from '../../authorization';
 import { canonical, useScores, type ScoreQuery } from '../data';
 import { defaultForm, lastYearForm, toQuery } from '../form';
 import { DEFAULT_KEY, useDraft } from './draft';
 import { formFromUrl, SCORE_PERIODS } from './score-url';
 import { useAutoApply } from './use-auto-apply';
+import { useLastShown } from './use-last-shown';
 import { usePresetActions } from './use-preset-actions';
 import { useScoreExport } from './use-score-export';
 import { useScoreParams } from './use-score-params';
@@ -25,8 +24,6 @@ export function useScoreControls(login: string) {
     }
   });
   const [applied, setApplied] = useState<ScoreQuery | null>(restored.applied);
-  // Set while a restored period waits for final scores behind the default board.
-  const [waiting, setWaiting] = useState(false);
   const scores = useScores(login, {
     view: params.view,
     page: params.page,
@@ -56,37 +53,17 @@ export function useScoreControls(login: string) {
     setPeriodParams({ period: urlPeriod(form.period), start: form.start, end: form.end });
   }
   const exporter = useScoreExport(login, applied, () => setMessage(''));
-  // Custom queries wait while scores are early results: the server refuses them until final.
-  const held = board.data?.provisional === true;
-  // A restored period can meet early results, which the custom query endpoint refuses. Show the
-  // default board, which serves them, and apply the period once scores are final. Both adjust
-  // state during render, and each condition is false after its own update, so neither repeats.
-  const refused = isApiError(board.error) && board.error.code === 'scores_pending';
-  if (refused && applied !== null && applied === restored.applied) {
-    setApplied(null);
-    setWaiting(true);
-    setMessage('Showing early results. The selected period applies when scores are final.');
-  }
-  if (
-    waiting &&
-    board.isSuccess &&
-    !held &&
-    board.data.state.scored_generation === board.data.state.generation
-  ) {
-    setWaiting(false);
-    setMessage('');
-    if ('query' in draft) setApplied(canonical(draft.query) === DEFAULT_KEY ? null : draft.query);
-  }
   const { pending: autoPending, markSettled } = useAutoApply(
     draft,
     query => {
       setMessage('');
       apply(query);
     },
-    setMessage,
-    held
+    setMessage
   );
-  const shown = board.data;
+  // While a sync prepares new scores, the server answers with the last result of these filters.
+  // Filters it has never scored wait, and the page keeps showing what it showed before.
+  const { shown, waiting } = useLastShown(board);
   const showLastYear = () => {
     const asOf = shown?.state.data_as_of ?? shown?.period.end;
     const next = asOf && lastYearForm(form, asOf);
@@ -102,7 +79,7 @@ export function useScoreControls(login: string) {
     applied,
     dirty,
     autoPending,
-    held,
+    waiting,
     message,
     setMessage,
     retry: () => void board.refetch(),
@@ -119,14 +96,15 @@ export function useScoreControls(login: string) {
       onShowLastYear: showLastYear,
     },
     shown,
-    stale: Boolean(shown && shown.state.scored_generation !== shown.state.generation),
+    stale: Boolean(
+      shown && (shown.stale === true || shown.state.scored_generation !== shown.state.generation)
+    ),
     calculating: applied !== null && board.isFetching && board.isPlaceholderData,
     // Export sends the applied query. It must match the form and the board on screen.
     exportReady: !autoPending && !dirty && 'query' in draft && !board.isPlaceholderData,
     reset: () => {
       markSettled(DEFAULT_KEY);
       setApplied(null);
-      setWaiting(false);
       setForm(defaultForm);
       setPage(1);
       setPeriodParams({ period: null, start: null, end: null });

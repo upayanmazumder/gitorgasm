@@ -30,6 +30,22 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Notifications for sync failures, new scores, access changes, added or removed repositories, a
   Monday digest of last week's activity, product updates and release notes.
 - Notification settings per category and per organization, at Settings > Notifications.
+- Score filters suggest repositories and contributors as you type, and you can pick several of
+  each. Contributors are found by login. Event kinds are buttons you switch on and off.
+- A scoring rules editor with Balanced, Code first and Review first presets, points and daily
+  limits per event kind, weekly limits and zero-point switches. Rules can still be imported and
+  copied as JSON.
+- The analytics breakdown shows a donut chart by default, with bar and table views. The chosen
+  view is kept in the link.
+
+### Changed
+
+- New score notifications now come at most once a day per organization, and only when the boards
+  changed. Unread notifications from the same organization and category are grouped into one
+  smaller row.
+- While new scores are prepared, the scores page keeps your filters and the last results for them,
+  with an "Updating…" note, instead of switching back to the default board.
+- The analytics breakdown table lists kinds with no activity last and dimmed.
 
 ### Fixed
 

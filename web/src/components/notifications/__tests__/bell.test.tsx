@@ -47,4 +47,32 @@ describe('NotificationBell', () => {
       expect(screen.getByRole('button', { name: 'Notifications' })).toBeVisible()
     );
   });
+
+  it('shows repeated unread updates as one row and marks them all read when opened', async () => {
+    const marked: string[] = [];
+    restore = routeApi({
+      'GET /v1/me': () => ({ github_id: 1, login: 'alice', name: null, avatar_url: null }),
+      'GET /v1/notifications': () => ({
+        data: [3, 2, 1].map(item),
+        page: { page: 1, per_page: 25, total_items: 3, total_pages: 1 },
+        unread_count: 3,
+      }),
+      ...Object.fromEntries(
+        [1, 2, 3].map(id => [
+          `POST /v1/notifications/${id}/read`,
+          () => {
+            marked.push(String(id));
+            return undefined;
+          },
+        ])
+      ),
+    });
+    renderWithProviders(<NotificationBell />);
+    await userEvent.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    const rows = await screen.findAllByRole('menuitem', { name: /New scores/ });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('3 updates');
+    await userEvent.click(rows[0]!);
+    await waitFor(() => expect(marked.sort()).toEqual(['1', '2', '3']));
+  });
 });

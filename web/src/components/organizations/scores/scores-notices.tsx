@@ -11,11 +11,12 @@ interface Props {
 }
 
 export function ScoresNotices({ controls, provisional }: Props) {
-  const { owner, board, applied, exportError, retry } = controls;
+  const { owner, board, applied, waiting, exportError, retry } = controls;
   return (
     <>
-      {provisional && (
-        <Notice live="off">Filter changes and export wait for the final scores.</Notice>
+      {provisional && <Notice live="off">Export waits for the final scores.</Notice>}
+      {waiting && applied && (
+        <Notice>Scores are updating. These filters apply when the new scores are ready.</Notice>
       )}
       {owner.isError && (
         <Notice
@@ -33,7 +34,7 @@ export function ScoresNotices({ controls, provisional }: Props) {
           We couldn&apos;t check if you&apos;re an owner. You can still load and export views.
         </Notice>
       )}
-      {applied && board.isError && (
+      {applied && board.isError && !waiting && (
         <Notice
           tone="error"
           action={

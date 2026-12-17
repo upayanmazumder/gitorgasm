@@ -105,14 +105,21 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		if err := scores.StoreWorkerPublicSnapshot(ctx, tx, id, generation, dataAsOf, public); err != nil {
 			return err
 		}
+		unchanged, err := scores.WorkerDefaultBoardsUnchanged(ctx, tx, id, generation, result)
+		if err != nil {
+			return err
+		}
 		if err := scores.StoreWorkerSnapshot(ctx, tx, id, generation, "default", result, true); err != nil {
 			return err
+		}
+		if unchanged {
+			return nil
 		}
 		client, err := execution.InsertClient(ctx, w.Pool)
 		if err != nil {
 			return err
 		}
-		_, err = client.InsertTx(ctx, tx, notifyjobs.ScoresReady(id, login, generation), nil)
+		_, err = client.InsertTx(ctx, tx, notifyjobs.ScoresReady(id, login, time.Now()), nil)
 		return err
 	})
 	if errors.Is(err, scores.ErrStaleGeneration) {

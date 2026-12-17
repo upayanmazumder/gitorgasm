@@ -1,6 +1,8 @@
 import type { ScoreQuery } from '../data';
 import type { ScoreFormValues } from './types';
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 export function preserveQuery(
   form: ScoreFormValues,
   baseline: ScoreFormValues,
@@ -17,13 +19,13 @@ export function preserveQuery(
   const fields = [
     ['category', 'preset'],
     ['search', 'search'],
-    ['repository', 'repositories'],
-    ['userId', 'users'],
+    ['repositories', 'repositories'],
+    ['users', 'users'],
     ['kinds', 'kinds'],
     ['excludeBots', 'excludeBots'],
   ] as const;
   for (const [field, key] of fields) {
-    if (form[field] !== baseline[field]) {
+    if (!same(form[field], baseline[field])) {
       query.filter = { ...query.filter, [key]: edited.filter?.[key] };
     }
   }

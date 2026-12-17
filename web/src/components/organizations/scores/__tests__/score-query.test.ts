@@ -44,7 +44,7 @@ describe('toQuery', () => {
   });
 
   it('rejects invalid user IDs and rules', () => {
-    expect(() => toQuery({ ...defaultForm, userId: '1.5' })).toThrow(/user ID/);
+    expect(() => toQuery({ ...defaultForm, users: ['1.5'] })).toThrow(/user ID/);
     expect(() => toQuery({ ...defaultForm, rules: '{' })).toThrow(/valid JSON/);
   });
 
@@ -56,9 +56,9 @@ describe('toQuery', () => {
       end: '2026-01-02T09:30:00.000Z',
       category: 'reviews',
       search: 'alice',
-      repository: 'acme/api',
-      userId: '7',
-      kinds: 'review, commit',
+      repositories: ['acme/api', 'acme/web'],
+      users: ['7', '9'],
+      kinds: ['review', 'commit'],
       excludeBots: false,
       rules: JSON.stringify(rules),
     };

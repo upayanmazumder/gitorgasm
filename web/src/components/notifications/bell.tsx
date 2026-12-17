@@ -19,7 +19,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { routes } from '@/lib/routes';
 
-import { notificationsQueryOptions, useMarkAllRead, useMarkRead, type Notification } from './data';
+import { notificationsQueryOptions, useMarkAllRead, useMarkRead } from './data';
+import { groupNotifications, type NotificationGroup } from './group-notifications';
 import { NotificationRow } from './notification-row';
 
 export function NotificationBell() {
@@ -30,14 +31,14 @@ export function NotificationBell() {
 
 function SignedInBell() {
   const router = useRouter();
-  const list = useQuery(notificationsQueryOptions({ page: 1, perPage: 10, unread: false }));
+  const list = useQuery(notificationsQueryOptions({ page: 1, perPage: 25, unread: false }));
   const markRead = useMarkRead();
   const markAll = useMarkAllRead();
   const unread = list.data?.unread_count ?? 0;
-  const items = list.data?.data ?? [];
+  const groups = groupNotifications(list.data?.data ?? []);
 
-  const open = (n: Notification) => {
-    if (n.read_at === null) markRead.mutate(n.id);
+  const open = ({ latest: n, unreadIds }: NotificationGroup) => {
+    for (const id of unreadIds) markRead.mutate(id);
     if (n.url.startsWith('https://')) window.open(n.url, '_blank', 'noopener,noreferrer');
     else router.push(n.url);
   };
@@ -64,10 +65,10 @@ function SignedInBell() {
       <DropdownMenuContent align="end" className="w-80">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Notifications</DropdownMenuLabel>
-          {items.length === 0 ? (
+          {groups.length === 0 ? (
             <p className="px-2 py-3 text-sm text-muted-foreground">No notifications yet</p>
           ) : (
-            items.map(n => <NotificationRow key={n.id} notification={n} onOpen={open} />)
+            groups.map(g => <NotificationRow key={g.key} group={g} onOpen={open} />)
           )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />

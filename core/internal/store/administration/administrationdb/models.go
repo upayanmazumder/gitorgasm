@@ -322,6 +322,7 @@ type ScoreSnapshot struct {
 	CreatedAt      time.Time
 	Provisional    bool
 	DataAsOf       *time.Time
+	RequestKey     *string
 }
 
 type ScoringPreset struct {

@@ -159,3 +159,18 @@ JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
 WHERE e.installation_id = sqlc.arg(installation_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 GROUP BY e.kind;
+
+-- name: SearchContributors :many
+-- All-time contributors whose current or any earlier login contains search, busiest first.
+SELECT e.user_id,
+	(array_agg(e.user_login ORDER BY e.occurred_at DESC, e.repository_id DESC, e.event_id DESC))[1]::text AS user_login,
+	count(*)::bigint AS event_count
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE e.installation_id = sqlc.arg(installation_id)
+GROUP BY e.user_id
+HAVING sqlc.arg(search)::text = '' OR bool_or(e.user_login ILIKE sqlc.arg(search) ESCAPE '\')
+ORDER BY count(*) DESC, e.user_id
+LIMIT sqlc.arg(row_limit)::bigint;

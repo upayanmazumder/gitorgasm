@@ -234,7 +234,7 @@ func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testi
 	if state := scoringState(t, pool); state.ScoredGeneration != state.Generation {
 		t.Fatalf("scored generation = %d", state.ScoredGeneration)
 	}
-	wantKey := fmt.Sprintf("scores:%d:%d", instID, state.Generation)
+	wantKey := fmt.Sprintf("scores:%d:%s", instID, time.Now().UTC().Format(time.DateOnly))
 	if got := notifyJobs(t, pool, "org_scores_ready"); len(got) == 0 {
 		t.Fatal("a final score queued no notification")
 	} else if _, ok := got[wantKey]; !ok {

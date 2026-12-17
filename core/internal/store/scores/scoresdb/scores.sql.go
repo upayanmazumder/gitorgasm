@@ -100,7 +100,8 @@ func (q *Queries) DeactivateScoringPresets(ctx context.Context, db DBTX, arg Dea
 
 const deleteOlderScoreSnapshots = `-- name: DeleteOlderScoreSnapshots :exec
 DELETE FROM score_snapshots WHERE installation_id = $1 AND generation < $2::bigint
-	AND (NOT $3::boolean OR query_key <> 'public')
+	AND (query_key = 'default' OR (query_key = 'public' AND NOT $3::boolean)
+		OR (query_key NOT IN ('default', 'public') AND request_key IS NULL))
 `
 
 type DeleteOlderScoreSnapshotsParams struct {
@@ -109,8 +110,26 @@ type DeleteOlderScoreSnapshotsParams struct {
 	KeepPublic     bool
 }
 
+// Custom results with a request_key stay as the last result of their query until a newer one
+// replaces them or TrimQuerySnapshots evicts them.
 func (q *Queries) DeleteOlderScoreSnapshots(ctx context.Context, db DBTX, arg DeleteOlderScoreSnapshotsParams) error {
 	_, err := db.Exec(ctx, deleteOlderScoreSnapshots, arg.InstallationID, arg.Generation, arg.KeepPublic)
+	return err
+}
+
+const deleteReplacedQuerySnapshots = `-- name: DeleteReplacedQuerySnapshots :exec
+DELETE FROM score_snapshots WHERE installation_id = $1 AND request_key = $2::text
+	AND generation < $3::bigint
+`
+
+type DeleteReplacedQuerySnapshotsParams struct {
+	InstallationID int64
+	RequestKey     string
+	Generation     int64
+}
+
+func (q *Queries) DeleteReplacedQuerySnapshots(ctx context.Context, db DBTX, arg DeleteReplacedQuerySnapshotsParams) error {
+	_, err := db.Exec(ctx, deleteReplacedQuerySnapshots, arg.InstallationID, arg.RequestKey, arg.Generation)
 	return err
 }
 
@@ -354,6 +373,46 @@ func (q *Queries) HasPresetAccess(ctx context.Context, db DBTX, arg HasPresetAcc
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const lastFinalSnapshot = `-- name: LastFinalSnapshot :one
+SELECT last.generation, last.query_key, last.provisional, last.data_as_of::timestamptz AS data_as_of FROM (
+	SELECT ss.generation, ss.query_key, ss.provisional,
+		COALESCE(ss.data_as_of, (SELECT p.data_as_of FROM score_snapshots p WHERE p.installation_id = ss.installation_id
+			AND p.generation = ss.generation AND p.query_key = 'public')) AS data_as_of
+	FROM score_snapshots ss
+	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
+	WHERE ss.installation_id = $2 AND NOT ss.provisional
+		AND CASE WHEN $3::text = '' THEN ss.query_key = 'default' ELSE ss.request_key = $3::text END
+) last
+WHERE last.data_as_of IS NOT NULL
+ORDER BY last.generation DESC LIMIT 1
+`
+
+type LastFinalSnapshotParams struct {
+	UserID         int64
+	InstallationID int64
+	RequestKey     string
+}
+
+type LastFinalSnapshotRow struct {
+	Generation  int64
+	QueryKey    string
+	Provisional bool
+	DataAsOf    time.Time
+}
+
+// The newest final result a stale request can show: the same custom query, or the default board.
+func (q *Queries) LastFinalSnapshot(ctx context.Context, db DBTX, arg LastFinalSnapshotParams) (LastFinalSnapshotRow, error) {
+	row := db.QueryRow(ctx, lastFinalSnapshot, arg.UserID, arg.InstallationID, arg.RequestKey)
+	var i LastFinalSnapshotRow
+	err := row.Scan(
+		&i.Generation,
+		&i.QueryKey,
+		&i.Provisional,
+		&i.DataAsOf,
+	)
+	return i, err
 }
 
 const listScoringPresets = `-- name: ListScoringPresets :many
@@ -711,28 +770,29 @@ func (q *Queries) SnapshotExists(ctx context.Context, db DBTX, arg SnapshotExist
 }
 
 const trimQuerySnapshots = `-- name: TrimQuerySnapshots :exec
-DELETE FROM score_snapshots AS ss WHERE ss.installation_id = $1 AND ss.generation = $2::bigint
-	AND ss.query_key NOT IN ('default', 'public') AND ss.query_key NOT IN (
-	  SELECT k.query_key FROM score_snapshots k WHERE k.installation_id = $1 AND k.generation = $2::bigint AND k.query_key NOT IN ('default', 'public')
-	   ORDER BY k.created_at DESC LIMIT $3::bigint)
+DELETE FROM score_snapshots AS ss WHERE ss.installation_id = $1
+	AND ss.query_key NOT IN ('default', 'public') AND (ss.generation, ss.query_key) NOT IN (
+	  SELECT k.generation, k.query_key FROM score_snapshots k WHERE k.installation_id = $1 AND k.query_key NOT IN ('default', 'public')
+	   ORDER BY k.created_at DESC, k.generation DESC LIMIT $2::bigint)
 `
 
 type TrimQuerySnapshotsParams struct {
 	InstallationID int64
-	Generation     int64
 	Keep           int64
 }
 
+// Keeps the newest custom results of an installation across generations.
 func (q *Queries) TrimQuerySnapshots(ctx context.Context, db DBTX, arg TrimQuerySnapshotsParams) error {
-	_, err := db.Exec(ctx, trimQuerySnapshots, arg.InstallationID, arg.Generation, arg.Keep)
+	_, err := db.Exec(ctx, trimQuerySnapshots, arg.InstallationID, arg.Keep)
 	return err
 }
 
 const upsertScoreSnapshot = `-- name: UpsertScoreSnapshot :exec
-INSERT INTO score_snapshots (installation_id, generation, query_key, result, provisional, data_as_of)
-VALUES ($1, $2, $3, $4::jsonb, $5::boolean, $6)
+INSERT INTO score_snapshots (installation_id, generation, query_key, result, provisional, data_as_of, request_key)
+VALUES ($1, $2, $3, $4::jsonb, $5::boolean, $6, $7)
 ON CONFLICT (installation_id, generation, query_key)
-DO UPDATE SET result = EXCLUDED.result, created_at = now(), provisional = EXCLUDED.provisional, data_as_of = EXCLUDED.data_as_of
+DO UPDATE SET result = EXCLUDED.result, created_at = now(), provisional = EXCLUDED.provisional, data_as_of = EXCLUDED.data_as_of,
+	request_key = EXCLUDED.request_key
 `
 
 type UpsertScoreSnapshotParams struct {
@@ -742,6 +802,7 @@ type UpsertScoreSnapshotParams struct {
 	Result         json.RawMessage
 	Provisional    bool
 	DataAsOf       *time.Time
+	RequestKey     *string
 }
 
 func (q *Queries) UpsertScoreSnapshot(ctx context.Context, db DBTX, arg UpsertScoreSnapshotParams) error {
@@ -752,6 +813,7 @@ func (q *Queries) UpsertScoreSnapshot(ctx context.Context, db DBTX, arg UpsertSc
 		arg.Result,
 		arg.Provisional,
 		arg.DataAsOf,
+		arg.RequestKey,
 	)
 	return err
 }
@@ -830,4 +892,27 @@ func (q *Queries) WorkerActiveRules(ctx context.Context, db DBTX, installationID
 	var rules json.RawMessage
 	err := row.Scan(&rules)
 	return rules, err
+}
+
+const workerDefaultBoardsUnchanged = `-- name: WorkerDefaultBoardsUnchanged :one
+SELECT COALESCE((SELECT ss.result->'contributors' IS NOT DISTINCT FROM ($1::jsonb)->'contributors'
+		AND ss.result->'repositories' IS NOT DISTINCT FROM ($1::jsonb)->'repositories'
+		AND ss.result->'teams' IS NOT DISTINCT FROM ($1::jsonb)->'teams'
+	FROM score_snapshots ss
+	WHERE ss.installation_id = $2 AND ss.query_key = 'default' AND ss.generation < $3::bigint
+	ORDER BY ss.generation DESC LIMIT 1), false)::boolean AS unchanged
+`
+
+type WorkerDefaultBoardsUnchangedParams struct {
+	Result         json.RawMessage
+	InstallationID int64
+	Generation     int64
+}
+
+// True when the newest older default snapshot has the same boards as result.
+func (q *Queries) WorkerDefaultBoardsUnchanged(ctx context.Context, db DBTX, arg WorkerDefaultBoardsUnchangedParams) (bool, error) {
+	row := db.QueryRow(ctx, workerDefaultBoardsUnchanged, arg.Result, arg.InstallationID, arg.Generation)
+	var unchanged bool
+	err := row.Scan(&unchanged)
+	return unchanged, err
 }

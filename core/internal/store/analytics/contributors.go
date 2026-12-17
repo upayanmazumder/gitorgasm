@@ -92,3 +92,21 @@ func ContributorHeatmap(ctx context.Context, q store.DBTX, installationID, userI
 	}
 	return days, nil
 }
+
+// ContributorSearchLimit is the most contributors SearchContributors returns.
+const ContributorSearchLimit = 20
+
+// SearchContributors returns up to ContributorSearchLimit all-time contributors, busiest first,
+// whose login contains search as a literal case-insensitive substring. An empty search matches all.
+func SearchContributors(ctx context.Context, q store.DBTX, installationID, userID int64, search string) ([]TopContributor, error) {
+	rows, err := queries.SearchContributors(ctx, q, analyticsdb.SearchContributorsParams{
+		UserID: userID, InstallationID: installationID, Search: store.LikePattern(search), RowLimit: ContributorSearchLimit})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TopContributor, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, TopContributor{UserID: r.UserID, UserLogin: r.UserLogin, EventCount: r.EventCount})
+	}
+	return out, nil
+}

@@ -80,3 +80,8 @@ schemas:
       provisional:
         type: boolean
         description: The displayed default snapshot contains activity from repositories published before the full run finished.
+      stale:
+        type: boolean
+        description: |
+          A sync is preparing new scores, so this is the previous final result for the same query.
+          Ask again once the scoring state shows the new generation scored.

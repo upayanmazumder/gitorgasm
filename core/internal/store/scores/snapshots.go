@@ -15,7 +15,7 @@ import (
 
 var ErrStaleGeneration = errors.New("scoring generation changed")
 
-// MaxQuerySnapshots bounds cached custom queries per installation and generation.
+// MaxQuerySnapshots bounds cached custom query results per installation.
 const MaxQuerySnapshots = 200
 
 type ScoringState struct {
@@ -59,21 +59,69 @@ func scoringState(row scoresdb.GetWorkerScoringStateRow, err error) (ScoringStat
 	}, err
 }
 
-func StoreSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation, userID int64, queryKey string, result json.RawMessage, markScored bool) error {
+// QuerySnapshot names a custom result stored for a user request.
+type QuerySnapshot struct {
+	// Key identifies the anchored query within a generation.
+	Key string
+	// RequestKey identifies the query without its as_of anchor, across generations. Empty for
+	// the default board.
+	RequestKey string
+	DataAsOf   time.Time
+}
+
+// StoreSnapshot stores a user request's result for the current generation. A result with a
+// request key replaces older results of the same query.
+func StoreSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation, userID int64, snap QuerySnapshot, result json.RawMessage) error {
 	current, err := queries.LockScoringGeneration(ctx, tx, scoresdb.LockScoringGenerationParams{UserID: userID, InstallationID: installationID})
-	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored, nil)
+	if err := storeSnapshot(ctx, tx, current, err, installationID, generation, snap.Key, result, false, &snap.DataAsOf, snap.RequestKey); err != nil {
+		return err
+	}
+	if snap.RequestKey == "" {
+		return nil
+	}
+	return queries.DeleteReplacedQuerySnapshots(ctx, tx, scoresdb.DeleteReplacedQuerySnapshotsParams{
+		InstallationID: installationID, RequestKey: snap.RequestKey, Generation: generation})
+}
+
+// LastResult is the newest stored result a request can show while new scores are prepared.
+type LastResult struct {
+	Generation  int64
+	Key         string
+	Provisional bool
+	DataAsOf    time.Time
+}
+
+// LastFinalSnapshot returns the newest stored result for requestKey, or for the default board
+// when requestKey is empty. found is false when none is stored.
+func LastFinalSnapshot(ctx context.Context, q store.DBTX, installationID, userID int64, requestKey string) (last LastResult, found bool, err error) {
+	row, err := queries.LastFinalSnapshot(ctx, q, scoresdb.LastFinalSnapshotParams{
+		UserID: userID, InstallationID: installationID, RequestKey: requestKey})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LastResult{}, false, nil
+	}
+	if err != nil {
+		return LastResult{}, false, err
+	}
+	return LastResult{Generation: row.Generation, Key: row.QueryKey, Provisional: row.Provisional, DataAsOf: row.DataAsOf}, true, nil
 }
 
 // StoreWorkerSnapshot publishes the bound worker's generation with the same CAS fence.
 func StoreWorkerSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
 	current, err := queries.LockWorkerScoringGeneration(ctx, tx, installationID)
-	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored, nil)
+	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored, nil, "")
 }
 
 // StoreWorkerPublicSnapshot publishes the generation's public snapshot along with its data_as_of watermark.
 func StoreWorkerPublicSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, asOf time.Time, result json.RawMessage) error {
 	current, err := queries.LockWorkerScoringGeneration(ctx, tx, installationID)
-	return storeSnapshot(ctx, tx, current, err, installationID, generation, "public", result, false, &asOf)
+	return storeSnapshot(ctx, tx, current, err, installationID, generation, "public", result, false, &asOf, "")
+}
+
+// WorkerDefaultBoardsUnchanged reports whether result has the same boards as the default
+// snapshot members see now. Call it before the new snapshot replaces the older ones.
+func WorkerDefaultBoardsUnchanged(ctx context.Context, q store.DBTX, installationID, generation int64, result json.RawMessage) (bool, error) {
+	return queries.WorkerDefaultBoardsUnchanged(ctx, q, scoresdb.WorkerDefaultBoardsUnchangedParams{
+		InstallationID: installationID, Generation: generation, Result: result})
 }
 
 // ReserveWorkerProvisionalScore reserves one calculation slot across worker replicas.
@@ -114,10 +162,10 @@ func StoreWorkerProvisionalSnapshot(ctx context.Context, tx pgx.Tx, installation
 	if err != nil {
 		return err
 	}
-	return writeSnapshot(ctx, tx, installationID, generation, "default", result, true, true, &asOf)
+	return writeSnapshot(ctx, tx, installationID, generation, "default", result, true, true, &asOf, "")
 }
 
-func storeSnapshot(ctx context.Context, tx pgx.Tx, current int64, err error, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool, dataAsOf *time.Time) error {
+func storeSnapshot(ctx context.Context, tx pgx.Tx, current int64, err error, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool, dataAsOf *time.Time, requestKey string) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.ErrNotFound
 	}
@@ -127,13 +175,17 @@ func storeSnapshot(ctx context.Context, tx pgx.Tx, current int64, err error, ins
 	if current != generation {
 		return ErrStaleGeneration
 	}
-	return writeSnapshot(ctx, tx, installationID, generation, queryKey, result, markScored, false, dataAsOf)
+	return writeSnapshot(ctx, tx, installationID, generation, queryKey, result, markScored, false, dataAsOf, requestKey)
 }
 
-func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored, provisional bool, dataAsOf *time.Time) error {
+func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored, provisional bool, dataAsOf *time.Time, requestKey string) error {
+	var request *string
+	if requestKey != "" {
+		request = &requestKey
+	}
 	if err := queries.UpsertScoreSnapshot(ctx, tx, scoresdb.UpsertScoreSnapshotParams{
 		InstallationID: installationID, Generation: generation, QueryKey: queryKey, Result: result,
-		Provisional: provisional, DataAsOf: dataAsOf}); err != nil {
+		Provisional: provisional, DataAsOf: dataAsOf, RequestKey: request}); err != nil {
 		return err
 	}
 	if markScored {
@@ -143,7 +195,7 @@ func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation in
 		return queries.DeleteOlderScoreSnapshots(ctx, tx, scoresdb.DeleteOlderScoreSnapshotsParams{
 			InstallationID: installationID, Generation: generation, KeepPublic: provisional})
 	}
-	return queries.TrimQuerySnapshots(ctx, tx, scoresdb.TrimQuerySnapshotsParams{InstallationID: installationID, Generation: generation, Keep: MaxQuerySnapshots})
+	return queries.TrimQuerySnapshots(ctx, tx, scoresdb.TrimQuerySnapshotsParams{InstallationID: installationID, Keep: MaxQuerySnapshots})
 }
 
 // LoadSnapshot returns a full authorized snapshot, or nil when it does not exist.

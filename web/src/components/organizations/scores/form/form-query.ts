@@ -10,9 +10,9 @@ export const defaultForm: ScoreFormValues = {
   end: '',
   category: 'all',
   search: '',
-  repository: '',
-  userId: '',
-  kinds: '',
+  repositories: [],
+  users: [],
+  kinds: [],
   excludeBots: true,
   rules: '',
 };
@@ -30,9 +30,9 @@ export function fromQuery(query: ScoreQuery): ScoreFormValues {
     end: period?.kind === 'custom' ? (normalizeInstant(period.end) ?? '') : '',
     category: filter?.preset ?? 'all',
     search: filter?.search ?? '',
-    repository: filter?.repositories?.[0] ?? '',
-    userId: filter?.users?.[0]?.toString() ?? '',
-    kinds: filter?.kinds?.join(', ') ?? '',
+    repositories: filter?.repositories ?? [],
+    users: filter?.users?.map(String) ?? [],
+    kinds: filter?.kinds ?? [],
     excludeBots: filter?.excludeBots ?? true,
     rules: query.rules ? JSON.stringify(query.rules, null, 2) : '',
     sourceQuery: query,
@@ -41,8 +41,8 @@ export function fromQuery(query: ScoreQuery): ScoreFormValues {
 
 // Named periods carry no anchor; the server uses the latest ingest.
 export function toQuery(form: ScoreFormValues): ScoreQuery {
-  const userId = form.userId.trim();
-  if (userId && !(Number.isSafeInteger(Number(userId)) && Number(userId) > 0)) {
+  const users = form.users.map(Number);
+  if (users.some(id => !(Number.isSafeInteger(id) && id > 0))) {
     throw new Error('Enter a valid GitHub user ID.');
   }
   let period: object;
@@ -75,12 +75,9 @@ export function toQuery(form: ScoreFormValues): ScoreQuery {
       filter: {
         preset: form.category,
         search: form.search.trim() || null,
-        repositories: form.repository.trim() ? [form.repository.trim()] : [],
-        users: userId ? [Number(userId)] : [],
-        kinds: form.kinds
-          .split(',')
-          .map(value => value.trim())
-          .filter(Boolean),
+        repositories: form.repositories,
+        users,
+        kinds: form.kinds,
         excludeBots: form.excludeBots,
       },
       ...(rules !== undefined ? { rules } : {}),
