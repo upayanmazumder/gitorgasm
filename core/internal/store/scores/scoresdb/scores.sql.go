@@ -899,7 +899,7 @@ SELECT COALESCE((SELECT ss.result->'contributors' IS NOT DISTINCT FROM ($1::json
 		AND ss.result->'repositories' IS NOT DISTINCT FROM ($1::jsonb)->'repositories'
 		AND ss.result->'teams' IS NOT DISTINCT FROM ($1::jsonb)->'teams'
 	FROM score_snapshots ss
-	WHERE ss.installation_id = $2 AND ss.query_key = 'default' AND ss.generation < $3::bigint
+	WHERE ss.installation_id = $2 AND ss.query_key = 'default' AND ss.generation <= $3::bigint
 	ORDER BY ss.generation DESC LIMIT 1), false)::boolean AS unchanged
 `
 
@@ -909,7 +909,8 @@ type WorkerDefaultBoardsUnchangedParams struct {
 	Generation     int64
 }
 
-// True when the newest older default snapshot has the same boards as result.
+// True when the default board members see now has the same boards as result. That board can be
+// a provisional one of this generation, which replaced the older final boards during the sync.
 func (q *Queries) WorkerDefaultBoardsUnchanged(ctx context.Context, db DBTX, arg WorkerDefaultBoardsUnchangedParams) (bool, error) {
 	row := db.QueryRow(ctx, workerDefaultBoardsUnchanged, arg.Result, arg.InstallationID, arg.Generation)
 	var unchanged bool

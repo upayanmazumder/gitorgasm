@@ -130,12 +130,13 @@ UPDATE scoring_state SET scored_generation = sqlc.arg(generation)::bigint, last_
 WHERE installation_id = sqlc.arg(installation_id);
 
 -- name: WorkerDefaultBoardsUnchanged :one
--- True when the newest older default snapshot has the same boards as result.
+-- True when the default board members see now has the same boards as result. That board can be
+-- a provisional one of this generation, which replaced the older final boards during the sync.
 SELECT COALESCE((SELECT ss.result->'contributors' IS NOT DISTINCT FROM (sqlc.arg(result)::jsonb)->'contributors'
 		AND ss.result->'repositories' IS NOT DISTINCT FROM (sqlc.arg(result)::jsonb)->'repositories'
 		AND ss.result->'teams' IS NOT DISTINCT FROM (sqlc.arg(result)::jsonb)->'teams'
 	FROM score_snapshots ss
-	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.query_key = 'default' AND ss.generation < sqlc.arg(generation)::bigint
+	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.query_key = 'default' AND ss.generation <= sqlc.arg(generation)::bigint
 	ORDER BY ss.generation DESC LIMIT 1), false)::boolean AS unchanged;
 
 -- name: DeleteOlderScoreSnapshots :exec

@@ -161,4 +161,12 @@ func TestScoresNotificationOnlyWhenBoardsChange(t *testing.T) {
 	if got := score(3); got != 2 {
 		t.Fatalf("changed boards queued %d notifications in total, want 2", got)
 	}
+	// A provisional board replaces the older final one during a sync; members see it now.
+	if _, err := owner.Exec(ctx, `UPDATE score_snapshots SET generation = 4, provisional = true, data_as_of = $1
+		WHERE installation_id = 11 AND query_key = 'default'`, asOf); err != nil {
+		t.Fatal(err)
+	}
+	if got := score(4); got != 2 {
+		t.Fatalf("final scores matching the provisional board queued %d notifications in total, want 2", got)
+	}
 }
