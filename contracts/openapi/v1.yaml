@@ -51,6 +51,8 @@ paths:
     $ref: './paths/scores.yaml#/~1v1~1organizations~1{login}~1scores~1export'
   /v1/organizations/{login}/analytics/overview:
     $ref: './paths/analytics.yaml#/~1v1~1organizations~1{login}~1analytics~1overview'
+  /v1/organizations/{login}/contributors:
+    $ref: './paths/analytics.yaml#/~1v1~1organizations~1{login}~1contributors'
   /v1/organizations/{login}/contributors/{userID}:
     $ref: './paths/analytics.yaml#/~1v1~1organizations~1{login}~1contributors~1{userID}'
   /v1/organizations/{login}/contributors/{userID}/heatmap:
@@ -186,6 +188,7 @@ components:
     PublicScores: { $ref: './components/public.yaml#/schemas/PublicScores' }
     PublicRepository: { $ref: './components/public.yaml#/schemas/PublicRepository' }
     AnalyticsOverview: { $ref: './components/analytics.yaml#/schemas/AnalyticsOverview' }
+    ContributorSearch: { $ref: './components/analytics.yaml#/schemas/ContributorSearch' }
     ContributorRepositoryAnalytics: { $ref: './components/analytics.yaml#/schemas/ContributorRepositoryAnalytics' }
     ContributorAnalytics: { $ref: './components/analytics.yaml#/schemas/ContributorAnalytics' }
     ContributorHeatmap: { $ref: './components/analytics.yaml#/schemas/ContributorHeatmap' }

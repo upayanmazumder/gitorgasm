@@ -56,6 +56,7 @@ export function ScoresView({ login }: Props) {
       <ScoresColdState login={login} controls={controls} processing={processing} />
       <ScoresNotices controls={controls} provisional={provisional} />
       <ScoreFilters
+        login={login}
         form={controls.form}
         onChange={controls.setForm}
         pending={controls.calculating}

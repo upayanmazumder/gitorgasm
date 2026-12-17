@@ -54,6 +54,17 @@ export type { ChartConfig } from './chart';
 export { Checkbox } from './checkbox';
 export { Collapsible, CollapsibleContent, CollapsibleTrigger } from './collapsible';
 export {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxValue,
+} from './combobox';
+export {
   Dialog,
   DialogClose,
   DialogContent,

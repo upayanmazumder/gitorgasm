@@ -6,13 +6,14 @@ import { ActivityField, DateRangeField, FilterFields, PeriodField } from './fiel
 import type { ScoreFormValues as Form } from './types';
 
 interface Props {
+  login: string;
   form: Form;
   onChange: (form: Form) => void;
   pending: boolean;
 }
 
 // Filters apply on their own; there is nothing to submit.
-export function ScoreFilters({ form, onChange, pending }: Props) {
+export function ScoreFilters({ login, form, onChange, pending }: Props) {
   const set = <K extends keyof Form>(key: K, value: Form[K]) => onChange({ ...form, [key]: value });
 
   return (
@@ -35,7 +36,7 @@ export function ScoreFilters({ form, onChange, pending }: Props) {
               />
             )}
           </div>
-          <FilterFields form={form} set={set} />
+          <FilterFields login={login} form={form} set={set} />
         </form>
       </CardContent>
     </Card>

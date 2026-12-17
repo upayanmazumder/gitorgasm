@@ -9,27 +9,28 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
   Field,
-  FieldDescription,
   FieldGroup,
   FieldLabel,
   Input,
   Switch,
-  Textarea,
 } from '@/components/ui';
 
 import { defaultForm } from '../form-query';
+import { ContributorPicker, KindChips, RepositoryPicker } from '../pickers';
+import { RulesEditor } from '../rules';
 import type { ScoreFormValues } from '../types';
 import { textField } from './form-fields';
 import type { FormFieldsProps } from './types';
 
 function hasExtras(form: ScoreFormValues): boolean {
   return (
-    [form.search, form.repository, form.userId, form.kinds, form.rules].some(v => v.trim()) ||
+    [form.search, form.rules].some(v => v.trim()) ||
+    [form.repositories, form.users, form.kinds].some(v => v.length > 0) ||
     form.excludeBots !== defaultForm.excludeBots
   );
 }
 
-export function FilterFields({ form, set }: FormFieldsProps) {
+export function FilterFields({ login, form, set }: FormFieldsProps & { login: string }) {
   const extras = hasExtras(form);
   const [open, setOpen] = useState(extras);
   const [seen, setSeen] = useState(extras);
@@ -38,7 +39,6 @@ export function FilterFields({ form, set }: FormFieldsProps) {
     setSeen(extras);
     if (extras) setOpen(true);
   }
-  const text = (key: 'search' | 'repository' | 'userId' | 'kinds') => textField({ form, set }, key);
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -56,20 +56,24 @@ export function FilterFields({ form, set }: FormFieldsProps) {
         <FieldGroup className="grid gap-4 md:grid-cols-2">
           <Field>
             <FieldLabel htmlFor="score-search">Only activity matching</FieldLabel>
-            <Input id="score-search" {...text('search')} />
+            <Input id="score-search" {...textField({ form, set }, 'search')} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="score-repository">Repository</FieldLabel>
-            <Input id="score-repository" placeholder="acme/api" {...text('repository')} />
+            <RepositoryPicker
+              login={login}
+              value={form.repositories}
+              onChange={value => set('repositories', value)}
+            />
           </Field>
           <Field>
-            <FieldLabel htmlFor="score-user">GitHub user ID</FieldLabel>
-            <Input id="score-user" type="number" min="1" {...text('userId')} />
+            <ContributorPicker
+              login={login}
+              value={form.users}
+              onChange={value => set('users', value)}
+            />
           </Field>
-          <Field>
-            <FieldLabel htmlFor="score-kinds">Event kinds</FieldLabel>
-            <Input id="score-kinds" placeholder="commit, review" {...text('kinds')} />
-            <FieldDescription>Separate kinds with commas.</FieldDescription>
+          <Field className="md:col-span-2">
+            <KindChips value={form.kinds} onChange={value => set('kinds', value)} />
           </Field>
           <Field orientation="horizontal">
             <Switch
@@ -80,14 +84,7 @@ export function FilterFields({ form, set }: FormFieldsProps) {
             <FieldLabel htmlFor="score-bots">Hide bots</FieldLabel>
           </Field>
           <Field className="md:col-span-2">
-            <FieldLabel htmlFor="score-rules">Scoring rules (JSON)</FieldLabel>
-            <Textarea
-              id="score-rules"
-              value={form.rules}
-              onChange={e => set('rules', e.target.value)}
-              rows={6}
-              className="font-mono text-sm"
-            />
+            <RulesEditor value={form.rules} onChange={value => set('rules', value)} />
           </Field>
         </FieldGroup>
       </CollapsibleContent>

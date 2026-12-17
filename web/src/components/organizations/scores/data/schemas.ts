@@ -60,6 +60,8 @@ const envelope = z.object({
   fresh: z.boolean(),
   // Optional: only default reads from newer servers say whether the snapshot is partial.
   provisional: z.boolean().optional(),
+  // The last final result of these filters, shown while a sync prepares new scores.
+  stale: z.boolean().optional(),
 }) satisfies z.ZodType<Omit<components['schemas']['Scores'], 'data'>>;
 export const scoreRowSchemas = {
   contributors: contributorScoreSchema,

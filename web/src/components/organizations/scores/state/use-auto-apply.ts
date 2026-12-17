@@ -6,12 +6,10 @@ import type { Draft } from './types';
 const AUTO_APPLY_MS = 500;
 
 // Every filter applies on its own once typing pauses. An invalid draft reports its reason instead.
-// While held, changes wait and apply when the hold ends.
 export function useAutoApply(
   draft: Draft,
   apply: (query: ScoreQuery) => void,
-  invalid: (reason: string) => void,
-  held: boolean
+  invalid: (reason: string) => void
 ) {
   const key = 'query' in draft ? canonical(draft.query) : `error:${draft.error}`;
   const [settled, setSettled] = useState(key);
@@ -21,9 +19,9 @@ export function useAutoApply(
     else invalid(draft.error);
   });
   useEffect(() => {
-    if (key === settled || held) return;
+    if (key === settled) return;
     const timer = setTimeout(settle, AUTO_APPLY_MS);
     return () => clearTimeout(timer);
-  }, [key, settled, held]);
+  }, [key, settled]);
   return { pending: key !== settled, markSettled: setSettled };
 }

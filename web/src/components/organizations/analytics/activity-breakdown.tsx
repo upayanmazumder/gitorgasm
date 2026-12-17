@@ -1,37 +1,35 @@
-import { DataTable, type Column } from '@/components/common';
-import { formatCount } from '@/utils/number';
+'use client';
 
+import { parseAsStringLiteral, useQueryState } from 'nuqs';
+
+import { SectionCard } from '@/components/common';
+
+import {
+  BREAKDOWN_VIEWS,
+  BreakdownBars,
+  BreakdownDonut,
+  BreakdownSwitch,
+  BreakdownTable,
+} from './breakdown';
 import type { Counts } from './data';
-import { COUNT_LABELS } from './model/count-labels';
-import { eventTotal } from './model/event-total';
 
-type Kind = keyof Counts;
+const viewParser = parseAsStringLiteral(BREAKDOWN_VIEWS).withDefault('donut');
 
-interface Row {
-  kind: Kind;
-  count: number;
-  share: string;
-}
-
-const columns: Column<Row>[] = [
-  { id: 'kind', header: 'Activity', cell: row => COUNT_LABELS[row.kind] },
-  { id: 'count', header: 'Contributions', align: 'end', cell: row => formatCount(row.count) },
-  { id: 'share', header: 'Share', align: 'end', cell: row => row.share },
-];
-
+// The chosen view lives in the URL so a shared link opens the same view.
 export function ActivityBreakdown({ counts }: { counts: Counts }) {
-  const total = eventTotal(counts);
-  const rows: Row[] = (Object.keys(COUNT_LABELS) as Kind[]).map(kind => ({
-    kind,
-    count: counts[kind],
-    share: total === 0 ? '—' : `${((counts[kind] / total) * 100).toFixed(1)}%`,
-  }));
+  const [view, setView] = useQueryState(
+    'breakdown',
+    viewParser.withOptions({ history: 'replace' })
+  );
   return (
-    <DataTable
-      caption="Contributions by type"
-      columns={columns}
-      rows={rows}
-      getKey={row => row.kind}
-    />
+    <SectionCard
+      title="Breakdown"
+      description="Every recorded activity type in this period."
+      actions={<BreakdownSwitch value={view} onChange={next => void setView(next)} />}
+    >
+      {view === 'donut' && <BreakdownDonut counts={counts} />}
+      {view === 'bars' && <BreakdownBars counts={counts} />}
+      {view === 'table' && <BreakdownTable counts={counts} />}
+    </SectionCard>
   );
 }

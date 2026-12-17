@@ -86,7 +86,7 @@ describe('ScoreResults early results under pending and stale copy', () => {
     show({ pending: true, provisional: false });
     expect(screen.getByRole('status', NOTICE)).not.toHaveTextContent(/early results/i);
     expect(screen.queryByText('Early results')).not.toBeInTheDocument();
-    expect(screen.getByText('Updating')).toBeInTheDocument();
+    expect(screen.getByText('Updating…')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Repositories being collected now' })).toBeVisible();
   });
 });

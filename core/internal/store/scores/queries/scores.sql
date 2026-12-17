@@ -119,24 +119,57 @@ SELECT true FROM scoring_state
 WHERE installation_id = sqlc.arg(installation_id) AND scored_generation < sqlc.arg(generation)::bigint AND generation >= sqlc.arg(generation)::bigint FOR UPDATE;
 
 -- name: UpsertScoreSnapshot :exec
-INSERT INTO score_snapshots (installation_id, generation, query_key, result, provisional, data_as_of)
-VALUES (sqlc.arg(installation_id), sqlc.arg(generation), sqlc.arg(query_key), sqlc.arg(result)::jsonb, sqlc.arg(provisional)::boolean, sqlc.narg(data_as_of))
+INSERT INTO score_snapshots (installation_id, generation, query_key, result, provisional, data_as_of, request_key)
+VALUES (sqlc.arg(installation_id), sqlc.arg(generation), sqlc.arg(query_key), sqlc.arg(result)::jsonb, sqlc.arg(provisional)::boolean, sqlc.narg(data_as_of), sqlc.narg(request_key))
 ON CONFLICT (installation_id, generation, query_key)
-DO UPDATE SET result = EXCLUDED.result, created_at = now(), provisional = EXCLUDED.provisional, data_as_of = EXCLUDED.data_as_of;
+DO UPDATE SET result = EXCLUDED.result, created_at = now(), provisional = EXCLUDED.provisional, data_as_of = EXCLUDED.data_as_of,
+	request_key = EXCLUDED.request_key;
 
 -- name: MarkGenerationScored :exec
 UPDATE scoring_state SET scored_generation = sqlc.arg(generation)::bigint, last_scored_at = now()
 WHERE installation_id = sqlc.arg(installation_id);
 
+-- name: WorkerDefaultBoardsUnchanged :one
+-- True when the default board members see now has the same boards as result. That board can be
+-- a provisional one of this generation, which replaced the older final boards during the sync.
+SELECT COALESCE((SELECT ss.result->'contributors' IS NOT DISTINCT FROM (sqlc.arg(result)::jsonb)->'contributors'
+		AND ss.result->'repositories' IS NOT DISTINCT FROM (sqlc.arg(result)::jsonb)->'repositories'
+		AND ss.result->'teams' IS NOT DISTINCT FROM (sqlc.arg(result)::jsonb)->'teams'
+	FROM score_snapshots ss
+	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.query_key = 'default' AND ss.generation <= sqlc.arg(generation)::bigint
+	ORDER BY ss.generation DESC LIMIT 1), false)::boolean AS unchanged;
+
 -- name: DeleteOlderScoreSnapshots :exec
+-- Custom results with a request_key stay as the last result of their query until a newer one
+-- replaces them or TrimQuerySnapshots evicts them.
 DELETE FROM score_snapshots WHERE installation_id = sqlc.arg(installation_id) AND generation < sqlc.arg(generation)::bigint
-	AND (NOT sqlc.arg(keep_public)::boolean OR query_key <> 'public');
+	AND (query_key = 'default' OR (query_key = 'public' AND NOT sqlc.arg(keep_public)::boolean)
+		OR (query_key NOT IN ('default', 'public') AND request_key IS NULL));
+
+-- name: DeleteReplacedQuerySnapshots :exec
+DELETE FROM score_snapshots WHERE installation_id = sqlc.arg(installation_id) AND request_key = sqlc.arg(request_key)::text
+	AND generation < sqlc.arg(generation)::bigint;
 
 -- name: TrimQuerySnapshots :exec
-DELETE FROM score_snapshots AS ss WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation)::bigint
-	AND ss.query_key NOT IN ('default', 'public') AND ss.query_key NOT IN (
-	  SELECT k.query_key FROM score_snapshots k WHERE k.installation_id = sqlc.arg(installation_id) AND k.generation = sqlc.arg(generation)::bigint AND k.query_key NOT IN ('default', 'public')
-	   ORDER BY k.created_at DESC LIMIT sqlc.arg(keep)::bigint);
+-- Keeps the newest custom results of an installation across generations.
+DELETE FROM score_snapshots AS ss WHERE ss.installation_id = sqlc.arg(installation_id)
+	AND ss.query_key NOT IN ('default', 'public') AND (ss.generation, ss.query_key) NOT IN (
+	  SELECT k.generation, k.query_key FROM score_snapshots k WHERE k.installation_id = sqlc.arg(installation_id) AND k.query_key NOT IN ('default', 'public')
+	   ORDER BY k.created_at DESC, k.generation DESC LIMIT sqlc.arg(keep)::bigint);
+
+-- name: LastFinalSnapshot :one
+-- The newest final result a stale request can show: the same custom query, or the default board.
+SELECT last.generation, last.query_key, last.provisional, last.data_as_of::timestamptz AS data_as_of FROM (
+	SELECT ss.generation, ss.query_key, ss.provisional,
+		COALESCE(ss.data_as_of, (SELECT p.data_as_of FROM score_snapshots p WHERE p.installation_id = ss.installation_id
+			AND p.generation = ss.generation AND p.query_key = 'public')) AS data_as_of
+	FROM score_snapshots ss
+	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
+	WHERE ss.installation_id = sqlc.arg(installation_id) AND NOT ss.provisional
+		AND CASE WHEN sqlc.arg(request_key)::text = '' THEN ss.query_key = 'default' ELSE ss.request_key = sqlc.arg(request_key)::text END
+) last
+WHERE last.data_as_of IS NOT NULL
+ORDER BY last.generation DESC LIMIT 1;
 
 -- name: LoadSnapshot :one
 WITH snap AS (

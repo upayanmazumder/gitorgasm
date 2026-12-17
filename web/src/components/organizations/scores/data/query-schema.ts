@@ -14,7 +14,7 @@ export const activityKindSchema = z.enum([
 const signalKindSchema = z.union([activityKindSchema, z.literal('spam')]);
 const finite = z.number();
 const count = z.number().int().nonnegative();
-const rulesSchema = z.strictObject({
+export const rulesSchema = z.strictObject({
   basePoints: z.array(z.strictObject({ type: signalKindSchema, points: finite })),
   multipliers: z.array(
     z.strictObject({

@@ -77,9 +77,7 @@ export function AnalyticsView({ login }: Props) {
             </SectionCard>
             <TopContributors login={login} overview={data} />
           </div>
-          <SectionCard title="Breakdown" description="Every recorded activity type in this period.">
-            <ActivityBreakdown counts={data.counts} />
-          </SectionCard>
+          <ActivityBreakdown counts={data.counts} />
         </>
       )}
     </PageBody>

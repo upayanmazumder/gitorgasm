@@ -7,9 +7,10 @@ export interface ScoreFormValues {
   end: string;
   category: string;
   search: string;
-  repository: string;
-  userId: string;
-  kinds: string;
+  // Full repository names, GitHub user IDs as text, and activity kinds; empty means all.
+  repositories: string[];
+  users: string[];
+  kinds: string[];
   excludeBots: boolean;
   rules: string;
   sourceQuery?: ScoreQuery;

@@ -40,6 +40,15 @@ schemas:
         format: date-time
         nullable: true
         description: UTC midnight of the latest day with any recorded activity, regardless of the selected period.
+  ContributorSearch:
+    type: object
+    additionalProperties: false
+    required: [data]
+    properties:
+      data:
+        type: array
+        maxItems: 20
+        items: { $ref: './common.yaml#/schemas/TopContributor' }
   ContributorRepositoryAnalytics:
     type: object
     additionalProperties: false

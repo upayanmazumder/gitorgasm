@@ -33,6 +33,11 @@ type snapshotRef struct {
 	State      scores.ScoringState
 	Fresh      bool
 	Period     periodBounds
+	// RequestKey identifies the query without its as_of anchor; empty for the default board.
+	RequestKey string
+	DataAsOf   time.Time
+	// Stale marks the last stored result of the query, shown while new scores are prepared.
+	Stale bool
 }
 
 func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
@@ -51,10 +56,14 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	var out scoreResponse
 	ctx, cancel := context.WithTimeout(r.Context(), scoreRequestTimeout)
 	defer cancel()
-	err := s.ensureSnapshot(ctx, id, u.UserID, decoded, func(tx pgx.Tx, ref snapshotRef) error {
-		out = scoreResponse{Period: ref.Period, State: ref.State, Fresh: ref.Fresh}
+	load := func(tx pgx.Tx, ref snapshotRef) error {
+		out = scoreResponse{Period: ref.Period, State: ref.State, Fresh: ref.Fresh, Stale: ref.Stale}
 		return out.loadPage(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key, board)
-	})
+	}
+	err := s.ensureSnapshot(ctx, id, u.UserID, decoded, load)
+	if errors.Is(err, errScoresPending) || errors.Is(err, scores.ErrStaleGeneration) {
+		err = s.lastResult(ctx, id, u.UserID, decoded, err, load)
+	}
 	if err != nil {
 		s.scoreError(w, r, err)
 		return
@@ -113,18 +122,10 @@ func (s *Handler) snapshotAttempt(ctx context.Context, id, userID int64, decoded
 		if state.InputProvisional || state.Generation == 0 || state.ScoredGeneration != state.Generation || state.DataAsOf == nil {
 			return errScoresPending
 		}
-		run.ref.Generation = state.Generation
-		effective := decoded
-		if _, explicit := decoded["rules"]; !explicit {
-			rules, err := scores.ActiveRules(ctx, tx, id, userID)
-			if err != nil {
-				return err
-			}
-			if rules != nil {
-				effective = make(scoreQuery, len(decoded)+1)
-				maps.Copy(effective, decoded)
-				effective["rules"] = rules
-			}
+		run.ref.Generation, run.ref.DataAsOf = state.Generation, *state.DataAsOf
+		effective, err := effectiveQuery(ctx, tx, id, userID, decoded)
+		if err != nil {
+			return err
 		}
 		anchored := effective.withAsOf(*state.DataAsOf)
 		run.ref.Period, err = resolvePeriod(anchored)
@@ -137,6 +138,7 @@ func (s *Handler) snapshotAttempt(ctx context.Context, id, userID int64, decoded
 		} else {
 			sum := sha256.Sum256(query)
 			run.ref.Key = hex.EncodeToString(sum[:])
+			run.ref.RequestKey = requestKey(effective)
 		}
 		exists, err := scores.SnapshotExists(ctx, tx, id, run.ref.Generation, userID, run.ref.Key)
 		if err != nil {
@@ -190,7 +192,8 @@ func (s *Handler) finishSnapshot(ctx context.Context, id, userID int64, err erro
 	// that advanced while the subprocess was running, including on cached requests.
 	err = store.WithInstallation(ctx, s.Pool, userID, id, func(tx pgx.Tx) error {
 		if data != nil {
-			if err := scores.StoreSnapshot(ctx, tx, id, ref.Generation, userID, ref.Key, data, false); err != nil {
+			snap := scores.QuerySnapshot{Key: ref.Key, RequestKey: ref.RequestKey, DataAsOf: ref.DataAsOf}
+			if err := scores.StoreSnapshot(ctx, tx, id, ref.Generation, userID, snap, data); err != nil {
 				return err
 			}
 		}
@@ -211,6 +214,59 @@ func (s *Handler) finishSnapshot(ctx context.Context, id, userID int64, err erro
 		}
 	}
 	return err
+}
+
+// effectiveQuery adds the organization's active rules when the query names none.
+func effectiveQuery(ctx context.Context, tx pgx.Tx, id, userID int64, decoded scoreQuery) (scoreQuery, error) {
+	if _, explicit := decoded["rules"]; explicit {
+		return decoded, nil
+	}
+	rules, err := scores.ActiveRules(ctx, tx, id, userID)
+	if err != nil || rules == nil {
+		return decoded, err
+	}
+	effective := make(scoreQuery, len(decoded)+1)
+	maps.Copy(effective, decoded)
+	effective["rules"] = rules
+	return effective, nil
+}
+
+// requestKey identifies an effective query across generations: the same request asked again
+// after a sync, before the server anchors its period.
+func requestKey(effective scoreQuery) string {
+	sum := sha256.Sum256(effective.encode())
+	return hex.EncodeToString(sum[:])
+}
+
+// lastResult answers a request that cannot be scored yet with the last stored result of the same
+// query, marked stale. Without one it returns cause.
+func (s *Handler) lastResult(ctx context.Context, id, userID int64, decoded scoreQuery, cause error, load func(pgx.Tx, snapshotRef) error) error {
+	return scorer.ReadOnlyUser(ctx, s.Pool, userID, id, scoreStatementLimit, func(tx pgx.Tx) error {
+		state, err := scores.GetScoringState(ctx, tx, id, userID)
+		if err != nil {
+			return err
+		}
+		effective, err := effectiveQuery(ctx, tx, id, userID, decoded)
+		if err != nil {
+			return err
+		}
+		key := ""
+		if !isDefaultPresetQuery(decoded) {
+			key = requestKey(effective)
+		}
+		last, found, err := scores.LastFinalSnapshot(ctx, tx, id, userID, key)
+		if err != nil {
+			return err
+		}
+		if !found || last.DataAsOf.IsZero() {
+			return cause
+		}
+		period, err := resolvePeriod(effective.withAsOf(last.DataAsOf))
+		if err != nil {
+			return cause
+		}
+		return load(tx, snapshotRef{Generation: last.Generation, Key: last.Key, State: state, Period: period, Stale: true})
+	})
 }
 
 func isDefaultPresetQuery(decoded scoreQuery) bool {

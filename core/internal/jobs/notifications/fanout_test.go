@@ -75,7 +75,7 @@ func TestFanOutResolvesPreferencesAndRepeatsSafely(t *testing.T) {
 	}
 
 	worker := &InstallationWorker{Notifications: system, Log: slog.New(slog.DiscardHandler), GrantMaxAge: 7 * 24 * time.Hour}
-	args := ScoresReady(10, "acme", 7)
+	args := ScoresReady(10, "acme", time.Now())
 	job := &river.Job[queue.NotifyInstallation]{JobRow: &rivertype.JobRow{}, Args: args}
 	if err := worker.Work(ctx, job); err != nil {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func TestFanOutWaitsForAPendingPeopleSync(t *testing.T) {
 	}
 
 	worker := &InstallationWorker{Notifications: system, Log: slog.New(slog.DiscardHandler), GrantMaxAge: time.Hour}
-	job := &river.Job[queue.NotifyInstallation]{JobRow: &rivertype.JobRow{CreatedAt: time.Now()}, Args: ScoresReady(10, "acme", 1)}
+	job := &river.Job[queue.NotifyInstallation]{JobRow: &rivertype.JobRow{CreatedAt: time.Now()}, Args: ScoresReady(10, "acme", time.Now())}
 	var snooze *river.JobSnoozeError
 	if err := worker.Work(ctx, job); !errors.As(err, &snooze) {
 		t.Fatalf("with a pending people sync: err = %v, want a snooze", err)
@@ -316,7 +316,7 @@ func TestOrganizationPushCarriesNoOrganizationDetail(t *testing.T) {
 
 	pusher := &capturedPush{}
 	worker := &InstallationWorker{Notifications: system, Push: pusher, Log: slog.New(slog.DiscardHandler), GrantMaxAge: time.Hour}
-	event := ScoresReady(10, "acme-secret-org", 7)
+	event := ScoresReady(10, "acme-secret-org", time.Now())
 	if err := worker.Work(ctx, &river.Job[queue.NotifyInstallation]{JobRow: &rivertype.JobRow{CreatedAt: time.Now()}, Args: event}); err != nil {
 		t.Fatal(err)
 	}
@@ -380,5 +380,19 @@ func TestNewReleasesAnnouncesOnlyTheNewestOnFirstRunAndOldestFirstAfter(t *testi
 	}
 	if got := tags(newReleases(all, true, *at(2))); !slices.Equal(got, []string{"v2", "v3", "v4"}) {
 		t.Fatalf("after v2 = %v", got)
+	}
+}
+
+func TestScoresReadyAllowsOneNoticePerOrganizationAndDay(t *testing.T) {
+	morning := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
+	same := ScoresReady(10, "acme", morning.Add(20*time.Hour)).DedupeKey
+	if key := ScoresReady(10, "acme", morning).DedupeKey; key != same {
+		t.Fatalf("one UTC day gave two keys: %q and %q", key, same)
+	}
+	if next := ScoresReady(10, "acme", morning.Add(24*time.Hour)).DedupeKey; next == same {
+		t.Fatal("the next UTC day reused the key")
+	}
+	if other := ScoresReady(11, "globex", morning).DedupeKey; other == same {
+		t.Fatal("two organizations share a key")
 	}
 }

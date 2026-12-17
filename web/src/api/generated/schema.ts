@@ -742,6 +742,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{login}/contributors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find all-time contributors by login, busiest first
+         * @description Optional q is a non-empty, trimmed case-insensitive literal substring of any login the contributor
+         *     used, at most 100 Unicode characters without controls. Returns at most 20 contributors,
+         *     ordered by recorded events, then GitHub ID.
+         */
+        get: operations["searchContributors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{login}/contributors/{userID}": {
         parameters: {
             query?: never;
@@ -2487,6 +2509,11 @@ export interface components {
             fresh: boolean;
             /** @description The displayed default snapshot contains activity from repositories published before the full run finished. */
             provisional?: boolean;
+            /**
+             * @description A sync is preparing new scores, so this is the previous final result for the same query.
+             *     Ask again once the scoring state shows the new generation scored.
+             */
+            stale?: boolean;
         };
         ScoringState: {
             /** Format: int64 */
@@ -2776,6 +2803,9 @@ export interface components {
              */
             last_activity_at: string | null;
         };
+        ContributorSearch: {
+            data: components["schemas"]["TopContributor"][];
+        };
         ContributorRepositoryAnalytics: {
             /** Format: int64 */
             repository_id: number;
@@ -3015,6 +3045,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    searchContributors: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header?: never;
+            path: {
+                login: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching contributors */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributorSearch"];
+                };
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
