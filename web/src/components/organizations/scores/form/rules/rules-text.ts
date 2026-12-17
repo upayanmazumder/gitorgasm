@@ -54,6 +54,7 @@ function normalize(rules: Rules): string {
     ...rules,
     basePoints: rules.basePoints.filter(r => r.points !== 0).sort(by(r => r.type)),
     dailyQuotas: [...rules.dailyQuotas].sort(by(r => r.type)),
+    reviewStateWeights: [...rules.reviewStateWeights].sort(by(r => r.state)),
     zeroPointConditions: rules.zeroPointConditions.filter(r => r.enabled).sort(by(r => r.kind)),
   });
 }

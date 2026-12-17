@@ -18,6 +18,8 @@ describe('rule presets', () => {
     expect(presetOf(null)).toBe('organization');
     const reordered = { ...code!, basePoints: [...code!.basePoints].reverse() };
     expect(presetOf(reordered)).toBe('code');
+    const states = [...code!.reviewStateWeights].reverse();
+    expect(presetOf({ ...code!, reviewStateWeights: states })).toBe('code');
     expect(presetOf(withPoints(balanced!, { comment: 0 }))).toBe('balanced');
     expect(presetOf(withQuota(balanced!, 'commit', null))).toBeNull();
   });
