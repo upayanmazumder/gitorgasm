@@ -35,7 +35,14 @@ export function BreakdownDonut({ counts }: { counts: Counts }) {
       <ChartContainer config={config} aria-hidden="true" className="mx-auto aspect-square h-56">
         <PieChart accessibilityLayer={false}>
           <ChartTooltip content={<ChartTooltipContent nameKey="id" hideLabel />} />
-          <Pie data={data} dataKey="count" nameKey="id" innerRadius="60%" strokeWidth={2}>
+          <Pie
+            data={data}
+            dataKey="count"
+            nameKey="id"
+            innerRadius="60%"
+            strokeWidth={2}
+            rootTabIndex={-1}
+          >
             {data.map(slice => (
               <Cell key={slice.id} fill={slice.color} />
             ))}
