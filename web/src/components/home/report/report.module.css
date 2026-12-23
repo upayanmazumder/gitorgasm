@@ -1,63 +1,100 @@
-.section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 48px;
-  padding-block: 72px;
+.band {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  background: var(--primary);
+  color: #090909;
+  border-top: 1px solid rgb(9 9 9 / 14%);
 }
 
-.copy h2 {
-  max-width: 20ch;
-  font-size: clamp(1.875rem, 1.4rem + 1.6vw, 2.5rem);
-  font-weight: 650;
-  line-height: 1.12;
-  letter-spacing: -0.02em;
+.inner {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1360px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px;
+  padding: clamp(72px, 10vw, 136px) clamp(20px, 3.5vw, 56px);
+}
+
+.heading {
+  max-width: 16ch;
+  font-size: clamp(2.5rem, 1.7rem + 3.4vw, 4.5rem);
+  font-weight: 700;
+  line-height: 0.98;
+  letter-spacing: -0.04em;
   text-wrap: balance;
 }
 
-.copy p {
-  max-width: 52ch;
-  margin-top: 16px;
-  color: var(--muted-foreground);
-  font-size: 1.125rem;
+.lead {
+  max-width: 48ch;
+  margin-top: 20px;
+  color: #292004;
+  font-size: clamp(1rem, 0.94rem + 0.3vw, 1.1875rem);
+  line-height: 1.55;
 }
 
-.panel {
-  display: grid;
-  gap: 16px;
-  align-content: start;
-  padding: 24px;
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius) * 1.8);
-  background: var(--card);
-  box-shadow: var(--shadow-card);
+.form {
+  width: 100%;
+  max-width: 540px;
 }
 
-.row {
+.label {
+  color: #090909;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.inputRow {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
 }
 
-.row > :first-child {
-  flex: 1 1 14rem;
+.input {
+  height: 48px;
+  flex: 1 1 auto;
+  border-color: rgb(9 9 9 / 28%);
+  border-radius: 10px;
+  background: #ffffff;
+  color: #090909;
+  font-size: 1rem;
 }
 
-@media (max-width: 639px) {
-  .panel {
-    padding: 16px;
-  }
+.input::placeholder {
+  color: #71717a;
 }
 
-@media (min-width: 768px) {
-  .section {
-    padding-block: 112px;
+.submit {
+  height: 48px;
+  padding-inline: 24px;
+  border-radius: 10px;
+  background: #090909;
+  color: #ffffff;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.submit:hover {
+  background: #222222;
+}
+
+.error {
+  color: #7f1d1d;
+  font-weight: 600;
+}
+
+@media (min-width: 520px) {
+  .inputRow {
+    flex-direction: row;
+    align-items: stretch;
   }
 }
 
 @media (min-width: 1024px) {
-  .section {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  .inner {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
     gap: 64px;
     align-items: center;
   }

@@ -36,33 +36,43 @@ export function HomeReport() {
   }
 
   return (
-    <section id="report" aria-labelledby="report-heading" className={styles.section}>
-      <div className={styles.copy}>
-        <h2 id="report-heading">Score any public organization</h2>
-        <p>
-          Enter a GitHub organization. We score its public activity from the last 30 days. Private
-          repositories, members, and teams aren&apos;t included.
-        </p>
-      </div>
-      <form onSubmit={form.handleSubmit(submit)} noValidate className={styles.panel}>
-        <div className={styles.row}>
-          <Field data-invalid={error ? true : undefined}>
-            <FieldLabel htmlFor="report-login">GitHub organization</FieldLabel>
-            <Input
-              id="report-login"
-              placeholder="vercel"
-              autoComplete="off"
-              {...form.register('login')}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'report-login-error' : undefined}
-            />
-            <FieldError id="report-login-error">{error}</FieldError>
-          </Field>
-          <Button type="submit" disabled={request.isPending} className="mt-6">
-            {request.isPending ? 'Requesting…' : 'Get report'}
-          </Button>
+    <section id="report" aria-labelledby="report-heading" className={styles.band}>
+      <div className={styles.inner}>
+        <div className={styles.copy}>
+          <h2 id="report-heading" className={styles.heading}>
+            Score any public organization.
+          </h2>
+          <p className={styles.lead}>
+            Type a GitHub org to see its last 30 days of public activity without signing in. Private
+            repos and teams stay private.
+          </p>
         </div>
-      </form>
+
+        <form onSubmit={form.handleSubmit(submit)} noValidate className={styles.form}>
+          <Field data-invalid={error ? true : undefined}>
+            <FieldLabel htmlFor="report-login" className={styles.label}>
+              GitHub organization
+            </FieldLabel>
+            <div className={styles.inputRow}>
+              <Input
+                id="report-login"
+                placeholder="vercel"
+                autoComplete="off"
+                className={styles.input}
+                {...form.register('login')}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? 'report-login-error' : undefined}
+              />
+              <Button type="submit" disabled={request.isPending} className={styles.submit}>
+                {request.isPending ? 'Requesting…' : 'Get report'}
+              </Button>
+            </div>
+            <FieldError id="report-login-error" className={styles.error}>
+              {error}
+            </FieldError>
+          </Field>
+        </form>
+      </div>
     </section>
   );
 }
