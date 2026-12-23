@@ -16,6 +16,18 @@
   z-index: 30;
   padding-top: 16px;
   pointer-events: none;
+  transition:
+    transform 240ms var(--motion-ease-out),
+    opacity 200ms var(--motion-ease-out);
+}
+
+.header[data-hidden] {
+  transform: translateY(-130%);
+  opacity: 0;
+}
+
+.header[data-hidden] .island {
+  pointer-events: none;
 }
 
 .main {

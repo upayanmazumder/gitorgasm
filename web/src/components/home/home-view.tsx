@@ -5,6 +5,7 @@ import { HomeNavigation } from './home-navigation';
 import styles from './home.module.css';
 import { LandingScroll } from './motion';
 import { HomeReport } from './report';
+import { ScoreTransition } from './score-transition';
 
 export function HomeView() {
   return (
@@ -16,10 +17,9 @@ export function HomeView() {
         <HomeNavigation />
         <main id="home-content" tabIndex={-1} className={styles.main}>
           <HomeHero />
-          <div className={styles.container}>
-            <HomeReport />
-            <HomeFeatures />
-          </div>
+          <ScoreTransition />
+          <HomeFeatures />
+          <HomeReport />
         </main>
         <HomeFooter />
       </div>

@@ -1,0 +1,145 @@
+.section {
+  width: 100%;
+  background: var(--background);
+  color: var(--foreground);
+  border-bottom: 1px solid var(--border);
+}
+
+.inner {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1360px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 56px;
+  padding: clamp(80px, 11vw, 152px) clamp(20px, 3.5vw, 56px);
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.heading {
+  max-width: 15ch;
+  font-size: clamp(2.5rem, 1.8rem + 3.2vw, 4.5rem);
+  font-weight: 650;
+  line-height: 1.02;
+  letter-spacing: -0.038em;
+  text-wrap: balance;
+}
+
+.lead {
+  max-width: 48ch;
+  margin-top: 24px;
+  color: var(--muted-foreground);
+  font-size: clamp(1.0625rem, 0.98rem + 0.35vw, 1.25rem);
+  line-height: 1.55;
+}
+
+.caveat {
+  max-width: 48ch;
+  margin-top: 20px;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+
+.ledger {
+  display: flex;
+  flex-direction: column;
+  border-top: 2px solid var(--foreground);
+}
+
+.ledgerHead {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 24px;
+  padding-block: 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.ledgerRow {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 24px;
+  padding: 20px 12px;
+  margin-inline: -12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ledgerRow[data-highlight] {
+  border-radius: 8px;
+  background: rgb(246 188 37 / 14%);
+}
+
+.activityCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activityName {
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.activityDetail {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+
+.tabular,
+.points {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular {
+  color: var(--muted-foreground);
+  font-size: 1rem;
+}
+
+.points {
+  font-family: var(--typeface-display);
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+
+.totalRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-top: 28px;
+}
+
+.totalLabel {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.totalScore {
+  font-family: var(--typeface-display);
+  font-size: clamp(3.5rem, 2.5rem + 4vw, 5.5rem);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 16px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: #090909;
+}
+
+@media (min-width: 1024px) {
+  .inner {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: 80px;
+    align-items: center;
+  }
+}
