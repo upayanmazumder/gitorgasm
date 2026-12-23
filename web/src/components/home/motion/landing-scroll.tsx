@@ -1,8 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
-import { ReactLenis } from 'lenis/react';
+import { useEffect } from 'react';
 
 import { useReducedMotion } from '@/hooks';
 
@@ -10,32 +9,43 @@ interface Props {
   children: ReactNode;
 }
 
-// Smooth inertial scroll on desktop fine-pointer devices only; keeps native touch momentum and respects reduced motion.
+// Conditionally loads Lenis only on desktop fine-pointer devices; mobile and reduced-motion visitors pay zero JS bytes.
 export function LandingScroll({ children }: Props) {
   const reduced = useReducedMotion();
-  const [enableLenis, setEnableLenis] = useState(false);
 
   useEffect(() => {
+    if (reduced) return;
     const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
-    const sync = () => setEnableLenis(!reduced && finePointer.matches);
-    sync();
-    finePointer.addEventListener('change', sync);
-    return () => finePointer.removeEventListener('change', sync);
-  }, [reduced]);
+    if (!finePointer.matches) return;
 
-  if (!enableLenis) return <>{children}</>;
+    let frame = 0;
+    let cancelled = false;
+    let destroy: (() => void) | undefined;
 
-  return (
-    <ReactLenis
-      root
-      options={{
+    void import('lenis').then(({ default: Lenis }) => {
+      if (cancelled) return;
+      const lenis = new Lenis({
         lerp: 0.14,
         wheelMultiplier: 0.95,
         smoothWheel: true,
         anchors: true,
-      }}
-    >
-      {children}
-    </ReactLenis>
-  );
+      });
+      const raf = (time: number) => {
+        lenis.raf(time);
+        frame = window.requestAnimationFrame(raf);
+      };
+      frame = window.requestAnimationFrame(raf);
+      destroy = () => {
+        window.cancelAnimationFrame(frame);
+        lenis.destroy();
+      };
+    });
+
+    return () => {
+      cancelled = true;
+      destroy?.();
+    };
+  }, [reduced]);
+
+  return <>{children}</>;
 }

@@ -28,36 +28,58 @@ export function HomeReport() {
       const code = isApiError(cause) ? cause.code : undefined;
       if (status === 409 && code === 'organization_installed') open();
       else if (status === 429) {
-        form.setError('login', { message: 'Too many report requests. Try again later.' });
+        form.setError(
+          'login',
+          { message: 'Too many report requests. Try again later.' },
+          { shouldFocus: true }
+        );
       } else if (status === 503 && code === 'public_reports_disabled') {
-        form.setError('login', { message: "Public reports aren't available right now." });
+        form.setError(
+          'login',
+          { message: "Public reports aren't available right now." },
+          { shouldFocus: true }
+        );
       } else toast.error('Could not request a report. Try again.');
     }
   }
 
   return (
-    <section id="report" aria-labelledby="report-heading" className={styles.band}>
+    <section
+      id="report"
+      data-hide-pip="true"
+      aria-labelledby="report-heading"
+      className={styles.band}
+    >
+      {/* Restrained static sweeping tail contour tying the closing lookup back to the hero cat */}
+      <svg aria-hidden="true" viewBox="0 0 360 180" className={styles.tailAccent} fill="none">
+        <path
+          d="M-20 175 C 70 170, 128 118, 178 72 C 218 36, 266 24, 304 44 C 330 58, 330 92, 304 102 C 282 110, 266 94, 274 76"
+          stroke="currentColor"
+          strokeWidth="12"
+          strokeLinecap="round"
+        />
+      </svg>
+
       <div className={styles.inner}>
-        <div className={styles.copy}>
-          <h2 id="report-heading" className={styles.heading}>
-            Score any public organization.
-          </h2>
-          <p className={styles.lead}>
-            Type a GitHub org to see its last 30 days of public activity without signing in. Private
-            repos and teams stay private.
-          </p>
-        </div>
+        <h2 id="report-heading" className={styles.heading}>
+          What did your org ship?
+        </h2>
 
         <form onSubmit={form.handleSubmit(submit)} noValidate className={styles.form}>
           <Field data-invalid={error ? true : undefined}>
-            <FieldLabel htmlFor="report-login" className={styles.label}>
+            <FieldLabel htmlFor="report-login" className="sr-only">
               GitHub organization
             </FieldLabel>
-            <div className={styles.inputRow}>
+            <div className={styles.urlBar}>
+              <span aria-hidden="true" className={styles.urlPrefix}>
+                github.com/
+              </span>
               <Input
                 id="report-login"
-                placeholder="vercel"
+                placeholder="vercel…"
                 autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 className={styles.input}
                 {...form.register('login')}
                 aria-invalid={error ? true : undefined}
@@ -72,6 +94,11 @@ export function HomeReport() {
             </FieldError>
           </Field>
         </form>
+
+        <p className={styles.note}>
+          30 days of public GitHub activity. No sign-in required. Private repositories and teams
+          aren&apos;t included.
+        </p>
       </div>
     </section>
   );

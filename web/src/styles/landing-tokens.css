@@ -32,7 +32,10 @@
   --landing-island-bg: rgb(16 16 14 / 88%);
   --landing-island-fg: #ffffff;
   --landing-island-border: rgb(255 255 255 / 12%);
-  --landing-island-shadow: 0 12px 32px -16px rgb(0 0 0 / 75%);
+  --landing-island-shadow: 0 6px 20px -14px rgb(0 0 0 / 55%);
+  --mascot-fur: #f6bc25;
+  --mascot-shade: #d4900a;
+  --mascot-ink: #090909;
 }
 
 .dark [data-surface='landing'] {

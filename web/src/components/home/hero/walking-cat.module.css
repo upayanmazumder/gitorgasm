@@ -1,0 +1,111 @@
+.petRoot {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  z-index: 28;
+  width: 78px;
+  height: 50px;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Carries a feather-soft obsidian cloud directly behind the walking cat, erasing the hero's yellow ripples at 0ms extra cost */
+.clearingCloud {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  z-index: -1;
+  width: 320px;
+  height: 220px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(
+    closest-side,
+    #090909 0%,
+    rgb(9 9 9 / 86%) 28%,
+    rgb(9 9 9 / 44%) 54%,
+    rgb(9 9 9 / 12%) 78%,
+    transparent 100%
+  );
+  opacity: 0;
+  transition: opacity var(--motion-state) var(--motion-ease-out);
+  pointer-events: none;
+}
+
+.clearingCloud[data-active] {
+  opacity: 1;
+}
+
+.petHop,
+.petFlip {
+  width: 100%;
+  height: 100%;
+}
+
+.petButton {
+  pointer-events: auto;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.petButton:focus-visible {
+  border-radius: 10px;
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.petSvg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.bodyGroup {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tailPivot {
+  transform-origin: 32px 48px;
+}
+
+.headPivot {
+  transform-origin: 90px 42px;
+}
+
+.legBLPivot {
+  transform-origin: 43px 54px;
+}
+
+.legBRPivot {
+  transform-origin: 50px 54px;
+}
+
+.legFLPivot {
+  transform-origin: 78px 54px;
+}
+
+.legFRPivot {
+  transform-origin: 83px 54px;
+}
+
+.eyesPivot {
+  transform-origin: 109px 37px;
+}
+
+@media (min-width: 768px) {
+  .petRoot {
+    width: 96px;
+    height: 62px;
+  }
+
+  .clearingCloud {
+    width: 400px;
+    height: 260px;
+  }
+}

@@ -17,16 +17,16 @@ Gitorgasm is a developer product for transparent, explainable GitHub organizatio
 
 ---
 
-## 2. Color System — Sunbeam v2 (Yellow + Warm Charcoal)
+## 2. Color System — Sunbeam v2 (Marigold + Pure White / Obsidian)
 
-Blue is retired as a primary brand color (allowed only as a quiet data/chart accent where contrast requires distinction). The identity is anchored by **marigold yellow** and **warm charcoal/off-white** across varied hues, saturations, and opacities.
+Blue is retired as a primary brand color (allowed only as a quiet data/chart accent where contrast requires distinction). The identity is anchored by **vibrant marigold yellow (`#F6BC25`)** paired with crisp **pure white (`#FFFFFF`)** and **obsidian charcoal (`#090909` / `#1D1D19`)** across varied hues, saturations, and opacities.
 
 ### Target Palette (Starting Values — verify contrast on real components)
 
 | Role | Light | Dark | Usage |
 | --- | --- | --- | --- |
 | Page background | `#FFFFFF` | `#090909` | Pure crisp white / obsidian black (never warm cream/beige `#FAF9F5` — cream reads as AI template) |
-| Surface | `#FFFFFF` | `#141414` | Elevated panels, inputs, visual frames |
+| Surface | `#FFFFFF` | `#1D1D19` | Elevated alternating editorial bands, panels, inputs, visual frames |
 | Primary text | `#0A0A0A` | `#FFFFFF` | Headings and primary copy |
 | Secondary text | `#52525B` | `#A1A1AA` | Subheadings, captions, metadata |
 | Marigold action fill | `#F6BC25` | `#F6BC25` | Primary CTA fill, active highlights (always paired with `#0A0A0A` black text) |
@@ -62,7 +62,7 @@ Loaded once in `web/src/styles/fonts.ts` — do not add extra font families.
 
 - **No generic SaaS floating cards:** Retire uniform `rounded-2xl` bordered cards with identical drop shadows. Use full-bleed bands, crisp hairline dividers, generous whitespace, and sharp architectural framing.
 - **Navigation (Landing):** Minimal **disconnected floating islands** (not a heavy full-width bar). Sticky where helpful, and **hidden cleanly during sticky stacked-card sections** so the nav never overlaps stacked headings. Must include a Light/Dark/System theme toggle and reflect signed-in state accurately.
-- **Hero (`scroll = 0`):** Always-dark (`#090909`) full-width (`100%`) stage across both Light and Dark site themes, with centered headline + subheading + CTA, vibrant marigold `#F6BC25` glowing behind subtle zero-lag CSS glass ripples (no SVG filters, no `backdrop-filter`, no `blur()`), bottom-right PiP demo preview, and a built-in radial **Cat Clearing Cloud** (`catClearing` / `--cat-clear-x`, `--cat-clear-y`, `--cat-clear-r` CSS mask) so when the fluid cat is added in Phase 6 it carries a soft clearing aura that removes ripples and color directly behind it.
+- **Hero (`scroll = 0`):** Always-dark (`#090909`) full-width (`100%`) stage across both Light and Dark site themes, with centered headline + subheading + CTA (`Try it free` by default, `Open dashboard` only after a confirmed session), vibrant marigold `#F6BC25` glowing behind subtle zero-lag CSS glass ripples (no SVG filters, no `backdrop-filter`, no `blur()`), corner-tucked bottom-right PiP demo preview that expands into `#demo-stage` on scroll and hides cleanly ahead of `#how-it-works` / `#report`, and the live walking cartoon cat carrying a feathered radial `#090909` clearing cloud over the hero ripples.
 - **Responsive discipline:** Always test `1440×900`, `1366×650` (short laptop), `768×900` (half-screen), and `390×844` (mobile). Sticky stacking must check **both viewport width and height** (disable below `1024px` wide or `700px` tall).
 
 ---
@@ -85,8 +85,7 @@ Follow `.agents/skills/animate/SKILL.md` for every animation decision.
 ## 6. Mascot & Brand Mark
 
 - The legacy multi-pose geometric SVG cat (`HomeCats` 4-card gallery and clipped poses) is **retired** on the landing page.
-- **Future direction (on hold until landing layout is locked):** One fluid, expressive cat mascot unified with the small header brand mark.
-  - **Production pipeline:** Generate clean native vector paths in **Recraft V4 / V4.1 Vector** (optionally using Nano Banana 3 for early concept ideation), then organize/clean SVG `<g>` layers in code for subtle animation. Never hand-generate complex character mascots from scratch via text LLM coordinates.
+- **Active landing companion (`WalkingCat`):** One small (`96×62px` desktop / `78×50px` mobile), cartoonish, articulated marigold SVG cat fixed along the bottom edge of the viewport (`web/src/components/home/hero/walking-cat.tsx`). It walks fluidly via a single GPU-only `requestAnimationFrame` loop (`translate3d` / `rotate`, zero React state updates per frame), blinks, sways its tail, hops playfully when clicked, avoids the bottom-right PiP corner, sits calmly under `prefers-reduced-motion`, and carries a feathered radial `#090909` `.clearingCloud` over the hero ripples that fades cleanly once the hero scrolls out of view.
 
 ---
 

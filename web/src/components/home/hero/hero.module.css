@@ -1,18 +1,20 @@
 .hero {
+  --ring: #f6bc25;
   position: relative;
   isolation: isolate;
   width: 100%;
   min-height: 100svh;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 120px clamp(16px, 3.5vw, 56px) 96px;
+  padding: 104px clamp(16px, 3.5vw, 56px) 84px;
   background-color: var(--hero-bg);
   color: var(--hero-fg);
   overflow: hidden;
 }
 
-/* Always-dark single GPU layer: vibrant marigold yellow behind subtle glass ripples, zero filters/blur, 0ms scroll lag. */
+/* Always-dark single GPU layer: vibrant #F6BC25 marigold behind quiet ripples that dissolve cleanly behind the nav. */
 .rippleStage {
   position: absolute;
   inset: 0;
@@ -24,57 +26,50 @@
     linear-gradient(180deg, transparent 84%, var(--hero-bg) 100%),
     linear-gradient(
       180deg,
-      rgb(9 9 9 / 92%) 0%,
-      rgb(9 9 9 / 64%) 42%,
-      rgb(9 9 9 / 14%) 70%,
+      #090909 0%,
+      rgb(9 9 9 / 94%) 26%,
+      rgb(9 9 9 / 68%) 52%,
+      rgb(9 9 9 / 12%) 78%,
       transparent 100%
     ),
     repeating-linear-gradient(
       90deg,
-      var(--hero-ripple-seam) 0px,
-      var(--hero-ripple-crest) 3px,
-      transparent 16px,
-      var(--hero-ripple-trough) 40px,
-      var(--hero-ripple-seam) 53px,
-      var(--hero-ripple-seam) 54px
+      rgb(0 0 0 / 18%) 0px,
+      rgb(255 244 200 / 5.5%) 3px,
+      transparent 18px,
+      rgb(0 0 0 / 13%) 42px,
+      rgb(0 0 0 / 18%) 55px,
+      rgb(0 0 0 / 18%) 56px
     ),
     radial-gradient(
-      46% 58% at 10% 88%,
+      46% 52% at 6% 92%,
       var(--hero-ripple-bright) 0%,
       var(--hero-ripple-yellow) 36%,
       var(--hero-ripple-deep) 64%,
       transparent 100%
     ),
     radial-gradient(
-      48% 60% at 90% 86%,
+      48% 56% at 94% 90%,
       var(--hero-ripple-bright) 0%,
       var(--hero-ripple-yellow) 38%,
       var(--hero-ripple-deep) 66%,
       transparent 100%
     ),
     radial-gradient(
-      56% 42% at 50% 98%,
+      54% 38% at 54% 100%,
       var(--hero-ripple-bright) 0%,
-      var(--hero-ripple-yellow) 44%,
+      var(--hero-ripple-yellow) 42%,
       var(--hero-ripple-deep) 74%,
       transparent 100%
     );
 }
 
-/* Future cat clearing cloud: punches a soft radial clear-zone through the ripples and yellow glow wherever the cat sits. */
-.rippleStage[data-cat-clearing='active'] {
-  mask-image: radial-gradient(
-    circle var(--cat-clear-r, 220px) at var(--cat-clear-x, 50%) var(--cat-clear-y, 50%),
-    transparent 0%,
-    rgb(0 0 0 / 18%) 48%,
-    black 100%
-  );
-}
-
 .center {
+  position: relative;
+  z-index: 2;
   margin-inline: auto;
   width: 100%;
-  max-width: 820px;
+  max-width: 920px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -82,19 +77,19 @@
 }
 
 .heading {
-  font-size: clamp(3rem, 2rem + 4.4vw, 5.75rem);
-  font-weight: 650;
-  line-height: 0.98;
-  letter-spacing: -0.04em;
+  font-size: clamp(3.25rem, 2.2rem + 4.8vw, 6.75rem);
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.044em;
   text-wrap: balance;
 }
 
 .lead {
-  max-width: 46ch;
+  max-width: 40ch;
   margin-top: 22px;
   color: var(--hero-muted);
-  font-size: clamp(1.0625rem, 0.96rem + 0.35vw, 1.2rem);
-  line-height: 1.55;
+  font-size: clamp(1.0625rem, 0.98rem + 0.35vw, 1.25rem);
+  line-height: 1.5;
   text-wrap: balance;
 }
 
@@ -104,7 +99,7 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  margin-top: 34px;
+  margin-top: 32px;
 }
 
 .primaryCta {
@@ -113,7 +108,6 @@
   border-radius: 999px;
   font-size: 0.9375rem;
   font-weight: 600;
-  box-shadow: var(--cta-shadow);
 }
 
 .secondaryCta {

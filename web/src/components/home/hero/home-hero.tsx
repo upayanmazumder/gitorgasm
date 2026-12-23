@@ -4,10 +4,10 @@ import { DashboardButton } from './dashboard-button';
 import { FlutedGlassBackdrop } from './fluted-glass-backdrop';
 import styles from './hero.module.css';
 
-// Normal-scrolling always-dark hero: never freezes on scroll, letting the user scroll naturally into the demo stage below.
+// Always-dark normal-scrolling hero: bold Bricolage type over vibrant marigold glass ripples while the walking cat carries its own clearing cloud.
 export function HomeHero() {
   return (
-    <section aria-labelledby="home-heading" className={styles.hero}>
+    <section data-hero-stage="true" aria-labelledby="home-heading" className={styles.hero}>
       <FlutedGlassBackdrop />
 
       <div className={styles.center}>
@@ -17,8 +17,7 @@ export function HomeHero() {
           Real work doesn&apos;t.
         </h1>
         <p className={styles.lead}>
-          Transparent activity scores for GitHub organizations — commits, pull requests, reviews,
-          and issues weighed in the open.
+          See how commits, pull requests, and code reviews add up across your GitHub organization.
         </p>
         <div className={styles.actions}>
           <DashboardButton size="lg" className={styles.primaryCta} />

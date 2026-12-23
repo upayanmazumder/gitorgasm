@@ -1,65 +1,90 @@
 .band {
+  --ring: #090909;
   position: relative;
   z-index: 2;
   width: 100%;
   background: var(--primary);
   color: #090909;
   border-top: 1px solid rgb(9 9 9 / 14%);
+  overflow: hidden;
+}
+
+.tailAccent {
+  position: absolute;
+  left: 0;
+  bottom: -10px;
+  width: clamp(180px, 24vw, 340px);
+  height: auto;
+  color: rgb(9 9 9 / 12%);
+  pointer-events: none;
 }
 
 .inner {
+  position: relative;
   margin-inline: auto;
   width: 100%;
-  max-width: 1360px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 40px;
-  padding: clamp(72px, 10vw, 136px) clamp(20px, 3.5vw, 56px);
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 28px;
+  padding: clamp(72px, 9vw, 124px) clamp(20px, 3.5vw, 56px);
 }
 
 .heading {
-  max-width: 16ch;
-  font-size: clamp(2.5rem, 1.7rem + 3.4vw, 4.5rem);
+  font-size: clamp(2.5rem, 1.8rem + 3.8vw, 5rem);
   font-weight: 700;
-  line-height: 0.98;
-  letter-spacing: -0.04em;
+  line-height: 0.96;
+  letter-spacing: -0.042em;
   text-wrap: balance;
-}
-
-.lead {
-  max-width: 48ch;
-  margin-top: 20px;
-  color: #292004;
-  font-size: clamp(1rem, 0.94rem + 0.3vw, 1.1875rem);
-  line-height: 1.55;
 }
 
 .form {
   width: 100%;
-  max-width: 540px;
+  max-width: 620px;
 }
 
-.label {
-  color: #090909;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.inputRow {
+.urlBar {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 6px;
+  padding: 6px;
+  border: 2px solid #090909;
+  border-radius: 14px;
+  background: #ffffff;
+}
+
+.urlPrefix {
+  display: none;
+  align-items: center;
+  padding-left: 14px;
+  color: #52525b;
+  font-family: var(--typeface-code);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  user-select: none;
 }
 
 .input {
   height: 48px;
   flex: 1 1 auto;
-  border-color: rgb(9 9 9 / 28%);
-  border-radius: 10px;
-  background: #ffffff;
+  border: none;
+  background: transparent;
   color: #090909;
   font-size: 1rem;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.input:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
+.urlBar:focus-within {
+  outline: 2px solid #090909;
+  outline-offset: 3px;
 }
 
 .input::placeholder {
@@ -68,8 +93,8 @@
 
 .submit {
   height: 48px;
-  padding-inline: 24px;
-  border-radius: 10px;
+  padding-inline: 26px;
+  border-radius: 9px;
   background: #090909;
   color: #ffffff;
   font-size: 0.9375rem;
@@ -81,21 +106,27 @@
 }
 
 .error {
+  margin-top: 8px;
   color: #7f1d1d;
   font-weight: 600;
+  text-align: left;
 }
 
-@media (min-width: 520px) {
-  .inputRow {
+.note {
+  max-width: 52ch;
+  color: #292004;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+@media (min-width: 560px) {
+  .urlBar {
     flex-direction: row;
-    align-items: stretch;
-  }
-}
-
-@media (min-width: 1024px) {
-  .inner {
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
-    gap: 64px;
     align-items: center;
+    gap: 0;
+  }
+
+  .urlPrefix {
+    display: inline-flex;
   }
 }

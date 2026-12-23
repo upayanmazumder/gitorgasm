@@ -1,148 +1,136 @@
+import { SAMPLE_CONTRIBUTORS } from '../sample-scores';
 import styles from './features.module.css';
+import { RulesTuner } from './rules-tuner';
 
-const CONTRIBUTORS = [
-  { handle: 'maya-chen', score: 84, pct: 100, lead: true },
-  { handle: 'dev-kapoor', score: 61, pct: 73, lead: false },
-  { handle: 'liam-ng', score: 58, pct: 69, lead: false },
-  { handle: 'sara-k', score: 49, pct: 58, lead: false },
+// 10 weeks x 7 days (Mon-Sun) UTC activity intensity levels (0..4) for an authentic calendar heatmap
+const HEATMAP_WEEKS = [
+  [1, 2, 0, 2, 3, 1, 0],
+  [2, 3, 2, 1, 2, 0, 1],
+  [1, 2, 3, 2, 4, 1, 0],
+  [2, 1, 2, 3, 2, 1, 0],
+  [0, 2, 3, 4, 2, 1, 1],
+  [2, 3, 2, 3, 3, 2, 0],
+  [3, 4, 3, 2, 4, 1, 1],
+  [2, 3, 4, 4, 3, 2, 1],
+  [3, 4, 3, 4, 4, 2, 1],
+  [4, 4, 3, 4, 3, 2, 2],
 ] as const;
 
-// 5x14 activity intensity matrix (0..4) representing 70 UTC days for a live repo heatmap
-const HEATMAP = [
-  1, 2, 0, 3, 4, 2, 1, 0, 2, 3, 4, 3, 2, 4, 2, 3, 1, 2, 3, 4, 2, 1, 3, 4, 2, 3, 4, 3, 0, 1, 2, 4, 3,
-  2, 1, 2, 3, 2, 4, 3, 2, 4, 1, 2, 3, 2, 4, 3, 0, 1, 2, 4, 3, 4, 3, 2, 2, 1, 3, 4, 2, 1, 2, 3, 4, 2,
-  3, 4, 4, 3,
+const DAY_LABELS = ['Mon', '', 'Wed', '', 'Fri', '', ''] as const;
+
+const TEAMS = [
+  { name: 'Platform', members: '7 contributors · 94 reviews', score: 428, pct: 100, lead: true },
+  { name: 'Frontend', members: '5 contributors · 63 reviews', score: 316, pct: 74, lead: false },
+  {
+    name: 'Data & Scoring',
+    members: '4 contributors · 48 reviews',
+    score: 274,
+    pct: 64,
+    lead: false,
+  },
 ] as const;
 
-const TEAM_WEEKS = [
-  { week: 'W1', platform: 62, frontend: 48, scoring: 38 },
-  { week: 'W2', platform: 74, frontend: 58, scoring: 44 },
-  { week: 'W3', platform: 86, frontend: 64, scoring: 54 },
-  { week: 'W4', platform: 96, frontend: 72, scoring: 66 },
-] as const;
-
-const RULES = [
-  { name: 'Review approved', weight: '4×', fill: 80, active: true },
-  { name: 'Pull request merged', weight: '5×', fill: 94, active: true },
-  { name: 'Issue triaged', weight: '2×', fill: 42, active: false },
-  { name: 'Commit pushed', weight: '1×', fill: 22, active: false },
-] as const;
-
-export function ContributorsVisual() {
+export function ContributorsSpread() {
   return (
-    <div className={styles.barsWrap}>
-      {CONTRIBUTORS.map(row => (
-        <div key={row.handle} className={styles.barItem}>
-          <div className={styles.barLabelRow}>
-            <span className={styles.barHandle}>{row.handle}</span>
-            <span className={styles.barScore}>{row.score}</span>
+    <div className={styles.spreadBars}>
+      {SAMPLE_CONTRIBUTORS.map(row => (
+        <div key={row.handle} className={styles.spreadBarRow}>
+          <div className={styles.spreadBarMeta}>
+            <div>
+              <span className={styles.spreadHandle}>{row.handle}</span>
+              <span className={styles.spreadSub}>
+                {row.commits} commits · {row.mergedPrs} PRs · {row.reviews} reviews
+              </span>
+            </div>
+            <span data-lead={row.lead || undefined} className={styles.spreadScore}>
+              {row.score}
+            </span>
           </div>
-          <div className={styles.barTrack}>
+          <div className={styles.spreadTrack}>
             <span
               data-lead={row.lead || undefined}
-              className={styles.barFill}
+              className={styles.spreadFill}
               style={{ width: `${row.pct}%` }}
             />
           </div>
         </div>
       ))}
-      <div className={styles.splitWrap}>
-        <div className={styles.splitBar} aria-hidden="true">
-          <span className={styles.splitCommits} />
-          <span className={styles.splitPrs} />
-          <span className={styles.splitReviews} />
-        </div>
-        <div className={styles.splitLegend}>
-          <span>Commits 21%</span>
-          <span>PRs 36%</span>
-          <span className={styles.legendAccent}>Reviews 43%</span>
-        </div>
-      </div>
     </div>
   );
 }
 
-export function RepositoriesVisual() {
+export function RepositoriesSpread() {
   return (
-    <div className={styles.heatWrap}>
-      <div className={styles.heatStats}>
-        <div className={styles.heatStat}>
-          <span className={styles.heatVal}>42</span>
-          <span className={styles.heatSub}>Merged PRs</span>
-        </div>
-        <div className={styles.heatStat}>
-          <span className={styles.heatValAccent}>94%</span>
-          <span className={styles.heatSub}>Reviewed</span>
-        </div>
-        <div className={styles.heatStat}>
-          <span className={styles.heatVal}>19</span>
-          <span className={styles.heatSub}>Reviewers</span>
-        </div>
+    <figure className={styles.heatFigure}>
+      <div className={styles.heatTopMeta}>
+        <span className={styles.heatRepo}>gitorgasm/core</span>
+        <span className={styles.heatRange}>
+          Oct 15 – Dec 23 UTC · 42 merged PRs · 19 active reviewers
+        </span>
       </div>
-      <div className={styles.heatGrid} aria-hidden="true">
-        {HEATMAP.map((level, idx) => (
-          <span key={idx} data-level={level} className={styles.heatCell} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function TeamsVisual() {
-  return (
-    <div className={styles.colsWrap}>
-      <div className={styles.colsChart}>
-        {TEAM_WEEKS.map(w => (
-          <div key={w.week} className={styles.weekGroup}>
-            <div className={styles.weekBars}>
-              <span className={styles.colPlatform} style={{ height: `${w.platform}%` }} />
-              <span className={styles.colFrontend} style={{ height: `${w.frontend}%` }} />
-              <span className={styles.colScoring} style={{ height: `${w.scoring}%` }} />
+      <div className={styles.heatCalendar} aria-hidden="true">
+        <div className={styles.heatDayAxis}>
+          {DAY_LABELS.map((label, idx) => (
+            <span key={idx}>{label}</span>
+          ))}
+        </div>
+        <div className={styles.heatWeeks}>
+          {HEATMAP_WEEKS.map((week, wIdx) => (
+            <div key={wIdx} className={styles.heatWeekCol}>
+              {week.map((level, dIdx) => (
+                <span key={dIdx} data-level={level} className={styles.heatCell} />
+              ))}
             </div>
-            <span className={styles.weekLabel}>{w.week}</span>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
-      <div className={styles.colsLegend}>
-        <span>
-          <i className={styles.swatchGold} /> Platform
-        </span>
-        <span>
-          <i className={styles.swatchMid} /> Frontend
-        </span>
-        <span>
-          <i className={styles.swatchLow} /> Scoring
-        </span>
+      <div className={styles.heatDateAxis} aria-hidden="true">
+        <span>Oct 15</span>
+        <span>Nov 18</span>
+        <span>Dec 23</span>
       </div>
-    </div>
+      <figcaption className={styles.heatLegend}>
+        <span>
+          10-week UTC daily activity calendar — activity climbs steadily in the final 3 weeks.
+        </span>
+        <span className={styles.heatScale} aria-hidden="true">
+          Less
+          <i data-level="0" />
+          <i data-level="1" />
+          <i data-level="2" />
+          <i data-level="3" />
+          <i data-level="4" />
+          More
+        </span>
+      </figcaption>
+    </figure>
   );
 }
 
-export function RulesVisual() {
+export function TeamsSpread() {
   return (
-    <div className={styles.slidersWrap}>
-      {RULES.map(rule => (
-        <div key={rule.name} className={styles.sliderRow}>
-          <div className={styles.sliderMeta}>
-            <span className={styles.sliderName}>{rule.name}</span>
-            <span data-active={rule.active || undefined} className={styles.sliderBadge}>
-              {rule.weight}
-            </span>
+    <div className={styles.teamColumns}>
+      {TEAMS.map(team => (
+        <div key={team.name} className={styles.teamCol}>
+          <div className={styles.teamColHeader}>
+            <span className={styles.teamColName}>{team.name}</span>
+            <span className={styles.teamColMeta}>{team.members}</span>
           </div>
-          <div className={styles.sliderTrack} aria-hidden="true">
-            <span
-              data-active={rule.active || undefined}
-              className={styles.sliderFill}
-              style={{ width: `${rule.fill}%` }}
-            />
-            <span
-              data-active={rule.active || undefined}
-              className={styles.sliderThumb}
-              style={{ left: `${rule.fill}%` }}
-            />
+          <div className={styles.teamBarStage}>
+            <div
+              data-lead={team.lead || undefined}
+              className={styles.teamBarBlock}
+              style={{ width: `${team.pct}%` }}
+            >
+              <span className={styles.teamBarValue}>{team.score}</span>
+            </div>
           </div>
         </div>
       ))}
     </div>
   );
+}
+
+export function RulesSpread() {
+  return <RulesTuner />;
 }

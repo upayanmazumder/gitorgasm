@@ -31,7 +31,12 @@ export function HomeNavigation() {
   }, []);
 
   return (
-    <header data-nav="landing" data-hidden={hidden || undefined} className={styles.header}>
+    <header
+      data-nav="landing"
+      data-hidden={hidden || undefined}
+      inert={hidden || undefined}
+      className={styles.header}
+    >
       <nav aria-label="Main navigation" className={`${styles.navOuter} ${styles.nav}`}>
         <div className={styles.island}>
           <BrandLink size={24} />

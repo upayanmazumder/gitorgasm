@@ -1,7 +1,7 @@
 import { DemoStage } from './demo';
 import { HomeFeatures } from './features';
 import { HomeFooter } from './footer';
-import { HomeHero } from './hero';
+import { HomeHero, WalkingCat } from './hero';
 import { HomeNavigation } from './home-navigation';
 import styles from './home.module.css';
 import { LandingScroll } from './motion';
@@ -24,6 +24,7 @@ export function HomeView() {
           <HomeReport />
         </main>
         <HomeFooter />
+        <WalkingCat />
       </div>
     </LandingScroll>
   );

@@ -1,116 +1,88 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
-import { FeatureVisual, type FeatureVisualKind } from './feature-visual';
+import {
+  ContributorsSpread,
+  RepositoriesSpread,
+  RulesSpread,
+  TeamsSpread,
+} from './feature-visuals';
 import styles from './features.module.css';
 
-interface FeatureCard {
+interface SpreadItem {
   index: string;
   title: string;
-  description: string;
-  bullets: readonly string[];
-  tone: 'surface' | 'muted' | 'ink';
-  visualKind: FeatureVisualKind;
-  visualCaption: string;
+  summary: string;
+  surface: 'paper' | 'obsidian';
+  layout: 'split' | 'wide' | 'reverse';
+  render: () => ReactNode;
 }
 
-const CARDS: readonly FeatureCard[] = [
+const SPREADS: readonly SpreadItem[] = [
   {
     index: '01',
-    title: "See who's shipping",
-    description:
-      'Every contributor score opens into the exact commits, pull requests, reviews, and issues behind it — zero black-box math.',
-    bullets: [
-      'Full point-by-point audit trail',
-      'Stable GitHub contributor profiles',
-      'CSV export straight from the server',
-    ],
-    tone: 'surface',
-    visualKind: 'contributors',
-    visualCaption: 'Contributors · Ranked score breakdown',
+    title: 'Who contributed what?',
+    summary:
+      'Every contributor row expands into category totals — commits, merged pull requests, reviews, and issues — with zero black-box math.',
+    surface: 'paper',
+    layout: 'split',
+    render: () => <ContributorsSpread />,
   },
   {
     index: '02',
-    title: 'Find active repositories',
-    description:
-      'Compare repository momentum across your whole organization, filter out noise, and spot repos carrying unreviewed bottlenecks.',
-    bullets: [
-      'Daily UTC activity heatmaps',
-      'Public & private org coverage',
-      'Instant date-window slicing',
-    ],
-    tone: 'muted',
-    visualKind: 'repositories',
-    visualCaption: 'gitorgasm/core · 70-day UTC heatmap',
+    title: 'Where is activity picking up?',
+    summary:
+      'Compare daily UTC activity across synced repositories over any date window so active services stand out at a glance.',
+    surface: 'obsidian',
+    layout: 'reverse',
+    render: () => <RepositoriesSpread />,
   },
   {
     index: '03',
-    title: 'Compare teams cleanly',
-    description:
-      'Roll activity up by GitHub team on the exact same date range so platform, product, and infra squads stay legible side by side.',
-    bullets: [
-      'Synced directly from GitHub teams',
-      'Shared UTC & local date windows',
-      'Saved presets for recurring reviews',
-    ],
-    tone: 'ink',
-    visualKind: 'teams',
-    visualCaption: 'Squad comparison · Weekly velocity',
+    title: 'How do teams compare?',
+    summary:
+      'Roll scores up by GitHub team over the exact same date window so platform, frontend, and data squads stay directly comparable.',
+    surface: 'paper',
+    layout: 'wide',
+    render: () => <TeamsSpread />,
   },
   {
     index: '04',
-    title: 'Tune your own rules',
-    description:
-      'Every engineering culture values different work. Adjust point weights for reviews, merges, and issues, then save org-wide presets.',
-    bullets: [
-      'Custom weights per activity type',
-      'Owner-managed global presets',
-      'Shareable JSON rule configs',
-    ],
-    tone: 'surface',
-    visualKind: 'rules',
-    visualCaption: 'Scoring weights · Active org preset',
+    title: 'What should a review count for?',
+    summary: 'Change the points per review and watch Maya’s score update.',
+    surface: 'obsidian',
+    layout: 'split',
+    render: () => <RulesSpread />,
   },
 ];
 
 type StackStyle = CSSProperties & { '--stack-index': number };
 
+// Pure CSS sticky editorial spreads: four distinct layouts with crisp surface alternation and zero decorative JS reveal bloat.
 export function HomeFeatures() {
   return (
     <section
       id="how-it-works"
       data-hide-nav="true"
-      aria-labelledby="features-heading"
+      aria-label="Product capabilities"
       className={styles.section}
     >
-      <div className={styles.intro}>
-        <h2 id="features-heading" className={styles.sectionHeading}>
-          Built for real engineering orgs.
-        </h2>
-      </div>
-
       <ol className={styles.stack}>
-        {CARDS.map((card, idx) => (
+        {SPREADS.map((spread, idx) => (
           <li
-            key={card.index}
-            data-tone={card.tone}
+            key={spread.index}
+            data-surface-tone={spread.surface}
+            data-layout={spread.layout}
             className={styles.card}
             style={{ '--stack-index': idx } as StackStyle}
           >
             <div className={styles.cardInner}>
               <div className={styles.cardHeader}>
-                <span className={styles.cardIndex}>{card.index}</span>
-                <h3 className={styles.cardTitle}>{card.title}</h3>
+                <span className={styles.cardIndex}>{spread.index}</span>
+                <h2 className={styles.cardTitle}>{spread.title}</h2>
               </div>
               <div className={styles.cardBody}>
-                <div className={styles.cardCopy}>
-                  <p className={styles.cardDesc}>{card.description}</p>
-                  <ul className={styles.bullets}>
-                    {card.bullets.map(item => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-                <FeatureVisual kind={card.visualKind} caption={card.visualCaption} />
+                <p className={styles.cardSummary}>{spread.summary}</p>
+                <div className={styles.cardVisual}>{spread.render()}</div>
               </div>
             </div>
           </li>

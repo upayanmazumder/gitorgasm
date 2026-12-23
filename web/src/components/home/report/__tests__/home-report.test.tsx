@@ -54,6 +54,7 @@ describe('home report form', () => {
   it.each([
     ['@acme', 'acme'],
     ['https://github.com/acme/', 'acme'],
+    ['https://github.com/acme/web?tab=readme', 'acme'],
     ['  acme  ', 'acme'],
   ])('normalizes %s and opens the organization', async (text, login) => {
     const request = vi.spyOn(api, 'request').mockResolvedValue({ data: status('queued') });
@@ -93,6 +94,7 @@ describe('home report form', () => {
     );
     await start('acme');
     expect(await screen.findByText('Too many report requests. Try again later.')).toBeVisible();
+    expect(screen.getByLabelText('GitHub organization')).toHaveFocus();
     expect(push).not.toHaveBeenCalled();
   });
 

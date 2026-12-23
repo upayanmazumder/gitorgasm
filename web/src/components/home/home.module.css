@@ -17,8 +17,8 @@
   padding-top: 16px;
   pointer-events: none;
   transition:
-    transform 240ms var(--motion-ease-out),
-    opacity 200ms var(--motion-ease-out);
+    transform var(--motion-state) var(--motion-ease-out),
+    opacity var(--motion-hover) var(--motion-ease-out);
 }
 
 .header[data-hidden] {
@@ -73,12 +73,13 @@
 .island {
   --foreground: var(--landing-island-fg);
   --muted: rgb(255 255 255 / 12%);
+  --ring: #f6bc25;
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 48px;
-  padding: 6px 10px 6px 14px;
+  height: 46px;
+  padding: 0 8px 0 14px;
   border: 1px solid var(--landing-island-border);
   border-radius: 12px;
   background: var(--landing-island-bg);
