@@ -34,6 +34,6 @@ describe('DashboardButton', () => {
   it('offers sign-in to a signed-out visitor', async () => {
     serve(false);
     renderWithProviders(<DashboardButton />);
-    expect(await screen.findByRole('button', { name: 'Open dashboard' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Try it free' })).toBeInTheDocument();
   });
 });

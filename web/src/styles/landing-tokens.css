@@ -1,0 +1,52 @@
+/* Scoped Sunbeam v2 tokens for the landing page (/). Leaves tokens.css untouched for the Dashboard. */
+[data-surface='landing'] {
+  --background: #ffffff;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --muted: #f4f4f5;
+  --muted-foreground: #52525b;
+  --border: #e4e4e7;
+  --border-strong: #18181b;
+  --ring: #0a0a0a;
+  --primary: #f6bc25;
+  --primary-hover: #e5aa14;
+  --primary-press: #d49b0c;
+  --primary-border: #0a0a0a;
+  --primary-foreground: #0a0a0a;
+  --shadow-card: 0 24px 54px -20px rgb(0 0 0 / 82%);
+  /* Hero is always dark across both Light and Dark site themes */
+  --hero-bg: #090909;
+  --hero-fg: #ffffff;
+  --hero-muted: #b3b3bc;
+  --hero-ripple-bright: #ffe680;
+  --hero-ripple-yellow: #f6bc25;
+  --hero-ripple-deep: #d4900a;
+  --hero-ripple-crest: rgb(255 244 200 / 8%);
+  --hero-ripple-trough: rgb(0 0 0 / 20%);
+  --hero-ripple-seam: rgb(0 0 0 / 28%);
+  --hero-pip-bg: rgb(16 16 14 / 92%);
+  --hero-pip-border: rgb(255 244 200 / 16%);
+  --hero-pip-bar: rgb(255 244 200 / 16%);
+  --hero-pip-duration: #a1a1aa;
+  --cta-shadow: 0 12px 30px -10px rgb(246 188 37 / 52%);
+  --landing-island-bg: rgb(16 16 14 / 88%);
+  --landing-island-fg: #ffffff;
+  --landing-island-border: rgb(255 255 255 / 12%);
+  --landing-island-shadow: 0 12px 32px -16px rgb(0 0 0 / 75%);
+}
+
+.dark [data-surface='landing'] {
+  --background: #090909;
+  --foreground: #ffffff;
+  --card: #141414;
+  --muted: #1c1c1c;
+  --muted-foreground: #a1a1aa;
+  --border: #262626;
+  --border-strong: #52525b;
+  --ring: #f6bc25;
+  --primary: #f6bc25;
+  --primary-hover: #ffca3d;
+  --primary-press: #e5aa14;
+  --primary-border: #f6bc25;
+  --primary-foreground: #090909;
+}
