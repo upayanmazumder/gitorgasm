@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 
-import { FeatureVisual, type FeatureVisualData } from './feature-visual';
+import { FeatureVisual, type FeatureVisualKind } from './feature-visual';
 import styles from './features.module.css';
 
 interface FeatureCard {
@@ -8,8 +8,9 @@ interface FeatureCard {
   title: string;
   description: string;
   bullets: readonly string[];
-  tone: 'surface' | 'muted' | 'ink' | 'sun';
-  visual: FeatureVisualData;
+  tone: 'surface' | 'muted' | 'ink';
+  visualKind: FeatureVisualKind;
+  visualCaption: string;
 }
 
 const CARDS: readonly FeatureCard[] = [
@@ -24,15 +25,8 @@ const CARDS: readonly FeatureCard[] = [
       'CSV export straight from the server',
     ],
     tone: 'surface',
-    visual: {
-      kind: 'contributors',
-      caption: 'Contributors · Last 30 days',
-      items: [
-        { label: 'maya-chen', meta: '18 commits · 6 PRs · 12 reviews', value: '84', accent: true },
-        { label: 'dev-kapoor', meta: '24 commits · 4 PRs · 5 reviews', value: '61' },
-        { label: 'liam-ng', meta: '11 commits · 5 PRs · 9 reviews', value: '58' },
-      ],
-    },
+    visualKind: 'contributors',
+    visualCaption: 'Contributors · Ranked score breakdown',
   },
   {
     index: '02',
@@ -40,25 +34,13 @@ const CARDS: readonly FeatureCard[] = [
     description:
       'Compare repository momentum across your whole organization, filter out noise, and spot repos carrying unreviewed bottlenecks.',
     bullets: [
-      'Per-repository activity totals',
+      'Daily UTC activity heatmaps',
       'Public & private org coverage',
       'Instant date-window slicing',
     ],
     tone: 'muted',
-    visual: {
-      kind: 'repositories',
-      caption: 'Repositories · Merged & reviewed',
-      items: [
-        {
-          label: 'gitorgasm/core',
-          meta: '42 PRs · 19 active reviewers',
-          value: '312',
-          accent: true,
-        },
-        { label: 'gitorgasm/web', meta: '31 PRs · 14 active reviewers', value: '248' },
-        { label: 'gitorgasm/scoring', meta: '16 PRs · 8 active reviewers', value: '144' },
-      ],
-    },
+    visualKind: 'repositories',
+    visualCaption: 'gitorgasm/core · 70-day UTC heatmap',
   },
   {
     index: '03',
@@ -71,15 +53,8 @@ const CARDS: readonly FeatureCard[] = [
       'Saved presets for recurring reviews',
     ],
     tone: 'ink',
-    visual: {
-      kind: 'teams',
-      caption: 'Teams · Same 30-day window',
-      items: [
-        { label: 'Platform', meta: '7 contributors · 94 reviews', value: '428', accent: true },
-        { label: 'Frontend', meta: '5 contributors · 63 reviews', value: '316' },
-        { label: 'Data & Scoring', meta: '4 contributors · 48 reviews', value: '274' },
-      ],
-    },
+    visualKind: 'teams',
+    visualCaption: 'Squad comparison · Weekly velocity',
   },
   {
     index: '04',
@@ -92,20 +67,8 @@ const CARDS: readonly FeatureCard[] = [
       'Shareable JSON rule configs',
     ],
     tone: 'surface',
-    visual: {
-      kind: 'rules',
-      caption: 'Scoring rules · Active preset',
-      items: [
-        {
-          label: 'Review approved',
-          meta: 'High signal for unblocking',
-          value: '+4 pts',
-          accent: true,
-        },
-        { label: 'Pull request merged', meta: 'Completed work landed', value: '+5 pts' },
-        { label: 'Commit pushed', meta: 'Baseline contribution', value: '+1 pt' },
-      ],
-    },
+    visualKind: 'rules',
+    visualCaption: 'Scoring weights · Active org preset',
   },
 ];
 
@@ -147,7 +110,7 @@ export function HomeFeatures() {
                     ))}
                   </ul>
                 </div>
-                <FeatureVisual visual={card.visual} />
+                <FeatureVisual kind={card.visualKind} caption={card.visualCaption} />
               </div>
             </div>
           </li>

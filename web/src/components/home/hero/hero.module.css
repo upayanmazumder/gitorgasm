@@ -1,31 +1,12 @@
-/* Always-dark hero scroll track (desktop) & clean static layout (mobile / reduced-motion) */
-.heroTrack {
-  position: relative;
-  width: 100%;
-  height: 215svh;
-  background-color: var(--hero-bg);
-  color: var(--hero-fg);
-}
-
-.heroSticky {
-  position: sticky;
-  top: 0;
-  isolation: isolate;
-  width: 100%;
-  height: 100svh;
-  overflow: hidden;
-}
-
-.heroStatic {
+.hero {
   position: relative;
   isolation: isolate;
   width: 100%;
   min-height: 100svh;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  gap: 40px;
-  padding: 112px clamp(16px, 4vw, 48px) 48px;
+  padding: 120px clamp(16px, 3.5vw, 56px) 96px;
   background-color: var(--hero-bg);
   color: var(--hero-fg);
   overflow: hidden;
@@ -90,17 +71,6 @@
   );
 }
 
-.centerLayer {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 80px clamp(16px, 3.5vw, 56px) 96px;
-  pointer-events: none;
-}
-
 .center {
   margin-inline: auto;
   width: 100%;
@@ -109,7 +79,6 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  pointer-events: auto;
 }
 
 .heading {
@@ -161,110 +130,9 @@
   color: var(--hero-fg);
 }
 
-.demoViewport {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 88px clamp(20px, 4vw, 56px) 36px;
-  pointer-events: none;
-}
-
-.demoFrame {
-  position: relative;
-  pointer-events: auto;
-  width: min(92vw, 1180px);
-  max-height: 78svh;
-  aspect-ratio: 16 / 10;
-  border: 1px solid var(--hero-pip-border);
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: var(--shadow-card);
-  will-change: transform;
-}
-
-.pipOverlayBtn {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgb(9 9 9 / 28%);
-  color: #090909;
-  transition: background-color var(--motion-hover) var(--motion-ease-out);
-}
-
-.pipOverlayBtn svg {
-  width: 68px;
-  height: 68px;
-  padding: 20px;
-  border-radius: 999px;
-  background: var(--primary);
-  fill: currentColor;
-  box-shadow: var(--cta-shadow);
-}
-
-.playToggle {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding-inline: 14px;
-  border: 1px solid rgb(255 255 255 / 16%);
-  border-radius: 999px;
-  background: rgb(16 16 14 / 88%);
-  color: #ffffff;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  transition:
-    background-color var(--motion-hover) var(--motion-ease-out),
-    transform var(--motion-press) var(--motion-ease-out);
-}
-
-.playToggle svg {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
-}
-
-.playIconShift {
-  margin-left: 2px;
-}
-
-.inlineDemo {
-  margin-inline: auto;
-  width: 100%;
-  max-width: 720px;
-}
-
-.demoCardStatic {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  border: 1px solid var(--hero-pip-border);
-  border-radius: 14px;
-  overflow: hidden;
-  box-shadow: var(--shadow-card);
-}
-
 @media (min-width: 520px) {
   .actions {
     flex-direction: row;
     flex-wrap: wrap;
-  }
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .pipOverlayBtn:hover {
-    background: rgb(9 9 9 / 12%);
-  }
-
-  .playToggle:hover {
-    background: #242420;
   }
 }

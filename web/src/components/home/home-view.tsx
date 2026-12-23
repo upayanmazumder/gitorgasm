@@ -1,3 +1,4 @@
+import { DemoStage } from './demo';
 import { HomeFeatures } from './features';
 import { HomeFooter } from './footer';
 import { HomeHero } from './hero';
@@ -17,6 +18,7 @@ export function HomeView() {
         <HomeNavigation />
         <main id="home-content" tabIndex={-1} className={styles.main}>
           <HomeHero />
+          <DemoStage />
           <ScoreTransition />
           <HomeFeatures />
           <HomeReport />
