@@ -98,6 +98,7 @@
   justify-content: space-between;
   gap: 24px;
   padding: clamp(20px, 3vw, 40px);
+  color: #ffffff;
   background: radial-gradient(58% 68% at 88% 100%, rgb(246 188 37 / 14%), transparent 76%), #10100e;
 }
 
@@ -259,6 +260,11 @@
   background: rgb(9 9 9 / 24%);
   color: #090909;
   transition: background-color var(--motion-hover) var(--motion-ease-out);
+}
+
+.pipCoverBtn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
 }
 
 .pipCoverBtn svg {

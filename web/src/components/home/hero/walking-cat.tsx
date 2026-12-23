@@ -19,9 +19,23 @@ interface CatMotionState {
   blinkUntil: number;
 }
 
-const CAT_WIDTH = 96;
-const LEFT_MARGIN = 28;
-const RIGHT_PIP_CLEARANCE = 250;
+const DESKTOP_CAT_WIDTH = 96;
+const MOBILE_CAT_WIDTH = 78;
+const DESKTOP_LEFT_MARGIN = 28;
+const MOBILE_LEFT_MARGIN = 16;
+const DESKTOP_PIP_CLEARANCE = 250;
+const MOBILE_RIGHT_MARGIN = 24;
+
+function getHorizontalBounds() {
+  const vw = window.innerWidth;
+  const isCompact = vw < 640;
+  const hasDesktopPip = vw >= 1024;
+  const catWidth = isCompact ? MOBILE_CAT_WIDTH : DESKTOP_CAT_WIDTH;
+  const minX = isCompact ? MOBILE_LEFT_MARGIN : DESKTOP_LEFT_MARGIN;
+  const rightClearance = hasDesktopPip ? DESKTOP_PIP_CLEARANCE : MOBILE_RIGHT_MARGIN;
+  const maxX = Math.max(minX + 40, vw - catWidth - rightClearance);
+  return { minX, maxX };
+}
 
 // Small cartoonish walking SVG cat that strolls smoothly along the bottom edge and carries a clearing cloud across the hero ripples.
 export function WalkingCat() {
@@ -45,9 +59,10 @@ export function WalkingCat() {
   useEffect(() => {
     const hero = document.querySelector('[data-hero-stage="true"]');
     if (!hero) return;
+    // Only keep the dark clearing cloud active while the dark hero actually occupies the bottom edge where the cat walks.
     const observer = new IntersectionObserver(
       entries => setOverHero(Boolean(entries[0]?.isIntersecting)),
-      { threshold: 0.12 }
+      { rootMargin: '-82% 0px 0px 0px', threshold: 0 }
     );
     observer.observe(hero);
     return () => observer.disconnect();
@@ -58,27 +73,28 @@ export function WalkingCat() {
     if (!root) return;
 
     if (reduced) {
-      root.style.transform = `translate3d(${LEFT_MARGIN}px, 0px, 0px)`;
+      const { minX } = getHorizontalBounds();
+      root.style.transform = `translate3d(${minX}px, 0px, 0px)`;
       return;
     }
 
-    const maxBound = () =>
-      Math.max(LEFT_MARGIN + 40, window.innerWidth - CAT_WIDTH - RIGHT_PIP_CLEARANCE);
-
     const pickTarget = (currentX: number) => {
-      const maxX = maxBound();
-      const span = Math.max(80, maxX - LEFT_MARGIN);
-      let next = LEFT_MARGIN + Math.random() * span;
-      if (Math.abs(next - currentX) < 110) {
-        next = currentX > LEFT_MARGIN + span / 2 ? LEFT_MARGIN + 32 : maxX - 32;
+      const { minX, maxX } = getHorizontalBounds();
+      const span = Math.max(40, maxX - minX);
+      const minStep = Math.min(120, span * 0.42);
+      let next = minX + Math.random() * span;
+      if (Math.abs(next - currentX) < minStep) {
+        const edgeInset = Math.min(32, span * 0.14);
+        next = currentX > minX + span / 2 ? minX + edgeInset : maxX - edgeInset;
       }
-      return Math.min(maxX, Math.max(LEFT_MARGIN, next));
+      return Math.min(maxX, Math.max(minX, next));
     };
 
     const now = performance.now();
+    const initialBounds = getHorizontalBounds();
     const startX = Math.min(
-      maxBound(),
-      Math.max(LEFT_MARGIN, Math.round(window.innerWidth * 0.16))
+      initialBounds.maxX,
+      Math.max(initialBounds.minX, Math.round(window.innerWidth * 0.16))
     );
     const state: CatMotionState = {
       x: startX,
@@ -101,8 +117,10 @@ export function WalkingCat() {
       const dt = Math.min(0.05, (t - lastTime) / 1000);
       lastTime = t;
 
-      const maxX = maxBound();
+      const { minX, maxX } = getHorizontalBounds();
+      if (state.x < minX) state.x = minX;
       if (state.x > maxX) state.x = maxX;
+      if (state.targetX < minX) state.targetX = minX;
       if (state.targetX > maxX) state.targetX = maxX;
 
       let speedRatio = 0;
@@ -193,12 +211,10 @@ export function WalkingCat() {
   function handlePetClick() {
     const state = stateRef.current;
     if (!state || reduced) return;
+    const { minX, maxX } = getHorizontalBounds();
     if (state.hopY === 0) state.hopVel = -220;
     state.mode = 'walk';
-    state.targetX = Math.max(
-      LEFT_MARGIN,
-      Math.min(window.innerWidth - CAT_WIDTH - RIGHT_PIP_CLEARANCE, state.x + state.facing * 160)
-    );
+    state.targetX = Math.max(minX, Math.min(maxX, state.x + state.facing * 140));
   }
 
   return (

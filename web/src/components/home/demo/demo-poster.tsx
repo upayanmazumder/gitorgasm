@@ -56,7 +56,7 @@ export function DemoPoster({ compact }: Props) {
       {!compact && (
         <div className={styles.posterFooter}>
           <span className={styles.posterCaption}>
-            Walkthrough preview — recorded 0:22 film drops directly into this player
+            Sample 30-day workspace snapshot · Balanced defaults (1 commit / 4 merged PR / 3 review)
           </span>
         </div>
       )}
