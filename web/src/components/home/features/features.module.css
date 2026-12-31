@@ -1,40 +1,855 @@
 .section {
-  padding-block: 72px;
+  position: relative;
+  width: 100%;
 }
 
-.section h2 {
-  max-width: 20ch;
-  font-size: clamp(1.875rem, 1.4rem + 1.6vw, 2.5rem);
-  font-weight: 650;
-  line-height: 1.12;
-  letter-spacing: -0.02em;
-  text-wrap: balance;
-}
-
-.intro {
-  max-width: 52ch;
-  margin-top: 16px;
-  color: var(--muted-foreground);
-  font-size: 1.125rem;
-}
-
-.cards {
-  display: grid;
-  gap: 16px;
-  margin-top: 48px;
-  padding: 0;
+.stack {
+  --strip: 92px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
-@media (min-width: 768px) {
-  .section {
-    padding-block: 112px;
+.card {
+  position: relative;
+  z-index: calc(var(--stack-index) + 1);
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--spread-bg);
+  color: var(--spread-fg);
+  overflow-x: clip;
+}
+
+/* Deliberate high-contrast editorial paper band stays crisp and clearly separated from obsidian in both Light and Dark site themes */
+.card[data-surface-tone='paper'] {
+  --spread-bg: #ffffff;
+  --spread-fg: #090909;
+  --spread-secondary: #27272a;
+  --spread-panel: #f4f4f1;
+  --spread-panel-border: #d4d4cf;
+  --spread-track: #e2e2dc;
+  --spread-bar: #18181b;
+  --ring: #090909;
+}
+
+:global(.dark) .card[data-surface-tone='paper'] {
+  --spread-bg: #f6f4ec;
+  --spread-fg: #090909;
+  --spread-secondary: #27272a;
+  --spread-panel: #ebe7da;
+  --spread-panel-border: #d4cebc;
+  --spread-track: #dad4c2;
+  --spread-bar: #18181b;
+  --ring: #090909;
+}
+
+.card[data-surface-tone='obsidian'] {
+  --spread-bg: #090909;
+  --spread-fg: #ffffff;
+  --spread-secondary: #e4e4e7;
+  --spread-panel: #141412;
+  --spread-panel-border: #2a2a25;
+  --spread-track: #22221e;
+  --spread-bar: #e4e4e7;
+  --ring: #f6bc25;
+}
+
+.card[data-surface-tone='marigold'] {
+  --spread-bg: #f6bc25;
+  --spread-fg: #090909;
+  --spread-secondary: #1f1904;
+  --spread-panel: #ffda73;
+  --spread-panel-border: rgb(9 9 9 / 20%);
+  --spread-track: rgb(9 9 9 / 14%);
+  --spread-bar: #090909;
+  --ring: #090909;
+}
+
+.card[data-surface-tone='charcoal'] {
+  --spread-bg: #141412;
+  --spread-fg: #ffffff;
+  --spread-secondary: #e4e4e7;
+  --spread-panel: #090909;
+  --spread-panel-border: #2b2b26;
+  --spread-track: #252520;
+  --spread-bar: #f6bc25;
+  --ring: #f6bc25;
+}
+
+/* 3-zone grid matching the reference layout: giant heading across top-left, compact copy + list tightly beneath, visual spanning right */
+.cardInner {
+  margin-inline: auto;
+  width: 100%;
+  max-width: var(--landing-max-w);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'header'
+    'copy'
+    'points'
+    'visual';
+  gap: 20px;
+  padding: 24px var(--landing-gutter) 40px;
+}
+
+/* Dedicated strip container vertically centers the display heading so descenders never clip under the next sticky card */
+.cardHeader {
+  grid-area: header;
+  display: flex;
+  align-items: center;
+  min-height: 64px;
+}
+
+.titleMask {
+  display: block;
+  overflow: hidden;
+  perspective: 1000px;
+  padding-top: 0.06em;
+  padding-bottom: 0.14em;
+  margin-top: -0.06em;
+  margin-bottom: -0.14em;
+}
+
+.cardTitle {
+  margin: 0;
+  font-family: var(--typeface-display);
+  font-size: var(--type-display);
+  font-weight: 750;
+  font-variation-settings: 'opsz' 96;
+  line-height: 0.98;
+  letter-spacing: -0.025em;
+  color: var(--spread-fg);
+  transform-origin: 50% 0%;
+}
+
+.cardCopy {
+  grid-area: copy;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-self: start;
+  padding-top: clamp(12px, 2svh, 28px);
+}
+
+.copyMask {
+  display: block;
+  overflow: hidden;
+}
+
+.cardSummary {
+  max-width: 30ch;
+  color: var(--spread-fg);
+  font-size: var(--type-lead);
+  font-weight: 500;
+  line-height: 1.42;
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+}
+
+.cardCaveat {
+  max-width: 36ch;
+  color: var(--spread-secondary);
+  font-size: var(--type-meta);
+  line-height: 1.45;
+}
+
+.cardPoints {
+  grid-area: points;
+  margin: 0;
+  padding: clamp(12px, 2svh, 28px) 0 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: start;
+  color: var(--spread-secondary);
+  font-size: var(--type-body);
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.pointMask {
+  overflow: hidden;
+}
+
+.pointText {
+  display: block;
+}
+
+.cardVisual {
+  grid-area: visual;
+  min-width: 0;
+  align-self: center;
+  overflow: hidden;
+}
+
+.visualSlide {
+  width: 100%;
+}
+
+/* Unified opaque 12px frame shared across every landing visual */
+.visualFrame {
+  padding: clamp(18px, 2vw, 24px);
+  border: 1px solid var(--spread-panel-border);
+  border-radius: var(--landing-radius-frame);
+  background: var(--spread-panel);
+}
+
+/* Card 1: Contributor bars */
+.spreadBars {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.spreadBarRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spreadBarMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.spreadIdentity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.spreadHandle {
+  font-size: var(--type-body);
+  font-weight: 700;
+  color: var(--spread-fg);
+}
+
+.spreadSub {
+  color: var(--spread-secondary);
+  font-size: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.spreadScore {
+  flex-shrink: 0;
+  font-family: var(--typeface-display);
+  font-size: var(--type-lead);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--spread-fg);
+}
+
+.spreadScore[data-lead] {
+  padding: 2px 10px;
+  border-radius: var(--landing-radius-control);
+  background: var(--primary);
+  color: #090909;
+}
+
+.spreadTrack {
+  width: 100%;
+  height: 10px;
+  border-radius: var(--landing-radius-bar);
+  background: var(--spread-track);
+  overflow: hidden;
+}
+
+.spreadFill {
+  display: block;
+  height: 100%;
+  border-radius: var(--landing-radius-bar);
+  background: var(--spread-bar);
+}
+
+.spreadFill[data-lead] {
+  background: var(--primary);
+}
+
+/* Card 2: Repository UTC heatmap (width capped so short viewports never blow up cells) */
+.heatFigure {
+  margin: 0;
+  width: 100%;
+  max-width: 500px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.heatTopMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+
+.heatRepo {
+  font-family: var(--typeface-code);
+  font-size: var(--type-body);
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.heatRange {
+  color: var(--spread-secondary);
+  font-size: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.heatCalendar {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+}
+
+.heatDayAxis {
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  color: var(--spread-secondary);
+  font-family: var(--typeface-code);
+  font-size: var(--type-meta);
+  align-items: center;
+}
+
+.heatWeeks {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.heatWeekCol {
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.heatCell {
+  aspect-ratio: 1;
+  border-radius: var(--landing-radius-bar);
+  background: #23231f;
+}
+
+.heatCell[data-level='1'] {
+  background: rgb(246 188 37 / 28%);
+}
+
+.heatCell[data-level='2'] {
+  background: rgb(246 188 37 / 52%);
+}
+
+.heatCell[data-level='3'] {
+  background: rgb(246 188 37 / 78%);
+}
+
+.heatCell[data-level='4'] {
+  background: var(--primary);
+}
+
+.heatLegend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--spread-secondary);
+  font-size: var(--type-meta);
+}
+
+.heatScale {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.heatScale i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: #23231f;
+}
+
+.heatScale i[data-level='1'] {
+  background: rgb(246 188 37 / 28%);
+}
+
+.heatScale i[data-level='2'] {
+  background: rgb(246 188 37 / 52%);
+}
+
+.heatScale i[data-level='3'] {
+  background: rgb(246 188 37 / 78%);
+}
+
+.heatScale i[data-level='4'] {
+  background: var(--primary);
+}
+
+/* Card 3: Teams comparison on high-contrast marigold surface */
+.teamColumns {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.teamCol {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.teamColHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.teamColName {
+  font-size: var(--type-body);
+  font-weight: 700;
+  color: var(--spread-fg);
+}
+
+.teamColMeta {
+  color: var(--spread-secondary);
+  font-size: var(--type-meta);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.teamBarStage {
+  width: 100%;
+  height: 42px;
+  border-radius: var(--landing-radius-control);
+  background: var(--spread-track);
+  overflow: hidden;
+}
+
+.teamBarBlock {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 14px;
+  border-radius: var(--landing-radius-control);
+  background: #29220a;
+  color: #ffffff;
+}
+
+.teamBarBlock[data-lead] {
+  background: #090909;
+  color: #f6bc25;
+}
+
+.teamBarValue {
+  font-family: var(--typeface-display);
+  font-size: var(--type-lead);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Card 4: Compact interactive review-weight tuner */
+.tuner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tunerControl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tunerLabel {
+  gap: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--type-body);
+  font-weight: 600;
+  color: var(--spread-fg);
+}
+
+.tunerPill {
+  white-space: nowrap;
+  padding: 4px 12px;
+  border-radius: var(--landing-radius-control);
+  background: var(--primary);
+  color: #090909;
+  font-family: var(--typeface-code);
+  font-size: var(--type-meta);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rangeInput {
+  width: 100%;
+  height: 32px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.rangeTicks {
+  position: relative;
+  height: 20px;
+  color: var(--spread-secondary);
+  font-family: var(--typeface-code);
+  font-size: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.rangeTick {
+  position: absolute;
+  top: 0;
+  left: calc(8px + (100% - 16px) * var(--tick-pct));
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.rangeTick:first-child {
+  left: 0;
+  transform: none;
+}
+
+.rangeTick:last-child {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.rangeTick[data-default] {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.equationList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.eqRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 12px;
+  border-radius: var(--landing-radius-control);
+  background: #171714;
+  font-size: var(--type-body);
+  color: var(--spread-fg);
+}
+
+.eqRow[data-highlight='true'] {
+  background: #2b230d;
+  font-weight: 600;
+}
+
+.eqRow dd {
+  margin: 0;
+  font-family: var(--typeface-display);
+  font-size: var(--type-lead);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--primary);
+}
+
+.eqTotal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eqTotalLabel {
+  color: var(--spread-secondary);
+  font-size: var(--type-body);
+  font-weight: 600;
+}
+
+.eqTotalValues {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  font-family: var(--typeface-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.eqBefore {
+  color: var(--spread-secondary);
+  font-size: var(--type-lead);
+  font-weight: 700;
+}
+
+.eqArrow {
+  color: var(--spread-secondary);
+  font-family: var(--typeface-text);
+  font-size: var(--type-meta);
+  font-weight: 600;
+}
+
+.eqAfter {
+  font-size: var(--type-title);
+  font-weight: 800;
+  line-height: 1;
+  color: var(--primary);
+}
+
+.eqDelta {
+  font-family: var(--typeface-code);
+  font-size: var(--type-meta);
+  font-weight: 700;
+  color: #ffffff;
+}
+
+@media (pointer: coarse) {
+  .rangeInput {
+    height: 44px;
   }
 }
 
+/* Desktop 3-zone editorial layout activates by WIDTH alone so short laptops stay compact and well-proportioned */
 @media (min-width: 1024px) {
-  .cards {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 24px;
+  .cardInner {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.58fr) minmax(360px, 1.05fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      'header header visual'
+      'copy points visual';
+    column-gap: clamp(24px, 3vw, 44px);
+    row-gap: 32px;
+    padding: 28px var(--landing-gutter) 44px;
+  }
+
+  .cardVisual {
+    align-self: center;
+  }
+
+  .heatFigure {
+    margin-inline: 0;
+  }
+}
+
+/* Single sticky deck + scroll track (works on phones and desktops alike): compact cards on entry, locked strips through exit */
+.deckTrack {
+  position: relative;
+  width: 100%;
+  height: var(--track-h, 1860px);
+  background: #141412;
+}
+
+.stickyDeck {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  height: var(--deck-h, 780px);
+  overflow: clip;
+}
+
+.deckList {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.card[data-deck-card] {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  height: var(--card-h, 450px);
+  will-change: transform;
+}
+
+.card[data-deck-card][data-last-card] {
+  height: var(--last-card-h, 492px);
+}
+
+.card[data-deck-card] .cardInner {
+  height: 100%;
+  grid-template-rows: var(--strip-h, 96px) auto auto 1fr;
+  row-gap: 10px;
+  padding-top: 0;
+  padding-bottom: 18px;
+}
+
+.card[data-deck-card] .cardHeader {
+  height: var(--strip-h, 96px);
+  min-height: var(--strip-h, 96px);
+}
+
+.card[data-deck-card] .cardTitle {
+  font-size: var(--type-title);
+}
+
+.card[data-deck-card] .cardCopy {
+  padding-top: 0;
+  gap: 6px;
+}
+
+.card[data-deck-card] .cardSummary {
+  font-size: var(--type-body);
+  line-height: 1.35;
+}
+
+.card[data-deck-card] .cardPoints {
+  padding-top: 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: var(--type-meta);
+}
+
+.card[data-deck-card] .cardVisual {
+  align-self: start;
+}
+
+.card[data-deck-card] .visualFrame {
+  padding: 14px;
+}
+
+.card[data-deck-card] .heatFigure {
+  max-width: 360px;
+}
+
+.card[data-deck-card] .spreadBars {
+  gap: 8px;
+}
+
+.card[data-deck-card] .spreadScore {
+  font-size: var(--type-body);
+}
+
+.card[data-deck-card] .teamColumns {
+  gap: 10px;
+}
+
+.card[data-deck-card] .teamBarStage {
+  height: 32px;
+}
+
+.card[data-deck-card] .tuner {
+  gap: 10px;
+}
+
+.card[data-deck-card] .eqRow {
+  padding: 6px 10px;
+  font-size: var(--type-meta);
+}
+
+.card[data-deck-card] .eqAfter {
+  font-size: var(--type-title);
+}
+
+@media (min-width: 1024px) {
+  .card[data-deck-card] .cardInner {
+    grid-template-rows: var(--strip-h, 96px) 1fr;
+    row-gap: 16px;
+    padding-bottom: 32px;
+  }
+
+  .card[data-deck-card] .cardTitle {
+    font-size: var(--type-display);
+  }
+
+  .card[data-deck-card] .cardCopy {
+    padding-top: clamp(12px, 2svh, 28px);
+    gap: 12px;
+  }
+
+  .card[data-deck-card] .cardSummary {
+    font-size: var(--type-lead);
+    line-height: 1.42;
+  }
+
+  .card[data-deck-card] .cardPoints {
+    padding-top: clamp(12px, 2svh, 28px);
+    flex-direction: column;
+    gap: 8px;
+    font-size: var(--type-body);
+  }
+
+  .card[data-deck-card] .cardVisual {
+    align-self: center;
+    padding-top: 18px;
+  }
+
+  .card[data-deck-card] .visualFrame {
+    padding: clamp(18px, 2vw, 24px);
+  }
+
+  .card[data-deck-card] .heatFigure {
+    max-width: 420px;
+  }
+
+  .card[data-deck-card] .spreadBars {
+    gap: 14px;
+  }
+
+  .card[data-deck-card] .spreadScore {
+    font-size: var(--type-lead);
+  }
+
+  .card[data-deck-card] .teamColumns {
+    gap: 16px;
+  }
+
+  .card[data-deck-card] .teamBarStage {
+    height: 42px;
+  }
+
+  .card[data-deck-card] .tuner {
+    gap: 14px;
+  }
+
+  .card[data-deck-card] .eqRow {
+    padding: 8px 12px;
+    font-size: var(--type-body);
+  }
+
+  .card[data-deck-card] .eqAfter {
+    font-size: var(--type-title);
+  }
+}
+
+@media (max-width: 374px) {
+  .eqRow {
+    font-size: var(--type-meta);
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .rangeInput {
+    scroll-margin-bottom: 12rem;
+  }
+
+  .rangeTicks {
+    height: 42px;
+  }
+
+  .rangeTick[data-default] {
+    text-align: center;
+  }
+
+  .rangeTick[data-default] span {
+    display: block;
   }
 }

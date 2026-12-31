@@ -2,8 +2,13 @@ import * as z from 'zod';
 
 const PREFIX = /^(?:https?:\/\/)?(?:www\.)?github\.com\//i;
 
+// Accepts plain logins, @handles, and pasted github.com org or repo URLs (stripping query/hash/repo path).
 export function normalizeOrganization(value: string): string {
-  return value.trim().replace(PREFIX, '').replace(/^@/, '').replace(/\/+$/, '');
+  const trimmed = value.trim();
+  if (PREFIX.test(trimmed)) {
+    return trimmed.replace(PREFIX, '').split(/[/?#]/)[0].trim();
+  }
+  return trimmed.replace(/^@/, '').replace(/\/+$/, '');
 }
 
 // GitHub logins: 1-39 letters, digits, or single hyphens, never leading or trailing one.

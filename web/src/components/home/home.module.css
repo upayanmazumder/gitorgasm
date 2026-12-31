@@ -1,8 +1,3 @@
-.header {
-  position: relative;
-  z-index: 1;
-}
-
 .page {
   position: relative;
   isolation: isolate;
@@ -10,13 +5,48 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.header {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  z-index: 30;
+  padding-top: 16px;
+  pointer-events: none;
+  transition:
+    transform var(--motion-state) var(--motion-ease-out),
+    opacity var(--motion-hover) var(--motion-ease-out);
+}
+
+.header[data-hidden] {
+  transform: translateY(-130%);
+  opacity: 0;
+}
+
+.header[data-hidden] .island {
+  pointer-events: none;
+}
+
+.main {
+  width: 100%;
+  flex: 1;
+}
+
+.navOuter {
+  margin-inline: auto;
+  width: 100%;
+  max-width: var(--landing-max-w);
+  padding-inline: var(--landing-gutter);
 }
 
 .container {
   margin-inline: auto;
   width: 100%;
-  max-width: 1200px;
-  padding-inline: 20px;
+  max-width: var(--landing-max-w);
+  padding-inline: var(--landing-gutter);
 }
 
 .skip {
@@ -28,7 +58,7 @@
   border-radius: var(--radius);
   background: var(--foreground);
   color: var(--background);
-  font-size: 1rem;
+  font-size: var(--type-body);
 }
 
 .skip:focus {
@@ -39,30 +69,60 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  min-height: 72px;
+  gap: 16px;
 }
 
-.links {
-  display: flex;
+.island {
+  --foreground: var(--landing-island-fg);
+  --muted: #1c1c19;
+  --ring: #f6bc25;
+  pointer-events: auto;
+  display: inline-flex;
   align-items: center;
-  gap: 24px;
+  gap: 8px;
+  height: 46px;
+  padding: 0 8px 0 14px;
+  border: 1px solid var(--landing-island-border);
+  border-radius: var(--landing-radius-frame);
+  background: var(--landing-island-bg);
+  color: var(--landing-island-fg);
 }
 
 @media (min-width: 768px) {
-  .container {
-    padding-inline: 32px;
+  .header {
+    padding-top: 20px;
   }
 }
 
-@media (min-width: 1024px) {
-  .container {
-    padding-inline: 48px;
+@media (max-width: 639px) {
+  .navOuter {
+    padding-inline: 12px;
   }
-}
 
-@media (max-width: 479px) {
-  .links .hideSmall {
+  .nav {
+    gap: 8px;
+  }
+
+  .island {
+    gap: 4px;
+    min-height: 44px;
+    padding: 4px 6px 4px 10px;
+  }
+
+  .island .hideSmall {
     display: none;
+  }
+}
+
+@media (max-width: 389px) {
+  .island:first-child a {
+    font-size: 0;
+    gap: 0;
+    justify-content: center;
+    width: 44px;
+  }
+
+  .island:first-child {
+    padding: 0;
   }
 }

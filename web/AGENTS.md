@@ -330,3 +330,11 @@ Motion is CSS only (`PageBody` entrances, `motion.css` tokens). There is no JS a
 - This app lives in `web`. Repository-level tooling (CI, commit hooks, licence) lives at the monorepo root.
 - The frontend proxies only `/api/v1/*` and `/api/v2/*` to matching API versions via `next.config.ts`. Keep webhook and health endpoints off the frontend origin.
 - Before you open a PR, run `pnpm lint && pnpm typecheck && pnpm test && pnpm build` in `web`.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

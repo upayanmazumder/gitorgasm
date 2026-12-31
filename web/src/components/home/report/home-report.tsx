@@ -28,41 +28,68 @@ export function HomeReport() {
       const code = isApiError(cause) ? cause.code : undefined;
       if (status === 409 && code === 'organization_installed') open();
       else if (status === 429) {
-        form.setError('login', { message: 'Too many report requests. Try again later.' });
+        form.setError(
+          'login',
+          { message: 'Too many report requests. Try again later.' },
+          { shouldFocus: true }
+        );
       } else if (status === 503 && code === 'public_reports_disabled') {
-        form.setError('login', { message: "Public reports aren't available right now." });
+        form.setError(
+          'login',
+          { message: "Public reports aren't available right now." },
+          { shouldFocus: true }
+        );
       } else toast.error('Could not request a report. Try again.');
     }
   }
 
   return (
-    <section id="report" aria-labelledby="report-heading" className={styles.section}>
-      <div className={styles.copy}>
-        <h2 id="report-heading">Score any public organization</h2>
-        <p>
-          Enter a GitHub organization. We score its public activity from the last 30 days. Private
-          repositories, members, and teams aren&apos;t included.
+    <section
+      id="report"
+      data-hide-pip="true"
+      aria-labelledby="report-heading"
+      className={styles.band}
+    >
+      <div className={styles.inner}>
+        <h2 id="report-heading" className={styles.heading}>
+          What did your org ship?
+        </h2>
+
+        <form onSubmit={form.handleSubmit(submit)} noValidate className={styles.form}>
+          <Field data-invalid={error ? true : undefined}>
+            <FieldLabel htmlFor="report-login" className="sr-only">
+              GitHub organization
+            </FieldLabel>
+            <div className={styles.urlBar}>
+              <span aria-hidden="true" className={styles.urlPrefix}>
+                github.com/
+              </span>
+              <Input
+                id="report-login"
+                placeholder="vercel…"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className={styles.input}
+                {...form.register('login')}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? 'report-login-error' : undefined}
+              />
+              <Button type="submit" disabled={request.isPending} className={styles.submit}>
+                {request.isPending ? 'Requesting…' : 'Get report'}
+              </Button>
+            </div>
+            <FieldError id="report-login-error" className={styles.error}>
+              {error}
+            </FieldError>
+          </Field>
+        </form>
+
+        <p className={styles.note}>
+          30 days of public GitHub activity. No sign-in required. Private repositories and teams
+          aren&apos;t included.
         </p>
       </div>
-      <form onSubmit={form.handleSubmit(submit)} noValidate className={styles.panel}>
-        <div className={styles.row}>
-          <Field data-invalid={error ? true : undefined}>
-            <FieldLabel htmlFor="report-login">GitHub organization</FieldLabel>
-            <Input
-              id="report-login"
-              placeholder="vercel"
-              autoComplete="off"
-              {...form.register('login')}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'report-login-error' : undefined}
-            />
-            <FieldError id="report-login-error">{error}</FieldError>
-          </Field>
-          <Button type="submit" disabled={request.isPending} className="mt-6">
-            {request.isPending ? 'Requesting…' : 'Get report'}
-          </Button>
-        </div>
-      </form>
     </section>
   );
 }

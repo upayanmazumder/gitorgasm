@@ -9,18 +9,20 @@ import { EARLY_INSTALL_CAPTURE, InstallPrompt, ServiceWorkerProvider } from '@/c
 import { Toaster } from '@/components/ui';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib';
+import { SITE_URL } from '@/lib/site';
 import { fontVariables } from '@/styles';
 
 export const metadata: Metadata = {
-  title: { default: 'Gitorgasm', template: '%s · Gitorgasm' },
+  metadataBase: new URL(SITE_URL),
+  title: { default: 'Gitorgasm', template: '%s | Gitorgasm' },
   description: 'See who moves your GitHub organization forward.',
   appleWebApp: { capable: true, title: 'Gitorgasm', statusBarStyle: 'default' },
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f4b02a' },
-    { media: '(prefers-color-scheme: dark)', color: '#14202e' },
+    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
+    { media: '(prefers-color-scheme: dark)', color: '#090909' },
   ],
 };
 
