@@ -475,6 +475,7 @@
 }
 
 .tunerLabel {
+  gap: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -484,6 +485,7 @@
 }
 
 .tunerPill {
+  white-space: nowrap;
   padding: 4px 12px;
   border-radius: var(--landing-radius-control);
   background: var(--primary);
@@ -657,7 +659,7 @@
   top: 0;
   width: 100%;
   height: var(--deck-h, 780px);
-  overflow: hidden;
+  overflow: clip;
 }
 
 .deckList {
@@ -722,6 +724,10 @@
 
 .card[data-deck-card] .visualFrame {
   padding: 14px;
+}
+
+.card[data-deck-card] .heatFigure {
+  max-width: 360px;
 }
 
 .card[data-deck-card] .spreadBars {
@@ -790,6 +796,10 @@
     padding: clamp(18px, 2vw, 24px);
   }
 
+  .card[data-deck-card] .heatFigure {
+    max-width: 420px;
+  }
+
   .card[data-deck-card] .spreadBars {
     gap: 14px;
   }
@@ -817,5 +827,29 @@
 
   .card[data-deck-card] .eqAfter {
     font-size: var(--type-title);
+  }
+}
+
+@media (max-width: 374px) {
+  .eqRow {
+    font-size: var(--type-meta);
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .rangeInput {
+    scroll-margin-bottom: 12rem;
+  }
+
+  .rangeTicks {
+    height: 42px;
+  }
+
+  .rangeTick[data-default] {
+    text-align: center;
+  }
+
+  .rangeTick[data-default] span {
+    display: block;
   }
 }

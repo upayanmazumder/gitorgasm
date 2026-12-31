@@ -1,11 +1,8 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { useRef } from 'react';
 import type { MotionValue } from 'motion/react';
-import { motion, useInView, useTransform } from 'motion/react';
-
-import { useReducedMotion } from '@/hooks';
+import { motion, useTransform } from 'motion/react';
 
 import styles from './features.module.css';
 
@@ -91,7 +88,6 @@ function CollapsingVisual({
   return <motion.div style={{ opacity }}>{children}</motion.div>;
 }
 
-// Stationary card observer drives all masked descendants so overflow-hidden clips never prevent IntersectionObserver from firing.
 export function SpreadCard({
   index,
   title,
@@ -105,18 +101,16 @@ export function SpreadCard({
   cardHeight = 450,
   stripHeight = 96,
 }: Props) {
-  const reduced = useReducedMotion();
-  const innerRef = useRef<HTMLDivElement>(null);
-  const inView = useInView(innerRef, { once: true, amount: 0.12 });
-  const revealed = reduced || (scrollProgress ? deckActive : inView);
+  const staticLayout = !scrollProgress;
+  const revealed = staticLayout || deckActive;
 
   const content = (
-    <div ref={innerRef} className={styles.cardInner}>
+    <div className={styles.cardInner}>
       <div className={styles.cardHeader}>
         <span className={styles.titleMask}>
           <motion.h2
             className={styles.cardTitle}
-            initial={reduced ? false : { y: '104%', rotateX: -14 }}
+            initial={staticLayout ? false : { y: '104%', rotateX: -14 }}
             animate={revealed ? { y: '0%', rotateX: 0 } : { y: '104%', rotateX: -14 }}
             transition={{ duration: 0.65, ease: QUART_OUT }}
           >
@@ -129,7 +123,7 @@ export function SpreadCard({
         <span className={styles.copyMask}>
           <motion.p
             className={styles.cardSummary}
-            initial={reduced ? false : { y: '104%', opacity: 0 }}
+            initial={staticLayout ? false : { y: '104%', opacity: 0 }}
             animate={revealed ? { y: '0%', opacity: 1 } : { y: '104%', opacity: 0 }}
             transition={{ duration: 0.62, delay: 0.26, ease: QUART_OUT }}
           >
@@ -139,7 +133,7 @@ export function SpreadCard({
         {caveat && (
           <motion.p
             className={styles.cardCaveat}
-            initial={reduced ? false : { opacity: 0 }}
+            initial={staticLayout ? false : { opacity: 0 }}
             animate={revealed ? { opacity: 1 } : { opacity: 0 }}
             transition={{ duration: 0.45, delay: 0.34, ease: QUART_OUT }}
           >
@@ -153,7 +147,7 @@ export function SpreadCard({
           <li key={point} className={styles.pointMask}>
             <motion.span
               className={styles.pointText}
-              initial={reduced ? false : { y: '106%' }}
+              initial={staticLayout ? false : { y: '106%' }}
               animate={revealed ? { y: '0%' } : { y: '106%' }}
               transition={{ duration: 0.58, delay: 0.06 + pointIdx * 0.06, ease: QUART_OUT }}
             >
@@ -167,7 +161,7 @@ export function SpreadCard({
         <CollapsingVisual index={index} scrollProgress={scrollProgress}>
           <motion.div
             className={styles.visualSlide}
-            initial={reduced ? false : { x: '36%', opacity: 0 }}
+            initial={staticLayout ? false : { x: '36%', opacity: 0 }}
             animate={revealed ? { x: '0%', opacity: 1 } : { x: '36%', opacity: 0 }}
             transition={{ duration: 0.7, delay: 0.08, ease: CIRC_OUT }}
           >

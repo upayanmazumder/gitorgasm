@@ -83,31 +83,17 @@ const DEFAULT_METRICS: DeckMetrics = {
   scrollDistance: 1080,
 };
 
-function computeMetrics(vw: number, vh: number): DeckMetrics {
+function computeMetrics(vw: number, vh: number): DeckMetrics | null {
+  // Leave room for the full visual below the three collapsed headings.
+  if (vw < 375 || vh < (vw >= 1024 ? 640 : 740)) return null;
+
   if (vw >= 1024) {
-    if (vh >= 780) {
-      return DEFAULT_METRICS;
-    }
-    const stripHeight = 72;
-    const deckHeight = Math.max(560, Math.min(vh, 640));
-    return {
-      stripHeight,
-      cardHeight: Math.min(410, deckHeight - stripHeight * 3),
-      deckHeight,
-      scrollDistance: 900,
-    };
+    return vh >= 780
+      ? DEFAULT_METRICS
+      : { stripHeight: 72, cardHeight: 410, deckHeight: 640, scrollDistance: 900 };
   }
 
-  // Mobile & tablet phones: compact 60px header strips so stacked cards animate smoothly on touch scroll too.
-  const stripHeight = 60;
-  const deckHeight = Math.max(640, Math.min(vh, 844));
-  const cardHeight = Math.min(540, Math.max(460, deckHeight - stripHeight * 3));
-  return {
-    stripHeight,
-    cardHeight,
-    deckHeight,
-    scrollDistance: 960,
-  };
+  return { stripHeight: 60, cardHeight: 540, deckHeight: Math.min(vh, 844), scrollDistance: 960 };
 }
 
 // Single sticky deck driven by GPU transforms across both desktop and phone: compact cards on entry, locked strips through exit.
@@ -118,7 +104,7 @@ function InteractiveDeck({ metrics }: { metrics: DeckMetrics }) {
 
   const { scrollYProgress } = useScroll({
     target: trackRef,
-    offset: ['start start', 'end end'],
+    offset: ['start start', `end ${metrics.deckHeight}px`],
   });
 
   useMotionValueEvent(scrollYProgress, 'change', latest => {
@@ -137,7 +123,22 @@ function InteractiveDeck({ metrics }: { metrics: DeckMetrics }) {
 
   return (
     <div ref={trackRef} className={styles.deckTrack} style={deckVars}>
-      <div className={styles.stickyDeck}>
+      <div
+        className={styles.stickyDeck}
+        onFocus={event => {
+          // Tab can reach the scoring slider before its card has entered the clipped deck.
+          const track = trackRef.current;
+          if (!track || !event.target.matches(':focus-visible')) return;
+          const { top, bottom } = event.target.getBoundingClientRect();
+          const deck = event.currentTarget.getBoundingClientRect();
+          if (top < Math.max(deck.top, 0) || bottom > Math.min(deck.bottom, window.innerHeight)) {
+            window.scrollBy({
+              top: track.getBoundingClientRect().top + metrics.scrollDistance,
+              behavior: 'instant',
+            });
+          }
+        }}
+      >
         <ol className={styles.deckList}>
           {SPREADS.map((spread, idx) => (
             <SpreadCard
@@ -161,7 +162,7 @@ function InteractiveDeck({ metrics }: { metrics: DeckMetrics }) {
   );
 }
 
-// Runs the GPU sticky stacked card deck on both phones and desktops; falls back to static vertical reading order only under prefers-reduced-motion.
+// Use normal document flow for reduced motion and smaller viewports.
 export function HomeFeatures() {
   const reduced = useReducedMotion();
   const [metrics, setMetrics] = useState<DeckMetrics | null>(null);

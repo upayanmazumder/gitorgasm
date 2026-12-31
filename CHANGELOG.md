@@ -40,6 +40,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 
 ### Changed
 
+- Explore contributor, repository and team scores on the new homepage. Adjust the review weight
+  to see how a score changes, or paste a repository link to request a public organization report.
+
 - New score notifications now come at most once a day per organization, and only when the boards
   changed. Unread notifications from the same organization and category are grouped into one
   smaller row.

@@ -29,7 +29,7 @@ interface PerchState {
 }
 
 const DESKTOP_PERCHES = [0.86, 0.56, 0.72] as const;
-const MOBILE_PERCHES = [0.86, 0.64] as const;
+const MOBILE_PERCHES = [0.86, 0.77] as const;
 
 function getPerches() {
   return window.matchMedia('(min-width: 520px)').matches ? DESKTOP_PERCHES : MOBILE_PERCHES;

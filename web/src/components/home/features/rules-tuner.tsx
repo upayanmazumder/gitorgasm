@@ -44,7 +44,8 @@ export function RulesTuner() {
               style={{ '--tick-pct': index / (TICKS.length - 1) } as CSSProperties}
               data-default={tick === DEFAULT_WEIGHTS.review || undefined}
             >
-              {tick === DEFAULT_WEIGHTS.review ? '3 default' : tick}
+              {tick}
+              {tick === DEFAULT_WEIGHTS.review && <span> default</span>}
             </span>
           ))}
         </div>

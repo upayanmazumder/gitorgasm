@@ -113,3 +113,16 @@
     display: none;
   }
 }
+
+@media (max-width: 389px) {
+  .island:first-child a {
+    font-size: 0;
+    gap: 0;
+    justify-content: center;
+    width: 44px;
+  }
+
+  .island:first-child {
+    padding: 0;
+  }
+}

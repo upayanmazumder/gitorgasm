@@ -90,7 +90,7 @@
 }
 
 .megaLine {
-  font-size: var(--type-mega);
+  font-size: min(var(--type-mega), 13.4vw);
   font-weight: 750;
   font-variation-settings: 'opsz' 96;
   line-height: 0.92;
