@@ -1,38 +1,55 @@
-/* Scoped Sunbeam v2 tokens for the landing page (/). Leaves tokens.css untouched for the Dashboard. */
+/* Scoped Sunbeam Editorial v2 tokens for the landing page (/). Leaves tokens.css untouched for the Dashboard. */
 [data-surface='landing'] {
   --background: #ffffff;
-  --foreground: #0a0a0a;
+  --foreground: #090909;
   --card: #ffffff;
   --muted: #f4f4f5;
-  --muted-foreground: #52525b;
+  --muted-foreground: #3f3f46;
   --border: #e4e4e7;
   --border-strong: #18181b;
-  --ring: #0a0a0a;
+  --ring: #090909;
   --primary: #f6bc25;
-  --primary-hover: #e5aa14;
-  --primary-press: #d49b0c;
-  --primary-border: #0a0a0a;
-  --primary-foreground: #0a0a0a;
+  --primary-hover: #ffd147;
+  --primary-press: #e0a614;
+  --primary-border: #090909;
+  --primary-foreground: #090909;
   --shadow-card: 0 24px 54px -20px rgb(0 0 0 / 82%);
-  /* Hero is always dark across both Light and Dark site themes */
-  --hero-bg: #090909;
-  --hero-fg: #ffffff;
-  --hero-muted: #b3b3bc;
-  --hero-ripple-bright: #ffe680;
-  --hero-ripple-yellow: #f6bc25;
-  --hero-ripple-deep: #d4900a;
-  --hero-ripple-crest: rgb(255 244 200 / 8%);
-  --hero-ripple-trough: rgb(0 0 0 / 20%);
-  --hero-ripple-seam: rgb(0 0 0 / 28%);
-  --hero-pip-bg: rgb(16 16 14 / 92%);
-  --hero-pip-border: rgb(255 244 200 / 16%);
-  --hero-pip-bar: rgb(255 244 200 / 16%);
-  --hero-pip-duration: #a1a1aa;
-  --cta-shadow: 0 12px 30px -10px rgb(246 188 37 / 52%);
-  --landing-island-bg: rgb(16 16 14 / 88%);
+
+  /* Shared container, gutter, radius, and strict 6-step type scale across every landing band */
+  --landing-max-w: 1640px;
+  --landing-gutter: clamp(20px, 3vw, 48px);
+  --landing-radius-frame: 12px;
+  --landing-radius-control: 8px;
+  --landing-radius-bar: 4px;
+  --type-mega: clamp(3.35rem, 12vw, 12.25rem);
+  --type-display: clamp(2.5rem, 4.8vw, 5.25rem);
+  --type-title: clamp(1.375rem, 1.1rem + 0.9vw, 2.125rem);
+  --type-lead: clamp(1.125rem, 1.04rem + 0.3vw, 1.375rem);
+  --type-body: 1rem;
+  --type-meta: 0.875rem;
+  --landing-dark-bg: #090909;
+  --landing-dark-surface: #141412;
+  --landing-dark-border: #262622;
+  --landing-dark-border-strong: #3d3b32;
+
+  /* Solid opaque nav islands matching the dark architectural surfaces (zero frosted blur) */
+  --landing-island-bg: #090909;
   --landing-island-fg: #ffffff;
-  --landing-island-border: rgb(255 255 255 / 12%);
-  --landing-island-shadow: 0 6px 20px -14px rgb(0 0 0 / 55%);
+  --landing-island-border: #262622;
+
+  /* Always-obsidian high-contrast yellow hero */
+  --hero-bg: #090909;
+  --hero-surface: #141412;
+  --hero-fg: #ffffff;
+  --hero-yellow: #f6bc25;
+  --hero-yellow-bright: #ffd452;
+  --hero-ivory: #fff4d6;
+  --hero-muted: #d2c8a8;
+  --hero-border: #262622;
+  --hero-border-strong: #5c5128;
+  --hero-ghost-hover: rgb(246 188 37 / 14%);
+
+  /* Mascot tokens */
   --mascot-fur: #f6bc25;
   --mascot-shade: #d4900a;
   --mascot-ink: #090909;
@@ -41,15 +58,15 @@
 .dark [data-surface='landing'] {
   --background: #090909;
   --foreground: #ffffff;
-  --card: #141414;
-  --muted: #1c1c1c;
-  --muted-foreground: #a1a1aa;
-  --border: #262626;
+  --card: #141412;
+  --muted: #1c1c19;
+  --muted-foreground: #d4d4d8;
+  --border: #262622;
   --border-strong: #52525b;
   --ring: #f6bc25;
   --primary: #f6bc25;
-  --primary-hover: #ffca3d;
-  --primary-press: #e5aa14;
+  --primary-hover: #ffd147;
+  --primary-press: #e0a614;
   --primary-border: #f6bc25;
   --primary-foreground: #090909;
 }

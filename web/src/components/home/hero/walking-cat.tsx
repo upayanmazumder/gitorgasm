@@ -1,354 +1,526 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useReducedMotion } from '@/hooks';
 
+import { CatFigure } from './cat-figure';
 import styles from './walking-cat.module.css';
 
-interface CatMotionState {
+type CatMode = 'walk' | 'turn' | 'sit' | 'stretch' | 'look';
+
+interface CatEngine {
   x: number;
+  startX: number;
   targetX: number;
+  walkT: number;
+  walkDur: number;
   facing: 1 | -1;
-  mode: 'walk' | 'idle';
-  modeUntil: number;
+  pendingFacing: 1 | -1;
+  turnT: number;
+  flipScale: number;
+  mode: CatMode;
+  modeStart: number;
+  modeDur: number;
+  gaitAmp: number;
   phase: number;
-  hopVel: number;
   hopY: number;
+  hopVel: number;
+  squashY: number;
+  squashVel: number;
+  headDeg: number;
+  eyeX: number;
+  eyeY: number;
+  sitBlend: number;
+  stretchBlend: number;
+  tailTipLag: number;
+  tailTipVel: number;
+  ringLag: number;
+  ringVel: number;
+  earFlickL: number;
+  earFlickR: number;
+  nextEarFlick: number;
+  stalkCooldown: number;
+  hovering: boolean;
   nextBlink: number;
   blinkUntil: number;
 }
 
-const DESKTOP_CAT_WIDTH = 96;
-const MOBILE_CAT_WIDTH = 78;
-const DESKTOP_LEFT_MARGIN = 28;
-const MOBILE_LEFT_MARGIN = 16;
-const DESKTOP_PIP_CLEARANCE = 250;
-const MOBILE_RIGHT_MARGIN = 24;
+const STRIDE_PX = 54;
+const WALK_SPEED_PX = 104;
+const MAX_STEP_PX = 380;
+const TURN_DURATION = 0.22;
 
-function getHorizontalBounds() {
-  const vw = window.innerWidth;
-  const isCompact = vw < 640;
-  const hasDesktopPip = vw >= 1024;
-  const catWidth = isCompact ? MOBILE_CAT_WIDTH : DESKTOP_CAT_WIDTH;
-  const minX = isCompact ? MOBILE_LEFT_MARGIN : DESKTOP_LEFT_MARGIN;
-  const rightClearance = hasDesktopPip ? DESKTOP_PIP_CLEARANCE : MOBILE_RIGHT_MARGIN;
-  const maxX = Math.max(minX + 40, vw - catWidth - rightClearance);
-  return { minX, maxX };
-}
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+const sineInOut = (t: number) => 0.5 - 0.5 * Math.cos(Math.PI * clamp(t, 0, 1));
 
-// Small cartoonish walking SVG cat that strolls smoothly along the bottom edge and carries a clearing cloud across the hero ripples.
+// Prominent, fluid Gitorgasm hero cat: two-segment spring tail with commit-node ring, independent ear flicks, floor-curious stalking, displacement-locked gait, and offscreen sleep.
 export function WalkingCat() {
   const reduced = useReducedMotion();
-  const [overHero, setOverHero] = useState(true);
-
   const rootRef = useRef<HTMLDivElement>(null);
   const hopRef = useRef<HTMLDivElement>(null);
   const flipRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const bodyRef = useRef<SVGGElement>(null);
   const headRef = useRef<SVGGElement>(null);
-  const tailRef = useRef<SVGGElement>(null);
-  const legBLRef = useRef<SVGGElement>(null);
-  const legBRRef = useRef<SVGGElement>(null);
-  const legFLRef = useRef<SVGGElement>(null);
-  const legFRRef = useRef<SVGGElement>(null);
+  const earLRef = useRef<SVGGElement>(null);
+  const earRRef = useRef<SVGGElement>(null);
   const eyesRef = useRef<SVGGElement>(null);
-  const stateRef = useRef<CatMotionState | null>(null);
-
-  // Fade the dark clearing cloud out once the visitor scrolls past the dark hero so white sections stay spotless.
-  useEffect(() => {
-    const hero = document.querySelector('[data-hero-stage="true"]');
-    if (!hero) return;
-    // Only keep the dark clearing cloud active while the dark hero actually occupies the bottom edge where the cat walks.
-    const observer = new IntersectionObserver(
-      entries => setOverHero(Boolean(entries[0]?.isIntersecting)),
-      { rootMargin: '-82% 0px 0px 0px', threshold: 0 }
-    );
-    observer.observe(hero);
-    return () => observer.disconnect();
-  }, []);
+  const pupilsRef = useRef<SVGGElement>(null);
+  const tailBaseRef = useRef<SVGGElement>(null);
+  const tailTipRef = useRef<SVGGElement>(null);
+  const ringRef = useRef<SVGGElement>(null);
+  const legNFRef = useRef<SVGGElement>(null);
+  const legFFRef = useRef<SVGGElement>(null);
+  const legNBRef = useRef<SVGGElement>(null);
+  const legFBRef = useRef<SVGGElement>(null);
+  const engineRef = useRef<CatEngine | null>(null);
+  const pointerRef = useRef({ x: -1, y: -1, movedAt: 0 });
 
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
 
+    const readBounds = () => {
+      const stage = root.parentElement;
+      const stageWidth = stage?.clientWidth ?? window.innerWidth;
+      const catWidth = root.offsetWidth || 136;
+      const inset = window.matchMedia('(min-width: 640px)').matches ? 28 : 16;
+      return {
+        minX: inset,
+        maxX: Math.max(inset + 60, stageWidth - catWidth - inset),
+        catWidth,
+      };
+    };
+
+    let cachedBounds = readBounds();
+
+    const resetStaticPose = () => {
+      cachedBounds = readBounds();
+      root.style.transform = `translate3d(${cachedBounds.minX}px, 0px, 0px)`;
+      if (hopRef.current) hopRef.current.style.transform = '';
+      if (flipRef.current) flipRef.current.style.transform = 'scaleX(1)';
+      if (svgRef.current) svgRef.current.style.transform = 'rotate(-14deg)';
+      if (bodyRef.current) bodyRef.current.style.transform = '';
+      if (headRef.current) headRef.current.style.transform = '';
+      if (earLRef.current) earLRef.current.style.transform = '';
+      if (earRRef.current) earRRef.current.style.transform = '';
+      if (tailBaseRef.current) tailBaseRef.current.style.transform = '';
+      if (tailTipRef.current) tailTipRef.current.style.transform = '';
+      if (ringRef.current) ringRef.current.style.transform = '';
+      if (legNFRef.current) legNFRef.current.style.transform = '';
+      if (legFFRef.current) legFFRef.current.style.transform = '';
+      if (legNBRef.current) legNBRef.current.style.transform = 'scaleY(0.3)';
+      if (legFBRef.current) legFBRef.current.style.transform = 'scaleY(0.3)';
+      if (eyesRef.current) eyesRef.current.style.transform = '';
+      if (pupilsRef.current) pupilsRef.current.style.transform = '';
+    };
+
     if (reduced) {
-      const { minX } = getHorizontalBounds();
-      root.style.transform = `translate3d(${minX}px, 0px, 0px)`;
-      return;
+      resetStaticPose();
+      window.addEventListener('resize', resetStaticPose, { passive: true });
+      return () => window.removeEventListener('resize', resetStaticPose);
     }
 
-    const pickTarget = (currentX: number) => {
-      const { minX, maxX } = getHorizontalBounds();
-      const span = Math.max(40, maxX - minX);
-      const minStep = Math.min(120, span * 0.42);
-      let next = minX + Math.random() * span;
-      if (Math.abs(next - currentX) < minStep) {
-        const edgeInset = Math.min(32, span * 0.14);
-        next = currentX > minX + span / 2 ? minX + edgeInset : maxX - edgeInset;
+    const pickDestination = (from: number) => {
+      const { minX, maxX } = cachedBounds;
+      const span = Math.max(60, maxX - minX);
+      const maxJump = Math.min(MAX_STEP_PX, span * 0.65);
+      const minJump = Math.min(120, maxJump * 0.55);
+      const dir = from <= minX + 48 ? 1 : from >= maxX - 48 ? -1 : Math.random() < 0.5 ? 1 : -1;
+      const dist = minJump + Math.random() * Math.max(20, maxJump - minJump);
+      return clamp(from + dir * dist, minX, maxX);
+    };
+
+    const beginWalk = (state: CatEngine, now: number, dest?: number, speed = WALK_SPEED_PX) => {
+      const target = clamp(dest ?? pickDestination(state.x), cachedBounds.minX, cachedBounds.maxX);
+      const dist = Math.abs(target - state.x);
+      if (dist < 12) return;
+      const nextFacing: 1 | -1 = target >= state.x ? 1 : -1;
+      state.startX = state.x;
+      state.targetX = target;
+      state.walkT = 0;
+      state.walkDur = clamp(dist / speed, 0.75, 3.6);
+      state.modeStart = now;
+      if (nextFacing !== state.facing) {
+        state.mode = 'turn';
+        state.pendingFacing = nextFacing;
+        state.turnT = 0;
+        state.modeDur = TURN_DURATION * 1000;
+      } else {
+        state.mode = 'walk';
+        state.modeDur = state.walkDur * 1000;
       }
-      return Math.min(maxX, Math.max(minX, next));
     };
 
     const now = performance.now();
-    const initialBounds = getHorizontalBounds();
-    const startX = Math.min(
-      initialBounds.maxX,
-      Math.max(initialBounds.minX, Math.round(window.innerWidth * 0.16))
+    const startX = clamp(
+      Math.round(cachedBounds.minX + (cachedBounds.maxX - cachedBounds.minX) * 0.18),
+      cachedBounds.minX,
+      cachedBounds.maxX
     );
-    const state: CatMotionState = {
+    const state: CatEngine = {
       x: startX,
-      targetX: pickTarget(startX),
+      startX,
+      targetX: startX,
+      walkT: 0,
+      walkDur: 2,
       facing: 1,
+      pendingFacing: 1,
+      turnT: 0,
+      flipScale: 1,
       mode: 'walk',
-      modeUntil: now + 4000,
+      modeStart: now,
+      modeDur: 2000,
+      gaitAmp: 0,
       phase: 0,
-      hopVel: 0,
       hopY: 0,
+      hopVel: 0,
+      squashY: 1,
+      squashVel: 0,
+      headDeg: 0,
+      eyeX: 0,
+      eyeY: 0,
+      sitBlend: 0,
+      stretchBlend: 0,
+      tailTipLag: 0,
+      tailTipVel: 0,
+      ringLag: 0,
+      ringVel: 0,
+      earFlickL: 0,
+      earFlickR: 0,
+      nextEarFlick: now + 1800,
+      stalkCooldown: 0,
+      hovering: false,
       nextBlink: now + 2200,
       blinkUntil: 0,
     };
-    stateRef.current = state;
+    beginWalk(state, now);
+    engineRef.current = state;
+
+    const onPointerMove = (event: PointerEvent) => {
+      const t = performance.now();
+      pointerRef.current = { x: event.clientX, y: event.clientY, movedAt: t };
+
+      // Curious floor stalk: when the visitor brings the pointer near the hero floor, trot over and sit to watch it.
+      const stageRect = root.parentElement?.getBoundingClientRect();
+      if (
+        !stageRect ||
+        t < state.stalkCooldown ||
+        state.mode === 'turn' ||
+        event.clientY < stageRect.bottom - 190 ||
+        event.clientY > stageRect.bottom
+      ) {
+        return;
+      }
+      const desiredX = clamp(
+        event.clientX - stageRect.left - cachedBounds.catWidth * 0.72,
+        cachedBounds.minX,
+        cachedBounds.maxX
+      );
+      if (Math.abs(desiredX - state.x) > 95) {
+        state.stalkCooldown = t + 3200;
+        beginWalk(state, t, desiredX, WALK_SPEED_PX * 1.35);
+      }
+    };
+
+    const onResize = () => {
+      cachedBounds = readBounds();
+      state.x = clamp(state.x, cachedBounds.minX, cachedBounds.maxX);
+      state.startX = state.x;
+      state.targetX = clamp(state.targetX, cachedBounds.minX, cachedBounds.maxX);
+      state.walkT = 0;
+      state.walkDur = clamp(Math.abs(state.targetX - state.x) / WALK_SPEED_PX, 0.7, 3.6);
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
 
     let rafId = 0;
+    let visible = true;
     let lastTime = now;
 
     const tick = (t: number) => {
+      if (!visible) {
+        rafId = 0;
+        return;
+      }
       const dt = Math.min(0.05, (t - lastTime) / 1000);
       lastTime = t;
+      const bounds = cachedBounds;
+      const prevX = state.x;
 
-      const { minX, maxX } = getHorizontalBounds();
-      if (state.x < minX) state.x = minX;
-      if (state.x > maxX) state.x = maxX;
-      if (state.targetX < minX) state.targetX = minX;
-      if (state.targetX > maxX) state.targetX = maxX;
-
-      let speedRatio = 0;
-
-      if (state.mode === 'walk') {
-        const diff = state.targetX - state.x;
-        const dist = Math.abs(diff);
-        if (dist < 4) {
-          state.mode = 'idle';
-          state.modeUntil = t + 2200 + Math.random() * 2600;
-        } else {
-          state.facing = diff >= 0 ? 1 : -1;
-          const speed = Math.min(82, 42 + dist * 0.22);
-          state.x += Math.sign(diff) * Math.min(dist, speed * dt);
-          state.phase += dt * 8.5;
-          speedRatio = 1;
+      if (state.mode === 'turn') {
+        state.turnT = Math.min(1, state.turnT + dt / TURN_DURATION);
+        state.gaitAmp = lerp(state.gaitAmp, 0, 1 - Math.exp(-14 * dt));
+        const squeeze = 0.36 + 0.64 * Math.abs(Math.cos(Math.PI * state.turnT));
+        if (state.turnT >= 0.5) state.facing = state.pendingFacing;
+        state.flipScale = state.facing * squeeze;
+        if (state.turnT >= 1) {
+          state.flipScale = state.facing;
+          state.mode = 'walk';
+          state.walkT = 0;
+          state.modeStart = t;
+          state.modeDur = state.walkDur * 1000;
         }
-      } else if (t >= state.modeUntil) {
-        state.targetX = pickTarget(state.x);
-        state.mode = 'walk';
+      } else if (state.mode === 'walk') {
+        state.flipScale = state.facing;
+        state.walkT = Math.min(1, state.walkT + dt / state.walkDur);
+        state.x = clamp(
+          lerp(state.startX, state.targetX, sineInOut(state.walkT)),
+          bounds.minX,
+          bounds.maxX
+        );
+        const stepDx = Math.abs(state.x - prevX);
+        state.phase += (stepDx / STRIDE_PX) * Math.PI * 2;
+        const ramp = Math.min(1, state.walkT * 5, (1 - state.walkT) * 5);
+        state.gaitAmp = lerp(state.gaitAmp, Math.max(0, ramp), 1 - Math.exp(-14 * dt));
+        if (state.walkT >= 1) {
+          const roll = Math.random();
+          state.mode = roll < 0.5 ? 'sit' : roll < 0.76 ? 'look' : 'stretch';
+          state.modeStart = t;
+          state.modeDur = state.mode === 'sit' ? 3200 + Math.random() * 2200 : 2200;
+        }
+      } else {
+        state.flipScale = state.facing;
+        state.gaitAmp = lerp(state.gaitAmp, 0, 1 - Math.exp(-12 * dt));
+        if (t - state.modeStart >= state.modeDur) beginWalk(state, t);
       }
 
-      // Gentle spring hop physics when clicked
+      const poseK = 1 - Math.exp(-7 * dt);
+      state.sitBlend = lerp(state.sitBlend, state.mode === 'sit' ? 1 : 0, poseK);
+      const stretching = state.mode === 'stretch' && t - state.modeStart < state.modeDur * 0.72;
+      state.stretchBlend = lerp(state.stretchBlend, stretching ? 1 : 0, poseK);
+
       if (state.hopY < 0 || state.hopVel !== 0) {
         state.hopY += state.hopVel * dt;
-        state.hopVel += 640 * dt;
+        state.hopVel += 760 * dt;
         if (state.hopY >= 0) {
           state.hopY = 0;
           state.hopVel = 0;
+          state.squashY = 0.84;
+          state.squashVel = 2.6;
         }
       }
+      const squashForce = (1 - state.squashY) * 130 - state.squashVel * 11;
+      state.squashVel += squashForce * dt;
+      state.squashY += state.squashVel * dt;
 
-      // Natural blinking cadence
-      if (t >= state.nextBlink) {
-        state.blinkUntil = t + 130;
-        state.nextBlink = t + 2800 + Math.random() * 3400;
+      // Secondary-motion spring lag on tail tip and floating Gitorgasm commit ring
+      const baseTailDeg =
+        Math.sin(t * 0.0038 + state.phase * 0.24) * (10 + state.gaitAmp * 7) +
+        (state.hovering ? -10 : 0);
+      const tipTarget = baseTailDeg * 1.25 - (state.x - prevX) * 2.2;
+      state.tailTipVel += ((tipTarget - state.tailTipLag) * 68 - state.tailTipVel * 9) * dt;
+      state.tailTipLag += state.tailTipVel * dt;
+
+      const ringTarget = state.tailTipLag * 0.35 + Math.sin(t * 0.0052) * 2.2;
+      state.ringVel += ((ringTarget - state.ringLag) * 52 - state.ringVel * 7) * dt;
+      state.ringLag += state.ringVel * dt;
+
+      // Occasional independent ear flicks for unmistakable life
+      if (t >= state.nextEarFlick) {
+        state.nextEarFlick = t + 2400 + Math.random() * 3600;
+        if (Math.random() < 0.5) state.earFlickL = -16;
+        else state.earFlickR = 16;
       }
-      const blinking = t < state.blinkUntil;
+      state.earFlickL = lerp(state.earFlickL, 0, 1 - Math.exp(-14 * dt));
+      state.earFlickR = lerp(state.earFlickR, 0, 1 - Math.exp(-14 * dt));
 
-      // Apply pure GPU transforms directly without touching React state
+      let targetHead = 0;
+      let targetEyeX = 0;
+      let targetEyeY = 0;
+      if (state.mode === 'sit' && pointerRef.current.x >= 0) {
+        const rect = root.getBoundingClientRect();
+        const dx = (pointerRef.current.x - (rect.left + rect.width * 0.55)) * state.facing;
+        const dy = pointerRef.current.y - (rect.top + rect.height * 0.35);
+        const angle = (Math.atan2(dy, Math.max(Math.abs(dx), 48)) * 180) / Math.PI;
+        targetHead = clamp(angle * 0.26, -15, 11);
+        targetEyeX = clamp(dx / 160, -1.6, 1.6);
+        targetEyeY = clamp(dy / 160, -1.2, 1.2);
+      } else if (state.mode === 'look') {
+        const p = (t - state.modeStart) / state.modeDur;
+        targetHead = p < 0.45 ? -13 : p < 0.78 ? 10 : 0;
+        targetEyeY = p < 0.45 ? -1 : p < 0.78 ? 1.1 : 0;
+      } else if (state.hovering) {
+        targetHead = -8;
+      }
+      state.headDeg = lerp(state.headDeg, targetHead, 1 - Math.exp(-9 * dt));
+      state.eyeX = lerp(state.eyeX, targetEyeX, 1 - Math.exp(-11 * dt));
+      state.eyeY = lerp(state.eyeY, targetEyeY, 1 - Math.exp(-11 * dt));
+
+      if (t >= state.nextBlink) {
+        state.blinkUntil = t + 125;
+        state.nextBlink = t + 2600 + Math.random() * 3400;
+      }
+      const squint = t < state.blinkUntil || state.hovering || state.stretchBlend > 0.45;
+      const purrX = state.hovering ? Math.sin(t * 0.068) * 0.75 : 0;
+
+      const swing = Math.sin(state.phase) * 24 * state.gaitAmp;
+      const liftA = -Math.max(0, Math.cos(state.phase)) * 3.2 * state.gaitAmp;
+      const liftB = -Math.max(0, -Math.cos(state.phase)) * 3.2 * state.gaitAmp;
+      const bob = -Math.abs(Math.cos(state.phase)) * 2.2 * state.gaitAmp;
+      const breathe = 1 + Math.sin(t * 0.0024) * 0.022;
+
+      const hindScaleY = 1 - state.sitBlend * 0.7;
+      const foreStretch = -36 * state.stretchBlend;
+      const svgTilt = -15 * state.sitBlend + 9 * state.stretchBlend;
+      const stretchDropY = 3.8 * state.stretchBlend;
+
       root.style.transform = `translate3d(${state.x.toFixed(2)}px, 0px, 0px)`;
       if (hopRef.current) {
-        hopRef.current.style.transform = `translate3d(0px, ${state.hopY.toFixed(2)}px, 0px)`;
+        hopRef.current.style.transform = `translate3d(${purrX.toFixed(2)}px, ${state.hopY.toFixed(2)}px, 0px)`;
       }
       if (flipRef.current) {
-        flipRef.current.style.transform = `scaleX(${state.facing})`;
+        flipRef.current.style.transform = `scaleX(${state.flipScale.toFixed(3)})`;
       }
-
-      const stride = Math.sin(state.phase) * speedRatio;
-      const counterStride = Math.sin(state.phase + Math.PI) * speedRatio;
-      const bob = Math.abs(Math.sin(state.phase)) * -2.2 * speedRatio;
-      const idleBreath = Math.sin(t * 0.0026) * 0.9 * (1 - speedRatio);
-      const tailWave = Math.sin(t * 0.0042 + state.phase * 0.35) * (speedRatio ? 14 : 9);
-      const headNod = Math.sin(state.phase * 0.5) * 3 * speedRatio + Math.sin(t * 0.0018) * 2;
-
-      if (bodyRef.current) {
-        bodyRef.current.style.transform = `translate3d(0px, ${(bob + idleBreath).toFixed(2)}px, 0px)`;
+      if (svgRef.current) {
+        svgRef.current.style.transform = `translate3d(0px, ${(bob + stretchDropY).toFixed(2)}px, 0px) rotate(${svgTilt.toFixed(2)}deg) scaleY(${state.squashY.toFixed(3)})`;
       }
-      if (headRef.current) {
-        headRef.current.style.transform = `rotate(${headNod.toFixed(2)}deg)`;
+      if (bodyRef.current) bodyRef.current.style.transform = `scaleY(${breathe.toFixed(4)})`;
+      if (headRef.current)
+        headRef.current.style.transform = `rotate(${state.headDeg.toFixed(2)}deg)`;
+      if (earLRef.current)
+        earLRef.current.style.transform = `rotate(${state.earFlickL.toFixed(2)}deg)`;
+      if (earRRef.current)
+        earRRef.current.style.transform = `rotate(${state.earFlickR.toFixed(2)}deg)`;
+      if (tailBaseRef.current) {
+        tailBaseRef.current.style.transform = `rotate(${baseTailDeg.toFixed(2)}deg)`;
       }
-      if (tailRef.current) {
-        tailRef.current.style.transform = `rotate(${tailWave.toFixed(2)}deg)`;
+      if (tailTipRef.current) {
+        tailTipRef.current.style.transform = `rotate(${(state.tailTipLag * 0.45).toFixed(2)}deg)`;
       }
-      if (legFLRef.current) {
-        legFLRef.current.style.transform = `rotate(${(stride * 22).toFixed(2)}deg)`;
+      if (ringRef.current) {
+        ringRef.current.style.transform = `translate3d(0px, ${state.ringLag.toFixed(2)}px, 0px)`;
       }
-      if (legBRRef.current) {
-        legBRRef.current.style.transform = `rotate(${(stride * 18).toFixed(2)}deg)`;
+      if (legNFRef.current) {
+        legNFRef.current.style.transform = `translate3d(0px, ${liftA.toFixed(2)}px, 0px) rotate(${(swing + foreStretch).toFixed(2)}deg)`;
       }
-      if (legFRRef.current) {
-        legFRRef.current.style.transform = `rotate(${(counterStride * 22).toFixed(2)}deg)`;
+      if (legFBRef.current) {
+        legFBRef.current.style.transform = `translate3d(0px, ${liftA.toFixed(2)}px, 0px) rotate(${swing.toFixed(2)}deg) scaleY(${hindScaleY.toFixed(3)})`;
       }
-      if (legBLRef.current) {
-        legBLRef.current.style.transform = `rotate(${(counterStride * 18).toFixed(2)}deg)`;
+      if (legFFRef.current) {
+        legFFRef.current.style.transform = `translate3d(0px, ${liftB.toFixed(2)}px, 0px) rotate(${(-swing + foreStretch).toFixed(2)}deg)`;
       }
-      if (eyesRef.current) {
-        eyesRef.current.style.transform = blinking ? 'scaleY(0.12)' : 'scaleY(1)';
+      if (legNBRef.current) {
+        legNBRef.current.style.transform = `translate3d(0px, ${liftB.toFixed(2)}px, 0px) rotate(${(-swing).toFixed(2)}deg) scaleY(${hindScaleY.toFixed(3)})`;
+      }
+      if (eyesRef.current) eyesRef.current.style.transform = squint ? 'scaleY(0.16)' : 'scaleY(1)';
+      if (pupilsRef.current) {
+        pupilsRef.current.style.transform = `translate3d(${state.eyeX.toFixed(2)}px, ${state.eyeY.toFixed(2)}px, 0px)`;
       }
 
       rafId = window.requestAnimationFrame(tick);
     };
 
+    const stage = root.parentElement;
+    const observer =
+      stage && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            entries => {
+              const inView = Boolean(entries[0]?.isIntersecting);
+              if (inView === visible) return;
+              visible = inView;
+              if (visible && !rafId) {
+                lastTime = performance.now();
+                rafId = window.requestAnimationFrame(tick);
+              } else if (!visible && rafId) {
+                window.cancelAnimationFrame(rafId);
+                rafId = 0;
+              }
+            },
+            { threshold: 0 }
+          )
+        : null;
+    if (stage && observer) observer.observe(stage);
+
     rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    return () => {
+      observer?.disconnect();
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('resize', onResize);
+    };
   }, [reduced]);
 
-  function handlePetClick() {
-    const state = stateRef.current;
-    if (!state || reduced) return;
-    const { minX, maxX } = getHorizontalBounds();
-    if (state.hopY === 0) state.hopVel = -220;
+  function handleClick() {
+    const state = engineRef.current;
+    const root = rootRef.current;
+    if (!state || !root || reduced) return;
+    const stage = root.parentElement;
+    const stageWidth = stage?.clientWidth ?? window.innerWidth;
+    const catWidth = root.offsetWidth || 136;
+    const inset = window.matchMedia('(min-width: 640px)').matches ? 28 : 16;
+    const maxX = Math.max(inset + 60, stageWidth - catWidth - inset);
+
+    if (state.hopY === 0) {
+      state.hopVel = -265;
+      state.squashY = 1.12;
+      state.squashVel = 0;
+      state.earFlickL = -18;
+      state.earFlickR = 18;
+    }
+    state.startX = state.x;
+    state.targetX = clamp(state.x + state.facing * 170, inset, maxX);
+    state.walkT = 0;
+    state.walkDur = clamp(Math.abs(state.targetX - state.x) / (WALK_SPEED_PX * 1.25), 0.75, 1.8);
     state.mode = 'walk';
-    state.targetX = Math.max(minX, Math.min(maxX, state.x + state.facing * 140));
+    state.modeStart = performance.now();
+    state.modeDur = state.walkDur * 1000;
+  }
+
+  const figure = (
+    <CatFigure
+      svgRef={svgRef}
+      bodyRef={bodyRef}
+      headRef={headRef}
+      earLRef={earLRef}
+      earRRef={earRRef}
+      eyesRef={eyesRef}
+      pupilsRef={pupilsRef}
+      tailBaseRef={tailBaseRef}
+      tailTipRef={tailTipRef}
+      ringRef={ringRef}
+      legNFRef={legNFRef}
+      legFFRef={legFFRef}
+      legNBRef={legNBRef}
+      legFBRef={legFBRef}
+    />
+  );
+
+  if (reduced) {
+    return (
+      <div ref={rootRef} aria-hidden="true" className={styles.petRoot}>
+        <div ref={hopRef} className={styles.petHop}>
+          <div ref={flipRef} className={styles.petFlip}>
+            {figure}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
     <div ref={rootRef} className={styles.petRoot}>
-      {/* Moving GPU clearing cloud: clears yellow glass ripples right around the cat while over the dark hero */}
-      <div
-        aria-hidden="true"
-        data-active={overHero || undefined}
-        className={styles.clearingCloud}
-      />
-      <div ref={hopRef} className={styles.petHop}>
-        <div ref={flipRef} className={styles.petFlip}>
-          <button
-            type="button"
-            onClick={handlePetClick}
-            aria-label="Playful Gitorgasm cat companion"
-            className={styles.petButton}
-          >
-            <svg viewBox="0 0 140 86" className={styles.petSvg} aria-hidden="true">
-              {/* Sweeping tapered cartoon tail */}
-              <g ref={tailRef} className={styles.tailPivot}>
-                <path
-                  d="M34 50 C 16 48, 8 32, 13 18 C 16 11, 24 10, 26 16"
-                  fill="none"
-                  stroke="#090909"
-                  strokeWidth="10"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M34 50 C 16 48, 8 32, 13 18 C 16 11, 24 10, 26 16"
-                  fill="none"
-                  stroke="var(--primary)"
-                  strokeWidth="6.5"
-                  strokeLinecap="round"
-                />
-              </g>
-
-              {/* Back-far leg (shaded slightly deeper gold for depth) */}
-              <g ref={legBLRef} className={styles.legBLPivot}>
-                <path
-                  d="M39 52 C 38 64, 40 72, 42 79 C 43 82, 47 82, 50 81 C 52 80, 51 77, 49 75 C 48 68, 49 60, 50 52 Z"
-                  fill="#cc8e0c"
-                  stroke="#090909"
-                  strokeWidth="2.2"
-                  strokeLinejoin="round"
-                />
-              </g>
-
-              {/* Front-far leg */}
-              <g ref={legFRRef} className={styles.legFRPivot}>
-                <path
-                  d="M78 52 C 78 64, 79 72, 80 79 C 81 82, 85 82, 88 81 C 90 80, 89 77, 87 75 C 86 68, 86 60, 87 52 Z"
-                  fill="#cc8e0c"
-                  stroke="#090909"
-                  strokeWidth="2.2"
-                  strokeLinejoin="round"
-                />
-              </g>
-
-              {/* Main bouncy cartoon body + seamless near legs + head */}
-              <g ref={bodyRef} className={styles.bodyGroup}>
-                {/* Back-near leg */}
-                <g ref={legBRRef} className={styles.legBRPivot}>
-                  <path
-                    d="M44 52 C 43 64, 45 73, 47 80 C 48 83, 53 83, 56 82 C 58 81, 57 78, 55 76 C 53 69, 55 60, 56 52 Z"
-                    fill="var(--primary)"
-                    stroke="#090909"
-                    strokeWidth="2.2"
-                    strokeLinejoin="round"
-                  />
-                </g>
-
-                {/* Front-near leg */}
-                <g ref={legFLRef} className={styles.legFLPivot}>
-                  <path
-                    d="M72 52 C 72 64, 73 73, 75 80 C 76 83, 81 83, 84 82 C 86 81, 85 78, 83 76 C 81 69, 82 60, 82 52 Z"
-                    fill="var(--primary)"
-                    stroke="#090909"
-                    strokeWidth="2.2"
-                    strokeLinejoin="round"
-                  />
-                </g>
-
-                {/* Smooth continuous cartoon torso masking upper leg joints */}
-                <path
-                  d="M32 50 C 31 35, 47 32, 68 33 C 83 34, 94 39, 95 50 C 96 59, 87 63, 73 63 L 48 63 C 37 63, 33 58, 32 50 Z"
-                  fill="var(--primary)"
-                  stroke="#090909"
-                  strokeWidth="2.4"
-                  strokeLinejoin="round"
-                />
-                {/* Seamless gold patch blending near legs into torso */}
-                <path d="M45 55 H56 V63 H45 Z M73 55 H83 V63 H73 Z" fill="var(--primary)" />
-
-                {/* Expressive rounded cartoon head with pointed ears, blinking eyes, and whiskers */}
-                <g ref={headRef} className={styles.headPivot}>
-                  <path
-                    d="M84 37 L 87 15 C 87.5 11.5, 91 11.5, 95 16.5 L 102 22.5 C 106 21.5, 111 21.5, 115 23.5 L 122 15.5 C 125 11.5, 128.5 12.5, 128 16.5 L 126 35 C 129 43, 125 53, 114 55 C 101 57, 86 52, 84 42 Z"
-                    fill="var(--primary)"
-                    stroke="#090909"
-                    strokeWidth="2.4"
-                    strokeLinejoin="round"
-                  />
-                  <path d="M91 25 L 92 18 L 97 23 Z" fill="#090909" opacity="0.2" />
-                  <path d="M117 24 L 124 18 L 123 26 Z" fill="#090909" opacity="0.2" />
-
-                  <g ref={eyesRef} className={styles.eyesPivot}>
-                    <circle cx="103" cy="37.5" r="3" fill="#090909" />
-                    <circle cx="117" cy="37.5" r="3" fill="#090909" />
-                    <circle cx="104" cy="36.3" r="1" fill="#ffffff" />
-                    <circle cx="118" cy="36.3" r="1" fill="#ffffff" />
-                  </g>
-
-                  <path d="M109 42.5 L 112.4 42.5 L 110.7 44.5 Z" fill="#090909" />
-                  <path
-                    d="M107 45.8 Q 109.2 47.8 110.7 45.5 Q 112.2 47.8 114.5 45.8"
-                    fill="none"
-                    stroke="#090909"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M91 41 L 83 39.5 M91 44.5 L 83 45.5 M125 41 L 133 39.5 M125 44.5 L 133 45.5"
-                    stroke="#090909"
-                    strokeWidth="1.4"
-                    strokeLinecap="round"
-                    opacity="0.7"
-                  />
-                </g>
-              </g>
-            </svg>
-          </button>
+      <button
+        type="button"
+        onClick={handleClick}
+        onPointerEnter={() => {
+          if (engineRef.current) engineRef.current.hovering = true;
+        }}
+        onPointerLeave={() => {
+          if (engineRef.current) engineRef.current.hovering = false;
+        }}
+        aria-label="Hop the Gitorgasm cat companion"
+        className={styles.petButton}
+      >
+        <div ref={hopRef} className={styles.petHop}>
+          <div ref={flipRef} className={styles.petFlip}>
+            {figure}
+          </div>
         </div>
-      </div>
+      </button>
     </div>
   );
 }

@@ -8,7 +8,7 @@ import styles from './features.module.css';
 
 const TICKS = [1, 2, 3, 4, 5, 6] as const;
 
-// Genuinely interactive scoring weight tuner derived from the shared illustrative dataset and real scorer signals.
+// Interactive scoring weight tuner backed by the shared illustrative dataset and real default scorer signals.
 export function RulesTuner() {
   const [reviewWeight, setReviewWeight] = useState(4);
   const commitPoints = MAYA_SAMPLE.commits * DEFAULT_WEIGHTS.commit;
@@ -21,7 +21,7 @@ export function RulesTuner() {
     <div className={styles.tuner}>
       <div className={styles.tunerControl}>
         <label htmlFor="review-weight-slider" className={styles.tunerLabel}>
-          <span>Code review weight</span>
+          <span>Points per code review</span>
           <span className={styles.tunerPill}>
             {reviewWeight} {reviewWeight === 1 ? 'pt' : 'pts'}
           </span>
@@ -44,7 +44,7 @@ export function RulesTuner() {
               style={{ '--tick-pct': index / (TICKS.length - 1) } as CSSProperties}
               data-default={tick === DEFAULT_WEIGHTS.review || undefined}
             >
-              {tick === DEFAULT_WEIGHTS.review ? '3 (default)' : tick}
+              {tick === DEFAULT_WEIGHTS.review ? '3 default' : tick}
             </span>
           ))}
         </div>
@@ -59,7 +59,7 @@ export function RulesTuner() {
         </div>
         <div className={styles.eqRow}>
           <dt>
-            {MAYA_SAMPLE.mergedPrs} pull requests merged × {DEFAULT_WEIGHTS.mergedPr} pts
+            {MAYA_SAMPLE.mergedPrs} merged PRs × {DEFAULT_WEIGHTS.mergedPr} pts
           </dt>
           <dd>{prPoints}</dd>
         </div>
@@ -69,18 +69,14 @@ export function RulesTuner() {
           </dt>
           <dd>{reviewPoints}</dd>
         </div>
-        <div className={styles.eqRow}>
-          <dt>Issues closed (optional weight)</dt>
-          <dd>0</dd>
-        </div>
       </dl>
 
       <div className={styles.eqTotal} aria-live="polite">
-        <span className={styles.eqTotalLabel}>Maya&apos;s updated score</span>
+        <span className={styles.eqTotalLabel}>Maya&rsquo;s score</span>
         <div className={styles.eqTotalValues}>
           <span className={styles.eqBefore}>{MAYA_SAMPLE.score}</span>
           <span aria-hidden="true" className={styles.eqArrow}>
-            →
+            to
           </span>
           <span className={styles.eqAfter}>{total}</span>
           {delta !== 0 && <span className={styles.eqDelta}>{delta > 0 ? `+${delta}` : delta}</span>}

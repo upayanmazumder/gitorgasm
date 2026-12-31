@@ -25,7 +25,7 @@ export function LandingScroll({ children }: Props) {
     void import('lenis').then(({ default: Lenis }) => {
       if (cancelled) return;
       const lenis = new Lenis({
-        lerp: 0.14,
+        lerp: 0.1,
         wheelMultiplier: 0.95,
         smoothWheel: true,
         anchors: true,

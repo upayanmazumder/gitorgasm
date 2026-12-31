@@ -19,54 +19,48 @@ const HEATMAP_WEEKS = [
 const DAY_LABELS = ['Mon', '', 'Wed', '', 'Fri', '', ''] as const;
 
 const TEAMS = [
-  { name: 'Platform', members: '7 contributors · 94 reviews', score: 428, pct: 100, lead: true },
-  { name: 'Frontend', members: '5 contributors · 63 reviews', score: 316, pct: 74, lead: false },
-  {
-    name: 'Data & Scoring',
-    members: '4 contributors · 48 reviews',
-    score: 274,
-    pct: 64,
-    lead: false,
-  },
+  { name: 'Platform', members: '7 people, 94 reviews', score: 428, pct: 100, lead: true },
+  { name: 'Frontend', members: '5 people, 63 reviews', score: 316, pct: 74, lead: false },
+  { name: 'Data & Scoring', members: '4 people, 48 reviews', score: 274, pct: 64, lead: false },
 ] as const;
 
 export function ContributorsSpread() {
   return (
-    <div className={styles.spreadBars}>
-      {SAMPLE_CONTRIBUTORS.map(row => (
-        <div key={row.handle} className={styles.spreadBarRow}>
-          <div className={styles.spreadBarMeta}>
-            <div>
-              <span className={styles.spreadHandle}>{row.handle}</span>
-              <span className={styles.spreadSub}>
-                {row.commits} commits · {row.mergedPrs} PRs · {row.reviews} reviews
+    <div className={styles.visualFrame}>
+      <div className={styles.spreadBars}>
+        {SAMPLE_CONTRIBUTORS.map(row => (
+          <div key={row.handle} className={styles.spreadBarRow}>
+            <div className={styles.spreadBarMeta}>
+              <div className={styles.spreadIdentity}>
+                <span className={styles.spreadHandle}>{row.handle}</span>
+                <span className={styles.spreadSub}>
+                  {row.commits} commits, {row.mergedPrs} PRs, {row.reviews} reviews
+                </span>
+              </div>
+              <span data-lead={row.lead || undefined} className={styles.spreadScore}>
+                {row.score}
               </span>
             </div>
-            <span data-lead={row.lead || undefined} className={styles.spreadScore}>
-              {row.score}
-            </span>
+            <div className={styles.spreadTrack}>
+              <span
+                data-lead={row.lead || undefined}
+                className={styles.spreadFill}
+                style={{ width: `${row.pct}%` }}
+              />
+            </div>
           </div>
-          <div className={styles.spreadTrack}>
-            <span
-              data-lead={row.lead || undefined}
-              className={styles.spreadFill}
-              style={{ width: `${row.pct}%` }}
-            />
-          </div>
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }
 
 export function RepositoriesSpread() {
   return (
-    <figure className={styles.heatFigure}>
+    <figure className={`${styles.visualFrame} ${styles.heatFigure}`}>
       <div className={styles.heatTopMeta}>
         <span className={styles.heatRepo}>gitorgasm/core</span>
-        <span className={styles.heatRange}>
-          Oct 15 – Dec 23 UTC · 42 merged PRs · 19 active reviewers
-        </span>
+        <span className={styles.heatRange}>Oct 15 to Dec 23 UTC, 42 merged PRs</span>
       </div>
       <div className={styles.heatCalendar} aria-hidden="true">
         <div className={styles.heatDayAxis}>
@@ -84,15 +78,8 @@ export function RepositoriesSpread() {
           ))}
         </div>
       </div>
-      <div className={styles.heatDateAxis} aria-hidden="true">
-        <span>Oct 15</span>
-        <span>Nov 18</span>
-        <span>Dec 23</span>
-      </div>
       <figcaption className={styles.heatLegend}>
-        <span>
-          10-week UTC daily activity calendar — activity climbs steadily in the final 3 weeks.
-        </span>
+        <span>10-week UTC daily activity heatmap</span>
         <span className={styles.heatScale} aria-hidden="true">
           Less
           <i data-level="0" />
@@ -109,28 +96,34 @@ export function RepositoriesSpread() {
 
 export function TeamsSpread() {
   return (
-    <div className={styles.teamColumns}>
-      {TEAMS.map(team => (
-        <div key={team.name} className={styles.teamCol}>
-          <div className={styles.teamColHeader}>
-            <span className={styles.teamColName}>{team.name}</span>
-            <span className={styles.teamColMeta}>{team.members}</span>
-          </div>
-          <div className={styles.teamBarStage}>
-            <div
-              data-lead={team.lead || undefined}
-              className={styles.teamBarBlock}
-              style={{ width: `${team.pct}%` }}
-            >
-              <span className={styles.teamBarValue}>{team.score}</span>
+    <div className={styles.visualFrame}>
+      <div className={styles.teamColumns}>
+        {TEAMS.map(team => (
+          <div key={team.name} className={styles.teamCol}>
+            <div className={styles.teamColHeader}>
+              <span className={styles.teamColName}>{team.name}</span>
+              <span className={styles.teamColMeta}>{team.members}</span>
+            </div>
+            <div className={styles.teamBarStage}>
+              <div
+                data-lead={team.lead || undefined}
+                className={styles.teamBarBlock}
+                style={{ width: `${team.pct}%` }}
+              >
+                <span className={styles.teamBarValue}>{team.score}</span>
+              </div>
             </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }
 
 export function RulesSpread() {
-  return <RulesTuner />;
+  return (
+    <div className={styles.visualFrame}>
+      <RulesTuner />
+    </div>
+  );
 }

@@ -16,7 +16,7 @@ export function QueryProvider({ children }: Props) {
   return (
     <QueryClientProvider client={queryClient}>
       {children}
-      {IS_DEVELOPMENT && <ReactQueryDevtools initialIsOpen={false} />}
+      {IS_DEVELOPMENT && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-left" />}
     </QueryClientProvider>
   );
 }

@@ -5,38 +5,26 @@
   width: 100%;
   background: var(--primary);
   color: #090909;
-  border-top: 1px solid rgb(9 9 9 / 14%);
   overflow: hidden;
-}
-
-.tailAccent {
-  position: absolute;
-  left: 0;
-  bottom: -10px;
-  width: clamp(180px, 24vw, 340px);
-  height: auto;
-  color: rgb(9 9 9 / 12%);
-  pointer-events: none;
 }
 
 .inner {
   position: relative;
   margin-inline: auto;
   width: 100%;
-  max-width: 960px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
+  max-width: var(--landing-max-w);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 28px;
-  padding: clamp(72px, 9vw, 124px) clamp(20px, 3.5vw, 56px);
+  padding: clamp(80px, 10vw, 136px) var(--landing-gutter);
 }
 
 .heading {
-  font-size: clamp(2.5rem, 1.8rem + 3.8vw, 5rem);
-  font-weight: 700;
-  line-height: 0.96;
-  letter-spacing: -0.042em;
+  font-size: var(--type-display);
+  font-weight: 750;
+  font-variation-settings: 'opsz' 96;
+  line-height: 0.98;
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
@@ -50,8 +38,8 @@
   flex-direction: column;
   gap: 10px;
   padding: 6px;
-  border: 2px solid #090909;
-  border-radius: 14px;
+  border: 1px solid rgb(9 9 9 / 20%);
+  border-radius: var(--landing-radius-frame);
   background: #ffffff;
 }
 
@@ -61,7 +49,7 @@
   padding-left: 14px;
   color: #52525b;
   font-family: var(--typeface-code);
-  font-size: 0.9375rem;
+  font-size: var(--type-body);
   font-weight: 600;
   user-select: none;
 }
@@ -72,7 +60,7 @@
   border: none;
   background: transparent;
   color: #090909;
-  font-size: 1rem;
+  font-size: var(--type-body);
   font-weight: 500;
   box-shadow: none;
 }
@@ -94,11 +82,11 @@
 .submit {
   height: 48px;
   padding-inline: 26px;
-  border-radius: 9px;
+  border-radius: var(--landing-radius-control);
   background: #090909;
   color: #ffffff;
-  font-size: 0.9375rem;
-  font-weight: 600;
+  font-size: var(--type-body);
+  font-weight: 700;
 }
 
 .submit:hover {
@@ -114,8 +102,8 @@
 
 .note {
   max-width: 52ch;
-  color: #292004;
-  font-size: 0.9375rem;
+  color: #1f1904;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 

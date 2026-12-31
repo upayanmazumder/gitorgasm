@@ -36,15 +36,17 @@
 }
 
 .navOuter {
+  margin-inline: auto;
   width: 100%;
-  padding-inline: clamp(16px, 3vw, 48px);
+  max-width: var(--landing-max-w);
+  padding-inline: var(--landing-gutter);
 }
 
 .container {
   margin-inline: auto;
   width: 100%;
-  max-width: 1360px;
-  padding-inline: clamp(20px, 3.5vw, 56px);
+  max-width: var(--landing-max-w);
+  padding-inline: var(--landing-gutter);
 }
 
 .skip {
@@ -56,7 +58,7 @@
   border-radius: var(--radius);
   background: var(--foreground);
   color: var(--background);
-  font-size: 1rem;
+  font-size: var(--type-body);
 }
 
 .skip:focus {
@@ -72,7 +74,7 @@
 
 .island {
   --foreground: var(--landing-island-fg);
-  --muted: rgb(255 255 255 / 12%);
+  --muted: #1c1c19;
   --ring: #f6bc25;
   pointer-events: auto;
   display: inline-flex;
@@ -81,10 +83,9 @@
   height: 46px;
   padding: 0 8px 0 14px;
   border: 1px solid var(--landing-island-border);
-  border-radius: 12px;
+  border-radius: var(--landing-radius-frame);
   background: var(--landing-island-bg);
   color: var(--landing-island-fg);
-  box-shadow: var(--landing-island-shadow);
 }
 
 @media (min-width: 768px) {

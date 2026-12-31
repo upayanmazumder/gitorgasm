@@ -50,16 +50,6 @@ export function HomeReport() {
       aria-labelledby="report-heading"
       className={styles.band}
     >
-      {/* Restrained static sweeping tail contour tying the closing lookup back to the hero cat */}
-      <svg aria-hidden="true" viewBox="0 0 360 180" className={styles.tailAccent} fill="none">
-        <path
-          d="M-20 175 C 70 170, 128 118, 178 72 C 218 36, 266 24, 304 44 C 330 58, 330 92, 304 102 C 282 110, 266 94, 274 76"
-          stroke="currentColor"
-          strokeWidth="12"
-          strokeLinecap="round"
-        />
-      </svg>
-
       <div className={styles.inner}>
         <h2 id="report-heading" className={styles.heading}>
           What did your org ship?
