@@ -88,13 +88,23 @@ WHERE e.installation_id = sqlc.arg(installation_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 GROUP BY e.user_id ORDER BY count(*) DESC, e.user_id LIMIT 10;
 
--- name: LastActivityDay :one
+-- name: OrganizationLastActivityDay :one
+-- Organization and contributor reads are separate so a cached generic plan keeps the contributor's index.
 SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
-WHERE d.installation_id = sqlc.arg(installation_id) AND (sqlc.arg(contributor_id)::bigint = 0 OR d.user_id = sqlc.arg(contributor_id))
+WHERE d.installation_id = sqlc.arg(installation_id)
+ORDER BY d.day DESC LIMIT 1;
+
+-- name: ContributorLastActivityDay :one
+SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
+FROM contribution_daily_rollups d
+JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE d.installation_id = sqlc.arg(installation_id) AND d.user_id = sqlc.arg(contributor_id)
 ORDER BY d.day DESC LIMIT 1;
 
 -- name: ContributorLogin :one
@@ -114,7 +124,7 @@ SELECT candidate.login::text AS login FROM (
 ) candidate
 ORDER BY priority, occurred_at DESC, repository_id DESC, event_id DESC LIMIT 1;
 
--- name: ReadTotals :many
+-- name: ReadOrganizationTotals :many
 SELECT e.kind, count(*)::bigint AS event_count,
 	COALESCE(sum((e.metadata->>'additions')::bigint), 0)::bigint AS additions,
 	COALESCE(sum((e.metadata->>'deletions')::bigint), 0)::bigint AS deletions
@@ -123,7 +133,19 @@ JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE e.installation_id = sqlc.arg(installation_id)
-	AND (sqlc.arg(contributor_id)::bigint = 0 OR e.user_id = sqlc.arg(contributor_id))
+	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
+GROUP BY e.kind;
+
+-- name: ReadContributorTotals :many
+SELECT e.kind, count(*)::bigint AS event_count,
+	COALESCE(sum((e.metadata->>'additions')::bigint), 0)::bigint AS additions,
+	COALESCE(sum((e.metadata->>'deletions')::bigint), 0)::bigint AS deletions
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE e.installation_id = sqlc.arg(installation_id)
+	AND e.user_id = sqlc.arg(contributor_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 GROUP BY e.kind;
 

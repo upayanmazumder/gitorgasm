@@ -94,6 +94,29 @@ func (q *Queries) ContributorHeatmap(ctx context.Context, db DBTX, arg Contribut
 	return items, nil
 }
 
+const contributorLastActivityDay = `-- name: ContributorLastActivityDay :one
+SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
+FROM contribution_daily_rollups d
+JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
+WHERE d.installation_id = $2 AND d.user_id = $3
+ORDER BY d.day DESC LIMIT 1
+`
+
+type ContributorLastActivityDayParams struct {
+	UserID         int64
+	InstallationID int64
+	ContributorID  int64
+}
+
+func (q *Queries) ContributorLastActivityDay(ctx context.Context, db DBTX, arg ContributorLastActivityDayParams) (time.Time, error) {
+	row := db.QueryRow(ctx, contributorLastActivityDay, arg.UserID, arg.InstallationID, arg.ContributorID)
+	var day time.Time
+	err := row.Scan(&day)
+	return day, err
+}
+
 const contributorLogin = `-- name: ContributorLogin :one
 SELECT candidate.login::text AS login FROM (
 	SELECT m.login, 0 AS priority, NULL::timestamptz AS occurred_at, 0::bigint AS repository_id, ''::text AS event_id
@@ -248,24 +271,24 @@ func (q *Queries) DeleteRepositoryRollups(ctx context.Context, db DBTX, arg Dele
 	return err
 }
 
-const lastActivityDay = `-- name: LastActivityDay :one
+const organizationLastActivityDay = `-- name: OrganizationLastActivityDay :one
 SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
-WHERE d.installation_id = $2 AND ($3::bigint = 0 OR d.user_id = $3)
+WHERE d.installation_id = $2
 ORDER BY d.day DESC LIMIT 1
 `
 
-type LastActivityDayParams struct {
+type OrganizationLastActivityDayParams struct {
 	UserID         int64
 	InstallationID int64
-	ContributorID  int64
 }
 
-func (q *Queries) LastActivityDay(ctx context.Context, db DBTX, arg LastActivityDayParams) (time.Time, error) {
-	row := db.QueryRow(ctx, lastActivityDay, arg.UserID, arg.InstallationID, arg.ContributorID)
+// Organization and contributor reads are separate so a cached generic plan keeps the contributor's index.
+func (q *Queries) OrganizationLastActivityDay(ctx context.Context, db DBTX, arg OrganizationLastActivityDayParams) (time.Time, error) {
+	row := db.QueryRow(ctx, organizationLastActivityDay, arg.UserID, arg.InstallationID)
 	var day time.Time
 	err := row.Scan(&day)
 	return day, err
@@ -371,7 +394,7 @@ func (q *Queries) PublicRepositoryCount(ctx context.Context, db DBTX, installati
 	return column_1, err
 }
 
-const readTotals = `-- name: ReadTotals :many
+const readContributorTotals = `-- name: ReadContributorTotals :many
 SELECT e.kind, count(*)::bigint AS event_count,
 	COALESCE(sum((e.metadata->>'additions')::bigint), 0)::bigint AS additions,
 	COALESCE(sum((e.metadata->>'deletions')::bigint), 0)::bigint AS deletions
@@ -380,12 +403,12 @@ JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
 WHERE e.installation_id = $2
-	AND ($3::bigint = 0 OR e.user_id = $3)
+	AND e.user_id = $3
 	AND e.occurred_at >= $4::timestamptz AND e.occurred_at < $5::timestamptz
 GROUP BY e.kind
 `
 
-type ReadTotalsParams struct {
+type ReadContributorTotalsParams struct {
 	UserID         int64
 	InstallationID int64
 	ContributorID  int64
@@ -393,15 +416,15 @@ type ReadTotalsParams struct {
 	ToAt           time.Time
 }
 
-type ReadTotalsRow struct {
+type ReadContributorTotalsRow struct {
 	Kind       string
 	EventCount int64
 	Additions  int64
 	Deletions  int64
 }
 
-func (q *Queries) ReadTotals(ctx context.Context, db DBTX, arg ReadTotalsParams) ([]ReadTotalsRow, error) {
-	rows, err := db.Query(ctx, readTotals,
+func (q *Queries) ReadContributorTotals(ctx context.Context, db DBTX, arg ReadContributorTotalsParams) ([]ReadContributorTotalsRow, error) {
+	rows, err := db.Query(ctx, readContributorTotals,
 		arg.UserID,
 		arg.InstallationID,
 		arg.ContributorID,
@@ -412,9 +435,66 @@ func (q *Queries) ReadTotals(ctx context.Context, db DBTX, arg ReadTotalsParams)
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ReadTotalsRow{}
+	items := []ReadContributorTotalsRow{}
 	for rows.Next() {
-		var i ReadTotalsRow
+		var i ReadContributorTotalsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.EventCount,
+			&i.Additions,
+			&i.Deletions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readOrganizationTotals = `-- name: ReadOrganizationTotals :many
+SELECT e.kind, count(*)::bigint AS event_count,
+	COALESCE(sum((e.metadata->>'additions')::bigint), 0)::bigint AS additions,
+	COALESCE(sum((e.metadata->>'deletions')::bigint), 0)::bigint AS deletions
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+WHERE e.installation_id = $2
+	AND e.occurred_at >= $3::timestamptz AND e.occurred_at < $4::timestamptz
+GROUP BY e.kind
+`
+
+type ReadOrganizationTotalsParams struct {
+	UserID         int64
+	InstallationID int64
+	FromAt         time.Time
+	ToAt           time.Time
+}
+
+type ReadOrganizationTotalsRow struct {
+	Kind       string
+	EventCount int64
+	Additions  int64
+	Deletions  int64
+}
+
+func (q *Queries) ReadOrganizationTotals(ctx context.Context, db DBTX, arg ReadOrganizationTotalsParams) ([]ReadOrganizationTotalsRow, error) {
+	rows, err := db.Query(ctx, readOrganizationTotals,
+		arg.UserID,
+		arg.InstallationID,
+		arg.FromAt,
+		arg.ToAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadOrganizationTotalsRow{}
+	for rows.Next() {
+		var i ReadOrganizationTotalsRow
 		if err := rows.Scan(
 			&i.Kind,
 			&i.EventCount,

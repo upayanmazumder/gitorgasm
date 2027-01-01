@@ -51,6 +51,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - While new scores are prepared, the scores page keeps your filters and the last results for them,
   with an "Updating…" note, instead of switching back to the default board.
 - The analytics breakdown table lists kinds with no activity last and dimmed.
+- A contributor's analytics page loads faster in large organizations, because its totals and last
+  activity read only that contributor's events.
 
 ### Fixed
 
