@@ -77,6 +77,9 @@ WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
 -- name: DeleteStagedRepository :exec
 DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
 
+-- name: DeleteStagedCommits :exec
+DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id) AND kind = 'commit';
+
 -- name: GetPendingRunKind :one
 SELECT (CASE WHEN cr.source_scope IS NULL THEN 'full' ELSE 'scoped' END)::text AS kind
 FROM contribution_runs cr

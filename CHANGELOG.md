@@ -59,6 +59,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Rate-limit and token-expiry errors in organization administration now tell you when to retry.
 - An administration plan can be confirmed only once. A second confirmation of the same plan is
   refused instead of running the changes twice.
+- A fork's commits are no longer erased when GitHub cannot compare the fork with its parent for a
+  while. Gitorgasm keeps the commits it has and tries again later. It also notices when a fork's
+  parent or its default branch changes.
 
 ### Security
 

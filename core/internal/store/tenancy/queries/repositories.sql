@@ -42,16 +42,18 @@ ORDER BY
 	r.github_id
 LIMIT sqlc.arg(page_limit)::bigint OFFSET sqlc.arg(page_offset)::bigint;
 
--- name: ListForksWithoutParent :many
-SELECT github_id, full_name FROM repositories
+-- name: ListForks :many
+SELECT github_id, full_name, (parent_full_name IS NOT NULL)::boolean AS resolved FROM repositories
 WHERE installation_id = sqlc.arg(installation_id)::bigint AND github_id = ANY(sqlc.arg(ids)::bigint[])
-AND fork AND parent_full_name IS NULL
+AND fork
 ORDER BY github_id;
 
 -- name: SetRepositoryParent :exec
 UPDATE repositories SET parent_full_name = sqlc.arg(parent_full_name)::text,
 	parent_default_branch = NULLIF(sqlc.arg(parent_default_branch)::text, '')
-WHERE installation_id = sqlc.arg(installation_id)::bigint AND github_id = sqlc.arg(repository_id)::bigint;
+WHERE installation_id = sqlc.arg(installation_id)::bigint AND github_id = sqlc.arg(repository_id)::bigint
+AND (parent_full_name IS DISTINCT FROM sqlc.arg(parent_full_name)::text
+	OR parent_default_branch IS DISTINCT FROM NULLIF(sqlc.arg(parent_default_branch)::text, ''));
 
 -- name: TombstoneUnseenRepositories :execrows
 UPDATE repositories SET deleted_at = now()

@@ -143,6 +143,11 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 	if err != nil {
 		return err
 	}
+	if page.ResetCommits {
+		if err := queries.DeleteStagedCommits(ctx, tx, contributionsdb.DeleteStagedCommitsParams{RunID: runID, RepositoryID: repositoryID}); err != nil {
+			return err
+		}
+	}
 	if len(page.Events) > 0 {
 		n := len(page.Events)
 		ids, users, logins, kinds := make([]string, n), make([]int64, n), make([]string, n), make([]string, n)

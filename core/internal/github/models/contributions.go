@@ -84,4 +84,6 @@ type ContributionPage struct {
 	CommitDetails   []ContributionCommitDetail
 	CompletedScopes []string
 	CompletedKinds  []string
+	// ResetCommits drops the commits staged so far, before this page's facts are staged.
+	ResetCommits bool
 }

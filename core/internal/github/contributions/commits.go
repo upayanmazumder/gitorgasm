@@ -2,17 +2,22 @@ package contributions
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
 // listCommits uses repos/list-commits on the default branch; 409 means empty. A fork with an
 // accessible parent lists only commits ahead of the parent through repos/compare-commits-with-basehead.
+// A compare 404 or 422 is returned as not found, so the fork is deferred with its published commits.
 func (p *contributionPass) listCommits(ctx context.Context) error {
 	since := p.window.CommitsSince
 	if p.state.CommitRefresh {
@@ -20,6 +25,11 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 	}
 	compare := p.window.ForkCompare
 	operation := "repos/list-commits"
+	if p.cursor.Next != "" && !p.commitsPathMatches(p.cursor.Next) {
+		if err := p.restartCommits(); err != nil {
+			return err
+		}
+	}
 	path := p.cursor.Next
 	if path == "" {
 		if compare != nil {
@@ -70,23 +80,57 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 		}
 		return true, p.finishCommits()
 	})
-	if hasStatus(err, http.StatusConflict, "repos/list-commits") ||
-		hasStatus(err, http.StatusNotFound, "repos/compare-commits-with-basehead") ||
-		hasStatus(err, http.StatusUnprocessableEntity, "repos/compare-commits-with-basehead") {
+	if hasStatus(err, http.StatusConflict, "repos/list-commits") {
 		return p.finishCommits()
+	}
+	if hasStatus(err, http.StatusUnprocessableEntity, "repos/compare-commits-with-basehead") {
+		// Refs that cannot be compared are as unavailable as missing ones: defer, never publish empty.
+		apiErr, _ := errors.AsType[*github.APIError](err)
+		unavailable := *apiErr
+		unavailable.Kind = github.KindNotFound
+		return &unavailable
 	}
 	return err
 }
 
-const comparePageSize = 100
-
-func (p *contributionPass) comparePath(page int) string {
-	c := p.window.ForkCompare
-	return p.base + "/compare/" + url.PathEscape(c.Base) + "..." + url.PathEscape(c.Head) +
-		"?per_page=" + strconv.Itoa(comparePageSize) + "&page=" + strconv.Itoa(page)
+// commitsPathMatches reports whether a checkpointed page belongs to the current fork compare refs.
+func (p *contributionPass) commitsPathMatches(path string) bool {
+	if p.window.ForkCompare == nil {
+		u, err := url.Parse(path)
+		parts := []string{}
+		if err == nil {
+			parts = strings.Split(u.EscapedPath(), "/")
+		}
+		return len(parts) < 5 || parts[1] != "repos" || parts[4] != "compare"
+	}
+	return strings.HasPrefix(path, p.compareRoot())
 }
 
-// comparePages pages a compare response by page number; a short page is the last one.
+// restartCommits drops a listing checkpointed with other refs, so staged commits never mix refs.
+func (p *contributionPass) restartCommits() error {
+	p.state = nestedState{CommitRefresh: p.state.CommitRefresh}
+	p.cursor.Next, p.cursor.ItemID, p.cursor.NestedStep, p.cursor.NestedURL = "", "", "", ""
+	state, err := json.Marshal(p.state)
+	if err != nil {
+		return err
+	}
+	p.cursor.NestedState = state
+	return p.emit(models.ContributionPage{Next: p.cursor, ResetCommits: true})
+}
+
+const comparePageSize = 100
+
+func (p *contributionPass) compareRoot() string {
+	c := p.window.ForkCompare
+	return p.base + "/compare/" + url.PathEscape(c.Base) + "..." + url.PathEscape(c.Head) + "?"
+}
+
+func (p *contributionPass) comparePath(page int) string {
+	return p.compareRoot() + "per_page=" + strconv.Itoa(comparePageSize) + "&page=" + strconv.Itoa(page)
+}
+
+// comparePages pages a compare response by page number; a short page is the last one. A page
+// without a commits array is rejected, since only an explicit empty array proves no commits.
 func (p *contributionPass) comparePages(ctx context.Context, api API, path, operation string, saved []models.ContributionCommit, savedNext string, visit func([]models.ContributionCommit, string) (bool, error)) error {
 	if saved != nil {
 		stop, err := visit(saved, savedNext)
@@ -105,19 +149,20 @@ func (p *contributionPass) comparePages(ctx context.Context, api API, path, oper
 			return fmt.Errorf("github %s: invalid page", operation)
 		}
 		var body struct {
-			Commits []models.ContributionCommit `json:"commits"`
+			Commits *[]models.ContributionCommit `json:"commits"`
 		}
 		if _, err := api.GetPage(ctx, path, operation, &body); err != nil {
 			return err
 		}
 		if body.Commits == nil {
-			body.Commits = []models.ContributionCommit{}
+			return fmt.Errorf("github %s: missing commits", operation)
 		}
+		commits := *body.Commits
 		next := ""
-		if len(body.Commits) >= comparePageSize {
+		if len(commits) >= comparePageSize {
 			next = p.comparePath(page + 1)
 		}
-		stop, err := visit(body.Commits, next)
+		stop, err := visit(commits, next)
 		if err != nil || stop {
 			return err
 		}

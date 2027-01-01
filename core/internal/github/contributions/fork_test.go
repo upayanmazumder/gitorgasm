@@ -1,12 +1,15 @@
 package contributions
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
@@ -86,20 +89,102 @@ func TestForkCompareCommits(t *testing.T) {
 	}
 }
 
-func TestForkCompareMissingParentRecordsNoCommits(t *testing.T) {
-	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/compare/") {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
-			return
+func TestForkCompareUnavailableDefersAfterEarlierPage(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusUnprocessableEntity} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			facts := map[string]string{}
+			var first []string
+			for i := range comparePageSize {
+				sha := fmt.Sprintf("c%03d", i)
+				first = append(first, fmt.Sprintf(`{"sha":%q,"author":{"id":1,"login":"alice"},"commit":{"committer":{"date":"2026-10-26T01:00:00Z"}}}`, sha))
+				facts[sha] = commitFactsJSON(sha, 1, 0, false)
+			}
+			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/org/repo/compare/up:main...org:dev":
+					if r.URL.Query().Get("page") != "1" {
+						w.WriteHeader(status)
+						_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+						return
+					}
+					_, _ = fmt.Fprint(w, `{"commits":[`+strings.Join(first, ",")+`]}`)
+				case "/graphql":
+					_, _ = fmt.Fprint(w, graphQLCommitFacts(t, r, facts))
+				default:
+					_, _ = fmt.Fprint(w, "[]")
+				}
+			})
+			window := testWindow(t)
+			window.ForkCompare = &models.ForkCompare{Base: "up:main", Head: "org:dev"}
+			var last models.ContributionCursor
+			err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(page models.ContributionPage) error {
+				last = page.Next
+				return nil
+			})
+			var apiErr *github.APIError
+			if !errors.As(err, &apiErr) || apiErr.Kind != github.KindNotFound || apiErr.Status != status {
+				t.Fatalf("compare %d = %v, want a deferring not-found error", status, err)
+			}
+			if last.Phase != models.PhaseCommits || !strings.Contains(last.Next, "page=2") {
+				t.Fatalf("compare %d finished the commit listing: %+v", status, last)
+			}
+		})
+	}
+}
+
+func TestForkCompareRequiresCommitsArray(t *testing.T) {
+	for body, valid := range map[string]bool{`{}`: false, `{"commits":null}`: false, `{"commits":[]}`: true} {
+		c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/compare/") {
+				_, _ = fmt.Fprint(w, body)
+				return
+			}
+			_, _ = fmt.Fprint(w, "[]")
+		})
+		window := testWindow(t)
+		window.ForkCompare = &models.ForkCompare{Base: "up:main", Head: "org:dev"}
+		err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(models.ContributionPage) error { return nil })
+		if (err == nil) != valid {
+			t.Fatalf("compare body %s: err = %v, want accepted %t", body, err, valid)
 		}
-		_, _ = fmt.Fprint(w, "[]")
-	})
-	window := testWindow(t)
-	window.ForkCompare = &models.ForkCompare{Base: "up:main", Head: "org:dev"}
-	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", window, models.ContributionCursor{}, Options{}, func(models.ContributionPage) error { return nil })
-	if err != nil {
-		t.Fatal(err)
+	}
+}
+
+func TestForkCommitListingRestartsWhenRefsChange(t *testing.T) {
+	stale := models.ContributionCursor{Phase: models.PhaseCommits, Next: "/repos/org/repo/compare/old:trunk...org:dev?per_page=100&page=2",
+		NestedState: []byte(`{"parent":{"commits":[{"sha":"old"}],"next":"/repos/org/repo/compare/old:trunk...org:dev?per_page=100&page=3"}}`)}
+	for name, compare := range map[string]*models.ForkCompare{"moved parent": {Base: "up:main", Head: "org:dev"}, "inaccessible parent": nil} {
+		t.Run(name, func(t *testing.T) {
+			var requests []string
+			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, r.URL.Path+"?page="+r.URL.Query().Get("page"))
+				if strings.Contains(r.URL.Path, "/compare/") {
+					_, _ = fmt.Fprint(w, `{"commits":[]}`)
+					return
+				}
+				_, _ = fmt.Fprint(w, "[]")
+			})
+			window := testWindow(t)
+			window.ForkCompare = compare
+			var pages []models.ContributionPage
+			err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", window, stale, Options{}, func(page models.ContributionPage) error {
+				pages = append(pages, page)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pages) == 0 || !pages[0].ResetCommits || pages[0].Next.Next != "" || strings.Contains(string(pages[0].Next.NestedState), "old") {
+				t.Fatalf("stale listing was not restarted: %+v", pages)
+			}
+			want := "/repos/org/repo/commits?page="
+			if compare != nil {
+				want = "/repos/org/repo/compare/up:main...org:dev?page=1"
+			}
+			if len(requests) == 0 || requests[0] != want || strings.Contains(strings.Join(requests, ","), "old:trunk") {
+				t.Fatalf("requests = %v, want a fresh listing from %s", requests, want)
+			}
+		})
 	}
 }
 

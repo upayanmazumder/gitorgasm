@@ -98,21 +98,22 @@ func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int6
 	return delta, err
 }
 
-// ForkWithoutParent is a fork whose parent repository has not been looked up yet.
-type ForkWithoutParent struct {
+// Fork is a stored fork; Resolved means its parent was looked up before.
+type Fork struct {
 	ID       int64
 	FullName string
+	Resolved bool
 }
 
-// ForksWithoutParent returns the forks among ids whose parent was never resolved.
-func ForksWithoutParent(ctx context.Context, q store.DBTX, installationID int64, ids []int64) ([]ForkWithoutParent, error) {
-	rows, err := queries.ListForksWithoutParent(ctx, q, tenancydb.ListForksWithoutParentParams{InstallationID: installationID, Ids: ids})
+// Forks returns the stored forks among ids.
+func Forks(ctx context.Context, q store.DBTX, installationID int64, ids []int64) ([]Fork, error) {
+	rows, err := queries.ListForks(ctx, q, tenancydb.ListForksParams{InstallationID: installationID, Ids: ids})
 	if err != nil {
 		return nil, err
 	}
-	forks := make([]ForkWithoutParent, len(rows))
+	forks := make([]Fork, len(rows))
 	for i, row := range rows {
-		forks[i] = ForkWithoutParent{ID: row.GithubID, FullName: row.FullName}
+		forks[i] = Fork{ID: row.GithubID, FullName: row.FullName, Resolved: row.Resolved}
 	}
 	return forks, nil
 }
