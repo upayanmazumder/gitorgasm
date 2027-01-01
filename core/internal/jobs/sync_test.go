@@ -435,7 +435,7 @@ func TestSyncKeepsRemovalRecordedDuringRead(t *testing.T) {
 	seedStale(t, pool)
 	revocations := webhooks.NewSystem(testdb.System(t, pool))
 	f.duringRead = func() {
-		if err := revocations.RevokeInstallation(context.Background(), instID); err != nil {
+		if err := revocations.RevokeInstallation(t.Context(), instID); err != nil {
 			t.Error(err)
 		}
 	}
@@ -457,7 +457,7 @@ func TestSyncKeepsSuspensionRecordedDuringRead(t *testing.T) {
 	pool, gh := setup(t, f)
 	seedStale(t, pool)
 	f.duringRead = func() {
-		if err := tenancy.SuspendInstallation(context.Background(), pool, instID, time.Now()); err != nil {
+		if err := tenancy.SuspendInstallation(t.Context(), pool, instID, time.Now()); err != nil {
 			t.Error(err)
 		}
 	}
