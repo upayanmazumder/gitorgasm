@@ -112,8 +112,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
 
 - Public data policies in the database now allow reading only, never writing.
 - Job errors, logs and traces now record fixed reasons and the host of a URL only.
-- An uninstalled organization stays removed when a sign-in check that started earlier finishes
-  later, and revoking the app's authorization takes effect exactly once.
+- Installation removals, suspensions and app authorization revocations are now recorded consistently.
 - Updated semver, minimatch and Vite in the build and test tools to versions without known
   vulnerabilities.
 
