@@ -66,6 +66,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Scores and analytics no longer stay "updating" for ever when a GitHub item keeps failing. An
   item that cannot be read marks the update as failed, and an item that waits for a retry shows
   that collecting hit a problem and when it tries again.
+- Many GitHub changes in a row now queue one score update run for your organization instead of
+  one per change, so a busy organization no longer builds up a backlog of repeated runs.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"
