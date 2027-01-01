@@ -97,7 +97,7 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
 		return false, river.JobSnooze(time.Second)
 	}
-	if jobFailure(err) {
+	if execution.InstallationFailure(err) {
 		return false, err
 	}
 	apiErr, ok := errors.AsType[*github.APIError](err)
@@ -114,7 +114,7 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 			return false, river.JobSnooze(time.Second)
 		}
 		pe, ok := errors.AsType[*github.APIError](perr)
-		if jobFailure(perr) || !ok || pe.Operation != directSourceOperation(source.SourceScope) || !missingStatus(pe.Status) {
+		if execution.InstallationFailure(perr) || !ok || pe.Operation != directSourceOperation(source.SourceScope) || !missingStatus(pe.Status) {
 			return false, perr
 		}
 		apiErr, err = pe, perr
@@ -216,7 +216,7 @@ func (w *Worker) accessFailure(ctx context.Context, conn *pgxpool.Conn, source *
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
 		return river.JobSnooze(time.Second)
 	}
-	if jobFailure(err) {
+	if execution.InstallationFailure(err) {
 		return err
 	}
 	if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {

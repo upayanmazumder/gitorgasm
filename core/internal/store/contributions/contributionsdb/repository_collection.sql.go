@@ -159,3 +159,23 @@ func (q *Queries) LockRepositoryCollection(ctx context.Context, db DBTX, arg Loc
 	err := row.Scan(&valid)
 	return valid, err
 }
+
+const repositoryCollectionStall = `-- name: RepositoryCollectionStall :one
+SELECT EXTRACT(EPOCH FROM statement_timestamp() - COALESCE(rr.checkpoint_at, rr.collection_started_at, statement_timestamp()))::double precision AS stalled_secs
+FROM contribution_run_repositories rr JOIN contribution_runs cr ON cr.id = rr.run_id
+WHERE rr.run_id = $1 AND rr.repository_id = $2 AND cr.installation_id = $3
+`
+
+type RepositoryCollectionStallParams struct {
+	RunID          int64
+	RepositoryID   int64
+	InstallationID int64
+}
+
+// Seconds since this repository last advanced its cursor in the run, or since its collection started.
+func (q *Queries) RepositoryCollectionStall(ctx context.Context, db DBTX, arg RepositoryCollectionStallParams) (float64, error) {
+	row := db.QueryRow(ctx, repositoryCollectionStall, arg.RunID, arg.RepositoryID, arg.InstallationID)
+	var stalled_secs float64
+	err := row.Scan(&stalled_secs)
+	return stalled_secs, err
+}

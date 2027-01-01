@@ -53,5 +53,13 @@ func DeferRepositoryCollection(ctx context.Context, tx pgx.Tx, key RepositoryCol
 	return nil
 }
 
+// RepositoryCollectionStall is how long the repository has gone without a new checkpoint in this run.
+// The caller holds LockRepositoryCollection.
+func RepositoryCollectionStall(ctx context.Context, tx pgx.Tx, key RepositoryCollectionKey) (time.Duration, error) {
+	secs, err := queries.RepositoryCollectionStall(ctx, tx, contributionsdb.RepositoryCollectionStallParams{
+		RunID: key.RunID, RepositoryID: key.RepositoryID, InstallationID: key.InstallationID})
+	return time.Duration(secs * float64(time.Second)), err
+}
+
 // RepositoryFailureCooldown is the minimum time before another coordinator can resume a failed collection.
 const RepositoryFailureCooldown = time.Minute

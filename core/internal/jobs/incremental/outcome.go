@@ -3,12 +3,9 @@ package incremental
 import (
 	"context"
 	"errors"
-	"net"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -40,7 +37,7 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	if github.IsKind(err, github.KindRateLimited) {
 		return execution.RetryDecision(err)
 	}
-	if jobFailure(err) {
+	if execution.InstallationFailure(err) {
 		// No request for the object was answered, so the source and its run stay as they are.
 		return err
 	}
@@ -54,7 +51,7 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	switch {
 	case ok && apiErr.Kind == github.KindTransient:
 		return w.retryJob(ctx, conn, source, err, execution.GitHubFailureCode(err), last)
-	case !ok && infrastructureError(err):
+	case !ok && execution.InfrastructureError(err):
 		return w.retryJob(ctx, conn, source, err, "internal_error", last)
 	case ok:
 		// A status alone never proves a bad object: 400, 409 and 422 back off like any other refusal.
@@ -62,15 +59,6 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	default:
 		return w.fail(ctx, conn, source, "internal_error", false)
 	}
-}
-
-// jobFailure reports a failure of the installation's credential or of the request budget's storage.
-func jobFailure(err error) bool {
-	if _, ok := errors.AsType[*github.CredentialError](err); ok {
-		return true
-	}
-	_, ok := errors.AsType[*github.BudgetError](err)
-	return ok
 }
 
 // retryJob backs off the job while GitHub or the database fails as a whole, and keeps the source's run
@@ -98,19 +86,6 @@ func (w *Worker) retryJob(ctx context.Context, conn *pgxpool.Conn, source *contr
 		return err
 	}
 	return nil
-}
-
-// infrastructureError reports a database or network failure rather than a property of the source.
-func infrastructureError(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		// Data and constraint errors come from one object's rows and repeat on every attempt.
-		return !strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")
-	}
-	_, ok := errors.AsType[net.Error](err)
-	return ok || pgconn.Timeout(err)
 }
 
 func (w *Worker) fail(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, code string, quarantine bool) error {

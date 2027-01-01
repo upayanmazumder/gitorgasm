@@ -84,10 +84,10 @@ func (r *graphQLResponse) failure(operation string, hdr http.Header, ignore func
 // decodeGraphQLData unwraps a successful envelope into data.
 func decodeGraphQLData(operation string, response graphQLResponse, data any) error {
 	if len(response.Data) == 0 || bytes.Equal(response.Data, []byte("null")) {
-		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "graphql response missing data"}
+		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "graphql response missing data", Malformed: true}
 	}
 	if err := json.Unmarshal(response.Data, data); err != nil {
-		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "decode: " + err.Error()}
+		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "decode: " + err.Error(), Malformed: true}
 	}
 	return nil
 }

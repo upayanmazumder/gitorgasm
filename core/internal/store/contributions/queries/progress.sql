@@ -85,4 +85,12 @@ WHERE cr.installation_id = sqlc.arg(installation_id) AND cr.input_version = sqlc
   AND (cr.source_repository_id IS NULL OR EXISTS (
       SELECT 1 FROM repositories r
       WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
+  -- A scoped attempt older than any full run never resumes; the full pass discards it.
+  AND (cr.source_scope IS NULL OR NOT EXISTS (
+      SELECT 1 FROM contribution_runs f
+      WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id))
 ORDER BY cr.id LIMIT 1;
+
+-- name: AbandonScopedRuns :exec
+-- Unpublished scoped attempts only; their dirty revisions stay pending.
+DELETE FROM contribution_runs WHERE installation_id = sqlc.arg(installation_id) AND source_scope IS NOT NULL AND completed_at IS NULL;

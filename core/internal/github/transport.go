@@ -77,7 +77,7 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 			if credential == "oauth" {
 				return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindTransient, Message: "invalid oauth response"}
 			}
-			return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindInvalid, Message: "decode: " + err.Error()}
+			return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindInvalid, Message: "decode: " + err.Error(), Malformed: true}
 		}
 	}
 	return resp.Header, nil

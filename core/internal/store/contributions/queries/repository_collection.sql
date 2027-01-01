@@ -36,3 +36,9 @@ SET dispatch_not_before = statement_timestamp() + (sqlc.arg(delay_secs)::double 
 	dispatch_failed_at = CASE WHEN sqlc.arg(failure_code)::text <> '' THEN statement_timestamp() END
 FROM contribution_runs cr WHERE rr.run_id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND rr.river_job_id = sqlc.arg(job_id)::bigint
 AND cr.id = rr.run_id AND cr.installation_id = sqlc.arg(installation_id);
+
+-- name: RepositoryCollectionStall :one
+-- Seconds since this repository last advanced its cursor in the run, or since its collection started.
+SELECT EXTRACT(EPOCH FROM statement_timestamp() - COALESCE(rr.checkpoint_at, rr.collection_started_at, statement_timestamp()))::double precision AS stalled_secs
+FROM contribution_run_repositories rr JOIN contribution_runs cr ON cr.id = rr.run_id
+WHERE rr.run_id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND cr.installation_id = sqlc.arg(installation_id);

@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+const abandonScopedRuns = `-- name: AbandonScopedRuns :exec
+DELETE FROM contribution_runs WHERE installation_id = $1 AND source_scope IS NOT NULL AND completed_at IS NULL
+`
+
+// Unpublished scoped attempts only; their dirty revisions stay pending.
+func (q *Queries) AbandonScopedRuns(ctx context.Context, db DBTX, installationID int64) error {
+	_, err := db.Exec(ctx, abandonScopedRuns, installationID)
+	return err
+}
+
 const beginRun = `-- name: BeginRun :one
 INSERT INTO contribution_runs (installation_id, window_end, input_version, full_history)
 SELECT $1::bigint, $2::timestamptz, $3::smallint,
@@ -230,6 +240,10 @@ WHERE cr.installation_id = $1 AND cr.input_version = $2::smallint
   AND (cr.source_repository_id IS NULL OR EXISTS (
       SELECT 1 FROM repositories r
       WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
+  -- A scoped attempt older than any full run never resumes; the full pass discards it.
+  AND (cr.source_scope IS NULL OR NOT EXISTS (
+      SELECT 1 FROM contribution_runs f
+      WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id))
 ORDER BY cr.id LIMIT 1
 `
 
