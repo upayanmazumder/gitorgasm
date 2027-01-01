@@ -120,7 +120,7 @@ The api readiness only gates the Service. The worker has no Service, so its read
 2. `serve` calls `http.Server.Shutdown` on every server. New connections stop. In-flight requests finish.
 3. The worker calls `river.Client.Stop`. It stops fetching jobs and waits for running jobs. Jobs not finished in time are retried later (comment in `runWorker`).
 4. The tracer provider flushes spans.
-5. All steps share one deadline `SHUTDOWN_TIMEOUT` (default `25s`, `internal/config/config.go`).
+5. Steps 2 and 3 share one deadline `SHUTDOWN_TIMEOUT` (default `25s`, `internal/config/config.go`). The api flushes traces in its own 5 s after that deadline.
 
 **Verified** (manifests): `terminationGracePeriodSeconds` is 40 on `api` and 40 on `worker`. Both exceed `SHUTDOWN_TIMEOUT=25s` (ConfigMap `gitorgasm-core`). The api budget is the 5 s `preStop` drain, then `SHUTDOWN_TIMEOUT`, then its own 5 s trace flush, plus 5 s margin; `core/internal/deploycheck` checks this sum. The worker gets more time because running jobs may need the full 25 s plus River shutdown.
 
