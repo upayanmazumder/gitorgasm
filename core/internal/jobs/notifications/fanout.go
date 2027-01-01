@@ -72,7 +72,7 @@ func (d Delivery) send(ctx context.Context, recipients []storenotifications.Reci
 			sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 			err := d.Push.Send(sendCtx, push.Subscription{Endpoint: s.Endpoint, P256dh: s.P256dh, Auth: s.Auth}, p)
 			cancel()
-			if recordErr := d.Notifications.RecordSend(context.WithoutCancel(ctx), s.Endpoint, err); recordErr != nil {
+			if recordErr := d.Notifications.RecordSend(context.WithoutCancel(ctx), s, err); recordErr != nil {
 				d.Log.WarnContext(ctx, "push outcome not recorded", "error", recordErr)
 			}
 			mu.Lock()

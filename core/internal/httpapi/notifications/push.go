@@ -3,6 +3,7 @@ package notifications
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -94,19 +95,28 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, u *identity.
 		a := storenotifications.Clip(strings.ToValidUTF8(*in.UserAgent, ""), maxUserAgent)
 		agent = &a
 	}
-	if err := h.Notifications.ReleaseEndpoint(r.Context(), in.Endpoint, u.UserID); err != nil {
-		response.InternalError(h.Log, w, r, err)
-		return
+	sub := storenotifications.PushSubscription{Endpoint: in.Endpoint, P256dh: p256dh, Auth: auth, UserAgent: agent}
+	err := h.saveSubscription(r, u.UserID, sub)
+	if errors.Is(err, storenotifications.ErrEndpointTaken) {
+		// Another account stored the endpoint between the claim and the save; the claim now finds it.
+		err = h.saveSubscription(r, u.UserID, sub)
 	}
-	err := store.WithUser(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
-		return storenotifications.SaveSubscription(r.Context(), tx, u.UserID, storenotifications.PushSubscription{
-			Endpoint: in.Endpoint, P256dh: p256dh, Auth: auth, UserAgent: agent})
-	})
 	if err != nil {
 		response.InternalError(h.Log, w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// saveSubscription moves a stored endpoint to the caller, or stores a new one.
+func (h *Handler) saveSubscription(r *http.Request, userID int64, sub storenotifications.PushSubscription) error {
+	claimed, err := h.Notifications.ClaimEndpoint(r.Context(), userID, sub)
+	if err != nil || claimed {
+		return err
+	}
+	return store.WithUser(r.Context(), h.Pool, userID, func(tx pgx.Tx) error {
+		return storenotifications.SaveSubscription(r.Context(), tx, userID, sub)
+	})
 }
 
 // Unsubscribe removes one of the caller's push subscriptions.

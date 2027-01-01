@@ -78,35 +78,45 @@ FROM users u WHERE u.id = sqlc.arg(user_id)::bigint
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 -- name: SubscriptionsForUsers :many
-SELECT endpoint, user_id, p256dh, auth FROM push_subscriptions
+-- last_seen_at changes on every registration, so with the owner and keys it names the registration sent to.
+SELECT endpoint, user_id, p256dh, auth, last_seen_at FROM push_subscriptions
 WHERE user_id = ANY(sqlc.arg(user_ids)::bigint[])
 ORDER BY user_id, endpoint;
 
 -- name: RecordSendSuccess :exec
-UPDATE push_subscriptions SET last_sent_at = now(), failures = 0 WHERE endpoint = sqlc.arg(endpoint)::text;
+-- The outcome of a send applies only while the endpoint still holds the registration it went to.
+UPDATE push_subscriptions SET last_sent_at = now(), failures = 0
+WHERE endpoint = sqlc.arg(endpoint)::text AND user_id = sqlc.arg(user_id)::bigint AND p256dh = sqlc.arg(p256dh)::text
+	AND auth = sqlc.arg(auth)::text AND last_seen_at = sqlc.arg(registered_at)::timestamptz;
 
 -- name: RecordSendFailure :exec
-UPDATE push_subscriptions SET failures = failures + 1 WHERE endpoint = sqlc.arg(endpoint)::text;
+UPDATE push_subscriptions SET failures = failures + 1
+WHERE endpoint = sqlc.arg(endpoint)::text AND user_id = sqlc.arg(user_id)::bigint AND p256dh = sqlc.arg(p256dh)::text
+	AND auth = sqlc.arg(auth)::text AND last_seen_at = sqlc.arg(registered_at)::timestamptz;
 
 -- name: DeleteSubscription :exec
-DELETE FROM push_subscriptions WHERE endpoint = sqlc.arg(endpoint)::text;
+DELETE FROM push_subscriptions
+WHERE endpoint = sqlc.arg(endpoint)::text AND user_id = sqlc.arg(user_id)::bigint AND p256dh = sqlc.arg(p256dh)::text
+	AND auth = sqlc.arg(auth)::text AND last_seen_at = sqlc.arg(registered_at)::timestamptz;
 
--- name: ReleaseEndpoint :exec
--- One browser keeps its endpoint across sign-ins; the newest owner takes it.
-DELETE FROM push_subscriptions WHERE endpoint = sqlc.arg(endpoint)::text AND user_id <> sqlc.arg(user_id)::bigint;
+-- name: ClaimEndpoint :execrows
+-- One browser keeps its endpoint across sign-ins; the newest owner takes a stored one in one statement.
+UPDATE push_subscriptions
+SET user_id = sqlc.arg(user_id)::bigint, p256dh = sqlc.arg(p256dh)::text, auth = sqlc.arg(auth)::text,
+	user_agent = sqlc.narg(user_agent)::text, last_seen_at = now(), failures = 0
+WHERE endpoint = sqlc.arg(endpoint)::text;
 
 -- name: InsertAnnouncement :one
--- A repeated key keeps the stored row; created is false then.
-WITH ins AS (
-	INSERT INTO announcements (kind, key, title, body, url, published_at)
-	VALUES (sqlc.arg(kind)::text, sqlc.arg(key)::text, sqlc.arg(title)::text, sqlc.arg(body)::text,
-		sqlc.arg(url)::text, sqlc.arg(published_at)::timestamptz)
-	ON CONFLICT (key) DO NOTHING
-	RETURNING id
-)
-SELECT id, true AS created FROM ins
-UNION ALL
-SELECT id, false AS created FROM announcements WHERE key = sqlc.arg(key)::text AND NOT EXISTS (SELECT FROM ins);
+-- A repeated key inserts nothing and returns no row.
+INSERT INTO announcements (kind, key, title, body, url, published_at)
+VALUES (sqlc.arg(kind)::text, sqlc.arg(key)::text, sqlc.arg(title)::text, sqlc.arg(body)::text,
+	sqlc.arg(url)::text, sqlc.arg(published_at)::timestamptz)
+ON CONFLICT (key) DO NOTHING
+RETURNING id;
+
+-- name: AnnouncementIDByKey :one
+-- A separate statement: its snapshot includes a concurrent insert that won the key.
+SELECT id FROM announcements WHERE key = sqlc.arg(key)::text;
 
 -- name: NewestRelease :one
 SELECT key, published_at FROM announcements WHERE kind = 'release_note'

@@ -1846,7 +1846,8 @@ export interface paths {
          * Replace the caller's notification preferences.
          * @description The payload is the whole preference set. A category outside the enum, or a non-`org_*` category
          *     inside an organization override, returns 400 `invalid_category`. An organization the caller
-         *     cannot access returns 404 `organization_not_found`.
+         *     cannot access returns 404 `organization_not_found`. A missing or null field returns 400
+         *     `invalid_request` and changes nothing.
          */
         put: {
             parameters: {
