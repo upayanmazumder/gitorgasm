@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -53,5 +54,23 @@ func TestNullableSchemasDeclareAType(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// JSON score queries may fall back to the last result; the export contract must say that it does not.
+func TestScoreExportContractIsCurrentOnly(t *testing.T) {
+	loader := openapi3.NewLoader()
+	loader.IsExternalRefsAllowed = true
+	doc, err := loader.LoadFromFile("../../../../contracts/openapi/v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := doc.Paths.Find("/v1/organizations/{login}/scores/query").Post.Description
+	export := doc.Paths.Find("/v1/organizations/{login}/scores/export").Post.Description
+	if !strings.Contains(query, "`stale: true`") {
+		t.Errorf("scores/query does not describe its stale fallback")
+	}
+	if strings.Contains(export, "readiness") || !strings.Contains(export, "never falls back") {
+		t.Errorf("scores/export does not state that it needs a current snapshot")
 	}
 }

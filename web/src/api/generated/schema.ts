@@ -648,8 +648,9 @@ export interface paths {
          * @description A named period without `as_of` resolves against the generation's `data_as_of`,
          *     not the last whole-organization coverage time. Active preset rules apply only
          *     when explicit rules are absent; preset periods/filters do not become global.
-         *     Results are cached per generation and effective query. 503 `scores_pending`
-         *     means the latest default generation is not ready; 503 `scores_busy` means the
+         *     Results are cached per generation and effective query. While the latest generation
+         *     is not ready, the last final result of the same query is returned with `stale: true`
+         *     and its own `period`; without one, 503 `scores_pending`. 503 `scores_busy` means the
          *     bounded scorer is busy. Concurrent input publication returns 409 `scores_changed`;
          *     retry against the new generation. The query string selects the returned board
          *     page; `q` filters the snapshot's rows, unlike `filter.search`, which filters
@@ -727,8 +728,11 @@ export interface paths {
         put?: never;
         /**
          * Export every row of a validated score query as CSV
-         * @description Uses the same snapshot, readiness, active rules, timeouts and generation guard
-         *     as scores/query. Text formula prefixes are neutralized; numeric scores are not.
+         * @description Uses the same snapshot, active rules, timeouts and generation guard as scores/query,
+         *     but exports only a current snapshot: while scores are pending or a generation is
+         *     replaced it returns 503 `scores_pending` or 409 `scores_changed` and never falls back
+         *     to the last result that scores/query may return with `stale: true`.
+         *     Text formula prefixes are neutralized; numeric scores are not.
          *     Category columns are breakdown points, not event counts. No silent row cap.
          *     The teams board omits secret teams unless the caller is a member of the team or an organization owner.
          *     429 `score_rate_limited` with `Retry-After` means this user or organization spent its allowance
