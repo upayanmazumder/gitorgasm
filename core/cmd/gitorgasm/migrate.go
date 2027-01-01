@@ -14,7 +14,8 @@ func runMigrate(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	// Migrations may run long, but lock waits must fail before blocking live traffic.
-	pool, err := db.Open(ctx, cfg.DatabaseURL, db.Limits{MaxConns: 2, LockTimeout: cfg.DBLockTimeout})
+	// One connection holds the migration lock; goose holds a second for its own lock.
+	pool, err := db.Open(ctx, cfg.DatabaseURL, db.Limits{MaxConns: 3, LockTimeout: cfg.DBLockTimeout})
 	if err != nil {
 		return err
 	}

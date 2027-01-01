@@ -31,7 +31,7 @@ provisioned. Add missing values only through a reviewed SOPS-encrypted change:
 | `gitorgasm-core`     | owner `DATABASE_URL`, `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_PUBLIC_TOKEN` |
 | `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                                                                                           |
 
-The migration init container alone uses owner `DATABASE_URL`. API explicitly maps
+The api and worker migration init containers alone use owner `DATABASE_URL`. API explicitly maps
 `API_DATABASE_URL` to its `DATABASE_URL`; worker maps `WORKER_DATABASE_URL`.
 Both use `SYSTEM_DATABASE_URL` only through narrow privileged store constructors.
 Provision nonowner `gitorgasm_api` / `gitorgasm_worker` NOBYPASSRLS and separate

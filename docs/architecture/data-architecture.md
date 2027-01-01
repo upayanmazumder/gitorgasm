@@ -19,7 +19,7 @@ flowchart LR
   subgraph k3s["k3s node vps, namespace gitorgasm"]
     API["core role=api"]
     WRK["core role=worker"]
-    MIG["core role=migrate (api initContainer)"]
+    MIG["core role=migrate (api and worker initContainer)"]
     subgraph PG["PostgreSQL 18 StatefulSet"]
       APP[("public: app + mirror tables")]
       RQ[("public: river_job, river_queue,<br/>river_leader, river_migration,<br/>river_client, river_client_queue")]
@@ -37,7 +37,7 @@ flowchart LR
   PG -. "pg_dump every 30 min, upload hourly" .-> R2
 ```
 
-- **Verified**: `core/internal/db/db.go` runs goose migrations first, then `rivermigrate` (`Migrate`). Both take a PostgreSQL advisory lock, so concurrent runs are safe (`lock.NewPostgresSessionLocker`).
+- **Verified**: `core/internal/db/migrate.go` runs goose migrations first, then `rivermigrate`, then the runtime grants (`Migrate`). One session advisory lock covers the whole run, so concurrent runs from several pods wait for each other. Goose also takes its own lock (`lock.NewPostgresSessionLocker`); River and the grants take none of their own.
 - **Verified**: the River table set comes from River's own migrations, not from the goose files in `core/internal/db/migrations/`. The exact River table list depends on the River version in `core/go.mod`. **Assumption**: the names in the diagram match River v0.x. Check with `\dt river_*` after `make up`.
 - **Decision**: no Redis, NATS, Temporal, or ClickHouse. Reasons are in `decisions.md` item 4.
 - **Alternative considered**: CloudNativePG. Rejected: operator overhead, and the single node gives no real HA.
@@ -164,7 +164,7 @@ Sync algorithm (`jobs/sync` `Worker.Work`):
    - Migrate data: a River job backfills in batches.
    - Contract: a later release drops the old column after no code reads it.
 4. No long locks: create indexes on populated tables with `CREATE INDEX CONCURRENTLY` in a migration with `-- +goose NO TRANSACTION`. Add `NOT NULL` with a `CHECK … NOT VALID` then `VALIDATE CONSTRAINT`.
-5. The `migrate` initContainer on the `api` Deployment applies goose then River migrations before that pod starts. The worker can roll independently, so code must work with schema N and N+1 during a rollout.
+5. The `migrate` initContainer on the `api` and `worker` Deployments applies goose then River migrations before that pod starts, so a new binary never runs against an older schema. The previous binary still runs against the new schema during a rollout, so code must work with schema N and N+1.
 6. CI runs migrations on empty PostgreSQL 18 databases. `internal/db/migration_upgrade_test.go` also migrates from deployed version 1 and checks reused logins after upgrade.
 7. `00002_schema_hardening.sql` adds `NOT VALID` CHECK storage guards without rewriting the deployed baseline. `00003_concurrent_indexes.sql` uses `-- +goose NO TRANSACTION` and concurrent index operations for an online upgrade. CHECK constraints reject new invalid values; validate existing rows after cleanup.
 

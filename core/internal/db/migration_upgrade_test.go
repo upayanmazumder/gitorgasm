@@ -91,7 +91,7 @@ func openUpgradeDB(t *testing.T, maxConns int32) (*pgxpool.Pool, *goose.Provider
 func testUpgradeFromVersion(t *testing.T, version int64) {
 	t.Helper()
 	ctx := t.Context()
-	pool, provider := openUpgradeDB(t, 2)
+	pool, provider := openUpgradeDB(t, 3)
 	if _, err := provider.UpTo(ctx, version); err != nil {
 		t.Fatalf("apply deployed migration: %v", err)
 	}

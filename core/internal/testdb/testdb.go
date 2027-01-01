@@ -84,6 +84,8 @@ func New(t testing.TB) *pgxpool.Pool {
 	if err := db.Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
+	// Tests that count pool connections start from an empty pool, whatever migrations opened.
+	pool.Reset()
 	return pool
 }
 

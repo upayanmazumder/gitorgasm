@@ -51,7 +51,7 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
-      # Migrations use advisory locks. Keep them compatible with the prior release.
+      # One advisory lock serializes migrate runs. Keep migrations compatible with the prior release.
       initContainers:
         - name: migrate
           image: gitorgasm-core

@@ -19,7 +19,7 @@ flowchart TB
     subgraph ns["namespace gitorgasm (PSA restricted enforce)"]
       svcapi[Service api :80 → http 8080] --> api
       api[Deployment api<br/>gitorgasm api :8080, metrics :9090<br/>initContainer migrate]
-      worker[Deployment worker<br/>gitorgasm worker, metrics + probes :9090]
+      worker[Deployment worker<br/>gitorgasm worker, metrics + probes :9090<br/>initContainer migrate]
       svcpg[Service postgres :5432 headless] --> pg[StatefulSet postgres<br/>postgres:18.6-alpine]
       api --> svcpg
       worker --> svcpg
@@ -48,7 +48,7 @@ flowchart TB
 | Object                                                         | Role                                                                                           | Command                | Ports                       | Probes                                                                                                       |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Deployment `api`                                               | HTTP API, OAuth, webhooks                                                                      | `/gitorgasm api`       | 8080 `http`, 9090 `metrics` | startup `GET /healthz` (2 s × 30), liveness `GET /healthz` (20 s), readiness `GET /readyz` (5 s, 2 failures) |
-| initContainer `migrate` on `api`                               | goose + River migrations                                                                       | `/gitorgasm migrate`   | none                        | none                                                                                                         |
+| initContainer `migrate` on `api` and `worker`                  | goose + River migrations                                                                       | `/gitorgasm migrate`   | none                        | none                                                                                                         |
 | Deployment `worker`                                            | River jobs (sync, webhooks, reconcile)                                                         | `/gitorgasm worker`    | 9090 `metrics`              | liveness `GET /healthz :9090` (20 s), readiness `GET /readyz :9090` (10 s)                                   |
 | StatefulSet `postgres`                                         | only stateful store                                                                            | `postgres:18.6-alpine` | 5432                        | startup, readiness and liveness `pg_isready -U gitorgasm -d gitorgasm`                                       |
 | Service `api`                                                  | ClusterIP                                                                                      | n/a                    | 80 → `http`                 | n/a                                                                                                          |
@@ -90,7 +90,7 @@ Source for capacity: `docs/architecture/cluster-audit.md` §2 and §8 (**Verifie
 | Workload       | Replicas          | CPU req  | CPU limit | Mem req   | Mem limit | Notes                                                                                                         |
 | -------------- | ----------------- | -------- | --------- | --------- | --------- | ------------------------------------------------------------------------------------------------------------- |
 | api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=256MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                          |
-| migrate (init) | per api pod start | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` starts. Lower than app requests, so it adds nothing to the pod sum            |
+| migrate (init) | per pod start     | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` or `worker` starts; lower than app requests, adds nothing to the pod sum      |
 | worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=224MiB`, config default pool 15, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi            |
 | pgbouncer      | 1                 | 10m      | 250m      | 16Mi      | 64Mi      | transaction pooling for the api pool only (ADR 0015), `default_pool_size=20`                                  |
 | postgres       | 1                 | 100m     | 1000m     | 256Mi     | 512Mi     | `shared_buffers=64MB`, `max_connections=80`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `updateStrategy: OnDelete` |
@@ -187,18 +187,18 @@ applied to a live cluster.
 
 ## 8. Migration coordination
 
-**Verified**: the `migrate` role applies goose migrations and then River migrations, and exits (`main.go` `runMigrate`, `internal/db/db.go`). Both take a PostgreSQL advisory lock (`data-architecture.md` §2). It opens a pool of 2 connections.
+**Verified**: the `migrate` role applies goose migrations and then River migrations, and exits (`main.go` `runMigrate`, `internal/db/db.go`). One session advisory lock covers the whole run, so a second pod waits up to 10 minutes for the first (`data-architecture.md` §2). It opens a pool of 3 connections.
 
-**Verified** (`base/api.yaml`): `migrate` runs as an initContainer on the `api` Deployment. The api container starts only after migrations succeed. If a migration fails, the new pod stays in `Init:Error`. The old ReplicaSet keeps serving because the rollout uses `maxUnavailable: 0`. The advisory locks make overlapping pods during a rollout safe.
+**Verified** (`base/api.yaml`, `base/worker.yaml`): `migrate` runs as an initContainer on the `api` and `worker` Deployments. Each app container starts only after migrations succeed. If a migration fails, the new pod stays in `Init:Error`. For `api`, the old ReplicaSet keeps serving because its rollout uses `maxUnavailable: 0`. The migration lock makes overlapping pods during a rollout safe.
 
 **Alternative considered**: an Argo CD `PreSync` hook Job. Rejected for now. The hook runs on every sync, also when only the worker changes, and failed hook Jobs need manual cleanup. Revisit if migrations become long-running.
 
-**Worker ordering**: the worker does not wait for the migration. Rule for all schema changes: expand → deploy → contract. A migration must stay compatible with the previous binary for one release. Then the worker and api can roll in any order.
+**Worker ordering**: a new worker pod starts only after its own `migrate` initContainer succeeds, so it never runs ahead of the schema it needs. The worker rollout uses `maxUnavailable: 1` and `maxSurge: 0`, so while the new worker pod waits for the migration lock or stays in `Init:Error` after a failed migration, no worker runs and jobs wait in the queue. Rule for all schema changes: expand → deploy → contract. A migration must stay compatible with the previous binary for one release, because the previous worker and api keep running against the new schema until they are replaced.
 
 ## 9. Rollout and rollback
 
 - `api` (**Verified**): `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`, `revisionHistoryLimit: 5`. The startup and readiness probes gate traffic. `terminationGracePeriodSeconds: 35`, including a 5 s `preStop` drain.
-- `worker` (**Verified**): no explicit strategy, so the Kubernetes default `RollingUpdate` (25% / 25%) applies. With one replica, the new pod starts before the old pod stops. For a short time two workers run. River claims each job once, and the per-installation advisory lock in `jobs/sync` prevents two passes on one installation. `terminationGracePeriodSeconds: 40`.
+- `worker` (**Verified**): `RollingUpdate`, `maxSurge: 0`, `maxUnavailable: 1`, so the old pod stops before the new one starts and two workers never run at once. `terminationGracePeriodSeconds: 40`.
 - `postgres` (**Verified**): `terminationGracePeriodSeconds: 60` for a clean shutdown.
 - Graceful shutdown (**Verified** `main.go` `serve`): on SIGTERM the process stops HTTP servers, then stops River (`client.Stop`) and flushes traces within `SHUTDOWN_TIMEOUT` (`25s` in the ConfigMap). Both grace periods are longer than 25 s.
 - Rollback: revert the commit on `main`. For an image, revert the code commit so that CI pushes a new `latest`. Because of expand/contract, the previous binary must work on the new schema. Never roll back with a down migration in production.
