@@ -40,6 +40,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 
 ### Changed
 
+- Team scores follow each GitHub team by its ID, so a renamed team keeps its own scores. Team
+  boards fill in again after the next directory sync.
 - Explore contributor, repository and team scores on the new homepage. Adjust the review weight
   to see how a score changes, or paste a repository link to request a public organization report.
 

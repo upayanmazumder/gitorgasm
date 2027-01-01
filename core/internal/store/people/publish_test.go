@@ -1,6 +1,8 @@
 package people_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/people"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/people/peopledb"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
@@ -425,5 +428,37 @@ func TestWorkerDirectoryRejectsMissingAndForeignContext(t *testing.T) {
 	}
 	if resumed := f.start(t); resumed.ID != run.ID || resumed.Cursor.Resource != people.ResourceTeams {
 		t.Fatalf("denied checkpoint changed owned directory: %+v", resumed)
+	}
+}
+
+// A directory last published by a release whose team scoring input had no team IDs is rescored once.
+func TestPublishRescoresDirectoryDigestedWithoutTeamIDs(t *testing.T) {
+	f := newDirectoryFixture(t)
+	members := []people.Member{{ID: 1, Login: "alice"}, {ID: 2, Login: "bob"}}
+	run := f.start(t)
+	f.stage(t, run.ID, people.ResourceTeams, 0, 1, directoryTeams(), people.Cursor{Resource: people.ResourceMembers, PageNumber: 1})
+	f.finish(t, run.ID, members, members)
+	f.publish(t, run.ID)
+	f.exec(t, `INSERT INTO scoring_state (installation_id, generation) VALUES (11, 3)`)
+	rows, err := peopledb.New().ListMembershipCanonical(t.Context(), f.pool, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := sha256.New()
+	for _, row := range rows {
+		previous.Write([]byte(row + "\n"))
+	}
+	f.exec(t, `UPDATE people_sync_state SET membership_digest = $1 WHERE installation_id = 11`, hex.EncodeToString(previous.Sum(nil)))
+	run = f.start(t)
+	f.stage(t, run.ID, people.ResourceTeams, 0, 1, directoryTeams(), people.Cursor{Resource: people.ResourceMembers, PageNumber: 1})
+	f.finish(t, run.ID, members, members)
+	if got := f.publish(t, run.ID); got != 4 {
+		t.Fatalf("scoring generation = %d, want 4", got)
+	}
+	run = f.start(t)
+	f.stage(t, run.ID, people.ResourceTeams, 0, 1, directoryTeams(), people.Cursor{Resource: people.ResourceMembers, PageNumber: 1})
+	f.finish(t, run.ID, members, members)
+	if got := f.publish(t, run.ID); got != 0 {
+		t.Fatalf("unchanged directory generation = %d, want 0", got)
 	}
 }

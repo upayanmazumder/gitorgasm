@@ -15,7 +15,7 @@ import (
 )
 
 // The scorer reads [] as "no repositories" (scoring/README.md), so a team without accessible repositories is sent as [].
-func TestTeamsSendEveryRepositoryAndAnEmptyListForNone(t *testing.T) {
+func TestTeamsSendTheirIDEveryRepositoryAndAnEmptyListForNone(t *testing.T) {
 	owner := testdb.New(t)
 	worker := testdb.Worker(t, owner)
 	ctx := t.Context()
@@ -29,7 +29,9 @@ func TestTeamsSendEveryRepositoryAndAnEmptyListForNone(t *testing.T) {
 		INSERT INTO scoring_state(installation_id,generation) VALUES(10,1);
 		INSERT INTO teams(installation_id,github_id,slug,name,privacy) VALUES
 			(10,50,'backend','Backend','closed'),(10,51,'design','Design','closed'),(10,52,'legacy','Legacy','closed');
-		INSERT INTO team_repositories(installation_id,team_id,repository_id) VALUES(10,50,102),(10,50,101),(10,52,103);`); err != nil {
+		INSERT INTO team_repositories(installation_id,team_id,repository_id) VALUES(10,50,102),(10,50,101),(10,52,103);
+		INSERT INTO organization_members(installation_id,github_user_id,login,role) VALUES(10,7,'alice','member');
+		INSERT INTO team_memberships(installation_id,team_id,github_user_id,login,role) VALUES(10,51,7,'alice','member');`); err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "score")
@@ -58,7 +60,8 @@ func TestTeamsSendEveryRepositoryAndAnEmptyListForNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sent struct {
-		Teams []map[string]json.RawMessage `json:"teams"`
+		Teams       []map[string]json.RawMessage `json:"teams"`
+		Memberships []map[string]json.RawMessage `json:"memberships"`
 	}
 	if err := json.Unmarshal(result, &sent); err != nil {
 		t.Fatal(err)
@@ -69,10 +72,14 @@ func TestTeamsSendEveryRepositoryAndAnEmptyListForNone(t *testing.T) {
 		if err := json.Unmarshal(team["teamSlug"], &slug); err != nil {
 			t.Fatal(err)
 		}
-		got[slug] = string(team["repositoryNames"])
+		got[slug] = string(team["teamId"]) + " " + string(team["repositoryNames"])
 	}
-	want := map[string]string{"backend": `["acme/api","acme/web"]`, "design": `[]`, "legacy": `[]`}
+	want := map[string]string{"backend": `50 ["acme/api","acme/web"]`, "design": `51 []`, "legacy": `52 []`}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("team repositories = %v, want %v", got, want)
+		t.Fatalf("team ids and repositories = %v, want %v", got, want)
+	}
+	// Memberships name the team by id too, so the scorer can carry it into each team row.
+	if len(sent.Memberships) != 1 || string(sent.Memberships[0]["teamId"]) != "51" || string(sent.Memberships[0]["userId"]) != "7" {
+		t.Fatalf("memberships = %v, want user 7 in team 51", sent.Memberships)
 	}
 }

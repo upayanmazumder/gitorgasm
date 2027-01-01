@@ -16,6 +16,7 @@ fn membership_only_teams_distinguish_unrestricted_empty_and_qualified_repositori
     let signals = [signal(7, SignalType::Commit, "org/api", "2026-01-05T10:00:00Z")];
     let membership = |slug: &str, repository_names| TeamMembership {
         user_id: 7,
+        team_id: None,
         team_slug: slug.into(),
         team_name: slug.into(),
         repository_names,
@@ -47,11 +48,13 @@ fn definitions_override_membership_restrictions() {
     let signals = vec![signal(1, SignalType::Commit, "org/api", "2026-01-05T10:00:00Z")];
     let membership = TeamMembership {
         user_id: 1,
+        team_id: None,
         team_slug: "dev".into(),
         team_name: "Old name".into(),
         repository_names: Some(vec!["org/api".into()]),
     };
     let definition = |repository_names| TeamDefinition {
+        team_id: None,
         team_slug: "dev".into(),
         team_name: "Developers".into(),
         repository_names,
@@ -76,6 +79,7 @@ fn teams_apply_repository_scope_once_per_user() {
     ];
     let membership = TeamMembership {
         user_id: 1,
+        team_id: None,
         team_slug: "one".into(),
         team_name: "One".into(),
         repository_names: Some(vec!["api".into()]),
@@ -84,4 +88,50 @@ fn teams_apply_repository_scope_once_per_user() {
     assert_score(scored.contributors[0].totals.score, 8.0);
     assert_score(scored.teams[0].totals.score, 4.0);
     assert_eq!(scored.teams[0].member_count, 1);
+}
+
+#[test]
+fn team_rows_carry_the_team_id_and_keep_teams_sharing_a_slug_apart() {
+    let signals = [signal(7, SignalType::Commit, "org/api", "2026-01-05T10:00:00Z")];
+    let definition = TeamDefinition {
+        team_id: Some(1),
+        team_slug: "core".into(),
+        team_name: "Core".into(),
+        repository_names: None,
+    };
+    let membership = TeamMembership {
+        user_id: 7,
+        team_id: Some(2),
+        team_slug: "core".into(),
+        team_name: "Core".into(),
+        repository_names: None,
+    };
+    let rows = score(&signals, &[definition], &[membership], &ScoreQuery::default())
+        .unwrap()
+        .teams;
+    let mut got = rows
+        .iter()
+        .map(|row| (row.team_id, row.member_count, row.totals.score))
+        .collect::<Vec<_>>();
+    got.sort_by_key(|(id, _, _)| *id);
+    assert_eq!(got, vec![(Some(1), 0, 0.0), (Some(2), 1, 1.0)]);
+}
+
+#[test]
+fn team_id_is_optional_in_input_and_omitted_from_rows_without_one() {
+    let without: TeamDefinition = serde_json::from_str(r#"{"teamSlug":"core","teamName":"Core"}"#).unwrap();
+    assert_eq!(without.team_id, None);
+    let with: TeamMembership =
+        serde_json::from_str(r#"{"userId":7,"teamId":2,"teamSlug":"core","teamName":"Core"}"#).unwrap();
+    assert_eq!(with.team_id, Some(2));
+
+    let scored = score(&[], &[without], &[with], &ScoreQuery::default()).unwrap();
+    let rows = serde_json::to_value(&scored.teams).unwrap();
+    let ids = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row.get("teamId").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec![None, Some(serde_json::json!(2))]);
 }

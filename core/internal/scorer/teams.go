@@ -26,11 +26,12 @@ func writeTeams(ctx context.Context, w io.Writer, enc *json.Encoder, q store.DBT
 	first := true
 	for rows.Next() {
 		var team struct {
+			ID           int64    `json:"teamId"`
 			Slug         string   `json:"teamSlug"`
 			Name         string   `json:"teamName"`
 			Repositories []string `json:"repositoryNames"`
 		}
-		if err := rows.Scan(&team.Slug, &team.Name, &team.Repositories); err != nil {
+		if err := rows.Scan(&team.ID, &team.Slug, &team.Name, &team.Repositories); err != nil {
 			return err
 		}
 		if team.Repositories == nil {
@@ -65,10 +66,11 @@ func writeMemberships(ctx context.Context, w io.Writer, enc *json.Encoder, q sto
 	for rows.Next() {
 		var membership struct {
 			UserID int64  `json:"userId"`
+			TeamID int64  `json:"teamId"`
 			Slug   string `json:"teamSlug"`
 			Name   string `json:"teamName"`
 		}
-		if err := rows.Scan(&membership.UserID, &membership.Slug, &membership.Name); err != nil {
+		if err := rows.Scan(&membership.UserID, &membership.TeamID, &membership.Slug, &membership.Name); err != nil {
 			return err
 		}
 		if !first {

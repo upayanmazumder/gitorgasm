@@ -95,6 +95,9 @@ func replaceDirectory(ctx context.Context, tx pgx.Tx, installationID, runID int6
 	return nil
 }
 
+// scoringInputVersion changes the digest when team scoring input changes shape, so the next publication rescores.
+const scoringInputVersion = "team-id-v1"
+
 // Include team definitions independently, so empty and removed teams change the digest.
 func membershipDigest(ctx context.Context, q store.DBTX, installationID int64) (string, error) {
 	rows, err := queries.ListMembershipCanonical(ctx, q, installationID)
@@ -102,6 +105,9 @@ func membershipDigest(ctx context.Context, q store.DBTX, installationID int64) (
 		return "", fmt.Errorf("read canonical people membership: %w", err)
 	}
 	digest := sha256.New()
+	if _, err := digest.Write([]byte(scoringInputVersion + "\n")); err != nil {
+		return "", fmt.Errorf("hash people membership version: %w", err)
+	}
 	for _, canonical := range rows {
 		if _, err := digest.Write([]byte(canonical)); err != nil {
 			return "", fmt.Errorf("hash people membership: %w", err)
