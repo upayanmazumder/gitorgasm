@@ -12,12 +12,70 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteSubscription = `-- name: DeleteSubscription :exec
-DELETE FROM push_subscriptions WHERE endpoint = $1::text
+const announcementIDByKey = `-- name: AnnouncementIDByKey :one
+SELECT id FROM announcements WHERE key = $1::text
 `
 
-func (q *Queries) DeleteSubscription(ctx context.Context, db DBTX, endpoint string) error {
-	_, err := db.Exec(ctx, deleteSubscription, endpoint)
+// A separate statement: its snapshot includes a concurrent insert that won the key.
+func (q *Queries) AnnouncementIDByKey(ctx context.Context, db DBTX, key string) (int64, error) {
+	row := db.QueryRow(ctx, announcementIDByKey, key)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const claimEndpoint = `-- name: ClaimEndpoint :execrows
+UPDATE push_subscriptions
+SET user_id = $1::bigint, p256dh = $2::text, auth = $3::text,
+	user_agent = $4::text, last_seen_at = now(), failures = 0
+WHERE endpoint = $5::text
+`
+
+type ClaimEndpointParams struct {
+	UserID    int64
+	P256dh    string
+	Auth      string
+	UserAgent *string
+	Endpoint  string
+}
+
+// One browser keeps its endpoint across sign-ins; the newest owner takes a stored one in one statement.
+func (q *Queries) ClaimEndpoint(ctx context.Context, db DBTX, arg ClaimEndpointParams) (int64, error) {
+	result, err := db.Exec(ctx, claimEndpoint,
+		arg.UserID,
+		arg.P256dh,
+		arg.Auth,
+		arg.UserAgent,
+		arg.Endpoint,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSubscription = `-- name: DeleteSubscription :exec
+DELETE FROM push_subscriptions
+WHERE endpoint = $1::text AND user_id = $2::bigint AND p256dh = $3::text
+	AND auth = $4::text AND last_seen_at = $5::timestamptz
+`
+
+type DeleteSubscriptionParams struct {
+	Endpoint     string
+	UserID       int64
+	P256dh       string
+	Auth         string
+	RegisteredAt time.Time
+}
+
+func (q *Queries) DeleteSubscription(ctx context.Context, db DBTX, arg DeleteSubscriptionParams) error {
+	_, err := db.Exec(ctx, deleteSubscription,
+		arg.Endpoint,
+		arg.UserID,
+		arg.P256dh,
+		arg.Auth,
+		arg.RegisteredAt,
+	)
 	return err
 }
 
@@ -192,16 +250,11 @@ func (q *Queries) GetAnnouncement(ctx context.Context, db DBTX, id int64) (GetAn
 }
 
 const insertAnnouncement = `-- name: InsertAnnouncement :one
-WITH ins AS (
-	INSERT INTO announcements (kind, key, title, body, url, published_at)
-	VALUES ($1::text, $2::text, $3::text, $4::text,
-		$5::text, $6::timestamptz)
-	ON CONFLICT (key) DO NOTHING
-	RETURNING id
-)
-SELECT id, true AS created FROM ins
-UNION ALL
-SELECT id, false AS created FROM announcements WHERE key = $2::text AND NOT EXISTS (SELECT FROM ins)
+INSERT INTO announcements (kind, key, title, body, url, published_at)
+VALUES ($1::text, $2::text, $3::text, $4::text,
+	$5::text, $6::timestamptz)
+ON CONFLICT (key) DO NOTHING
+RETURNING id
 `
 
 type InsertAnnouncementParams struct {
@@ -213,13 +266,8 @@ type InsertAnnouncementParams struct {
 	PublishedAt time.Time
 }
 
-type InsertAnnouncementRow struct {
-	ID      int64
-	Created bool
-}
-
-// A repeated key keeps the stored row; created is false then.
-func (q *Queries) InsertAnnouncement(ctx context.Context, db DBTX, arg InsertAnnouncementParams) (InsertAnnouncementRow, error) {
+// A repeated key inserts nothing and returns no row.
+func (q *Queries) InsertAnnouncement(ctx context.Context, db DBTX, arg InsertAnnouncementParams) (int64, error) {
 	row := db.QueryRow(ctx, insertAnnouncement,
 		arg.Kind,
 		arg.Key,
@@ -228,9 +276,9 @@ func (q *Queries) InsertAnnouncement(ctx context.Context, db DBTX, arg InsertAnn
 		arg.Url,
 		arg.PublishedAt,
 	)
-	var i InsertAnnouncementRow
-	err := row.Scan(&i.ID, &i.Created)
-	return i, err
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const installationDigest = `-- name: InstallationDigest :one
@@ -367,51 +415,71 @@ func (q *Queries) PurgePushSubscriptions(ctx context.Context, db DBTX, arg Purge
 }
 
 const recordSendFailure = `-- name: RecordSendFailure :exec
-UPDATE push_subscriptions SET failures = failures + 1 WHERE endpoint = $1::text
+UPDATE push_subscriptions SET failures = failures + 1
+WHERE endpoint = $1::text AND user_id = $2::bigint AND p256dh = $3::text
+	AND auth = $4::text AND last_seen_at = $5::timestamptz
 `
 
-func (q *Queries) RecordSendFailure(ctx context.Context, db DBTX, endpoint string) error {
-	_, err := db.Exec(ctx, recordSendFailure, endpoint)
+type RecordSendFailureParams struct {
+	Endpoint     string
+	UserID       int64
+	P256dh       string
+	Auth         string
+	RegisteredAt time.Time
+}
+
+func (q *Queries) RecordSendFailure(ctx context.Context, db DBTX, arg RecordSendFailureParams) error {
+	_, err := db.Exec(ctx, recordSendFailure,
+		arg.Endpoint,
+		arg.UserID,
+		arg.P256dh,
+		arg.Auth,
+		arg.RegisteredAt,
+	)
 	return err
 }
 
 const recordSendSuccess = `-- name: RecordSendSuccess :exec
-UPDATE push_subscriptions SET last_sent_at = now(), failures = 0 WHERE endpoint = $1::text
+UPDATE push_subscriptions SET last_sent_at = now(), failures = 0
+WHERE endpoint = $1::text AND user_id = $2::bigint AND p256dh = $3::text
+	AND auth = $4::text AND last_seen_at = $5::timestamptz
 `
 
-func (q *Queries) RecordSendSuccess(ctx context.Context, db DBTX, endpoint string) error {
-	_, err := db.Exec(ctx, recordSendSuccess, endpoint)
-	return err
+type RecordSendSuccessParams struct {
+	Endpoint     string
+	UserID       int64
+	P256dh       string
+	Auth         string
+	RegisteredAt time.Time
 }
 
-const releaseEndpoint = `-- name: ReleaseEndpoint :exec
-DELETE FROM push_subscriptions WHERE endpoint = $1::text AND user_id <> $2::bigint
-`
-
-type ReleaseEndpointParams struct {
-	Endpoint string
-	UserID   int64
-}
-
-// One browser keeps its endpoint across sign-ins; the newest owner takes it.
-func (q *Queries) ReleaseEndpoint(ctx context.Context, db DBTX, arg ReleaseEndpointParams) error {
-	_, err := db.Exec(ctx, releaseEndpoint, arg.Endpoint, arg.UserID)
+// The outcome of a send applies only while the endpoint still holds the registration it went to.
+func (q *Queries) RecordSendSuccess(ctx context.Context, db DBTX, arg RecordSendSuccessParams) error {
+	_, err := db.Exec(ctx, recordSendSuccess,
+		arg.Endpoint,
+		arg.UserID,
+		arg.P256dh,
+		arg.Auth,
+		arg.RegisteredAt,
+	)
 	return err
 }
 
 const subscriptionsForUsers = `-- name: SubscriptionsForUsers :many
-SELECT endpoint, user_id, p256dh, auth FROM push_subscriptions
+SELECT endpoint, user_id, p256dh, auth, last_seen_at FROM push_subscriptions
 WHERE user_id = ANY($1::bigint[])
 ORDER BY user_id, endpoint
 `
 
 type SubscriptionsForUsersRow struct {
-	Endpoint string
-	UserID   int64
-	P256dh   string
-	Auth     string
+	Endpoint   string
+	UserID     int64
+	P256dh     string
+	Auth       string
+	LastSeenAt time.Time
 }
 
+// last_seen_at changes on every registration, so with the owner and keys it names the registration sent to.
 func (q *Queries) SubscriptionsForUsers(ctx context.Context, db DBTX, userIds []int64) ([]SubscriptionsForUsersRow, error) {
 	rows, err := db.Query(ctx, subscriptionsForUsers, userIds)
 	if err != nil {
@@ -426,6 +494,7 @@ func (q *Queries) SubscriptionsForUsers(ctx context.Context, db DBTX, userIds []
 			&i.UserID,
 			&i.P256dh,
 			&i.Auth,
+			&i.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}

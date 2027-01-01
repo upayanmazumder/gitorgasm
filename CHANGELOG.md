@@ -76,6 +76,16 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Several visitors asking for the same public report at once now count as one build against the
   hourly report limit, and a report that has just finished is no longer queued again. Asking
   while an earlier build is still finishing asks you to retry shortly and does not count.
+- Saving notification settings with a missing choice is refused instead of turning that
+  notification off or clearing your organization settings.
+- Saving notification settings from two tabs at once keeps one of the two, never a mix of both.
+- The inbox list, its total and the unread count always agree, even while notifications arrive or
+  are marked read.
+- Sending the same announcement twice at once returns the same announcement for both requests.
+- Turning on notifications on a browser that another account used no longer loses the
+  registration when saving it fails.
+- A late answer from a push service no longer removes or counts against a device that has just
+  turned notifications on again.
 
 ### Security
 
