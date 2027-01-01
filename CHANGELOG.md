@@ -95,6 +95,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
   registration when saving it fails.
 - A late answer from a push service no longer removes or counts against a device that has just
   turned notifications on again.
+- Push alerts go only to the browser push service the device registered with. A push service
+  that answers with a redirect counts as a failed delivery.
 
 ### Security
 

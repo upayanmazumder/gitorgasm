@@ -17,36 +17,13 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/push"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	storenotifications "github.com/upayanmazumder/gitorgasm/core/internal/store/notifications"
 )
 
-const (
-	maxEndpoint  = 1024
-	maxUserAgent = 255
-)
-
-// pushServices are the browser push services the worker may POST to. A subscription elsewhere would
-// turn the worker into a request proxy into other networks.
-var pushServices = []string{
-	"fcm.googleapis.com", "android.googleapis.com", // Chrome and Chromium-based browsers
-	"push.services.mozilla.com", // Firefox (updates.push.services.mozilla.com)
-	"notify.windows.com",        // Edge (*.notify.windows.com)
-	"push.apple.com",            // Safari (web.push.apple.com)
-}
-
-func pushServiceEndpoint(raw string) bool {
-	if len(raw) > maxEndpoint {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return slices.ContainsFunc(pushServices, func(s string) bool { return host == s || strings.HasSuffix(host, "."+s) })
-}
+const maxUserAgent = 255
 
 // receiverKey decodes a base64url key; browsers omit padding, but a padded value is accepted.
 func receiverKey(s string, size int) bool {
@@ -81,7 +58,7 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, u *identity.
 		return
 	}
 	p256dh, auth := strings.TrimRight(in.Keys.P256dh, "="), strings.TrimRight(in.Keys.Auth, "=")
-	if !pushServiceEndpoint(in.Endpoint) || !receiverKey(p256dh, 65) || !receiverKey(auth, 16) {
+	if !push.ServiceEndpoint(in.Endpoint) || !receiverKey(p256dh, 65) || !receiverKey(auth, 16) {
 		response.Error(w, r, http.StatusBadRequest, "invalid_subscription",
 			"endpoint must be an https URL of a browser push service; p256dh must be a 65-byte P-256 point and auth 16 bytes")
 		return
@@ -127,7 +104,7 @@ func (h *Handler) Unsubscribe(w http.ResponseWriter, r *http.Request, u *identit
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.Endpoint == "" || len(in.Endpoint) > maxEndpoint {
+	if in.Endpoint == "" || len(in.Endpoint) > push.MaxEndpoint {
 		response.Error(w, r, http.StatusBadRequest, "invalid_subscription", "endpoint must hold 1 to 1024 characters")
 		return
 	}
