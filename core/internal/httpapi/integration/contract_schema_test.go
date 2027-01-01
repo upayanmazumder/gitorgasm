@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -72,5 +73,22 @@ func TestScoreExportContractIsCurrentOnly(t *testing.T) {
 	}
 	if strings.Contains(export, "readiness") || !strings.Contains(export, "never falls back") {
 		t.Errorf("scores/export does not state that it needs a current snapshot")
+	}
+}
+
+// The API design guide must describe the numbered pages of the contract, not the removed cursor.
+func TestAPIDesignGuideDescribesNumberedPages(t *testing.T) {
+	guide, err := os.ReadFile("../../../../docs/architecture/api-design.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(guide)
+	for _, stale := range []string{"invalid_limit", "Keyset pagination", "next_cursor\": \"<opaque>\""} {
+		if strings.Contains(text, stale) {
+			t.Errorf("api-design.md still describes %q", stale)
+		}
+	}
+	if !strings.Contains(text, "`invalid_page`") || !strings.Contains(text, "total_items") {
+		t.Errorf("api-design.md does not describe numbered pages")
 	}
 }
