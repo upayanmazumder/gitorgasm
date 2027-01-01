@@ -58,7 +58,8 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 	defer cancel()
 	load := func(tx pgx.Tx, ref snapshotRef) error {
 		out = scoreResponse{Period: ref.Period, State: ref.State, Fresh: ref.Fresh, Stale: ref.Stale}
-		return out.loadPage(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key, board)
+		_, err := out.loadPage(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key, board)
+		return err
 	}
 	err := s.ensureSnapshot(ctx, id, u.UserID, decoded, load)
 	if errors.Is(err, errScoresPending) || errors.Is(err, scores.ErrStaleGeneration) {

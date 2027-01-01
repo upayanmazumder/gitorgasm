@@ -22,6 +22,16 @@ type ProvisionalWorker struct {
 	Scorer *scorer.Runner
 }
 
+// ScheduleProvisional stores a bucket no earlier than the one after now and inserts its job in tx, so a finished older job cannot absorb it.
+func ScheduleProvisional(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], installationID int64, now time.Time) error {
+	bucket, ok, err := scores.ScheduleWorkerProvisionalBucket(ctx, tx, installationID, queue.ProvisionalScoreBucketEnd(now))
+	if err != nil || !ok {
+		return err
+	}
+	_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}, nil)
+	return err
+}
+
 func (w *ProvisionalWorker) Timeout(*river.Job[queue.ScoreProvisional]) time.Duration {
 	return queue.ScoringTimeout
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
-	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
@@ -35,8 +35,8 @@ func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, 
 		if err != nil {
 			return err
 		}
-		if changed && update.InputProvisional && update.ProvisionalBucket != nil {
-			_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: id, Bucket: *update.ProvisionalBucket}, nil)
+		if changed && update.InputProvisional {
+			err = scoring.ScheduleProvisional(ctx, tx, client, id, w.Now())
 		}
 		return err
 	}); err != nil {

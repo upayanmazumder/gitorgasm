@@ -173,7 +173,7 @@ func TestPreparedInputSurvivesTransactionAndRetainsItsGeneration(t *testing.T) {
 		t.Fatalf("prepared input mixed generations: %s", result)
 	}
 	err = store.WithWorker(ctx, worker, 10, func(tx pgx.Tx) error {
-		return scores.StoreWorkerSnapshot(ctx, tx, 10, 1, "default", result, true)
+		return scores.StoreWorkerSnapshot(ctx, tx, 10, 1, time.Now(), result)
 	})
 	if !errors.Is(err, scores.ErrStaleGeneration) {
 		t.Fatalf("publication of old input = %v, want stale generation", err)

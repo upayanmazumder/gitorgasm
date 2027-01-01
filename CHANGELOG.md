@@ -54,6 +54,12 @@ Rules that `node scripts/changelog.mjs check` enforces:
 
 ### Fixed
 
+- While new scores are being prepared, the default score query shows the last complete scores,
+  marked as not current, instead of saying that no scores are ready.
+- The period shown with an organization's score board now matches the activity it counts. Before,
+  it could show the dates of newer activity that was not scored yet.
+- Score boards pick up repository and team changes made while activity is still being collected.
+  Before, those changes could wait until more activity arrived.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"
