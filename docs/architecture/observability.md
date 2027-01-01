@@ -107,7 +107,7 @@ prometheus.io/path: '/metrics'
 | Process  | Startup                                                         | Liveness                                       | Readiness                              |
 | -------- | --------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------- |
 | api      | `GET /healthz` on `http`, every 2 s, 30 failures allowed (60 s) | `GET /healthz`, every 20 s, default 3 failures | `GET /readyz`, every 5 s, 2 failures   |
-| worker   | none                                                            | `GET /healthz` on `metrics`, every 20 s        | `GET /readyz` on `metrics`, every 10 s |
+| worker   | `GET /readyz` on `metrics`, every 5 s, 24 failures allowed (120 s) | `GET /healthz` on `metrics`, every 20 s        | `GET /readyz` on `metrics`, every 10 s |
 | postgres | none                                                            | `pg_isready`, every 20 s, 6 failures           | `pg_isready`, every 5 s                |
 
 The api readiness only gates the Service. The worker has no Service, so its readiness is informational (rollout progress only).
@@ -154,7 +154,7 @@ sum(rate(gitorgasm_github_requests_total{status=~"5xx|error"}[10m]))
 # Fewer than two scraped Gitorgasm processes (api + worker) are up
 (count(up{namespace="gitorgasm"} == 1) or vector(0)) < 2
 
-# Memory near the limit (GOMEMLIMIT is 200MiB of 256Mi)
+# Memory near the limit (GOMEMLIMIT is 256MiB of 384Mi on api and 224MiB of 320Mi on worker)
 max(container_memory_working_set_bytes{namespace="gitorgasm", container=~"api|worker"}) > 230 * 1024 * 1024
 ```
 

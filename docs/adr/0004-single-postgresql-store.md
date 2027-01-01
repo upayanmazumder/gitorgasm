@@ -9,7 +9,7 @@ The legacy app used Supabase Postgres and Upstash Redis. Only the dev Supabase p
 
 ## Decision
 
-- Run one PostgreSQL 18 instance (`postgres:18.6-alpine`) as a plain StatefulSet in namespace `gitorgasm` (**Verified** `deploy/kustomize/base/postgres.yaml`).
+- Run one PostgreSQL 18 instance (`postgres:18.7-alpine`) as a plain StatefulSet in namespace `gitorgasm` (**Verified** `deploy/kustomize/base/postgres.yaml`).
 - Store data on a static hostPath PV at `/srv/data/gitorgasm-postgres` with reclaim policy `Retain`, pinned to node `vps`.
 - Back up with the cluster restic mechanism: class A logical `pg_dump` every 30 minutes, hourly copy to Cloudflare R2 (`cluster-audit.md` §6).
 - Keep sessions, locks, the job queue (River), webhook deliveries, and caches in Postgres.
