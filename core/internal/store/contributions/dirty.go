@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions/contributionsdb"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -110,15 +109,17 @@ func PublishDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (int64, 
 		return 0, err
 	}
 	until := locked.WindowEnd
-	if err := queries.DeleteSourceEvents(ctx, tx, contributionsdb.DeleteSourceEventsParams{
+	deleted, err := queries.DeleteSourceEvents(ctx, tx, contributionsdb.DeleteSourceEventsParams{
 		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope,
-		FullHistory: locked.FullHistory, Since: locked.CommitsSince, Until: until}); err != nil {
+		FullHistory: locked.FullHistory, Since: locked.CommitsSince, Until: until, RunID: d.Run.ID})
+	if err != nil {
 		return 0, err
 	}
-	if err := insertStaged(ctx, tx, d.Run.ID, d.InstallationID); err != nil {
+	written, err := insertStaged(ctx, tx, d.Run.ID, d.InstallationID)
+	if err != nil {
 		return 0, err
 	}
-	if err := analytics.RebuildRepositories(ctx, tx, d.InstallationID, []int64{d.RepositoryID}); err != nil {
+	if err := refreshRollups(ctx, tx, d.InstallationID, []int64{d.RepositoryID}, locked.FullHistory, append(buckets(deleted), written...)); err != nil {
 		return 0, err
 	}
 	generation, err := queries.AdvanceScoringGeneration(ctx, tx, contributionsdb.AdvanceScoringGenerationParams{
