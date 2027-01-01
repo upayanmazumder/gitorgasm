@@ -493,3 +493,50 @@ func TestSyncLiftsRestrictionSeenBeforeRead(t *testing.T) {
 		t.Fatalf("restricted=%v repository lists=%d, want the installation live and listed", restricted, f.repositoryLists.Load())
 	}
 }
+
+// A newer suspension recorded during the read outlives a sync that started from an older one.
+func TestSyncKeepsNewerSuspensionRecordedDuringRead(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	first := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+	second := first.Add(30 * time.Minute)
+	// The first suspension stays recorded: the unsuspend webhook that follows only enqueues this sync.
+	if err := tenancy.SuspendInstallation(t.Context(), pool, instID, first); err != nil {
+		t.Fatal(err)
+	}
+	f.duringRead = func() {
+		if err := tenancy.SuspendInstallation(t.Context(), pool, instID, second); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var suspendedAt *time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT suspended_at FROM installations WHERE github_id = $1`, instID).Scan(&suspendedAt); err != nil {
+		t.Fatal(err)
+	}
+	if suspendedAt == nil || !suspendedAt.Equal(second) || f.repositoryLists.Load() != 0 {
+		t.Fatalf("suspended_at=%v repository lists=%d, want %v kept and no listing", suspendedAt, f.repositoryLists.Load(), second)
+	}
+}
+
+// A suspension records the newest time it is given and never moves back to an older one.
+func TestSuspendInstallationKeepsNewestTime(t *testing.T) {
+	pool, _ := setup(t, &fakeGitHub{})
+	seedStale(t, pool)
+	first := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+	for _, at := range []time.Time{first, first.Add(time.Minute), first} {
+		if err := tenancy.SuspendInstallation(t.Context(), pool, instID, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var suspendedAt time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT suspended_at FROM installations WHERE github_id = $1`, instID).Scan(&suspendedAt); err != nil {
+		t.Fatal(err)
+	}
+	if !suspendedAt.Equal(first.Add(time.Minute)) {
+		t.Fatalf("suspended_at=%v, want %v", suspendedAt, first.Add(time.Minute))
+	}
+}
