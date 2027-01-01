@@ -7,7 +7,8 @@ WHERE i.github_id = sqlc.arg(installation_id) AND r.github_id = sqlc.arg(reposit
 ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = contribution_dirty_sources.revision + 1,
 requested_at = now(), event_time = GREATEST(contribution_dirty_sources.event_time, EXCLUDED.event_time),
 is_deleted = CASE WHEN EXCLUDED.event_time >= contribution_dirty_sources.event_time THEN EXCLUDED.is_deleted ELSE contribution_dirty_sources.is_deleted END,
-full_history = contribution_dirty_sources.full_history OR EXCLUDED.full_history;
+full_history = contribution_dirty_sources.full_history OR EXCLUDED.full_history,
+attempts = 0, last_attempt_at = NULL, last_error_code = NULL, retry_at = NULL, quarantined_at = NULL;
 
 -- name: GetDirtyRepository :one
 SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.archived,
@@ -18,7 +19,9 @@ WHERE r.installation_id = sqlc.arg(installation_id) AND r.github_id = sqlc.arg(r
 -- name: DeleteStaleDirtyRuns :exec
 DELETE FROM contribution_runs cr WHERE cr.installation_id = sqlc.arg(installation_id) AND cr.source_scope IS NOT NULL
 AND cr.completed_at IS NULL AND (cr.input_version <> sqlc.arg(input_version)::smallint OR cr.started_at < sqlc.arg(resume_cutoff)::timestamptz
-OR EXISTS (SELECT 1 FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = sqlc.arg(installation_id) AND r.deleted_at IS NOT NULL));
+OR EXISTS (SELECT 1 FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = sqlc.arg(installation_id) AND r.deleted_at IS NOT NULL)
+OR NOT EXISTS (SELECT 1 FROM contribution_dirty_sources d WHERE d.installation_id = cr.installation_id
+	AND d.repository_id = cr.source_repository_id AND d.source_scope = cr.source_scope AND d.quarantined_at IS NULL));
 
 -- name: DeleteDirtySourcesOfDeletedRepositories :exec
 DELETE FROM contribution_dirty_sources d USING repositories r
@@ -35,6 +38,7 @@ SELECT d.repository_id, d.source_scope, d.revision, d.is_deleted, d.full_history
 FROM contribution_dirty_sources d JOIN installations i ON i.github_id = d.installation_id
 JOIN repositories r ON r.github_id = d.repository_id AND r.installation_id = d.installation_id
 WHERE d.installation_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
+AND d.quarantined_at IS NULL AND (d.retry_at IS NULL OR d.retry_at <= now())
 ORDER BY d.requested_at, d.repository_id, d.source_scope LIMIT 1 FOR UPDATE OF d;
 
 -- name: InsertDirtyRun :one
@@ -81,10 +85,36 @@ SELECT i.github_id, r.github_id, sqlc.arg(source_scope)::text, sqlc.arg(requeste
 FROM installations i JOIN repositories r ON r.installation_id = i.github_id
 WHERE i.github_id = sqlc.arg(installation_id) AND r.github_id = sqlc.arg(repository_id)::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
 ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = contribution_dirty_sources.revision + 1,
-event_time = EXCLUDED.event_time
+event_time = EXCLUDED.event_time, attempts = 0, last_attempt_at = NULL, last_error_code = NULL, retry_at = NULL, quarantined_at = NULL
 WHERE contribution_dirty_sources.event_time < EXCLUDED.event_time;
 
 -- name: DirtySourceCovers :one
 SELECT EXISTS (SELECT 1 FROM contribution_dirty_sources WHERE installation_id = sqlc.arg(installation_id)
 AND repository_id = sqlc.arg(repository_id)::bigint AND source_scope = sqlc.arg(source_scope)::text
 AND event_time >= sqlc.arg(event_time)::timestamptz)::boolean;
+
+-- name: FailDirtySource :execrows
+-- Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
+-- restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
+UPDATE contribution_dirty_sources SET attempts = CASE WHEN sqlc.arg(restart)::boolean THEN 1 ELSE attempts + 1 END,
+last_attempt_at = now(), last_error_code = sqlc.arg(code)::text,
+retry_at = CASE WHEN sqlc.arg(quarantine)::boolean THEN NULL
+	WHEN sqlc.arg(restart)::boolean THEN now() + interval '1 minute'
+	WHEN attempts + 1 > 8 THEN now() + interval '1 day'
+	ELSE now() + LEAST(interval '1 minute' * power(2, LEAST(attempts, 16)), interval '6 hours') END,
+quarantined_at = CASE WHEN sqlc.arg(quarantine)::boolean THEN now() END
+WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
+AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint;
+
+-- name: NoteDirtySourceAttempt :one
+UPDATE contribution_dirty_sources SET attempts = attempts + 1, last_attempt_at = now(), last_error_code = sqlc.arg(code)::text
+WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
+AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint RETURNING attempts;
+
+-- name: NextDirtyRetry :one
+-- A retry that fell due after the drain's last claim still counts, so no backed-off source is left without a wake.
+SELECT d.retry_at FROM contribution_dirty_sources d
+JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+JOIN repositories r ON r.github_id = d.repository_id AND r.installation_id = d.installation_id AND r.deleted_at IS NULL
+WHERE d.installation_id = sqlc.arg(installation_id) AND d.quarantined_at IS NULL AND d.retry_at IS NOT NULL
+ORDER BY d.retry_at LIMIT 1;

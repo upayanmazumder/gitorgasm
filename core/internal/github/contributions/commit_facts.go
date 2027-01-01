@@ -105,7 +105,7 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 		merged := false
 		for _, pull := range node.AssociatedPullRequests.Nodes {
 			if pull == nil || pull.Number <= 0 {
-				return fmt.Errorf("github commit associations: missing pull identity")
+				return invalidf("github commit associations: missing pull identity")
 			}
 			merged = merged || (pull.MergedAt != nil && pull.MergedAt.Before(p.window.Until))
 		}

@@ -137,9 +137,12 @@ func TestDirtySourceCompleteReplacementDeletionAndPermissionLoss(t *testing.T) {
 	d = f.dirty(t, sourceTime.Add(time.Hour))
 	f.claim(t, d.Run, 101)
 	// Losing repository access cannot acknowledge a signed tombstone or erase history.
-	if err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error { return contributions.SkipDirtySource(ctx, tx, d) }); err != nil {
+	if err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
+		return contributions.FailDirtySource(ctx, tx, d, "github_forbidden", false)
+	}); err != nil {
 		t.Fatal(err)
 	}
+	f.exec(t, `UPDATE contribution_dirty_sources SET retry_at = now() WHERE source_scope = 'comment:9'`)
 	if got := f.ids(t); !reflect.DeepEqual(got, []string{"comment", "commit", "open"}) {
 		t.Fatalf("permission failure deleted published history: %v", got)
 	}

@@ -134,18 +134,51 @@ func PublishDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (int64, 
 	return generation, err
 }
 
-// SkipDirtySource abandons unpublished work and moves the inaccessible source to the back of the queue
-// so it cannot starve newer dirty sources for the installation.
-func SkipDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) error {
+// FailDirtySource deletes the claimed unpublished run and backs off or quarantines only the claimed revision.
+// A newer revision that arrived meanwhile keeps its own clean failure state and stays eligible.
+func FailDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine bool) error {
+	return failDirtySource(ctx, tx, d, code, quarantine, false)
+}
+
+// BackOffDirtySource starts a source's backoff after failed attempts that kept its run for resumption.
+func BackOffDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string) error {
+	return failDirtySource(ctx, tx, d, code, false, true)
+}
+
+// DropDirtyRun deletes the claimed unpublished run of a superseded revision; the newer revision starts clean.
+func DropDirtyRun(ctx context.Context, tx pgx.Tx, d *DirtySource) error {
+	return queries.DeleteUnpublishedDirtyRun(ctx, tx, contributionsdb.DeleteUnpublishedDirtyRunParams{
+		RunID: d.Run.ID, InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision})
+}
+
+func failDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine, restart bool) error {
 	if err := queries.DeleteUnpublishedDirtyRun(ctx, tx, contributionsdb.DeleteUnpublishedDirtyRunParams{
 		RunID: d.Run.ID, InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision}); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE contribution_dirty_sources
-		SET requested_at = now()
-		WHERE installation_id = $1 AND repository_id = $2 AND source_scope = $3 AND revision = $4`,
-		d.InstallationID, d.RepositoryID, d.SourceScope, d.Revision)
+	_, err := queries.FailDirtySource(ctx, tx, contributionsdb.FailDirtySourceParams{
+		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision,
+		Code: code, Quarantine: quarantine, Restart: restart})
 	return err
+}
+
+// NoteDirtySourceAttempt counts a failed attempt that keeps its run for resumption; 0 means a newer revision landed.
+func NoteDirtySourceAttempt(ctx context.Context, tx pgx.Tx, d *DirtySource, code string) (int32, error) {
+	attempts, err := queries.NoteDirtySourceAttempt(ctx, tx, contributionsdb.NoteDirtySourceAttemptParams{
+		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision, Code: code})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return attempts, err
+}
+
+// NextDirtyRetry is the earliest retry time of a backed-off source of a live repository; it can be in the past.
+func NextDirtyRetry(ctx context.Context, q store.DBTX, installationID int64) (*time.Time, error) {
+	at, err := queries.NextDirtyRetry(ctx, q, installationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return at, err
 }
 
 // ReclassifyDirtySource moves a claimed issue revision that is a pull request to the pull source, keeping newer revisions.

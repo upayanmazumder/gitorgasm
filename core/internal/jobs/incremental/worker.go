@@ -10,7 +10,6 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
-	githubcontributions "github.com/upayanmazumder/gitorgasm/core/internal/github/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/ingest"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
@@ -86,17 +85,10 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 			return err
 		}
 		if source == nil {
-			return nil
+			return w.wakeForRetry(ctx, conn, id)
 		}
 		if err := w.collectSource(ctx, conn, source, deadline); err != nil {
-			wrongKind, ok := errors.AsType[*githubcontributions.WrongKindError](err)
-			if !ok {
-				return err
-			}
-			// This running job drains the queued pull source, so no new wake is inserted.
-			if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-				return contributions.ReclassifyDirtySource(ctx, tx, source, wrongKind.Equivalent)
-			}); err != nil {
+			if err := w.dispose(ctx, conn, source, err); err != nil {
 				return err
 			}
 			continue
@@ -112,7 +104,12 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 			}
 			_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)
 			return err
-		}); err != nil {
+		}); errors.Is(err, pgx.ErrNoRows) {
+			// The run no longer matches a finished checkpoint of its source; start that source over later.
+			if err := w.fail(ctx, conn, source, "publish_conflict", false); err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
 		}
 		// A newer revision is left dirty by publication and gets its own fixed-window claim.

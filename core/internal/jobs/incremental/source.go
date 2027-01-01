@@ -30,7 +30,7 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return w.preserveSource(ctx, conn, source)
+			return w.preserveSource(ctx, conn, source, "repository_unavailable")
 		}
 		return err
 	}
@@ -44,8 +44,15 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 		progress, err = contributions.ClaimRunRepository(ctx, tx, source.Run, source.RepositoryID)
 		return err
 	})
-	if err != nil || progress.Finished() {
+	if err != nil {
 		return err
+	}
+	if progress.Cursor.Phase == "skipped" {
+		// An earlier release could skip a missing source without writing its finished checkpoint.
+		return stageDone(ctx, conn, source)
+	}
+	if progress.Finished() {
+		return nil
 	}
 	fetchCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
@@ -84,28 +91,57 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
 		return river.JobSnooze(time.Second)
 	}
-	var apiErr *github.APIError
-	missing := errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusGone) &&
-		directSourceOperation(source.SourceScope) == apiErr.Operation
-	if missing {
+	apiErr, ok := errors.AsType[*github.APIError](err)
+	gone := ok && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusGone)
+	direct := directSourceOperation(source.SourceScope)
+	if gone && direct != "" && apiErr.Operation != direct {
+		// A nested list is missing; only the object itself can prove that the source is gone.
+		if perr := w.sourceObject(fetchCtx, source, owner, name); perr == nil {
+			return w.preserveSource(ctx, conn, source, "nested_missing")
+		} else if pe, ok := errors.AsType[*github.APIError](perr); ok && pe.Operation == direct &&
+			(pe.Status == http.StatusNotFound || pe.Status == http.StatusGone) {
+			apiErr = pe
+		} else if fetchCtx.Err() != nil && ctx.Err() == nil {
+			return river.JobSnooze(time.Second)
+		} else {
+			return perr
+		}
+	}
+	if gone && direct == apiErr.Operation {
 		if err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
 			return w.accessFailure(ctx, conn, source, fetchCtx, err)
 		}
-		// Discard any pages emitted before the object disappeared, then publish an empty source.
-		if err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
-			return contributions.SkipRunRepository(ctx, tx, source.Run.ID, source.RepositoryID)
-		}); err != nil {
+		return stageDone(ctx, conn, source)
+	}
+	if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {
+		return w.preserveSource(ctx, conn, source, sourceFailureCode(err))
+	}
+	return err
+}
+
+// stageDone discards pages emitted before the object disappeared and finishes it empty, in one transaction.
+func stageDone(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource) error {
+	return execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
+		if err := contributions.SkipRunRepository(ctx, tx, source.Run.ID, source.RepositoryID); err != nil {
 			return err
 		}
-		return stage(models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}})
+		return contributions.StageContributionPage(ctx, tx, source.Run.ID, source.RepositoryID,
+			models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}})
+	})
+}
+
+// sourceObject re-reads the source's own issue or pull request.
+func (w *Worker) sourceObject(ctx context.Context, source *contributions.DirtySource, owner, name string) error {
+	kind, ref, _ := strings.Cut(source.SourceScope, ":")
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/issues/" + ref
+	if kind == "pull" {
+		path = "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/pulls/" + ref
 	}
-	if github.IsKind(err, github.KindNotFound) {
-		return w.preserveSource(ctx, conn, source)
+	var object struct {
+		ID int64 `json:"id"`
 	}
-	if github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {
-		return w.preserveSource(ctx, conn, source)
-	}
-	return execution.RetryDecision(err)
+	_, err := w.GitHub.GetInstallationPage(ctx, source.InstallationID, path, directSourceOperation(source.SourceScope), &object)
+	return err
 }
 
 // repositoryAccess verifies repos/get and its stable ID before accepting a source tombstone.
@@ -144,16 +180,28 @@ func (w *Worker) accessFailure(ctx context.Context, conn *pgxpool.Conn, source *
 		return river.JobSnooze(time.Second)
 	}
 	if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {
-		return w.preserveSource(ctx, conn, source)
+		return w.preserveSource(ctx, conn, source, sourceFailureCode(err))
 	}
-	return execution.RetryDecision(err)
+	return err
 }
 
-func (w *Worker) preserveSource(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource) error {
+// errSourceDeferred reports a source whose failure is already recorded; the drain goes on with the next one.
+var errSourceDeferred = errors.New("incremental: source deferred")
+
+// preserveSource keeps published facts, drops unpublished work and backs the source off.
+func (w *Worker) preserveSource(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, code string) error {
 	if err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
-		return contributions.SkipDirtySource(ctx, tx, source)
+		return contributions.FailDirtySource(ctx, tx, source, code, false)
 	}); err != nil {
 		return err
 	}
-	return river.JobSnooze(time.Minute)
+	return errSourceDeferred
+}
+
+// sourceFailureCode names a per-source GitHub failure; a missing object is not a missing installation.
+func sourceFailureCode(err error) string {
+	if github.IsKind(err, github.KindNotFound) {
+		return "github_not_found"
+	}
+	return execution.GitHubFailureCode(err)
 }

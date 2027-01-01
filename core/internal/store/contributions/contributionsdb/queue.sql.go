@@ -10,7 +10,7 @@ import (
 )
 
 const hasDirtySources = `-- name: HasDirtySources :one
-SELECT EXISTS (SELECT FROM contribution_dirty_sources WHERE installation_id = $1)::boolean
+SELECT EXISTS (SELECT FROM contribution_dirty_sources WHERE installation_id = $1 AND quarantined_at IS NULL)::boolean
 `
 
 func (q *Queries) HasDirtySources(ctx context.Context, db DBTX, installationID int64) (bool, error) {

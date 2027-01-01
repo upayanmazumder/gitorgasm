@@ -3,7 +3,6 @@ package contributions
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -56,7 +55,7 @@ func (p *contributionPass) add(batch *[]models.Contribution, since time.Time, ki
 		return nil
 	}
 	if user.ID <= 0 || user.Login == "" || source == "" {
-		return fmt.Errorf("github contributions: invalid %s identity", kind)
+		return invalidf("github contributions: invalid %s identity", kind)
 	}
 	metadata.IsBot = models.IsBotAccount(user.Type, user.Login)
 	*batch = append(*batch, models.Contribution{
@@ -111,7 +110,7 @@ func resumeIndex[T any](items []T, cursor models.ContributionCursor, id func(T) 
 			return i, nil
 		}
 	}
-	return 0, fmt.Errorf("github contributions: checkpointed parent item is no longer on its page")
+	return 0, checkpointf("github contributions: checkpointed parent item is no longer on its page")
 }
 
 func number(v int64) string { return strconv.FormatInt(v, 10) }

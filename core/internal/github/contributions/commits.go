@@ -2,7 +2,6 @@ package contributions
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -98,11 +97,11 @@ func (p *contributionPass) comparePages(ctx context.Context, api API, path, oper
 	for path != "" {
 		u, err := url.Parse(path)
 		if err != nil {
-			return fmt.Errorf("github %s: invalid page", operation)
+			return invalidf("github %s: invalid page", operation)
 		}
 		page, err := strconv.Atoi(u.Query().Get("page"))
 		if err != nil || page < 1 {
-			return fmt.Errorf("github %s: invalid page", operation)
+			return invalidf("github %s: invalid page", operation)
 		}
 		var body struct {
 			Commits []models.ContributionCommit `json:"commits"`
@@ -160,7 +159,7 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 		commit = *p.state.Commit
 	}
 	if commit.SHA == "" {
-		return fmt.Errorf("github commits: missing SHA")
+		return invalidf("github commits: missing SHA")
 	}
 	// GitHub can return an empty author object when no account can be attributed.
 	if commit.Author == nil || commit.Author.ID <= 0 || commit.Author.Login == "" {
@@ -168,7 +167,7 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 		return p.checkpoint(nil, nil, nil, nil)
 	}
 	if commit.Commit.Committer == nil || commit.Commit.Committer.Date.IsZero() {
-		return fmt.Errorf("github commits: missing committer date")
+		return invalidf("github commits: missing committer date")
 	}
 	if commit.Commit.Committer.Date.Before(since) || !commit.Commit.Committer.Date.Before(p.window.Until) {
 		p.resetItem()
@@ -184,7 +183,7 @@ func (p *contributionPass) collectCommit(ctx context.Context, commit models.Cont
 		p.cache[commit.SHA] = *p.state.Detail
 	}
 	if p.cursor.NestedStep != "commit_associations" || p.state.Detail == nil || p.cursor.NestedURL == "" {
-		return fmt.Errorf("github commits: incomplete association checkpoint")
+		return checkpointf("github commits: incomplete association checkpoint")
 	}
 	return p.collectCommitAssociations(ctx, commit, since)
 }
