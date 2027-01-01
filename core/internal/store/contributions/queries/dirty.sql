@@ -65,9 +65,17 @@ INSERT INTO scoring_state (installation_id, generation, data_as_of) VALUES (sqlc
 ON CONFLICT (installation_id) DO UPDATE SET generation = scoring_state.generation + 1,
 data_as_of = GREATEST(scoring_state.data_as_of, EXCLUDED.data_as_of) RETURNING generation;
 
--- name: AcknowledgeDirtySource :exec
+-- name: AcknowledgeDirtySource :execrows
 DELETE FROM contribution_dirty_sources WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
 AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint;
+
+-- name: AdvanceDirtySourceFirstRequest :exec
+-- A newer revision waits only for deliveries after the published run was claimed, so its age starts there.
+UPDATE contribution_dirty_sources d SET first_requested_at = GREATEST(d.first_requested_at, cr.started_at)
+FROM contribution_runs cr
+WHERE cr.id = sqlc.arg(run_id) AND cr.installation_id = d.installation_id AND cr.source_repository_id = d.repository_id
+AND cr.source_scope = d.source_scope AND d.installation_id = sqlc.arg(installation_id) AND d.repository_id = sqlc.arg(repository_id)::bigint
+AND d.source_scope = sqlc.arg(source_scope)::text AND d.revision > sqlc.arg(revision)::bigint;
 
 -- name: DeleteUnpublishedDirtyRun :execrows
 DELETE FROM contribution_runs WHERE id = sqlc.arg(run_id) AND installation_id = sqlc.arg(installation_id)

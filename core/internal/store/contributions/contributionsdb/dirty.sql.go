@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const acknowledgeDirtySource = `-- name: AcknowledgeDirtySource :exec
+const acknowledgeDirtySource = `-- name: AcknowledgeDirtySource :execrows
 DELETE FROM contribution_dirty_sources WHERE installation_id = $1 AND repository_id = $2::bigint
 AND source_scope = $3::text AND revision = $4::bigint
 `
@@ -22,8 +22,39 @@ type AcknowledgeDirtySourceParams struct {
 	Revision       int64
 }
 
-func (q *Queries) AcknowledgeDirtySource(ctx context.Context, db DBTX, arg AcknowledgeDirtySourceParams) error {
-	_, err := db.Exec(ctx, acknowledgeDirtySource,
+func (q *Queries) AcknowledgeDirtySource(ctx context.Context, db DBTX, arg AcknowledgeDirtySourceParams) (int64, error) {
+	result, err := db.Exec(ctx, acknowledgeDirtySource,
+		arg.InstallationID,
+		arg.RepositoryID,
+		arg.SourceScope,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const advanceDirtySourceFirstRequest = `-- name: AdvanceDirtySourceFirstRequest :exec
+UPDATE contribution_dirty_sources d SET first_requested_at = GREATEST(d.first_requested_at, cr.started_at)
+FROM contribution_runs cr
+WHERE cr.id = $1 AND cr.installation_id = d.installation_id AND cr.source_repository_id = d.repository_id
+AND cr.source_scope = d.source_scope AND d.installation_id = $2 AND d.repository_id = $3::bigint
+AND d.source_scope = $4::text AND d.revision > $5::bigint
+`
+
+type AdvanceDirtySourceFirstRequestParams struct {
+	RunID          int64
+	InstallationID int64
+	RepositoryID   int64
+	SourceScope    string
+	Revision       int64
+}
+
+// A newer revision waits only for deliveries after the published run was claimed, so its age starts there.
+func (q *Queries) AdvanceDirtySourceFirstRequest(ctx context.Context, db DBTX, arg AdvanceDirtySourceFirstRequestParams) error {
+	_, err := db.Exec(ctx, advanceDirtySourceFirstRequest,
+		arg.RunID,
 		arg.InstallationID,
 		arg.RepositoryID,
 		arg.SourceScope,

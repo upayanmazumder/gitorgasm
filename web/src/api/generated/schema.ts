@@ -2534,6 +2534,21 @@ export interface components {
              */
             data_as_of: string | null;
             pending_work: boolean;
+            /**
+             * Format: int64
+             * @description Changed objects whose data could not be read and that wait for a new change on GitHub. While any remain, ingestion_failed is true and the data is incomplete.
+             */
+            quarantined_sources?: number;
+            /**
+             * Format: int64
+             * @description Changed objects that failed and wait for a later retry. They keep pending_work true.
+             */
+            deferred_sources?: number;
+            /**
+             * Format: date-time
+             * @description Earliest future retry of a deferred object in UTC, or null if none is waiting.
+             */
+            next_retry_at?: string | null;
         };
         InstallationAccess: {
             /** Format: int64 */
@@ -2626,7 +2641,8 @@ export interface components {
         InstallationProcessingStage: {
             /**
              * @description A queued stage can include a scheduled continuation. A retrying stage waits for
-             *     another attempt after a failure. A recovering stage has exceeded its attempt timeout
+             *     another attempt after a failure, including ingestion that waits only for failed
+             *     objects to be retried. A recovering stage has exceeded its attempt timeout
              *     and still awaits queue recovery. Complete means published data is available and no
              *     work for this stage remains outstanding.
              * @enum {string}
@@ -2653,6 +2669,21 @@ export interface components {
             /** Format: date-time */
             data_as_of: string | null;
             pending_work: boolean;
+            /**
+             * Format: int64
+             * @description Changed objects whose data could not be read and that wait for a new change on GitHub. While any remain, ingestion_failed is true and the data is incomplete.
+             */
+            quarantined_sources?: number;
+            /**
+             * Format: int64
+             * @description Changed objects that failed and wait for a later retry. They keep pending_work true.
+             */
+            deferred_sources?: number;
+            /**
+             * Format: date-time
+             * @description Earliest future retry of a deferred object in UTC, or null if none is waiting.
+             */
+            next_retry_at?: string | null;
             fresh: boolean;
             pending: boolean;
         };

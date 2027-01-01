@@ -130,9 +130,13 @@ func PublishDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (int64, 
 	if err := finishRun(ctx, tx, d.Run.ID, d.InstallationID); err != nil {
 		return 0, err
 	}
-	err = queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
+	acknowledged, err := queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
 		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision})
-	return generation, err
+	if err != nil || acknowledged > 0 {
+		return generation, err
+	}
+	return generation, queries.AdvanceDirtySourceFirstRequest(ctx, tx, contributionsdb.AdvanceDirtySourceFirstRequestParams{
+		RunID: d.Run.ID, InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision})
 }
 
 // RetireDirtySource publishes a deleted source empty in the caller's scoring transaction, or only drops its run if a newer revision landed.
@@ -238,7 +242,7 @@ func ReclassifyDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, targe
 		if !covered {
 			return fmt.Errorf("contributions: %s is not pending for repository %d", target, d.RepositoryID)
 		}
-		if err := queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
+		if _, err := queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
 			InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision}); err != nil {
 			return err
 		}

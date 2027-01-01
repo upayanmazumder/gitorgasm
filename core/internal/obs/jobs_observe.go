@@ -18,17 +18,33 @@ import (
 
 const jobSampleInterval = 15 * time.Second
 
-var knownJobKinds = []string{
-	(queue.ProcessWebhook{}).Kind(), (queue.SyncInstallation{}).Kind(),
-	(queue.IngestContributions{}).Kind(), (queue.IngestIncremental{}).Kind(),
-	(queue.IngestRepository{}).Kind(), (queue.ScoreProvisional{}).Kind(),
-	(queue.SyncPeople{}).Kind(), (queue.ScoreOrganization{}).Kind(),
-	(queue.CollectPublicReport{}).Kind(), (queue.AdministerOrganization{}).Kind(),
-	(queue.Reconcile{}).Kind(), (queue.PurgeSessions{}).Kind(),
-	(queue.PurgeWebhookDeliveries{}).Kind(), (queue.PurgePublicReports{}).Kind(),
-	(queue.NotifyInstallation{}).Kind(), (queue.NotifyAnnouncement{}).Kind(),
-	(queue.NotifyUser{}).Kind(), (queue.PollReleases{}).Kind(),
-	(queue.WeeklyDigest{}).Kind(), (queue.PurgeNotifications{}).Kind(),
+var knownJobs = []river.JobArgs{
+	queue.ProcessWebhook{}, queue.SyncInstallation{},
+	queue.IngestContributions{}, queue.IngestIncremental{},
+	queue.IngestRepository{}, queue.ScoreProvisional{},
+	queue.SyncPeople{}, queue.ScoreOrganization{},
+	queue.CollectPublicReport{}, queue.AdministerOrganization{},
+	queue.Reconcile{}, queue.PurgeSessions{},
+	queue.PurgeWebhookDeliveries{}, queue.PurgePublicReports{},
+	queue.NotifyInstallation{}, queue.NotifyAnnouncement{},
+	queue.NotifyUser{}, queue.PollReleases{},
+	queue.WeeklyDigest{}, queue.PurgeNotifications{},
+}
+
+var knownJobKinds = func() []string {
+	kinds := make([]string, len(knownJobs))
+	for i, job := range knownJobs {
+		kinds[i] = job.Kind()
+	}
+	return kinds
+}()
+
+// jobQueue is the queue a kind is inserted on by default.
+func jobQueue(job river.JobArgs) string {
+	if withOpts, ok := job.(river.JobArgsWithInsertOpts); ok && withOpts.InsertOpts().Queue != "" {
+		return withOpts.InsertOpts().Queue
+	}
+	return river.QueueDefault
 }
 
 var knownJobQueues = []string{river.QueueDefault, queue.GitHub, queue.RepositoryIngestion, queue.Scoring, queue.Administration, queue.Public}
@@ -87,17 +103,24 @@ func observeJobs(ctx context.Context, client jobSubscriber, sample func(context.
 			sampleCtx, sampleCancel := context.WithTimeout(ctx, 5*time.Second)
 			snapshot, err := sample(sampleCtx)
 			sampleCancel()
+			if ctx.Err() != nil {
+				return
+			}
+			now := time.Now()
+			failed := failedParts(snapshot, err)
+			metrics.sample(snapshot, failed, now)
 			if err == nil {
-				now := time.Now()
-				metrics.sample(snapshot, now)
+				metrics.lastSuccess.Set(float64(now.Unix()))
+			} else {
+				log.WarnContext(ctx, "job metrics sample failed", "failed_parts", failed, "error", err)
+			}
+			if !slices.Contains(failed, maintenance.SampleIngestion) {
 				if snapshot.StalledIngestions == 0 {
 					lastStallWarning = time.Time{}
 				} else if now.Sub(lastStallWarning) >= 30*time.Minute {
 					log.WarnContext(ctx, "ingestion checkpoints stopped advancing", "stalled_ingestions", snapshot.StalledIngestions)
 					lastStallWarning = now
 				}
-			} else if ctx.Err() == nil {
-				log.WarnContext(ctx, "job metrics sample failed", "error", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -107,6 +130,18 @@ func observeJobs(ctx context.Context, client jobSubscriber, sample func(context.
 		}
 	})
 	return func() { cancel(); wg.Wait() }, nil
+}
+
+// failedParts names the parts a sample did not measure; an error that names none fails them all.
+func failedParts(snapshot maintenance.JobMetricsSnapshot, err error) []string {
+	switch {
+	case err == nil:
+		return nil
+	case len(snapshot.Failed) == 0:
+		return maintenance.SampleParts
+	default:
+		return snapshot.Failed
+	}
 }
 
 func boundedJobLabel(value string, known []string) string {
@@ -155,31 +190,67 @@ func (m *jobMetrics) observe(event *river.Event) {
 	}
 }
 
-func (m *jobMetrics) sample(snapshot maintenance.JobMetricsSnapshot, now time.Time) {
-	m.available.Reset()
-	for _, item := range snapshot.Available {
-		m.available.WithLabelValues(boundedJobLabel(item.Kind, knownJobKinds), boundedJobLabel(item.Queue, knownJobQueues)).Add(float64(item.Count))
+// sample replaces the gauges of each measured part and keeps the last values of a failed one; the
+// last-success timestamp tells the two apart.
+func (m *jobMetrics) sample(snapshot maintenance.JobMetricsSnapshot, failed []string, now time.Time) {
+	measured := func(part string) bool { return !slices.Contains(failed, part) }
+	if measured(maintenance.SampleQueue) {
+		m.available.Reset()
+		for _, item := range snapshot.Available {
+			m.available.WithLabelValues(boundedJobLabel(item.Kind, knownJobKinds), boundedJobLabel(item.Queue, knownJobQueues)).Add(float64(item.Count))
+		}
+		for _, queue := range knownJobQueues {
+			m.oldestDue.WithLabelValues(queue).Set(0)
+		}
+		m.oldestDue.WithLabelValues("other").Set(0)
+		for _, item := range snapshot.Due {
+			queue := boundedJobLabel(item.Queue, knownJobQueues)
+			m.oldestDue.WithLabelValues(queue).Set(max(0, now.Sub(item.ScheduledAt).Seconds()))
+		}
 	}
-	for _, queue := range knownJobQueues {
-		m.oldestDue.WithLabelValues(queue).Set(0)
+	if measured(maintenance.SampleSync) {
+		m.oldestSuccess.Set(0)
+		if snapshot.OldestSyncSuccess != nil {
+			m.oldestSuccess.Set(float64(snapshot.OldestSyncSuccess.Unix()))
+		}
+		m.oldestAge.Set(0)
+		if snapshot.OldestSyncAnchor != nil {
+			m.oldestAge.Set(max(0, now.Sub(*snapshot.OldestSyncAnchor).Seconds()))
+		}
+		m.neverSynced.Set(float64(snapshot.NeverSynced))
 	}
-	m.oldestDue.WithLabelValues("other").Set(0)
-	for _, item := range snapshot.Due {
-		queue := boundedJobLabel(item.Queue, knownJobQueues)
-		m.oldestDue.WithLabelValues(queue).Set(max(0, now.Sub(item.ScheduledAt).Seconds()))
+	if measured(maintenance.SampleIngestion) {
+		m.checkpointAge.Set(0)
+		if snapshot.OldestIngestCheckpoint != nil {
+			m.checkpointAge.Set(max(0, now.Sub(*snapshot.OldestIngestCheckpoint).Seconds()))
+		}
+		m.stalled.Set(float64(snapshot.StalledIngestions))
 	}
-	m.oldestSuccess.Set(0)
-	if snapshot.OldestSyncSuccess != nil {
-		m.oldestSuccess.Set(float64(snapshot.OldestSyncSuccess.Unix()))
+	if measured(maintenance.SampleIdleRuns) {
+		m.idleRuns.Set(float64(snapshot.IdleRuns))
 	}
-	m.oldestAge.Set(0)
-	if snapshot.OldestSyncAnchor != nil {
-		m.oldestAge.Set(max(0, now.Sub(*snapshot.OldestSyncAnchor).Seconds()))
+	if measured(maintenance.SampleDirty) {
+		m.sampleDirty(snapshot.DirtySources, now)
 	}
-	m.neverSynced.Set(float64(snapshot.NeverSynced))
-	m.checkpointAge.Set(0)
-	if snapshot.OldestIngestCheckpoint != nil {
-		m.checkpointAge.Set(max(0, now.Sub(*snapshot.OldestIngestCheckpoint).Seconds()))
+}
+
+func (m *jobMetrics) sampleDirty(dirty maintenance.DirtySourceBacklog, now time.Time) {
+	var quarantined int64
+	for _, reason := range maintenance.QuarantineReasons {
+		m.quarantined.WithLabelValues(reason).Set(0)
 	}
-	m.stalled.Set(float64(snapshot.StalledIngestions))
+	m.quarantined.WithLabelValues("other").Set(0)
+	for reason, count := range dirty.Quarantined {
+		quarantined += count
+		m.quarantined.WithLabelValues(boundedJobLabel(reason, maintenance.QuarantineReasons)).Add(float64(count))
+	}
+	m.dirty.WithLabelValues("pending").Set(float64(dirty.Pending))
+	m.dirty.WithLabelValues("backoff").Set(float64(dirty.Backoff))
+	m.dirty.WithLabelValues("quarantined").Set(float64(quarantined))
+	for state, at := range map[string]*time.Time{"pending": dirty.OldestPending, "backoff": dirty.OldestBackoff} {
+		m.dirtyAge.WithLabelValues(state).Set(0)
+		if at != nil {
+			m.dirtyAge.WithLabelValues(state).Set(max(0, now.Sub(*at).Seconds()))
+		}
+	}
 }
