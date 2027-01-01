@@ -22,14 +22,41 @@ FROM installation
 ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
 	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
 
+-- name: PublishGrantedInstallation :exec
+-- A grant check is not authoritative for lifecycle: it keeps a tombstone and may only add a suspension.
+WITH account AS (
+	INSERT INTO accounts (github_id, login, type, avatar_url)
+	VALUES (sqlc.arg(account_id)::bigint, sqlc.arg(login)::text, sqlc.arg(account_type)::text, sqlc.arg(avatar_url)::text)
+	ON CONFLICT (github_id) DO UPDATE
+	   SET login = EXCLUDED.login, type = EXCLUDED.type, avatar_url = EXCLUDED.avatar_url, updated_at = now()
+	RETURNING github_id
+), installation AS (
+	INSERT INTO installations (github_id, account_id, repository_selection, permissions, suspended_at, events)
+	SELECT sqlc.arg(installation_id)::bigint, account.github_id, sqlc.arg(repository_selection)::text,
+		sqlc.arg(permissions)::jsonb, sqlc.narg(suspended_at)::timestamptz, sqlc.arg(events)::jsonb FROM account
+	ON CONFLICT (github_id) DO UPDATE
+	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
+	       permissions = EXCLUDED.permissions, suspended_at = coalesce(installations.suspended_at, EXCLUDED.suspended_at),
+	       events = EXCLUDED.events, updated_at = now()
+	RETURNING github_id
+)
+INSERT INTO scoring_presets (installation_id, name, query, is_active)
+SELECT installation.github_id, 'Default', '{}'::jsonb,
+	NOT EXISTS (SELECT 1 FROM scoring_presets p WHERE p.installation_id = installation.github_id AND p.is_active)
+FROM installation
+ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
+	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
+
 -- name: DeleteStaleUserInstallations :exec
 DELETE FROM user_installations
 WHERE user_id = sqlc.arg(user_id)::bigint
 AND NOT (installation_id = ANY(coalesce(sqlc.arg(installation_ids)::bigint[], '{}'::bigint[])));
 
 -- name: UpsertUserInstallations :exec
+-- A removed installation gets no new grant.
 INSERT INTO user_installations (user_id, installation_id)
-SELECT sqlc.arg(user_id)::bigint, unnest(sqlc.arg(installation_ids)::bigint[])
+SELECT sqlc.arg(user_id)::bigint, ids.id FROM unnest(sqlc.arg(installation_ids)::bigint[]) AS ids(id)
+WHERE NOT EXISTS (SELECT FROM installations i WHERE i.github_id = ids.id AND i.deleted_at IS NOT NULL)
 ON CONFLICT (user_id, installation_id) DO UPDATE SET verified_at = now();
 
 -- name: ListUserOrganizations :many

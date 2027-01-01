@@ -13,30 +13,47 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy/tenancydb"
 )
 
-// UpsertInstallation mirrors an installation and its account.
+// UpsertInstallation mirrors an installation and its account from an authoritative installation read.
 func UpsertInstallation(ctx context.Context, q store.DBTX, inst *models.Installation) error {
+	p, err := installationParams(inst)
+	if err != nil {
+		return err
+	}
+	return queries.UpsertInstallation(ctx, q, p)
+}
+
+// PublishGrantedInstallation mirrors an installation found by a user's grant check without undoing a removal or suspension.
+func PublishGrantedInstallation(ctx context.Context, q store.DBTX, inst *models.Installation) error {
+	p, err := installationParams(inst)
+	if err != nil {
+		return err
+	}
+	return queries.PublishGrantedInstallation(ctx, q, tenancydb.PublishGrantedInstallationParams(p))
+}
+
+func installationParams(inst *models.Installation) (tenancydb.UpsertInstallationParams, error) {
 	if inst.Account == nil {
-		return errors.New("installation has no account")
+		return tenancydb.UpsertInstallationParams{}, errors.New("installation has no account")
 	}
 	perms := []byte("{}") // a nil map would marshal to JSON null, which the CHECK rejects
 	if inst.Permissions != nil {
 		var err error
 		if perms, err = json.Marshal(inst.Permissions); err != nil {
-			return err
+			return tenancydb.UpsertInstallationParams{}, err
 		}
 	}
 	events := []byte("[]")
 	if inst.Events != nil {
 		var err error
 		if events, err = json.Marshal(inst.Events); err != nil {
-			return err
+			return tenancydb.UpsertInstallationParams{}, err
 		}
 	}
-	return queries.UpsertInstallation(ctx, q, tenancydb.UpsertInstallationParams{
+	return tenancydb.UpsertInstallationParams{
 		AccountID: inst.Account.ID, Login: inst.Account.Name(), AccountType: inst.Account.Kind(),
 		AvatarUrl: inst.Account.AvatarURL, InstallationID: inst.ID, RepositorySelection: inst.RepositorySelection,
 		Permissions: perms, SuspendedAt: inst.SuspendedAt, Events: events,
-	})
+	}, nil
 }
 
 // SuspendInstallation marks a live installation suspended without touching any other field.

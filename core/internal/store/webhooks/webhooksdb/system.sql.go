@@ -91,6 +91,18 @@ func (q *Queries) InsertInstallationIfAbsent(ctx context.Context, db DBTX, arg I
 	return result.RowsAffected(), nil
 }
 
+const lockWebhookDelivery = `-- name: LockWebhookDelivery :one
+SELECT (processed_at IS NOT NULL)::boolean AS processed FROM webhook_deliveries
+ WHERE delivery_id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockWebhookDelivery(ctx context.Context, db DBTX, deliveryID string) (bool, error) {
+	row := db.QueryRow(ctx, lockWebhookDelivery, deliveryID)
+	var processed bool
+	err := row.Scan(&processed)
+	return processed, err
+}
+
 const softDeleteInstallation = `-- name: SoftDeleteInstallation :exec
 UPDATE installations SET deleted_at = now(), updated_at = now()
  WHERE github_id = $1

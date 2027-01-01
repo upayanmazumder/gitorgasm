@@ -11,6 +11,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/audit"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks/webhooksdb"
@@ -46,15 +47,27 @@ func (s *System) Finish(ctx context.Context, deliveryID, errText string) error {
 	return finishWebhookDelivery(ctx, s.pool, deliveryID, errText)
 }
 
-func (s *System) RevokeGitHubUser(ctx context.Context, githubID int64) error {
+// RevokeGitHubUser withdraws a user's sessions and grants and completes the delivery in one transaction.
+// A delivery that already completed changes nothing, so a retry cannot remove a later sign-in.
+func (s *System) RevokeGitHubUser(ctx context.Context, deliveryID string, githubID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		processed, err := queries.LockWebhookDelivery(ctx, tx, deliveryID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		if err != nil || processed {
+			return err
+		}
 		if err := queries.DeleteUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
 		if err := queries.DeleteSessionsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
-		return audit.Audit(ctx, tx, audit.AuditEvent{Action: "session.revoked_by_github", Target: fmt.Sprintf("github_user:%d", githubID)})
+		if err := audit.Audit(ctx, tx, audit.AuditEvent{Action: "session.revoked_by_github", Target: fmt.Sprintf("github_user:%d", githubID)}); err != nil {
+			return err
+		}
+		return finishWebhookDelivery(ctx, tx, deliveryID, "")
 	})
 }
 

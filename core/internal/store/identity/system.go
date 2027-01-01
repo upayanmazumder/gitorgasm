@@ -38,7 +38,7 @@ func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []
 		}
 		ids := make([]int64, 0, len(installations))
 		for i := range installations {
-			if err := tenancy.UpsertInstallation(ctx, tx, &installations[i]); err != nil {
+			if err := tenancy.PublishGrantedInstallation(ctx, tx, &installations[i]); err != nil {
 				return err
 			}
 			ids = append(ids, installations[i].ID)
@@ -60,7 +60,7 @@ func (s *System) PublishOAuth(ctx context.Context, user *models.User, installati
 		}
 		ids := make([]int64, 0, len(installations))
 		for i := range installations {
-			if err := tenancy.UpsertInstallation(ctx, tx, &installations[i]); err != nil {
+			if err := tenancy.PublishGrantedInstallation(ctx, tx, &installations[i]); err != nil {
 				return err
 			}
 			ids = append(ids, installations[i].ID)

@@ -189,6 +189,59 @@ func (q *Queries) ListUserOrganizations(ctx context.Context, db DBTX, userID int
 	return items, nil
 }
 
+const publishGrantedInstallation = `-- name: PublishGrantedInstallation :exec
+WITH account AS (
+	INSERT INTO accounts (github_id, login, type, avatar_url)
+	VALUES ($1::bigint, $2::text, $3::text, $4::text)
+	ON CONFLICT (github_id) DO UPDATE
+	   SET login = EXCLUDED.login, type = EXCLUDED.type, avatar_url = EXCLUDED.avatar_url, updated_at = now()
+	RETURNING github_id
+), installation AS (
+	INSERT INTO installations (github_id, account_id, repository_selection, permissions, suspended_at, events)
+	SELECT $5::bigint, account.github_id, $6::text,
+		$7::jsonb, $8::timestamptz, $9::jsonb FROM account
+	ON CONFLICT (github_id) DO UPDATE
+	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
+	       permissions = EXCLUDED.permissions, suspended_at = coalesce(installations.suspended_at, EXCLUDED.suspended_at),
+	       events = EXCLUDED.events, updated_at = now()
+	RETURNING github_id
+)
+INSERT INTO scoring_presets (installation_id, name, query, is_active)
+SELECT installation.github_id, 'Default', '{}'::jsonb,
+	NOT EXISTS (SELECT 1 FROM scoring_presets p WHERE p.installation_id = installation.github_id AND p.is_active)
+FROM installation
+ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
+	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active
+`
+
+type PublishGrantedInstallationParams struct {
+	AccountID           int64
+	Login               string
+	AccountType         string
+	AvatarUrl           string
+	InstallationID      int64
+	RepositorySelection string
+	Permissions         json.RawMessage
+	SuspendedAt         *time.Time
+	Events              json.RawMessage
+}
+
+// A grant check is not authoritative for lifecycle: it keeps a tombstone and may only add a suspension.
+func (q *Queries) PublishGrantedInstallation(ctx context.Context, db DBTX, arg PublishGrantedInstallationParams) error {
+	_, err := db.Exec(ctx, publishGrantedInstallation,
+		arg.AccountID,
+		arg.Login,
+		arg.AccountType,
+		arg.AvatarUrl,
+		arg.InstallationID,
+		arg.RepositorySelection,
+		arg.Permissions,
+		arg.SuspendedAt,
+		arg.Events,
+	)
+	return err
+}
+
 const suspendInstallation = `-- name: SuspendInstallation :exec
 UPDATE installations SET suspended_at = coalesce(suspended_at, $1::timestamptz), updated_at = now()
 WHERE github_id = $2::bigint AND deleted_at IS NULL
@@ -259,7 +312,8 @@ func (q *Queries) UpsertInstallation(ctx context.Context, db DBTX, arg UpsertIns
 
 const upsertUserInstallations = `-- name: UpsertUserInstallations :exec
 INSERT INTO user_installations (user_id, installation_id)
-SELECT $1::bigint, unnest($2::bigint[])
+SELECT $1::bigint, ids.id FROM unnest($2::bigint[]) AS ids(id)
+WHERE NOT EXISTS (SELECT FROM installations i WHERE i.github_id = ids.id AND i.deleted_at IS NOT NULL)
 ON CONFLICT (user_id, installation_id) DO UPDATE SET verified_at = now()
 `
 
@@ -268,6 +322,7 @@ type UpsertUserInstallationsParams struct {
 	InstallationIds []int64
 }
 
+// A removed installation gets no new grant.
 func (q *Queries) UpsertUserInstallations(ctx context.Context, db DBTX, arg UpsertUserInstallationsParams) error {
 	_, err := db.Exec(ctx, upsertUserInstallations, arg.UserID, arg.InstallationIds)
 	return err
