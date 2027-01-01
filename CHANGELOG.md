@@ -62,6 +62,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
   it could show the dates of newer activity that was not scored yet.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
+- An organization's sync status shows a waiting activity collection as queued. Before, an old,
+  abandoned collection could make it show failed or finished, with that collection's progress.
 - A score query with a date you chose, and the same query that uses the latest data, each keep
   showing their last result while new scores are prepared. Before, one of them could say scores
   were not ready.
@@ -109,6 +111,12 @@ Rules that `node scripts/changelog.mjs check` enforces:
   turned notifications on again.
 - Push alerts go only to the browser push service the device registered with. A push service
   that answers with a redirect counts as a failed delivery.
+- A device that has just turned notifications on again is no longer removed by the daily cleanup,
+  and a stopped or restarted server no longer counts against your devices.
+- The weekly digest still arrives when the server was busy or restarted on Monday, counts only
+  repositories where commits, merged pull requests or reviews happened, and leaves out repositories
+  removed from Gitorgasm.
+- Every new release gets its release note, also when several come out between two checks.
 
 ### Security
 
