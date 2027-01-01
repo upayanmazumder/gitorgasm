@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	// tracingFlushTimeout fits inside the pod grace period after SHUTDOWN_TIMEOUT (35s vs 25s+5s).
+	// tracingFlushTimeout runs after SHUTDOWN_TIMEOUT; the api grace period covers both with margin (see deploycheck).
 	tracingFlushTimeout = 5 * time.Second
 	apiScorerSlots      = 2
 	apiScorerWait       = 2 * time.Second

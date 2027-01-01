@@ -113,7 +113,7 @@ PgBouncer reads the api credentials from `API_DATABASE_URL`. The api uses it onc
 
 ## Deployment
 
-Argo CD Application `gitorgasm` (registered in `upayanmazumder/cluster`) reads `deploy/argocd` from `main` of this repository. Sync is automatic with prune and selfHeal. The first deploy was `upayanmazumder/cluster#77`. Status and open items are in `docs/architecture/implementation-roadmap.md` (Stage 1.5). The decision is ADR 0012.
+Argo CD Application `gitorgasm` (registered in `upayanmazumder/cluster`) reads `deploy/argocd` from `main` of this repository. Sync is automatic with prune and selfHeal. Generated ConfigMaps carry `PruneLast=true`, so Argo CD deletes a replaced one only after the rest of the sync is healthy; an old pod that restarts during a failed rollout still finds its ConfigMap. The first deploy was `upayanmazumder/cluster#77`. Status and open items are in `docs/architecture/implementation-roadmap.md` (Stage 1.5). The decision is ADR 0012.
 
 To change production:
 

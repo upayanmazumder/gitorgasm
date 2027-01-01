@@ -122,7 +122,7 @@ The api readiness only gates the Service. The worker has no Service, so its read
 4. The tracer provider flushes spans.
 5. All steps share one deadline `SHUTDOWN_TIMEOUT` (default `25s`, `internal/config/config.go`).
 
-**Verified** (manifests): `terminationGracePeriodSeconds` is 30 on `api` and 40 on `worker`. Both exceed `SHUTDOWN_TIMEOUT=25s` (ConfigMap `gitorgasm-core`). The worker gets more time because running jobs may need the full 25 s plus River shutdown.
+**Verified** (manifests): `terminationGracePeriodSeconds` is 40 on `api` and 40 on `worker`. Both exceed `SHUTDOWN_TIMEOUT=25s` (ConfigMap `gitorgasm-core`). The api budget is the 5 s `preStop` drain, then `SHUTDOWN_TIMEOUT`, then its own 5 s trace flush, plus 5 s margin; `core/internal/deploycheck` checks this sum. The worker gets more time because running jobs may need the full 25 s plus River shutdown.
 
 ## 6. Dashboards and alerts (Planned, Stage 1.5 / 6)
 
