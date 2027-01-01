@@ -15,7 +15,6 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	githubcontributions "github.com/upayanmazumder/gitorgasm/core/internal/github/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
-	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
@@ -162,13 +161,5 @@ func (w *Worker) wakeBy(ctx context.Context, client *river.Client[pgx.Tx], tx pg
 	if now := w.Now().UTC(); at.Before(now) {
 		at = now
 	}
-	job := queue.IngestIncremental{InstallationID: id}
-	queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, job.Kind(), queue.GitHub, at)
-	if err != nil || queued {
-		return err
-	}
-	opts := job.InsertOpts()
-	opts.ScheduledAt = at
-	_, err = client.InsertTx(ctx, tx, job, &opts)
-	return err
+	return execution.EnsureIncrementalWake(ctx, tx, client, id, at)
 }

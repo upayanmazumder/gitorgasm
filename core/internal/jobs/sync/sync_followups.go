@@ -87,8 +87,7 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 		if err != nil || !dirty {
 			return err
 		}
-		// Webhooks record dirtiness and enqueue independently in their own transaction.
-		_, err = client.InsertTx(ctx, tx, queue.IngestIncremental{InstallationID: id}, nil)
-		return err
+		// Webhooks record dirtiness and wake the drain independently in their own transaction.
+		return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 	})
 }
