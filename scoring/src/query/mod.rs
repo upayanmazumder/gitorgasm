@@ -65,17 +65,19 @@ impl ScoreQuery {
 ///     metadata: Metadata::default(),
 /// };
 /// let teams = [TeamDefinition {
+///     team_id: Some(7),
 ///     team_slug: "docs".into(),
 ///     team_name: "Docs".into(),
 ///     // An empty list allows no repositories; None would allow all of them.
 ///     repository_names: Some(vec![]),
 /// }];
 /// let members =
-///     [TeamMembership { user_id: 42, team_slug: "docs".into(), team_name: "Docs".into(), repository_names: None }];
+///     [TeamMembership { user_id: 42, team_id: Some(7), team_slug: "docs".into(), team_name: "Docs".into(), repository_names: None }];
 ///
 /// let boards = score(&[commit], &teams, &members, &ScoreQuery::default())?;
 /// assert_eq!(boards.contributors[0].user_login, "alice");
 /// assert_eq!(boards.repositories[0].repo_name, "acme/api");
+/// assert_eq!(boards.teams[0].team_id, Some(7));
 /// assert_eq!(boards.teams[0].member_count, 1);
 /// assert_eq!(boards.teams[0].totals.counts.commits, 0);
 /// # Ok::<(), gitorgasm_scoring::ScoringError>(())

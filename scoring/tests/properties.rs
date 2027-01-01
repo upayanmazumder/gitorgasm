@@ -152,6 +152,7 @@ fn teams_strategy() -> impl Strategy<Value = (Vec<TeamDefinition>, Vec<TeamMembe
                 .into_iter()
                 .enumerate()
                 .map(|(i, repos)| TeamDefinition {
+                    team_id: None,
                     team_slug: format!("team-{i}"),
                     team_name: format!("Team {i}"),
                     repository_names: repos.map(|r| r.into_iter().map(|n| format!("org/repo-{n}")).collect()),
@@ -163,6 +164,7 @@ fn teams_strategy() -> impl Strategy<Value = (Vec<TeamDefinition>, Vec<TeamMembe
                     let team = team % teams.len();
                     TeamMembership {
                         user_id,
+                        team_id: None,
                         team_slug: format!("team-{team}"),
                         team_name: format!("Team {team}"),
                         repository_names: None,

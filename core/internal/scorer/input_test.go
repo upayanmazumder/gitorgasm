@@ -58,9 +58,10 @@ func TestReadOnlyRetainsOneGenerationAcrossDirectoryAndEventReads(t *testing.T) 
 				}
 				return errors.New("team definition disappeared")
 			}
+			var teamID int64
 			var slug, name string
 			var repos []string
-			err = teams.Scan(&slug, &name, &repos)
+			err = teams.Scan(&teamID, &slug, &name, &repos)
 			teams.Close()
 			if err != nil {
 				return err

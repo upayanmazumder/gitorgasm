@@ -14,13 +14,16 @@ pub(super) fn build_teams(
     memberships: &[TeamMembership],
 ) -> (Vec<TeamEntry>, HashMap<i64, Vec<usize>>) {
     let mut teams: Vec<TeamEntry> = Vec::with_capacity(definitions.len());
-    let mut team_index: HashMap<&str, usize> = HashMap::new();
+    // Teams are keyed by GitHub team id, which a rename does not change.
+    let mut team_index: HashMap<(Option<i64>, &str), usize> = HashMap::new();
     let mut member_teams: HashMap<i64, Vec<usize>> = HashMap::new();
     for definition in definitions {
-        team_index.entry(definition.team_slug.as_str()).or_insert_with(|| {
+        let key = (definition.team_id, definition.team_slug.as_str());
+        team_index.entry(key).or_insert_with(|| {
             let index = teams.len();
             teams.push(TeamEntry {
                 row: TeamScore {
+                    team_id: definition.team_id,
                     team_slug: definition.team_slug.clone(),
                     team_name: definition.team_name.clone(),
                     member_count: 0,
@@ -36,10 +39,12 @@ pub(super) fn build_teams(
     }
     let defined_teams = teams.len();
     for membership in memberships {
-        let index = *team_index.entry(membership.team_slug.as_str()).or_insert_with(|| {
+        let key = (membership.team_id, membership.team_slug.as_str());
+        let index = *team_index.entry(key).or_insert_with(|| {
             let index = teams.len();
             teams.push(TeamEntry {
                 row: TeamScore {
+                    team_id: membership.team_id,
                     team_slug: membership.team_slug.clone(),
                     team_name: membership.team_name.clone(),
                     member_count: 0,

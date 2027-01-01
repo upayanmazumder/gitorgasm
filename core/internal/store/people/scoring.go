@@ -8,7 +8,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
-const scoringTeams = `SELECT t.slug, t.name,
+const scoringTeams = `SELECT t.github_id, t.slug, t.name,
 	COALESCE(array_agg(r.full_name ORDER BY r.full_name) FILTER (WHERE r.github_id IS NOT NULL), '{}'::text[])
 	FROM teams t
 	LEFT JOIN team_repositories tr ON tr.installation_id = t.installation_id AND tr.team_id = t.github_id
@@ -29,7 +29,7 @@ func WorkerScoringTeams(ctx context.Context, q store.DBTX, installationID int64)
 	WHERE t.installation_id = $1 GROUP BY t.github_id, t.slug, t.name ORDER BY t.slug`, installationID)
 }
 
-const scoringMemberships = `SELECT m.github_user_id, t.slug, t.name FROM team_memberships m
+const scoringMemberships = `SELECT m.github_user_id, t.github_id, t.slug, t.name FROM team_memberships m
 	JOIN teams t ON t.installation_id = m.installation_id AND t.github_id = m.team_id`
 
 // ScoringMemberships streams only stable real GitHub member IDs from the published mirror.

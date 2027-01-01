@@ -21,12 +21,14 @@ fn equal_timestamp_quotas_and_equal_scores_retain_input_and_definition_order() {
         signal(1, SignalType::Commit, "org/a", at),
     ];
     let definitions = ["z", "a"].map(|slug| TeamDefinition {
+        team_id: None,
         team_slug: slug.into(),
         team_name: slug.into(),
         repository_names: None,
     });
     let memberships = ["a", "z"].map(|slug| TeamMembership {
         user_id: 1,
+        team_id: None,
         team_slug: slug.into(),
         team_name: slug.into(),
         repository_names: None,

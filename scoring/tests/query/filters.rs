@@ -58,6 +58,7 @@ fn team_scores_use_filtered_signals_but_retain_membership_rows() {
     let at = "2026-01-06T10:00:00Z";
     let member = |user_id, team_slug: &str| TeamMembership {
         user_id,
+        team_id: None,
         team_slug: team_slug.into(),
         team_name: team_slug.into(),
         repository_names: None,

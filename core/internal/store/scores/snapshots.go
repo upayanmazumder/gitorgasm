@@ -208,7 +208,7 @@ func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation,
 	return data, err
 }
 
-// VisibleTeamsDigest identifies which teams the viewer may see. It changes when a team gains or
+// VisibleTeamsDigest identifies which team ids the viewer may see. It changes when a team gains or
 // loses secret privacy, or when the viewer's membership or owner role changes, none of which
 // advance the scoring state.
 func VisibleTeamsDigest(ctx context.Context, q store.DBTX, installationID, userID, viewerGitHubID int64) (string, error) {

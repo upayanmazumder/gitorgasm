@@ -18,8 +18,8 @@ func TestSecretTeamsAreVisibleOnlyToTheirMembersAndOwners(t *testing.T) {
 		VALUES(10,1,1,now(),now(),3);
 		INSERT INTO score_snapshots(installation_id,generation,query_key,result) VALUES(10,1,'default',
 		'{"contributors":[],"repositories":[],"teams":[
-			{"teamSlug":"open","teamName":"Open","memberCount":1,"score":2,"rank":1,"counts":{},"breakdown":{}},
-			{"teamSlug":"hidden","teamName":"Hidden","memberCount":1,"score":1,"rank":2,"counts":{},"breakdown":{}}]}');
+			{"teamId":50,"teamSlug":"open","teamName":"Open","memberCount":1,"score":2,"rank":1,"counts":{},"breakdown":{}},
+			{"teamId":51,"teamSlug":"hidden","teamName":"Hidden","memberCount":1,"score":1,"rank":2,"counts":{},"breakdown":{}}]}');
 		INSERT INTO teams(installation_id,github_id,slug,name,privacy) VALUES
 			(10,50,'open','Open','closed'),(10,51,'hidden','Hidden','secret');
 		INSERT INTO organization_members(installation_id,github_user_id,login,role) VALUES

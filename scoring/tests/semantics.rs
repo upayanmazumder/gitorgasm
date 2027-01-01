@@ -30,21 +30,25 @@ fn balanced_defaults_reward_review_and_pr_without_double_scoring_across_views() 
     ];
     let teams = vec![
         TeamDefinition {
+            team_id: None,
             team_slug: "dev".into(),
             team_name: "Developers".into(),
             repository_names: Some(vec!["org/api".into()]),
         },
         TeamDefinition {
+            team_id: None,
             team_slug: "other".into(),
             team_name: "Other repository".into(),
             repository_names: Some(vec!["other/api".into()]),
         },
         TeamDefinition {
+            team_id: None,
             team_slug: "unassigned".into(),
             team_name: "No repositories".into(),
             repository_names: Some(vec![]),
         },
         TeamDefinition {
+            team_id: None,
             team_slug: "empty".into(),
             team_name: "No members".into(),
             repository_names: Some(vec!["org/api".into()]),
@@ -53,6 +57,7 @@ fn balanced_defaults_reward_review_and_pr_without_double_scoring_across_views() 
     let memberships =
         [(1, "dev"), (2, "dev"), (1, "dev"), (1, "other"), (1, "unassigned")].map(|(user_id, slug)| TeamMembership {
             user_id,
+            team_id: None,
             team_slug: slug.into(),
             team_name: "Membership name must not replace definition".into(),
             repository_names: None,
@@ -155,6 +160,7 @@ fn utc_day_month_rollovers_reset_quotas_and_first_activity_multipliers() {
     ];
     let membership = TeamMembership {
         user_id: 1,
+        team_id: None,
         team_slug: "dev".into(),
         team_name: "Development".into(),
         repository_names: None,

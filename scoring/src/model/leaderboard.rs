@@ -34,6 +34,9 @@ pub struct RepositoryScore {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TeamDefinition {
+    /// GitHub team id, copied into the team row.
+    #[serde(default)]
+    pub team_id: Option<i64>,
     /// Team slug.
     pub team_slug: String,
     /// Team display name.
@@ -49,6 +52,9 @@ pub struct TeamDefinition {
 pub struct TeamMembership {
     /// Member's GitHub user id.
     pub user_id: i64,
+    /// GitHub team id, copied into the team row.
+    #[serde(default)]
+    pub team_id: Option<i64>,
     /// Team slug.
     pub team_slug: String,
     /// Team display name.
@@ -64,6 +70,9 @@ pub struct TeamMembership {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamScore {
+    /// GitHub team id that readers authorize the row by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<i64>,
     /// Team slug.
     pub team_slug: String,
     /// Team name.

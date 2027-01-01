@@ -533,7 +533,8 @@ WITH snap AS (
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
 	WHERE ss.installation_id = $2 AND ss.generation = $3 AND ss.query_key = $4
 ), visible_teams AS (
-	SELECT t.slug FROM teams t
+	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
+	SELECT to_jsonb(t.github_id) AS team_id FROM teams t
 	WHERE t.installation_id = $2 AND (t.privacy <> 'secret'
 		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
 			AND m.team_id = t.github_id AND m.github_user_id = $5)
@@ -541,9 +542,9 @@ WITH snap AS (
 			AND o.github_user_id = $5 AND o.role = 'admin'))
 )
 SELECT jsonb_set(snap.result, '{teams}', COALESCE((
-	SELECT jsonb_agg(v.value ORDER BY v.ord)
+	SELECT jsonb_agg(v.value - 'teamId' ORDER BY v.ord)
 	FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
-	WHERE v.value->>'teamSlug' IN (SELECT slug FROM visible_teams)), '[]'::jsonb))::jsonb AS result
+	WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams)), '[]'::jsonb))::jsonb AS result
 FROM snap
 `
 
@@ -574,7 +575,8 @@ WITH snap AS (
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
 	WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
 ), visible_teams AS (
-	SELECT t.slug FROM teams t
+	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
+	SELECT to_jsonb(t.github_id) AS team_id FROM teams t
 	WHERE t.installation_id = $4 AND (t.privacy <> 'secret'
 		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
 			AND m.team_id = t.github_id AND m.github_user_id = $7)
@@ -591,7 +593,7 @@ WITH snap AS (
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
 	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $9::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
-	WHERE ($9::text <> 'teams' OR a.value->>'teamSlug' IN (SELECT slug FROM visible_teams))
+	WHERE ($9::text <> 'teams' OR a.value->'teamId' IN (SELECT team_id FROM visible_teams))
 		AND ($10::text = '' OR CASE $9::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $10 ESCAPE '\'
 		WHEN 'repositories' THEN a.value->>'repoName' ILIKE $10 ESCAPE '\'
@@ -606,13 +608,13 @@ WITH snap AS (
 		m.ord) AS pos
 	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+SELECT COALESCE((SELECT jsonb_agg(p.value - 'teamId' ORDER BY p.pos)
 		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
 	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
 	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
 	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
 	(SELECT count(*) FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) AS v(value)
-		WHERE v.value->>'teamSlug' IN (SELECT slug FROM visible_teams))::bigint AS teams,
+		WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams))::bigint AS teams,
 	snap.provisional
 FROM snap
 `
@@ -858,7 +860,7 @@ func (q *Queries) UpsertScoringPreset(ctx context.Context, db DBTX, arg UpsertSc
 }
 
 const visibleTeamsDigest = `-- name: VisibleTeamsDigest :one
-SELECT COALESCE(md5(string_agg(t.slug, ',' ORDER BY t.slug)), '')::text AS digest
+SELECT COALESCE(md5(string_agg(t.github_id::text, ',' ORDER BY t.github_id)), '')::text AS digest
 FROM teams t
 JOIN user_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = $1
 WHERE t.installation_id = $2 AND (t.privacy <> 'secret'
@@ -897,7 +899,10 @@ func (q *Queries) WorkerActiveRules(ctx context.Context, db DBTX, installationID
 const workerDefaultBoardsUnchanged = `-- name: WorkerDefaultBoardsUnchanged :one
 SELECT COALESCE((SELECT ss.result->'contributors' IS NOT DISTINCT FROM ($1::jsonb)->'contributors'
 		AND ss.result->'repositories' IS NOT DISTINCT FROM ($1::jsonb)->'repositories'
-		AND ss.result->'teams' IS NOT DISTINCT FROM ($1::jsonb)->'teams'
+		-- Team ids are provenance, not board content, so a board first stored with them is unchanged.
+		AND (SELECT jsonb_agg(t.value - 'teamId' ORDER BY t.ord) FROM jsonb_array_elements(COALESCE(ss.result->'teams', '[]')) WITH ORDINALITY AS t(value, ord))
+			IS NOT DISTINCT FROM (SELECT jsonb_agg(t.value - 'teamId' ORDER BY t.ord)
+			FROM jsonb_array_elements(COALESCE(($1::jsonb)->'teams', '[]')) WITH ORDINALITY AS t(value, ord))
 	FROM score_snapshots ss
 	WHERE ss.installation_id = $2 AND ss.query_key = 'default' AND ss.generation <= $3::bigint
 	ORDER BY ss.generation DESC LIMIT 1), false)::boolean AS unchanged
