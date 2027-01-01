@@ -65,3 +65,30 @@ func LoadPublicSnapshotPage(ctx context.Context, q store.DBTX, installationID, g
 	}
 	return row.BoardRows, row.Total, PublicBoardCounts{Contributors: row.Contributors, Repositories: row.Repositories}, true, nil
 }
+
+// WithPublicActivity adds the overview's activity to a public board scored from the same input.
+func WithPublicActivity(result json.RawMessage, activity any) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(result, &fields); err != nil {
+		return nil, err
+	}
+	summary, err := json.Marshal(activity)
+	if err != nil {
+		return nil, err
+	}
+	fields["activity"] = summary
+	return json.Marshal(fields)
+}
+
+// PublicActivity returns the activity stored with the generation's public board. found is false
+// when that board does not exist or was stored without it.
+func PublicActivity(ctx context.Context, q store.DBTX, installationID, generation int64) (activity json.RawMessage, found bool, err error) {
+	activity, err = queries.PublicSnapshotActivity(ctx, q, scoresdb.PublicSnapshotActivityParams{InstallationID: installationID, Generation: generation})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return activity, len(activity) > 0 && string(activity) != "null", nil
+}

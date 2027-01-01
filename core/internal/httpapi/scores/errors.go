@@ -15,6 +15,9 @@ import (
 
 var errScoresPending = errors.New("current score snapshot is pending")
 
+// scoringInputRetryAfter is the advised wait after another change held the organization's scoring input.
+const scoringInputRetryAfter = 5 * time.Second
+
 // rateLimitedError means the caller spent its allowance of new score calculations.
 type rateLimitedError struct{ retry time.Duration }
 
@@ -27,6 +30,9 @@ func (s *Handler) scoreError(w http.ResponseWriter, r *http.Request, err error) 
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrScoringInputBusy):
+		w.Header().Set("Retry-After", strconv.Itoa(int(scoringInputRetryAfter/time.Second)))
+		response.Error(w, r, http.StatusServiceUnavailable, "scoring_input_busy", "another change to this organization's scores is in progress; retry shortly")
 	case errors.Is(err, errScoresPending):
 		response.Error(w, r, http.StatusServiceUnavailable, "scores_pending", "the current scores are not ready")
 	case errors.Is(err, store.ErrNotFound):

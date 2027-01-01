@@ -682,6 +682,24 @@ func TestAdministrationDurableCancellationBetweenTargets(t *testing.T) {
 	f.user("second", 21, "User")
 	a := newAdminFixture(t, f)
 	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
+	// As in production, a live River job backs the running operation, so cancellation reaches the worker.
+	err := store.WithInstallation(t.Context(), a.pool, a.userID, instID, func(tx pgx.Tx) error {
+		client, err := queue.NewInsertClient(a.pool)
+		if err != nil {
+			return err
+		}
+		job, err := client.InsertTx(t.Context(), tx, queue.AdministerOrganization{OperationID: id, InstallationID: instID}, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(t.Context(), `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() WHERE id = $1`, job.Job.ID); err != nil {
+			return err
+		}
+		return adminstore.SetJobID(t.Context(), tx, id, job.Job.ID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.onWrite = func(string) {
 		err := pgx.BeginFunc(t.Context(), a.pool, func(tx pgx.Tx) error {
 			_, err := adminstore.CancelOperation(t.Context(), tx, a.userID, instID, id, "cancel-fixture")
