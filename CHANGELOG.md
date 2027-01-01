@@ -112,6 +112,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 
 - Public data policies in the database now allow reading only, never writing.
 - Job errors, logs and traces now record fixed reasons and the host of a URL only.
+- Gitorgasm now deletes the contents of processed GitHub events 3 days after they arrive, instead
+  of keeping them for 14 days.
 - Updated semver, minimatch and Vite in the build and test tools to versions without known
   vulnerabilities.
 
