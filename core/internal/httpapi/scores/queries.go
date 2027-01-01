@@ -137,8 +137,7 @@ func (s *Handler) snapshotAttempt(ctx context.Context, id, userID int64, decoded
 		if isDefaultPresetQuery(decoded) {
 			run.ref.Key = "default"
 		} else {
-			sum := sha256.Sum256(query)
-			run.ref.Key = hex.EncodeToString(sum[:])
+			run.ref.Key = snapshotKey(effective, query)
 			run.ref.RequestKey = requestKey(effective)
 		}
 		exists, err := scores.SnapshotExists(ctx, tx, id, run.ref.Generation, userID, run.ref.Key)
@@ -230,6 +229,15 @@ func effectiveQuery(ctx context.Context, tx pgx.Tx, id, userID int64, decoded sc
 	maps.Copy(effective, decoded)
 	effective["rules"] = rules
 	return effective, nil
+}
+
+// snapshotKey keeps a request-anchored preset apart from the same preset anchored at the watermark.
+func snapshotKey(effective scoreQuery, anchored []byte) string {
+	sum := sha256.Sum256(anchored)
+	if period, ok := effective["period"].(map[string]any); ok && period["kind"] == "preset" && period["as_of"] != nil {
+		sum = sha256.Sum256(append([]byte("fixed:"), anchored...))
+	}
+	return hex.EncodeToString(sum[:])
 }
 
 // requestKey identifies an effective query across generations: the same request asked again

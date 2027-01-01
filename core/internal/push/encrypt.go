@@ -21,6 +21,29 @@ const pointLen = 65
 // maxPayload keeps plaintext, the delimiter, and the 16-byte tag inside one record.
 const maxPayload = recordSize - 16 - 1
 
+// ValidateKeys checks a subscription's unpadded base64url keys: p256dh must be an uncompressed
+// point on P-256 and auth a 16-byte secret.
+func ValidateKeys(p256dh, auth string) error {
+	_, _, err := receiverKeys(p256dh, auth)
+	return err
+}
+
+func receiverKeys(p256dh, auth string) (*ecdh.PublicKey, []byte, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(p256dh)
+	if err != nil || len(raw) != pointLen {
+		return nil, nil, errors.New("push: p256dh must be 65 bytes of unpadded base64url")
+	}
+	secret, err := base64.RawURLEncoding.DecodeString(auth)
+	if err != nil || len(secret) != 16 {
+		return nil, nil, errors.New("push: auth must be 16 bytes of unpadded base64url")
+	}
+	receiver, err := ecdh.P256().NewPublicKey(raw)
+	if err != nil {
+		return nil, nil, errors.New("push: p256dh is not a P-256 point")
+	}
+	return receiver, secret, nil
+}
+
 // encrypt implements RFC 8291 over RFC 8188 aes128gcm with one record. salt must be 16 random bytes
 // and serverKey a fresh P-256 key; tests pass the RFC 8291 example values.
 func encrypt(sub Subscription, payload, salt []byte, serverKey *ecdh.PrivateKey) ([]byte, error) {
@@ -30,18 +53,11 @@ func encrypt(sub Subscription, payload, salt []byte, serverKey *ecdh.PrivateKey)
 	if len(salt) != 16 {
 		return nil, errors.New("push: salt must be 16 bytes")
 	}
-	uaPublic, err := base64.RawURLEncoding.DecodeString(sub.P256dh)
+	receiver, auth, err := receiverKeys(sub.P256dh, sub.Auth)
 	if err != nil {
-		return nil, errors.New("push: p256dh is not unpadded base64url")
+		return nil, err
 	}
-	auth, err := base64.RawURLEncoding.DecodeString(sub.Auth)
-	if err != nil || len(auth) != 16 {
-		return nil, errors.New("push: auth must be 16 bytes of unpadded base64url")
-	}
-	receiver, err := ecdh.P256().NewPublicKey(uaPublic)
-	if err != nil {
-		return nil, errors.New("push: p256dh is not a P-256 point")
-	}
+	uaPublic := receiver.Bytes()
 	secret, err := serverKey.ECDH(receiver)
 	if err != nil {
 		return nil, fmt.Errorf("push: ecdh: %w", err)

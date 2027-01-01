@@ -73,3 +73,22 @@ func TestOAuthErrorsDoNotLeakResponseCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestTruncatedResponseKeepsItsStatus(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "4096")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"access_token":"private-token"`))
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}))
+		client := New(&config.GitHub{WebBaseURL: server.URL, APIBaseURL: "http://unused.invalid", ClientID: "client", ClientSecret: "secret", RequestTimeout: time.Second})
+		_, err := client.RefreshUserToken(t.Context(), "old-refresh")
+		server.Close()
+		var api *APIError
+		if !errors.As(err, &api) || api.Status != status || api.Kind != KindTransient || api.OAuthCode != "" || strings.Contains(err.Error(), "private-token") {
+			t.Fatalf("status %d truncated body = %#v, want a transient error that keeps the status", status, err)
+		}
+	}
+}

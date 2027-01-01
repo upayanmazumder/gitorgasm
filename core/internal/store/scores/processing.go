@@ -45,7 +45,8 @@ func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, user
 	err := q.QueryRow(ctx, processingStatusSQL, installationID, userID,
 		queue.IngestionTimeout.Seconds(), queue.ScoringTimeout.Seconds(),
 		queue.IngestContributions{}.Kind(), queue.IngestIncremental{}.Kind(), queue.ScoreOrganization{}.Kind(),
-		contributions.InputVersion, queue.IngestRepository{}.Kind(), queue.ScoreProvisional{}.Kind()).
+		contributions.InputVersion, queue.IngestRepository{}.Kind(), queue.ScoreProvisional{}.Kind(),
+		contributions.ResumeCutoff(time.Now())).
 		Scan(&out.Ingestion.State, &out.Ingestion.RetryAt, &out.Scoring.State, &out.Scoring.RetryAt,
 			&hasFullRun, &progress.Completed, &progress.Total, &out.ActiveRepositories)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -73,7 +74,7 @@ func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, user
 
 // River's 1h rescue window is not a retry schedule. Running rows stay recovering after the worker timeout
 // until River reschedules or finalizes them. A scheduled checkpoint is not a failed attempt.
-// The oldest compatible open run owns ingestion. The other job kind snoozes until it finishes.
+// The oldest run the worker would resume owns ingestion (GetPendingRunKind). The other job kind snoozes until it finishes.
 const processingStatusSQL = `WITH tenant AS (
 	SELECT i.github_id, s.generation, s.scored_generation, s.last_ingested_at, s.last_failed_at,
 		s.input_provisional, s.provisional_bucket,
@@ -84,6 +85,9 @@ const processingStatusSQL = `WITH tenant AS (
 		SELECT cr.id, cr.source_repository_id, CASE WHEN cr.source_scope IS NULL THEN $5::text ELSE $6::text END AS kind
 		FROM contribution_runs cr
 		WHERE cr.installation_id = i.github_id AND cr.input_version = $8 AND cr.completed_at IS NULL
+			AND cr.started_at >= $11 AND (cr.source_repository_id IS NULL OR EXISTS (
+				SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id
+					AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
 		ORDER BY cr.id LIMIT 1
 	) owner ON true
 	WHERE i.github_id = $1 AND i.deleted_at IS NULL
@@ -121,10 +125,11 @@ const processingStatusSQL = `WITH tenant AS (
 		retry_at NULLS FIRST, (state = 'queued') DESC
 )
 SELECT COALESCE(ingestion.state, CASE
-		WHEN full_run.id IS NOT NULL OR t.last_failed_at IS NOT NULL OR EXISTS (
-			SELECT FROM contribution_runs cr JOIN repositories r ON r.github_id = cr.source_repository_id
-				AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL
-			WHERE cr.installation_id = t.github_id AND cr.completed_at IS NULL
+		WHEN t.last_failed_at IS NOT NULL OR EXISTS (
+			SELECT FROM contribution_runs cr
+			WHERE cr.installation_id = t.github_id AND cr.completed_at IS NULL AND (cr.source_scope IS NULL OR EXISTS (
+				SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id
+					AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
 		) OR EXISTS (
 			SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id
 				AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
@@ -140,6 +145,7 @@ LEFT JOIN current_jobs scoring ON scoring.scoring
 LEFT JOIN LATERAL (
 	SELECT cr.id FROM contribution_runs cr
 	WHERE cr.installation_id = t.github_id AND cr.completed_at IS NULL AND cr.source_scope IS NULL
+		AND cr.input_version = $8 AND cr.started_at >= $11
 	ORDER BY cr.id DESC LIMIT 1
 ) full_run ON true
 CROSS JOIN LATERAL (

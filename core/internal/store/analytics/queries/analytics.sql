@@ -142,13 +142,23 @@ WHERE e.installation_id = sqlc.arg(installation_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 GROUP BY e.user_id ORDER BY count(*) DESC, e.user_id LIMIT 10;
 
--- name: LastActivityDay :one
+-- name: OrganizationLastActivityDay :one
+-- Organization and contributor reads are separate so a cached generic plan keeps the contributor's index.
 SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
-WHERE d.installation_id = sqlc.arg(installation_id) AND (sqlc.arg(contributor_id)::bigint = 0 OR d.user_id = sqlc.arg(contributor_id))
+WHERE d.installation_id = sqlc.arg(installation_id)
+ORDER BY d.day DESC LIMIT 1;
+
+-- name: ContributorLastActivityDay :one
+SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
+FROM contribution_daily_rollups d
+JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE d.installation_id = sqlc.arg(installation_id) AND d.user_id = sqlc.arg(contributor_id)
 ORDER BY d.day DESC LIMIT 1;
 
 -- name: ContributorLogin :one
@@ -168,7 +178,7 @@ SELECT candidate.login::text AS login FROM (
 ) candidate
 ORDER BY priority, occurred_at DESC, repository_id DESC, event_id DESC LIMIT 1;
 
--- name: ReadTotals :many
+-- name: ReadOrganizationTotals :many
 SELECT e.kind, count(*)::bigint AS event_count,
 	COALESCE(sum((e.metadata->>'additions')::bigint), 0)::bigint AS additions,
 	COALESCE(sum((e.metadata->>'deletions')::bigint), 0)::bigint AS deletions
@@ -177,7 +187,19 @@ JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE e.installation_id = sqlc.arg(installation_id)
-	AND (sqlc.arg(contributor_id)::bigint = 0 OR e.user_id = sqlc.arg(contributor_id))
+	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
+GROUP BY e.kind;
+
+-- name: ReadContributorTotals :many
+SELECT e.kind, count(*)::bigint AS event_count,
+	COALESCE(sum((e.metadata->>'additions')::bigint), 0)::bigint AS additions,
+	COALESCE(sum((e.metadata->>'deletions')::bigint), 0)::bigint AS deletions
+FROM contribution_events e
+JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE e.installation_id = sqlc.arg(installation_id)
+	AND e.user_id = sqlc.arg(contributor_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 GROUP BY e.kind;
 
@@ -186,33 +208,30 @@ SELECT count(*)::bigint FROM repositories r
 JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
 WHERE r.installation_id = sqlc.arg(installation_id) AND r.deleted_at IS NULL AND NOT r.private;
 
--- name: CountPublicActiveContributors :one
-SELECT count(DISTINCT e.user_id)::bigint
-FROM contribution_events e
-JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
-JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-WHERE e.installation_id = sqlc.arg(installation_id)
-	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz;
-
--- name: PublicTopContributors :many
-SELECT e.user_id,
-	(array_agg(e.user_login ORDER BY e.occurred_at DESC, e.repository_id DESC, e.event_id DESC))[1]::text AS user_login,
-	count(*)::bigint AS event_count
-FROM contribution_events e
-JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
-JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-WHERE e.installation_id = sqlc.arg(installation_id)
-	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
-GROUP BY e.user_id ORDER BY count(*) DESC, e.user_id LIMIT 10;
-
--- name: ReadPublicTotals :many
-SELECT e.kind, count(*)::bigint AS event_count
-FROM contribution_events e
-JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
-JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-WHERE e.installation_id = sqlc.arg(installation_id)
-	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
-GROUP BY e.kind;
+-- name: PublicActivity :one
+-- One authorized, time-bounded scan feeds every aggregate, so row visibility runs once per event.
+WITH events AS MATERIALIZED (
+	SELECT e.user_id, e.user_login, e.kind, e.occurred_at, e.repository_id, e.event_id
+	FROM contribution_events e
+	JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL AND NOT r.private
+	JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
+	WHERE e.installation_id = sqlc.arg(installation_id)
+		AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
+), kinds AS (
+	SELECT kind, count(*)::bigint AS event_count FROM events GROUP BY kind
+), contributors AS (
+	SELECT user_id, count(*)::bigint AS event_count,
+		(array_agg(user_login ORDER BY occurred_at DESC, repository_id DESC, event_id DESC))[1]::text AS user_login
+	FROM events GROUP BY user_id
+), top AS (
+	SELECT user_id, user_login, event_count FROM contributors ORDER BY event_count DESC, user_id LIMIT 10
+)
+SELECT (SELECT count(*) FROM contributors)::bigint AS active_contributors,
+	COALESCE((SELECT array_agg(kind ORDER BY kind) FROM kinds), '{}')::text[] AS kinds,
+	COALESCE((SELECT array_agg(event_count ORDER BY kind) FROM kinds), '{}')::bigint[] AS kind_counts,
+	COALESCE((SELECT array_agg(user_id ORDER BY event_count DESC, user_id) FROM top), '{}')::bigint[] AS top_user_ids,
+	COALESCE((SELECT array_agg(user_login ORDER BY event_count DESC, user_id) FROM top), '{}')::text[] AS top_user_logins,
+	COALESCE((SELECT array_agg(event_count ORDER BY event_count DESC, user_id) FROM top), '{}')::bigint[] AS top_event_counts;
 
 -- name: SearchContributors :many
 -- All-time contributors whose current or any earlier login contains search, busiest first.

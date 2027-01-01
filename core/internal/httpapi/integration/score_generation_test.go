@@ -87,6 +87,7 @@ func TestScoringGenerationAdvanceDiscardsPausedResults(t *testing.T) {
 					req := httptest.NewRequest(http.MethodPost, "/v1/organizations/acme/scores/query", strings.NewReader(`{"filter":{"excludeBots":true}}`))
 					req.AddCookie(&http.Cookie{Name: "__Host-gitorgasm_session", Value: session})
 					req.Header.Set("Origin", appOrigin)
+					req.Header.Set("Content-Type", "application/json")
 					rec := httptest.NewRecorder()
 					h.srv.ServeHTTP(rec, req)
 					done <- rec

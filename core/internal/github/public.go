@@ -49,11 +49,28 @@ func (a TokenAPI) PublicMemberCount(ctx context.Context, org string, maxPages in
 	return count, false, nil
 }
 
-// Releases calls GET /repos/{owner}/{repo}/releases (repos/list-releases), newest first.
-// perPage is clamped to the documented 1-100 range.
-func (a TokenAPI) Releases(ctx context.Context, owner, repo string, perPage int) ([]models.Release, error) {
+// Releases calls GET /repos/{owner}/{repo}/releases (repos/list-releases), newest first, 100 per page.
+// After each page more decides whether to read the next one; at most maxPages pages are read.
+func (a TokenAPI) Releases(ctx context.Context, owner, repo string, maxPages int,
+	more func(page []models.Release) (bool, error)) ([]models.Release, error) {
+	path := fmt.Sprintf("/repos/%s/%s/releases?per_page=100", url.PathEscape(owner), url.PathEscape(repo))
+	seen := make(map[string]struct{})
 	var out []models.Release
-	path := fmt.Sprintf("/repos/%s/%s/releases?per_page=%d", url.PathEscape(owner), url.PathEscape(repo), min(max(perPage, 1), 100))
-	_, err := a.GetPage(ctx, path, "repos/list-releases", &out)
-	return out, err
+	for page := 0; path != "" && page < maxPages; page++ {
+		if _, ok := seen[path]; ok {
+			return nil, fmt.Errorf("github repos/list-releases: pagination loop")
+		}
+		seen[path] = struct{}{}
+		var releases []models.Release
+		next, err := a.GetPage(ctx, path, "repos/list-releases", &releases)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, releases...)
+		if ok, err := more(releases); err != nil || !ok {
+			return out, err
+		}
+		path = next
+	}
+	return out, nil
 }
