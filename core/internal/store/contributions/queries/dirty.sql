@@ -69,3 +69,22 @@ AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision
 -- name: DeleteUnpublishedDirtyRun :exec
 DELETE FROM contribution_runs WHERE id = sqlc.arg(run_id) AND installation_id = sqlc.arg(installation_id)
 AND source_repository_id = sqlc.arg(repository_id)::bigint AND source_scope = sqlc.arg(source_scope)::text AND dirty_revision = sqlc.arg(revision)::bigint AND completed_at IS NULL;
+
+-- name: LockDirtySourceRevision :one
+SELECT event_time, requested_at FROM contribution_dirty_sources
+WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
+AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint FOR UPDATE;
+
+-- name: EnsureDirtySourceCovers :exec
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, requested_at, event_time)
+SELECT i.github_id, r.github_id, sqlc.arg(source_scope)::text, sqlc.arg(requested_at)::timestamptz, sqlc.arg(event_time)::timestamptz
+FROM installations i JOIN repositories r ON r.installation_id = i.github_id
+WHERE i.github_id = sqlc.arg(installation_id) AND r.github_id = sqlc.arg(repository_id)::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
+ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = contribution_dirty_sources.revision + 1,
+event_time = EXCLUDED.event_time
+WHERE contribution_dirty_sources.event_time < EXCLUDED.event_time;
+
+-- name: DirtySourceCovers :one
+SELECT EXISTS (SELECT 1 FROM contribution_dirty_sources WHERE installation_id = sqlc.arg(installation_id)
+AND repository_id = sqlc.arg(repository_id)::bigint AND source_scope = sqlc.arg(source_scope)::text
+AND event_time >= sqlc.arg(event_time)::timestamptz)::boolean;

@@ -2,8 +2,10 @@ package contributions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
@@ -40,7 +42,11 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 				p.cursor.ItemID = number(issue.Number)
 			}
 			if err := p.collectIssue(ctx, issue.Number); err != nil {
-				return false, err
+				// A listed issue that became a pull request belongs to the pull phase; keep the pass going.
+				if _, ok := errors.AsType[*WrongKindError](err); !ok {
+					return false, err
+				}
+				p.resetItem()
 			}
 		}
 		if next != "" {
@@ -54,12 +60,37 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 	})
 }
 
+// WrongKindError reports an issue source that is a pull request of the same repository and number.
+type WrongKindError struct {
+	Scope      string
+	Equivalent string
+}
+
+func (e *WrongKindError) Error() string {
+	return "github contributions: source " + e.Scope + " is " + e.Equivalent
+}
+
+// ownRepositoryURL reports whether an issues/get repository_url names this pass's repository.
+func (p *contributionPass) ownRepositoryURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	// An Enterprise API base adds a path prefix before /repos/; nothing else may precede it.
+	path, base := strings.ToLower(u.EscapedPath()), strings.ToLower(p.base)
+	prefix, ok := strings.CutSuffix(path, base)
+	return ok && !strings.Contains(prefix+"/", "/repos/")
+}
+
 // collectIssue reads issues/get, including when a delayed webhook names old history.
 func (p *contributionPass) collectIssue(ctx context.Context, id int64) error {
 	if p.cursor.NestedStep == "" || p.cursor.NestedStep == "detail" {
 		var issue models.ContributionIssue
 		if _, err := p.api.GetPage(ctx, p.base+"/issues/"+number(id), "issues/get", &issue); err != nil {
 			return err
+		}
+		if issue.PullRequest != nil && issue.ID > 0 && issue.Number == id && p.ownRepositoryURL(issue.RepositoryURL) {
+			return &WrongKindError{Scope: "issue:" + number(id), Equivalent: "pull:" + number(id)}
 		}
 		if issue.ID <= 0 || issue.Number != id || issue.CreatedAt.IsZero() || issue.UpdatedAt.IsZero() || issue.PullRequest != nil {
 			return fmt.Errorf("github issues: invalid detail")

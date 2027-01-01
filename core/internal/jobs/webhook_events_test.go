@@ -27,6 +27,9 @@ func TestWebhookEventsEnqueueTheirFollowUp(t *testing.T) {
 		{"repository", "repository", `{"action":"renamed","installation":{"id":10}}`, []string{"sync_installation"}, ""},
 		{"pull request", "pull_request", `{"action":"opened","installation":{"id":10},"repository":{"id":999},"pull_request":{"number":5}}`, []string{"ingest_incremental"}, "pull:5"},
 		{"issue", "issues", `{"action":"opened","installation":{"id":10},"repository":{"id":999},"issue":{"number":7}}`, []string{"ingest_incremental"}, "issue:7"},
+		{"issue with a null pull request marker", "issues", `{"action":"labeled","installation":{"id":10},"repository":{"id":999},"issue":{"number":7,"pull_request":null}}`, []string{"ingest_incremental"}, "issue:7"},
+		{"issues event on a pull request", "issues", `{"action":"milestoned","installation":{"id":10},"repository":{"id":999},"issue":{"number":40,"pull_request":{"url":"https://api.github.com/repos/acme/removed/pulls/40"}}}`, []string{"ingest_incremental"}, "pull:40"},
+		{"issues event with an empty pull request marker", "issues", `{"action":"assigned","installation":{"id":10},"repository":{"id":999},"issue":{"number":41,"pull_request":{}}}`, []string{"ingest_incremental"}, "pull:41"},
 		{"push off the default branch", "push", `{"installation":{"id":10},"repository":{"id":999},"ref":"refs/heads/topic"}`, nil, ""},
 		{"ping", "ping", `{"installation":{"id":10}}`, nil, ""},
 	} {

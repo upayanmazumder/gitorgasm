@@ -1,7 +1,9 @@
 package webhook
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
@@ -18,6 +20,13 @@ type webhookObject struct {
 	ID        int64     `json:"id"`
 	Number    int64     `json:"number"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// PullRequest is present on an issues-event object that is a pull request.
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+// isPullRequest reports a JSON object marker; a missing, null or non-object value is not one.
+func (o *webhookObject) isPullRequest() bool {
+	return bytes.HasPrefix(bytes.TrimSpace(o.PullRequest), []byte("{"))
 }
 
 // dirtyContribution uses the documented push/pull_request/review/comment/issue
@@ -53,7 +62,11 @@ func (w *Worker) dirtyContribution(ctx context.Context, tx pgx.Tx, client *river
 		if object == nil || object.Number <= 0 {
 			return nil
 		}
+		// GitHub sends issues events for pull requests too (for example a milestone change).
 		scope = "issue:" + strconv.FormatInt(object.Number, 10)
+		if object.isPullRequest() {
+			scope = "pull:" + strconv.FormatInt(object.Number, 10)
+		}
 	case "issue_comment", "pull_request_review_comment":
 		object = p.Comment
 		if object == nil || object.ID <= 0 {
