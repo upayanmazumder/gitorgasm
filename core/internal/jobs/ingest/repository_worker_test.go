@@ -186,32 +186,77 @@ func (f repositoryFixture) repositoryState(t *testing.T) (phase string, blocked,
 	return phase, blocked, deferred
 }
 
-// A status failure of this repository skips it only after repeating without progress for the failure window.
+// A status failure of this repository skips it only after failures repeat without progress for the failure
+// window, counted from the first failure: an earlier wait, such as behind a rate limit, does not count.
 func TestRepositoryStatusFailureSkipsOnlyAfterItRepeats(t *testing.T) {
 	f := newRepositoryFixture(t, models.Repository{ID: 30, Name: "repo", FullName: "org/repo"})
 	var calls atomic.Int32
+	var firstPageOK atomic.Bool
 	gh := repositoryTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if r.URL.Path == "/repos/org/repo/commits" && r.URL.Query().Get("page") != "2" && firstPageOK.Load() {
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s/repos/org/repo/commits?page=2>; rel="next"`, r.Host))
+			_, _ = io.WriteString(w, `[]`)
+			return
+		}
 		http.Error(w, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
 	})
-	if err := f.runOnce(t, gh, 500); err != nil {
-		t.Fatal(err)
-	}
-	if phase, blocked, deferred := f.repositoryState(t); phase == "skipped" || blocked || !deferred {
-		t.Fatalf("first 422: phase = %q, blocked = %t, deferred = %t; want a retry in this run", phase, blocked, deferred)
-	}
-	// The same failure, still without a checkpoint after the window, ends the repository in this run.
-	f.exec(t, `UPDATE contribution_run_repositories SET dispatch_not_before = now(), collection_started_at = now() - interval '2 hours'
+	// The repository waited for two hours without a checkpoint, then gets its first 422.
+	f.dispatch(t, 500)
+	f.exec(t, `UPDATE contribution_run_repositories SET collection_started_at = now() - interval '2 hours'
 		WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
 	if err := f.runOnce(t, gh, 500); err != nil {
 		t.Fatal(err)
 	}
-	if phase, _, _ := f.repositoryState(t); phase != "skipped" || calls.Load() != 2 {
-		t.Fatalf("repeated 422: phase = %q, requests = %d", phase, calls.Load())
+	if phase, blocked, deferred := f.repositoryState(t); phase == "skipped" || blocked || !deferred {
+		t.Fatalf("first 422 after a long wait: phase = %q, blocked = %t, deferred = %t; want a retry in this run", phase, blocked, deferred)
+	}
+	if failing := f.failingFor(t); failing < 0 || failing > time.Minute {
+		t.Fatalf("failure clock after the first 422 = %s; want it started now", failing)
+	}
+	// Cursor progress ends the run of failures: after a good first page, a 422 on the next starts a new clock.
+	firstPageOK.Store(true)
+	f.exec(t, `UPDATE contribution_run_repositories SET dispatch_not_before = now(), failure_started_at = now() - interval '2 hours'
+		WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
+	if err := f.runOnce(t, gh, 500); err != nil {
+		t.Fatal(err)
+	}
+	if phase, _, deferred := f.repositoryState(t); phase == "skipped" || !deferred {
+		t.Fatalf("422 after progress: phase = %q, deferred = %t; want a retry in this run", phase, deferred)
+	}
+	if failing := f.failingFor(t); failing < 0 || failing > time.Minute {
+		t.Fatalf("failure clock after progress = %s; want it restarted", failing)
+	}
+	// Failures that keep repeating without progress for the window end the repository in this run.
+	before := calls.Load()
+	f.exec(t, `UPDATE contribution_run_repositories SET dispatch_not_before = now(), failure_started_at = now() - interval '61 minutes'
+		WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
+	if err := f.runOnce(t, gh, 500); err != nil {
+		t.Fatal(err)
+	}
+	if phase, _, _ := f.repositoryState(t); phase != "skipped" || calls.Load() != before+1 {
+		t.Fatalf("repeated 422: phase = %q, requests = %d", phase, calls.Load()-before)
+	}
+	if failing := f.failingFor(t); failing != -1 {
+		t.Fatalf("failure clock after the skip = %s; want it cleared", failing)
 	}
 	if wait, incomplete := f.dispatch(t, 500); wait != 0 || incomplete {
 		t.Fatalf("a skipped repository held the run: wait = %s, incomplete = %v", wait, incomplete)
 	}
+}
+
+// failingFor reads how long repository 30's failure clock has run, or -1 when it is not running.
+func (f repositoryFixture) failingFor(t *testing.T) time.Duration {
+	t.Helper()
+	var secs float64
+	if err := f.owner.QueryRow(t.Context(), `SELECT COALESCE(EXTRACT(EPOCH FROM now() - failure_started_at)::double precision, -1)
+		FROM contribution_run_repositories WHERE run_id = $1 AND repository_id = 30`, f.run.ID).Scan(&secs); err != nil {
+		t.Fatal(err)
+	}
+	if secs == -1 {
+		return -1
+	}
+	return time.Duration(secs * float64(time.Second))
 }
 
 // Failures of the installation's credentials are not the repository's: it keeps its cursor and waits for the
@@ -249,8 +294,8 @@ func TestInstallationFailuresNeverSkipTheRepository(t *testing.T) {
 				gh = github.New(&config.GitHub{AppID: 1, PrivateKey: &rsa.PrivateKey{}, APIBaseURL: "http://127.0.0.1:1", RequestTimeout: time.Second})
 			}
 			f.dispatch(t, 500)
-			f.exec(t, `UPDATE contribution_run_repositories SET collection_started_at = now() - interval '2 hours'
-				WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
+			f.exec(t, `UPDATE contribution_run_repositories SET collection_started_at = now() - interval '2 hours',
+				failure_started_at = now() - interval '2 hours' WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
 			job := f.job(t, 30)
 			if err := (&RepositoryWorker{Pool: f.worker, GitHub: gh, Now: time.Now}).Work(t.Context(), job); err != nil {
 				t.Fatal(err)
@@ -302,8 +347,8 @@ func TestBudgetStorageFailuresNeverSkipTheRepository(t *testing.T) {
 			gh := repositoryTestGitHub(t, repo)
 			gh.SetInstallationRequestBudget(tc.budget)
 			f.dispatch(t, 500)
-			f.exec(t, `UPDATE contribution_run_repositories SET collection_started_at = now() - interval '2 hours'
-				WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
+			f.exec(t, `UPDATE contribution_run_repositories SET collection_started_at = now() - interval '2 hours',
+				failure_started_at = now() - interval '2 hours' WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
 			job := f.job(t, 30)
 			if err := (&RepositoryWorker{Pool: f.worker, GitHub: gh, Now: time.Now}).Work(t.Context(), job); err != nil {
 				t.Fatal(err)
@@ -344,8 +389,8 @@ func TestEmptyRepositoryCompletesTheRepository(t *testing.T) {
 func TestUndecodableResponseRetriesTheRepository(t *testing.T) {
 	f := newRepositoryFixture(t, models.Repository{ID: 30, Name: "repo", FullName: "org/repo"})
 	f.dispatch(t, 500)
-	f.exec(t, `UPDATE contribution_run_repositories SET collection_started_at = now() - interval '2 hours'
-		WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
+	f.exec(t, `UPDATE contribution_run_repositories SET collection_started_at = now() - interval '2 hours',
+		failure_started_at = now() - interval '2 hours' WHERE run_id = $1 AND repository_id = 30`, f.run.ID)
 	gh := repositoryTestGitHub(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `<html><body>gateway`)
 	})

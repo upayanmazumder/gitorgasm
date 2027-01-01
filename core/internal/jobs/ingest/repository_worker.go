@@ -144,8 +144,8 @@ func installationFailureCode(err error) string {
 	return execution.GitHubFailureCode(err)
 }
 
-// repositoryFailureWindow is how long a status failure must repeat without progress before the repository
-// is skipped for this run. Shorter outages, such as a temporary 422, retry with a doubling delay.
+// repositoryFailureWindow is how long status failures must repeat without cursor progress, counted from the
+// first of them, before the repository is skipped for this run. Shorter outages retry with a doubling delay.
 const repositoryFailureWindow = time.Hour
 
 // repositoryDataFailure reports a typed failure of an object read from this repository.
@@ -177,17 +177,18 @@ func repositoryStatusFailure(apiErr *github.APIError) bool {
 }
 
 // retryOrSkipRepository retries a status failure with a doubling delay in the same run, and skips the
-// repository only once it has repeated without progress for repositoryFailureWindow.
+// repository only once failures have repeated without progress for repositoryFailureWindow. Time spent
+// waiting before the first failure, such as behind a rate limit, does not count.
 func retryOrSkipRepository(ctx context.Context, conn *pgxpool.Conn, key contributions.RepositoryCollectionKey, code string) error {
 	return withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
-		stalled, err := contributions.RepositoryCollectionStall(ctx, tx, key)
+		failing, err := contributions.MarkRepositoryStatusFailure(ctx, tx, key)
 		if err != nil {
 			return err
 		}
-		if stalled >= repositoryFailureWindow {
+		if failing >= repositoryFailureWindow {
 			return contributions.SkipRunRepository(ctx, tx, key.RunID, key.RepositoryID)
 		}
-		if err := contributions.DeferRepositoryCollection(ctx, tx, key, max(contributions.RepositoryFailureCooldown, stalled), ""); err != nil {
+		if err := contributions.DeferRepositoryCollection(ctx, tx, key, max(contributions.RepositoryFailureCooldown, failing), ""); err != nil {
 			return err
 		}
 		return contributions.RecordIngestionFailure(ctx, tx, key.InstallationID, code)

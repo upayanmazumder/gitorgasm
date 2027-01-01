@@ -53,11 +53,11 @@ func DeferRepositoryCollection(ctx context.Context, tx pgx.Tx, key RepositoryCol
 	return nil
 }
 
-// RepositoryCollectionStall is how long the repository has gone without a new checkpoint in this run.
-// The caller holds LockRepositoryCollection.
-func RepositoryCollectionStall(ctx context.Context, tx pgx.Tx, key RepositoryCollectionKey) (time.Duration, error) {
-	secs, err := queries.RepositoryCollectionStall(ctx, tx, contributionsdb.RepositoryCollectionStallParams{
-		RunID: key.RunID, RepositoryID: key.RepositoryID, InstallationID: key.InstallationID})
+// MarkRepositoryStatusFailure starts the repository's failure clock if it is not running and returns how
+// long the repository has been failing without cursor progress. The caller holds LockRepositoryCollection.
+func MarkRepositoryStatusFailure(ctx context.Context, tx pgx.Tx, key RepositoryCollectionKey) (time.Duration, error) {
+	secs, err := queries.MarkRepositoryStatusFailure(ctx, tx, contributionsdb.MarkRepositoryStatusFailureParams{
+		RunID: key.RunID, RepositoryID: key.RepositoryID, JobID: key.JobID, InstallationID: key.InstallationID})
 	return time.Duration(secs * float64(time.Second)), err
 }
 

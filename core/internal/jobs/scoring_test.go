@@ -123,11 +123,11 @@ func expireRepositoryDeferrals(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
-// ageRepositoryFailures moves every open repository's last progress past the failure window.
+// ageRepositoryFailures moves the first failure of every failing repository past the failure window.
 func ageRepositoryFailures(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	if _, err := pool.Exec(t.Context(), `UPDATE contribution_run_repositories
-		SET collection_started_at = now() - interval '2 hours', checkpoint_at = NULL WHERE phase NOT IN ('done', 'skipped')`); err != nil {
+		SET failure_started_at = now() - interval '2 hours' WHERE failure_started_at IS NOT NULL AND phase NOT IN ('done', 'skipped')`); err != nil {
 		t.Fatal(err)
 	}
 }

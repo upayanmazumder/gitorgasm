@@ -160,22 +160,31 @@ func (q *Queries) LockRepositoryCollection(ctx context.Context, db DBTX, arg Loc
 	return valid, err
 }
 
-const repositoryCollectionStall = `-- name: RepositoryCollectionStall :one
-SELECT EXTRACT(EPOCH FROM statement_timestamp() - COALESCE(rr.checkpoint_at, rr.collection_started_at, statement_timestamp()))::double precision AS stalled_secs
-FROM contribution_run_repositories rr JOIN contribution_runs cr ON cr.id = rr.run_id
-WHERE rr.run_id = $1 AND rr.repository_id = $2 AND cr.installation_id = $3
+const markRepositoryStatusFailure = `-- name: MarkRepositoryStatusFailure :one
+UPDATE contribution_run_repositories rr SET failure_started_at = COALESCE(rr.failure_started_at, statement_timestamp())
+FROM contribution_runs cr
+WHERE rr.run_id = $1 AND rr.repository_id = $2 AND rr.river_job_id = $3::bigint
+AND cr.id = rr.run_id AND cr.installation_id = $4
+RETURNING EXTRACT(EPOCH FROM statement_timestamp() - rr.failure_started_at)::double precision AS failing_secs
 `
 
-type RepositoryCollectionStallParams struct {
+type MarkRepositoryStatusFailureParams struct {
 	RunID          int64
 	RepositoryID   int64
+	JobID          int64
 	InstallationID int64
 }
 
-// Seconds since this repository last advanced its cursor in the run, or since its collection started.
-func (q *Queries) RepositoryCollectionStall(ctx context.Context, db DBTX, arg RepositoryCollectionStallParams) (float64, error) {
-	row := db.QueryRow(ctx, repositoryCollectionStall, arg.RunID, arg.RepositoryID, arg.InstallationID)
-	var stalled_secs float64
-	err := row.Scan(&stalled_secs)
-	return stalled_secs, err
+// Starts the repository's failure clock unless it is already running, and returns seconds since it started.
+// Cursor progress and a skip clear the clock in stamp_repository_checkpoint.
+func (q *Queries) MarkRepositoryStatusFailure(ctx context.Context, db DBTX, arg MarkRepositoryStatusFailureParams) (float64, error) {
+	row := db.QueryRow(ctx, markRepositoryStatusFailure,
+		arg.RunID,
+		arg.RepositoryID,
+		arg.JobID,
+		arg.InstallationID,
+	)
+	var failing_secs float64
+	err := row.Scan(&failing_secs)
+	return failing_secs, err
 }
