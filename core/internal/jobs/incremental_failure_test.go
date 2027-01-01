@@ -73,7 +73,7 @@ func newFailureFixture(t *testing.T) *failureFixture {
 		case "/repos/acme/web/issues/8/timeline":
 			_, _ = fmt.Fprint(w, `[]`)
 		case "/repos/acme/api":
-			_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api"}`, apiRepoID)
+			_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api","has_issues":true}`, apiRepoID)
 		default:
 			base.ServeHTTP(w, r)
 		}

@@ -129,7 +129,7 @@ func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contrib
 		if err := fn(tx); err != nil {
 			return err
 		}
-		return w.wakeForRetryTx(ctx, client, tx, source.InstallationID)
+		return w.wakeForRetryTx(ctx, client, tx, source.InstallationID, false)
 	})
 }
 
@@ -141,14 +141,18 @@ func (w *Worker) wakeForRetry(ctx context.Context, conn *pgxpool.Conn, id int64)
 		return err
 	}
 	return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		return w.wakeForRetryTx(ctx, client, tx, id)
+		return w.wakeForRetryTx(ctx, client, tx, id, true)
 	})
 }
 
-func (w *Worker) wakeForRetryTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64) error {
+// wakeForRetryTx books the earliest retry; mid-drain (due false) a due retry is the running job's, covered on a crash by River's retry or the last-attempt continuation.
+func (w *Worker) wakeForRetryTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, due bool) error {
 	next, err := contributions.NextDirtyRetry(ctx, tx, id)
 	if err != nil || next == nil {
 		return err
+	}
+	if !due && !next.After(w.Now().UTC()) {
+		return nil
 	}
 	return w.wakeBy(ctx, client, tx, id, *next)
 }

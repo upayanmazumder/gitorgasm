@@ -80,14 +80,16 @@ AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision
 
 -- name: EnsureDirtySourceCovers :exec
 -- A quarantined target has no runnable wake, so this hint revives it as a new revision; the reset trigger clears its failure state.
+-- The older queue age always carries over; the revision only moves when the target does not already cover the hint.
 INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, requested_at, first_requested_at, event_time)
 SELECT i.github_id, r.github_id, sqlc.arg(source_scope)::text, sqlc.arg(requested_at)::timestamptz, sqlc.arg(first_requested_at)::timestamptz, sqlc.arg(event_time)::timestamptz
 FROM installations i JOIN repositories r ON r.installation_id = i.github_id
 WHERE i.github_id = sqlc.arg(installation_id) AND r.github_id = sqlc.arg(repository_id)::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
-ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = contribution_dirty_sources.revision + 1,
+ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = CASE
+	WHEN contribution_dirty_sources.event_time < EXCLUDED.event_time OR contribution_dirty_sources.quarantined_at IS NOT NULL
+	THEN contribution_dirty_sources.revision + 1 ELSE contribution_dirty_sources.revision END,
 event_time = GREATEST(contribution_dirty_sources.event_time, EXCLUDED.event_time),
-first_requested_at = LEAST(contribution_dirty_sources.first_requested_at, EXCLUDED.first_requested_at)
-WHERE contribution_dirty_sources.event_time < EXCLUDED.event_time OR contribution_dirty_sources.quarantined_at IS NOT NULL;
+first_requested_at = LEAST(contribution_dirty_sources.first_requested_at, EXCLUDED.first_requested_at);
 
 -- name: DirtySourceCovers :one
 -- Only a runnable row covers a hint: a quarantined one waits for a delivery that may never come.

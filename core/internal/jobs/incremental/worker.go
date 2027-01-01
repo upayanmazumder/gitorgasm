@@ -69,11 +69,15 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last 
 		if kind == "full" {
 			return river.JobSnooze(time.Minute)
 		}
-		if last {
-			// If this attempt fails or dies, the run it keeps resumes in a job queued after its timeout.
-			return w.wakeBy(ctx, client, tx, id, w.Now().UTC().Add(queue.IngestionTimeout))
+		if !last {
+			return nil
 		}
-		return nil
+		// If this attempt fails or dies, the run it keeps resumes in a job queued after its timeout; with no work left none is booked.
+		pending, err := contributions.HasDirtySources(ctx, tx, id)
+		if err != nil || !pending {
+			return err
+		}
+		return w.wakeBy(ctx, client, tx, id, w.Now().UTC().Add(queue.IngestionTimeout))
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil

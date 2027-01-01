@@ -186,3 +186,45 @@ func TestReclassifyCarriesQueueAgeAndRevivesAQuarantinedPull(t *testing.T) {
 		}
 	})
 }
+
+// A pull row already covering the hint keeps its revision but takes the issue's older queue age, and never a younger one.
+func TestReclassifyIntoACoveringPullKeepsTheOlderQueueAge(t *testing.T) {
+	hint := sourceTime.Add(time.Hour)
+	for _, tc := range []struct {
+		name        string
+		issueOlder  bool
+		pullEventAt time.Time
+	}{
+		{"older issue, later pull", true, hint.Add(time.Minute)},
+		{"older issue, same pull time", true, hint},
+		{"older pull, later pull", false, hint.Add(time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.markAt(t, "issue:40", hint)
+			f.markAt(t, "pull:40", tc.pullEventAt)
+			f.exec(t, `UPDATE contribution_dirty_sources SET requested_at = now() - interval '1 day',
+				first_requested_at = now() - CASE WHEN (source_scope = 'issue:40') = $1 THEN interval '3 days' ELSE interval '1 day' END`, tc.issueOlder)
+			issue, pull := f.failureState(t, "issue:40"), f.failureState(t, "pull:40")
+			want := issue.First
+			if !tc.issueOlder {
+				want = pull.First
+			}
+			before := f.dirtyRow(t, "pull:40")
+			claimed := f.dirty(t, hint.Add(2*time.Hour))
+			if claimed == nil || claimed.SourceScope != "issue:40" {
+				t.Fatalf("claimed %+v, want issue:40", claimed)
+			}
+			if err := f.reclassify(t, claimed, "pull:40"); err != nil {
+				t.Fatal(err)
+			}
+			after := f.dirtyRow(t, "pull:40")
+			if after == nil || after.Revision != before.Revision {
+				t.Fatalf("pull row = %+v, want revision %d kept", after, before.Revision)
+			}
+			if got := f.failureState(t, "pull:40").First; !got.Equal(want) {
+				t.Fatalf("pull first_requested_at = %v, want %v", got, want)
+			}
+		})
+	}
+}

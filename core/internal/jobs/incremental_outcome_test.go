@@ -318,3 +318,94 @@ func TestIncrementalBudgetStorageFailureLeavesTheSourceAlone(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 }
+
+// Issues/get also answers 410 while issues are turned off, which an owner can undo: without has_issues the events stay.
+func TestIncrementalGoneIssueWithIssuesOffKeepsItsEvents(t *testing.T) {
+	for _, repo := range []string{`"has_issues":false`, `"private":false`} {
+		t.Run(repo, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			fx.issue5 = answer(http.StatusGone, `{"message":"Issues are disabled for this repo"}`)
+			fx.routes["/repos/acme/api"] = func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api",%s}`, apiRepoID, repo)
+			}
+			fx.markQueued(t)
+			fx.publishedEvent(t, "kept", "issue:5")
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain = %v, want the source deferred", err)
+			}
+			s := fx.state(t, "issue:5")
+			if s == nil || s.Quarantined || s.RetryAt == nil || s.Code == nil || *s.Code != "issues_disabled" {
+				t.Fatalf("source state = %+v, want a backoff", s)
+			}
+			if !fx.hasEvent(t, "kept") || !fx.published(t, "issue:8") {
+				t.Fatalf("events kept %v, healthy published %v", fx.hasEvent(t, "kept"), fx.published(t, "issue:8"))
+			}
+		})
+	}
+}
+
+// Settling sources while a due retry waits for this drain books no wake for it, even after River picked up an earlier one.
+func TestIncrementalDueRetryDuringADrainQueuesNoDuplicates(t *testing.T) {
+	fx := newFailureFixture(t)
+	// A queued wake that River fetches waits on the installation lock, so it no longer counts as queued.
+	fetch := func() {
+		if _, err := fx.pool.Exec(t.Context(), `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now()
+			WHERE kind = 'ingest_incremental' AND state IN ('available', 'scheduled')`); err != nil {
+			t.Error(err)
+		}
+	}
+	refuse := func(w http.ResponseWriter, r *http.Request) {
+		fetch()
+		answer(http.StatusForbidden, `{"message":"Resource not accessible by integration"}`)(w, r)
+	}
+	fx.issue5 = refuse
+	fx.routes["/repos/acme/api/issues/6"] = refuse
+	fx.routes["/repos/acme/api/issues/7"] = refuse
+	fx.markQueued(t)
+	for _, scope := range []string{"issue:6", "issue:7"} {
+		if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, scope, time.Now().UTC(), false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// issue:8 failed before and is due again; it is claimed last.
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET requested_at = now() - interval '2 hours' WHERE source_scope IN ('issue:6', 'issue:7');
+		UPDATE contribution_dirty_sources SET attempts = 1, last_error_code = 'github_forbidden', retry_at = now() - interval '1 second' WHERE source_scope = 'issue:8'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatalf("drain = %v", err)
+	}
+	if !fx.published(t, "issue:8") {
+		t.Fatal("the due source was not collected by the running drain")
+	}
+	var jobs int
+	if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'ingest_incremental'`).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if jobs > 1 {
+		t.Fatalf("the drain queued %d wakes, want at most one", jobs)
+	}
+}
+
+// A final attempt books its continuation only while runnable sources remain.
+func TestIncrementalLastAttemptWithNoWorkBooksNoContinuation(t *testing.T) {
+	for _, quarantined := range []bool{false, true} {
+		t.Run(fmt.Sprintf("quarantined=%v", quarantined), func(t *testing.T) {
+			fx := newFailureFixture(t)
+			if quarantined {
+				if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, "issue:5", time.Now().UTC(), false, false); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET last_error_code = 'invalid_object', quarantined_at = now()`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := fx.lastAttempt(t); err != nil {
+				t.Fatalf("final attempt = %v", err)
+			}
+			if wakes := fx.queuedWakes(t); len(wakes) != 0 {
+				t.Fatalf("wakes = %v, want none without work", wakes)
+			}
+		})
+	}
+}

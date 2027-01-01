@@ -226,10 +226,11 @@ INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_s
 SELECT i.github_id, r.github_id, $1::text, $2::timestamptz, $3::timestamptz, $4::timestamptz
 FROM installations i JOIN repositories r ON r.installation_id = i.github_id
 WHERE i.github_id = $5 AND r.github_id = $6::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
-ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = contribution_dirty_sources.revision + 1,
+ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = CASE
+	WHEN contribution_dirty_sources.event_time < EXCLUDED.event_time OR contribution_dirty_sources.quarantined_at IS NOT NULL
+	THEN contribution_dirty_sources.revision + 1 ELSE contribution_dirty_sources.revision END,
 event_time = GREATEST(contribution_dirty_sources.event_time, EXCLUDED.event_time),
 first_requested_at = LEAST(contribution_dirty_sources.first_requested_at, EXCLUDED.first_requested_at)
-WHERE contribution_dirty_sources.event_time < EXCLUDED.event_time OR contribution_dirty_sources.quarantined_at IS NOT NULL
 `
 
 type EnsureDirtySourceCoversParams struct {
@@ -242,6 +243,7 @@ type EnsureDirtySourceCoversParams struct {
 }
 
 // A quarantined target has no runnable wake, so this hint revives it as a new revision; the reset trigger clears its failure state.
+// The older queue age always carries over; the revision only moves when the target does not already cover the hint.
 func (q *Queries) EnsureDirtySourceCovers(ctx context.Context, db DBTX, arg EnsureDirtySourceCoversParams) error {
 	_, err := db.Exec(ctx, ensureDirtySourceCovers,
 		arg.SourceScope,

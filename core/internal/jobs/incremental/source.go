@@ -72,7 +72,7 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 		if !strings.HasPrefix(source.SourceScope, "comment:") && !strings.HasPrefix(source.SourceScope, "review_comment:") {
 			return false, fmt.Errorf("invalid tombstone source scope %q", source.SourceScope)
 		}
-		if err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
+		if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
 			return false, w.accessFailure(ctx, conn, source, fetchCtx, err)
 		}
 		return true, nil
@@ -124,8 +124,13 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 			// A 404 can mean a transfer or a missing permission as well as a deletion, so the events stay.
 			return false, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
 		}
-		if err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
+		issues, err := w.repositoryAccess(fetchCtx, source, owner, name)
+		if err != nil {
 			return false, w.accessFailure(ctx, conn, source, fetchCtx, err)
+		}
+		if !issues {
+			// Issues/get also answers 410 while the owner has issues turned off, which can be undone.
+			return false, w.preserveSource(ctx, conn, source, "issues_disabled")
 		}
 		return true, nil
 	}
@@ -139,7 +144,7 @@ func missingStatus(status int) bool {
 	return status == http.StatusNotFound || status == http.StatusGone
 }
 
-// deletedStatus reports a proven deletion: issues/get answers 410 for a deleted issue, 404 also for a transfer or no access.
+// deletedStatus reports a deletion if issues are on: issues/get answers 410 for a deleted issue or disabled issues, 404 also for a transfer or no access.
 // https://docs.github.com/en/rest/issues/issues#get-an-issue
 func deletedStatus(scope string, status int) bool {
 	kind, _, _ := strings.Cut(scope, ":")
@@ -173,19 +178,22 @@ func (w *Worker) sourceObject(ctx context.Context, source *contributions.DirtySo
 	return err
 }
 
-// repositoryAccess verifies repos/get and its stable ID before accepting a source tombstone.
+// repositoryAccess verifies repos/get and its stable ID before accepting a deletion; issues reports has_issues, false when absent.
 // https://docs.github.com/en/rest/repos/repos#get-a-repository
-func (w *Worker) repositoryAccess(ctx context.Context, source *contributions.DirtySource, owner, name string) error {
-	var repo models.Repository
-	_, err := w.GitHub.GetInstallationPage(ctx, source.InstallationID,
+func (w *Worker) repositoryAccess(ctx context.Context, source *contributions.DirtySource, owner, name string) (issues bool, err error) {
+	var repo struct {
+		models.Repository
+		HasIssues *bool `json:"has_issues"`
+	}
+	_, err = w.GitHub.GetInstallationPage(ctx, source.InstallationID,
 		"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name), "repos/get", &repo)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if repo.ID != source.RepositoryID {
-		return fmt.Errorf("repository identity changed for %d", source.RepositoryID)
+		return false, fmt.Errorf("repository identity changed for %d", source.RepositoryID)
 	}
-	return nil
+	return repo.HasIssues != nil && *repo.HasIssues, nil
 }
 
 func directSourceOperation(scope string) string {
