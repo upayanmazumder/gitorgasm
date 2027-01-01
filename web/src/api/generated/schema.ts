@@ -642,7 +642,9 @@ export interface paths {
          *     signals before scoring. The teams board and `totals.teams` omit secret teams unless the
          *     caller is a member of the team or an organization owner. 429 `score_rate_limited` with
          *     `Retry-After` means this user or organization spent its allowance of new calculations;
-         *     a cached result is never charged.
+         *     a cached result is never charged. The body must be one `application/json` object
+         *     (415 otherwise) of at most 16 KiB (413 `request_too_large` otherwise); the same holds
+         *     for scores/export and saving a preset.
          */
         post: {
             parameters: {
@@ -686,6 +688,8 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
                 429: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
@@ -864,6 +868,8 @@ export interface paths {
          *     The name is trimmed. A named period is stored without `as_of`. Active rules apply to
          *     the last-30-days background scores and custom requests without explicit rules; saved period
          *     and filter remain view options. Editing active rules queues scoring atomically.
+         *     503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
          */
         put: {
             parameters: {
@@ -895,12 +901,18 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
         post?: never;
-        /** Remove inactive saved scoring options as a current live organization owner. */
+        /**
+         * Remove inactive saved scoring options as a current live organization owner.
+         * @description 503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -957,6 +969,8 @@ export interface paths {
          *     return preset_not_found. Validates the saved ScoreQuery with the scoring engine.
          *     Only rules change global scores; period and filter stay saved view options. Repeating
          *     activation of the active preset does not advance the generation or enqueue scoring.
+         *     503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
          */
         put: {
             parameters: {
@@ -3049,6 +3063,8 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
             429: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];

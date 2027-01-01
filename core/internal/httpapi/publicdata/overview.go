@@ -74,21 +74,51 @@ func (h *Handler) installedOverview(r *http.Request, sub subject) (overviewRespo
 			return err
 		}
 		var from, to *time.Time
+		var stored json.RawMessage
+		found := false
 		if err == nil && state.ScoredGeneration > 0 && state.DataAsOf != nil {
-			end := state.DataAsOf.UTC()
-			start := end.AddDate(0, 0, -30)
+			start, end := analytics.PublicActivityWindow(*state.DataAsOf)
 			out.DataAsOf, out.From, out.To = state.DataAsOf, &start, &end
 			from, to = &start, &end
+			// The board's publication stored the activity it was scored from.
+			if stored, found, err = scores.PublicActivity(r.Context(), tx, sub.InstallationID, state.ScoredGeneration); err != nil {
+				return err
+			}
+		}
+		// Only a board stored without its activity, by an older release, counts current events.
+		if found {
+			from, to = nil, nil
 		}
 		overview, err := analytics.ReadPublicOverview(r.Context(), tx, sub.InstallationID, from, to)
 		if err != nil {
 			return err
+		}
+		if found {
+			if overview.PublicActivity, err = storedActivity(stored); err != nil {
+				return err
+			}
 		}
 		out.RepositoryCount, out.ActiveContributors = overview.RepositoryCount, overview.ActiveContributors
 		out.Counts, out.TopContributors = overview.Counts, overview.TopContributors
 		return nil
 	})
 	return out, err
+}
+
+func storedActivity(data json.RawMessage) (analytics.PublicActivity, error) {
+	var stored analytics.PublicActivity
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return stored, err
+	}
+	counts := analytics.EmptyCounts()
+	for kind := range counts {
+		counts[kind] = stored.Counts[kind]
+	}
+	stored.Counts = counts
+	if stored.TopContributors == nil {
+		stored.TopContributors = []analytics.TopContributor{}
+	}
+	return stored, nil
 }
 
 func reportOverview(sub subject) (overviewResponse, error) {

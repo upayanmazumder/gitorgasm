@@ -68,13 +68,30 @@ Rules that `node scripts/changelog.mjs check` enforces:
   that collecting hit a problem and when it tries again.
 - Many GitHub changes in a row now queue one score update run for your organization instead of
   one per change, so a busy organization no longer builds up a backlog of repeated runs.
+- An organization's sync status shows a waiting activity collection as queued. Before, an old,
+  abandoned collection could make it show failed or finished, with that collection's progress.
+- A score query with a date you chose, and the same query that uses the latest data, each keep
+  showing their last result while new scores are prepared. Before, one of them could say scores
+  were not ready.
+- The public overview of an installed organization now matches its public scoreboard. Before, the
+  overview could count activity that the scoreboard did not include yet.
+- Scoring rules with points so large that totals cannot be calculated are refused when you save
+  or activate them. Before, they could be activated and then stop every new score.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
+- A score request must be one JSON object. An oversized score request now says it is too large
+  instead of calling the filters invalid.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"
   answer instead of starting a new build.
 - Rate-limit and token-expiry errors in organization administration now tell you when to retry.
+- If GitHub's answer breaks off while Gitorgasm renews your sign-in, you are asked to sign in again
+  instead of seeing repeated errors.
 - An administration plan can be confirmed only once. A second confirmation of the same plan is
   refused instead of running the changes twice.
+- Saving, deleting or activating a scoring preset while your organization's scores are being updated
+  now asks you to try again in a few seconds instead of showing an internal error.
+- Cancelling an administration change that already stopped now shows the same interrupted result
+  as the change's page, instead of saying it is still running.
 - Public reports spend their GitHub requests on the last 30 days. Before, a merged pull request in
   an old repository could use up the repository's share on old commits and leave out recent issues.
 - A public report now tells repositories it read in full apart from repositories it stopped
@@ -84,6 +101,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Several visitors asking for the same public report at once now count as one build against the
   hourly report limit, and a report that has just finished is no longer queued again. Asking
   while an earlier build is still finishing asks you to retry shortly and does not count.
+- When a new GitHub organization takes the name of one that was renamed, public pages and your
+  organization pages show the same, most recently updated organization.
 - Saving notification settings with a missing choice is refused instead of turning that
   notification off or clearing your organization settings.
 - Saving notification settings from two tabs at once keeps one of the two, never a mix of both.
@@ -92,12 +111,17 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Sending the same announcement twice at once returns the same announcement for both requests.
 - Turning on notifications on a browser that another account used no longer loses the
   registration when saving it fails.
+- Turning on notifications with a browser key that cannot be used now fails with a clear error and
+  keeps the device's working registration.
 - A late answer from a push service no longer removes or counts against a device that has just
   turned notifications on again.
+- Push alerts go only to the browser push service the device registered with. A push service
+  that answers with a redirect counts as a failed delivery.
 
 ### Security
 
 - Public data policies in the database now allow reading only, never writing.
+- Job errors, logs and traces now record fixed reasons and the host of a URL only.
 - Updated semver, minimatch and Vite in the build and test tools to versions without known
   vulnerabilities.
 
