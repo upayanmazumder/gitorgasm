@@ -101,6 +101,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Sending the same announcement twice at once returns the same announcement for both requests.
 - Turning on notifications on a browser that another account used no longer loses the
   registration when saving it fails.
+- Turning on notifications with a browser key that cannot be used now fails with a clear error and
+  keeps the device's working registration.
 - A late answer from a push service no longer removes or counts against a device that has just
   turned notifications on again.
 - Push alerts go only to the browser push service the device registered with. A push service
@@ -109,6 +111,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
 ### Security
 
 - Public data policies in the database now allow reading only, never writing.
+- Job errors, logs and traces now record fixed reasons and the host of a URL only.
 - Updated semver, minimatch and Vite in the build and test tools to versions without known
   vulnerabilities.
 
