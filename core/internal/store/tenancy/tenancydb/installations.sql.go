@@ -319,7 +319,7 @@ func (q *Queries) RefreshSyncedInstallation(ctx context.Context, db DBTX, arg Re
 }
 
 const suspendInstallation = `-- name: SuspendInstallation :exec
-UPDATE installations SET suspended_at = coalesce(suspended_at, $1::timestamptz), updated_at = now()
+UPDATE installations SET suspended_at = greatest(suspended_at, $1::timestamptz), updated_at = now()
 WHERE github_id = $2::bigint AND deleted_at IS NULL
 `
 
