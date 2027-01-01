@@ -117,7 +117,7 @@ Once `API_DATABASE_URL` points at `pgbouncer:6432`, api runtime connections shar
 | api surge pod with migration, api through PgBouncer  | `20 + 2 * 2 + (15 + 2) + 2`   | 43                 |
 | PostgreSQL limit                                     | `max_connections`             | 80                 |
 
-The worst case leaves at least 37 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`.
+The worst case leaves at least 37 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`, and writes no statement parameter values to its log (`log_parameter_max_length=0` and `log_parameter_max_length_on_error=0`). `core/internal/deploycheck` pins the memory and pool settings to the 512Mi limit.
 
 ## 4. Argo CD and change path
 
