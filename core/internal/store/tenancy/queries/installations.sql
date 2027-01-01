@@ -56,7 +56,7 @@ FROM accounts a
 JOIN installations i ON i.account_id = a.github_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
 WHERE lower(a.login) = lower(sqlc.arg(login)::text)
-ORDER BY a.updated_at DESC
+ORDER BY a.updated_at DESC, i.github_id DESC
 LIMIT 1;
 
 -- name: GetInstallationLogin :one
@@ -80,7 +80,7 @@ WHERE i.github_id = sqlc.arg(installation_id)::bigint;
 SELECT i.github_id, a.login FROM accounts a JOIN installations i ON i.account_id = a.github_id
 WHERE lower(a.login) = lower(sqlc.arg(login)::text) AND a.type = 'Organization'
 	AND i.deleted_at IS NULL AND i.suspended_at IS NULL
-ORDER BY i.github_id DESC LIMIT 1;
+ORDER BY a.updated_at DESC, i.github_id DESC LIMIT 1;
 
 -- name: SuspendInstallation :exec
 -- A suspension webhook only narrows access: it never clears deleted_at, and a sync re-reads GitHub for the rest.

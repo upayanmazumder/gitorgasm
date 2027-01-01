@@ -33,7 +33,7 @@ FROM accounts a
 JOIN installations i ON i.account_id = a.github_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
 WHERE lower(a.login) = lower($2::text)
-ORDER BY a.updated_at DESC
+ORDER BY a.updated_at DESC, i.github_id DESC
 LIMIT 1
 `
 
@@ -99,7 +99,7 @@ const getPublicInstallation = `-- name: GetPublicInstallation :one
 SELECT i.github_id, a.login FROM accounts a JOIN installations i ON i.account_id = a.github_id
 WHERE lower(a.login) = lower($1::text) AND a.type = 'Organization'
 	AND i.deleted_at IS NULL AND i.suspended_at IS NULL
-ORDER BY i.github_id DESC LIMIT 1
+ORDER BY a.updated_at DESC, i.github_id DESC LIMIT 1
 `
 
 type GetPublicInstallationRow struct {
