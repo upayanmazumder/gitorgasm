@@ -1,0 +1,122 @@
+package sync
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
+)
+
+// maxRemovalChecks bounds per-repository lookups; more candidates go straight to a second listing.
+const maxRemovalChecks = 30
+
+// confirmRemovals checks each repository the pass did not list and returns the ones it must keep.
+// Offset pages can skip a repository that is still installed, so a candidate GitHub does not
+// confirm as gone is looked up by ID in a fresh listing and stored if it is there.
+func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, seen *int, delta *tenancy.RepositorySyncDelta) ([]int64, error) {
+	var candidates []tenancy.UnseenRepository
+	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		var err error
+		candidates, err = tenancy.UnseenRepositories(ctx, tx, id, started)
+		return err
+	}); err != nil || len(candidates) == 0 {
+		return nil, err
+	}
+	// unresolved maps each candidate the listing decides to whether the lookup reported this installation.
+	unresolved := make(map[int64]bool)
+	for _, c := range candidates {
+		owner, name, ok := strings.Cut(c.FullName, "/")
+		if !ok || len(candidates) > maxRemovalChecks {
+			unresolved[c.ID] = false
+			continue
+		}
+		inst, err := w.GitHub.GetRepositoryInstallation(ctx, owner, name)
+		switch {
+		case err == nil && inst.ID == id:
+			unresolved[c.ID] = true
+		case err == nil:
+			// Now installed through another account.
+		case github.IsKind(err, github.KindNotFound):
+			// Deleted, or no longer visible to the app.
+		case retryableLookup(err):
+			return nil, err
+		default:
+			// 401, 403, another 4xx, a refused redirect or an unreadable answer: the listing decides.
+			unresolved[c.ID] = false
+		}
+	}
+	if len(unresolved) == 0 {
+		return nil, nil
+	}
+	pending := make(map[int64]struct{}, len(candidates))
+	for _, c := range candidates {
+		pending[c.ID] = struct{}{}
+	}
+	found := make(map[int64]struct{})
+	// Match every candidate by stable repository ID, so a renamed repository keeps its row under the new name.
+	complete, err := w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
+		matched := make([]models.Repository, 0)
+		for _, r := range page {
+			if _, ok := pending[r.ID]; ok {
+				matched = append(matched, r)
+				found[r.ID] = struct{}{}
+			}
+		}
+		if len(matched) == 0 {
+			return nil
+		}
+		return w.persistPage(ctx, conn, id, client, started, seen, delta, matched)
+	})
+	if err != nil {
+		return nil, err
+	}
+	// GitHub's documentation does not say what the lookup returns for a repository deselected from an
+	// installation. A repository the lookup still reports here but a complete listing omits is kept,
+	// and the next pass checks it again; failing the pass would hold back its follow-ups.
+	var keep []int64
+	disagree := 0
+	for candidate, reported := range unresolved {
+		if _, ok := found[candidate]; ok {
+			continue
+		}
+		switch {
+		case !complete:
+			keep = append(keep, candidate)
+		case reported:
+			keep = append(keep, candidate)
+			disagree++
+		}
+	}
+	if disagree > 0 {
+		w.log().WarnContext(ctx, "repository lookup and listing disagree", "installation_id", id, "kept", disagree)
+	}
+	if len(keep) > 0 {
+		w.log().WarnContext(ctx, "repository sync kept unconfirmed removals", "installation_id", id, "kept", len(keep))
+	}
+	return keep, nil
+}
+
+// retryableLookup reports a lookup failure that a later attempt can resolve, such as a network error or a rate limit.
+func retryableLookup(err error) bool {
+	var apiErr *github.APIError
+	if !errors.As(err, &apiErr) {
+		return true
+	}
+	switch apiErr.Kind {
+	case github.KindRateLimited:
+		return true
+	case github.KindTransient:
+		return !errors.Is(err, github.ErrRedirectRefused)
+	default:
+		return false
+	}
+}

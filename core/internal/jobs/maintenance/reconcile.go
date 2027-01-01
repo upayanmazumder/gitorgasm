@@ -46,10 +46,7 @@ func (w *ReconcileWorker) Work(ctx context.Context, _ *river.Job[queue.Reconcile
 			if err != nil || until != nil {
 				return err
 			}
-			if err := tenancy.SyncRequested(ctx, tx, id); err != nil {
-				return err
-			}
-			_, err = client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id, Refresh: true}, nil)
+			_, _, err = tenancy.EnqueueSync(ctx, tx, client, queue.SyncInstallation{InstallationID: id, Refresh: true})
 			return err
 		}); err != nil {
 			return err
@@ -69,10 +66,7 @@ func recheckSuspension(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.
 	if _, live, err := tenancy.LiveSyncJobID(ctx, tx, id); err != nil || live {
 		return err
 	}
-	if err := tenancy.SyncRequested(ctx, tx, id); err != nil {
-		return err
-	}
-	_, err := client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, nil)
+	_, _, err := tenancy.EnqueueSync(ctx, tx, client, queue.SyncInstallation{InstallationID: id})
 	return err
 }
 

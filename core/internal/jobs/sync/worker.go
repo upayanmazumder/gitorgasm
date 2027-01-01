@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,14 @@ type Worker struct {
 		RevokeInstallation(context.Context, int64) error
 	}
 	Now func() time.Time
+	Log *slog.Logger
+}
+
+func (w *Worker) log() *slog.Logger {
+	if w.Log == nil {
+		return slog.Default()
+	}
+	return w.Log
 }
 
 func (w *Worker) Timeout(*river.Job[queue.SyncInstallation]) time.Duration { return 15 * time.Minute }
@@ -134,14 +143,22 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAtt
 		return err
 	}
 	var delta tenancy.RepositorySyncDelta
-	err = w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
+	complete, err := w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
 		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, page)
 	})
+	var keep []int64
+	if err == nil {
+		if !complete {
+			// GitHub can count repositories it does not list; confirmRemovals keeps any it cannot rule out.
+			w.log().WarnContext(ctx, "repository list shorter than its total", "installation_id", id, "listed", seen)
+		}
+		keep, err = w.confirmRemovals(ctx, conn, id, client, started, &seen, &delta)
+	}
 	if err != nil {
 		code = execution.GitHubFailureCode(err)
 		return execution.RetryDecision(err)
 	}
-	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen)
+	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen, keep)
 	finished = result == nil
 	return result
 }

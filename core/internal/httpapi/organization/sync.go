@@ -100,14 +100,11 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 			res = syncAccepted{JobID: decision.joinJobID, Duplicate: true}
 		}
 		if !joined {
-			if err := tenancy.SyncRequested(r.Context(), tx, instID); err != nil {
-				return err
-			}
-			ins, err := s.Jobs.InsertTx(r.Context(), tx, queue.SyncInstallation{InstallationID: instID, Refresh: true}, nil)
+			jobID, duplicate, err := tenancy.EnqueueSync(r.Context(), tx, s.Jobs, queue.SyncInstallation{InstallationID: instID, Refresh: true})
 			if err != nil {
 				return err
 			}
-			res = syncAccepted{JobID: ins.Job.ID, Duplicate: ins.UniqueSkippedAsDuplicate}
+			res = syncAccepted{JobID: jobID, Duplicate: duplicate}
 		}
 		return audit.Audit(r.Context(), tx, audit.AuditEvent{
 			ActorUserID: &u.UserID, InstallationID: &instID, Action: "installation.sync_requested", RequestID: requestid.From(r.Context()),

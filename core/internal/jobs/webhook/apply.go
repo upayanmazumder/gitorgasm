@@ -12,6 +12,7 @@ import (
 	notifyjobs "github.com/upayanmazumder/gitorgasm/core/internal/jobs/notifications"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/people"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
@@ -58,10 +59,7 @@ func (w *Worker) apply(ctx context.Context, event string, p *webhookPayload, rec
 	if err := store.WithWorker(ctx, w.Pool, p.Installation.ID, func(tx pgx.Tx) error {
 		client := river.ClientFromContext[pgx.Tx](ctx)
 		enqueueSync := func(id int64) error {
-			if err := tenancy.SyncRequested(ctx, tx, id); err != nil {
-				return err
-			}
-			_, err := client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, nil)
+			_, _, err := tenancy.EnqueueSync(ctx, tx, client, queue.SyncInstallation{InstallationID: id})
 			return err
 		}
 		switch event {
@@ -89,16 +87,14 @@ func (w *Worker) apply(ctx context.Context, event string, p *webhookPayload, rec
 			if err := enqueueSync(p.Installation.ID); err != nil {
 				return err
 			}
-			_, err := client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: p.Installation.ID}, nil)
-			return err
+			return people.EnqueueSync(ctx, tx, client, p.Installation.ID)
 		case "membership", "member", "team", "team_add":
 			if _, err := tenancy.WorkerInstallationLogin(ctx, tx, p.Installation.ID); errors.Is(err, store.ErrNotFound) {
 				return nil
 			} else if err != nil {
 				return err
 			}
-			_, err := client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: p.Installation.ID}, nil)
-			return err
+			return people.EnqueueSync(ctx, tx, client, p.Installation.ID)
 		case "push", "pull_request", "pull_request_review", "pull_request_review_comment", "issues", "issue_comment":
 			return w.dirtyContribution(ctx, tx, client, event, p, receivedAt)
 		default:

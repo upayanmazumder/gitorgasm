@@ -29,10 +29,11 @@ func InstallationIdentity(ctx context.Context, q store.DBTX, installationID int6
 
 const peopleRunResumeLimit = 24 * time.Hour
 
-// StartRun resumes staged pages; callers serialize attempts with the installation session lock.
-func StartRun(ctx context.Context, q store.DBTX, installationID int64, at time.Time) (Run, error) {
+// StartRun resumes staged pages of a run newer than afterRun; callers serialize attempts with the
+// installation session lock. Older runs are discarded, since they may predate the request.
+func StartRun(ctx context.Context, q store.DBTX, installationID int64, at time.Time, afterRun int64) (Run, error) {
 	row, err := queries.StartRun(ctx, q, peopledb.StartRunParams{
-		InstallationID: installationID, At: at, ResumeCutoff: at.Add(-peopleRunResumeLimit),
+		InstallationID: installationID, At: at, ResumeCutoff: at.Add(-peopleRunResumeLimit), AfterRun: afterRun,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, store.ErrNotFound

@@ -53,6 +53,11 @@ UPDATE repositories SET parent_full_name = sqlc.arg(parent_full_name)::text,
 	parent_default_branch = NULLIF(sqlc.arg(parent_default_branch)::text, '')
 WHERE installation_id = sqlc.arg(installation_id)::bigint AND github_id = sqlc.arg(repository_id)::bigint;
 
+-- name: ListUnseenRepositories :many
+SELECT github_id, full_name FROM repositories
+WHERE installation_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL AND synced_at < sqlc.arg(sync_started_at)::timestamptz
+ORDER BY github_id;
+
 -- name: TombstoneUnseenRepositories :execrows
 UPDATE repositories SET deleted_at = now()
 WHERE installation_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL AND synced_at < sqlc.arg(sync_started_at)::timestamptz;
@@ -61,6 +66,7 @@ WHERE installation_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL
 WITH tombstoned AS (
 	UPDATE repositories SET deleted_at = now()
 	WHERE installation_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL AND synced_at < sqlc.arg(sync_started_at)::timestamptz
+		AND NOT (github_id = ANY(sqlc.arg(keep)::bigint[]))
 	RETURNING private
 )
 SELECT count(*)::bigint AS total, COALESCE(bool_or(NOT private), false)::boolean AS public_deleted FROM tombstoned;

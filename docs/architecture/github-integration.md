@@ -136,7 +136,7 @@ flowchart TD
   T2["webhook: installation / installation_repositories / repository"] --> Q
   T3["reconcile_installations (6h, RunOnStart)"] --> Q
   T4["POST /v1/organizations/{login}/sync"] --> Q
-  Q[["sync_installation(installation_id)<br/>queue github, unique by args per 1 min<br/>64-bit advisory lock per installation"]] --> A["GET /app/installations/{id}"]
+  Q[["sync_installation(installation_id)<br/>queue github, joins a job that has not started<br/>64-bit advisory lock per installation"]] --> A["GET /app/installations/{id}"]
   A -- 404 --> D["mark deleted, revoke grants, forget token"]
   A -- "rate limited" --> S["JobSnooze(RetryAfter)"]
   A -- "401/403/4xx" --> C["JobCancel"]

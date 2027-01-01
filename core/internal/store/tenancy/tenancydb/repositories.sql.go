@@ -178,6 +178,42 @@ func (q *Queries) ListPublicRepositories(ctx context.Context, db DBTX, arg ListP
 	return items, nil
 }
 
+const listUnseenRepositories = `-- name: ListUnseenRepositories :many
+SELECT github_id, full_name FROM repositories
+WHERE installation_id = $1::bigint AND deleted_at IS NULL AND synced_at < $2::timestamptz
+ORDER BY github_id
+`
+
+type ListUnseenRepositoriesParams struct {
+	InstallationID int64
+	SyncStartedAt  time.Time
+}
+
+type ListUnseenRepositoriesRow struct {
+	GithubID int64
+	FullName string
+}
+
+func (q *Queries) ListUnseenRepositories(ctx context.Context, db DBTX, arg ListUnseenRepositoriesParams) ([]ListUnseenRepositoriesRow, error) {
+	rows, err := db.Query(ctx, listUnseenRepositories, arg.InstallationID, arg.SyncStartedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnseenRepositoriesRow{}
+	for rows.Next() {
+		var i ListUnseenRepositoriesRow
+		if err := rows.Scan(&i.GithubID, &i.FullName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserRepositories = `-- name: ListUserRepositories :many
 SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.archived, r.visibility,
 	r.default_branch, r.language, r.stargazers, r.pushed_at, r.synced_at, count(*) OVER () AS total
@@ -338,6 +374,7 @@ const tombstoneUnseenRepositoriesWithDelta = `-- name: TombstoneUnseenRepositori
 WITH tombstoned AS (
 	UPDATE repositories SET deleted_at = now()
 	WHERE installation_id = $1::bigint AND deleted_at IS NULL AND synced_at < $2::timestamptz
+		AND NOT (github_id = ANY($3::bigint[]))
 	RETURNING private
 )
 SELECT count(*)::bigint AS total, COALESCE(bool_or(NOT private), false)::boolean AS public_deleted FROM tombstoned
@@ -346,6 +383,7 @@ SELECT count(*)::bigint AS total, COALESCE(bool_or(NOT private), false)::boolean
 type TombstoneUnseenRepositoriesWithDeltaParams struct {
 	InstallationID int64
 	SyncStartedAt  time.Time
+	Keep           []int64
 }
 
 type TombstoneUnseenRepositoriesWithDeltaRow struct {
@@ -354,7 +392,7 @@ type TombstoneUnseenRepositoriesWithDeltaRow struct {
 }
 
 func (q *Queries) TombstoneUnseenRepositoriesWithDelta(ctx context.Context, db DBTX, arg TombstoneUnseenRepositoriesWithDeltaParams) (TombstoneUnseenRepositoriesWithDeltaRow, error) {
-	row := db.QueryRow(ctx, tombstoneUnseenRepositoriesWithDelta, arg.InstallationID, arg.SyncStartedAt)
+	row := db.QueryRow(ctx, tombstoneUnseenRepositoriesWithDelta, arg.InstallationID, arg.SyncStartedAt, arg.Keep)
 	var i TombstoneUnseenRepositoriesWithDeltaRow
 	err := row.Scan(&i.Total, &i.PublicDeleted)
 	return i, err

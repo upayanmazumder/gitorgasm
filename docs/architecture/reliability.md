@@ -16,7 +16,7 @@ flowchart TB
   end
   wh -->|HMAC ok| tx1[(one tx: insert webhook_deliveries<br/>PK delivery id + insert process_webhook job)]
   tx1 -->|duplicate delivery id| dup[202, no new job]
-  user --> tx2[(insert sync_installation job<br/>unique by args per 1-minute period)]
+  user --> tx2[(insert sync_installation job<br/>or join one that has not started)]
   login --> grants[(replace user_installations<br/>from GET /user/installations)]
   periodic --> tx2
   tx1 --> q[(river_job in PostgreSQL)]

@@ -84,6 +84,17 @@ func (q *Queries) InsertStagedPage(ctx context.Context, db DBTX, arg InsertStage
 	return err
 }
 
+const latestRunID = `-- name: LatestRunID :one
+SELECT COALESCE(max(id), 0)::bigint FROM people_sync_runs WHERE installation_id = $1::bigint
+`
+
+func (q *Queries) LatestRunID(ctx context.Context, db DBTX, installationID int64) (int64, error) {
+	row := db.QueryRow(ctx, latestRunID, installationID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listRunTeams = `-- name: ListRunTeams :many
 SELECT DISTINCT ON (t.id) t.id, t.slug, t.name, t.description, t.privacy
 FROM people_sync_pages p CROSS JOIN LATERAL (
@@ -188,19 +199,21 @@ WITH active AS MATERIALIZED (
 ), pruned AS (
 	DELETE FROM people_sync_runs r
 	USING active a
-	WHERE r.installation_id = a.github_id AND r.started_at < $2::timestamptz
+	WHERE r.installation_id = a.github_id
+		AND (r.started_at < $2::timestamptz OR r.id <= $3::bigint)
 ), existing AS MATERIALIZED (
 	SELECT r.id, r.installation_id, r.cursor, r.started_at FROM people_sync_runs r
 	JOIN active a ON a.github_id = r.installation_id
-	WHERE r.started_at >= $2::timestamptz ORDER BY r.id DESC LIMIT 1
+	WHERE r.started_at >= $2::timestamptz AND r.id > $3::bigint
+	ORDER BY r.id DESC LIMIT 1
 ), created AS (
 	INSERT INTO people_sync_runs (installation_id, cursor, started_at)
-	SELECT github_id, '{"resource":"teams","page_number":1}'::jsonb, $3::timestamptz FROM active
+	SELECT github_id, '{"resource":"teams","page_number":1}'::jsonb, $4::timestamptz FROM active
 	WHERE NOT EXISTS (SELECT 1 FROM existing)
 	RETURNING id, installation_id, cursor, started_at
 ), started AS (
 	INSERT INTO people_sync_state (installation_id, last_started_at, last_error_code)
-	SELECT github_id, $3::timestamptz, NULL FROM active
+	SELECT github_id, $4::timestamptz, NULL FROM active
 	ON CONFLICT (installation_id) DO UPDATE
 	SET last_started_at = EXCLUDED.last_started_at, last_error_code = NULL
 )
@@ -210,6 +223,7 @@ SELECT id, installation_id, cursor, started_at FROM existing UNION ALL SELECT id
 type StartRunParams struct {
 	InstallationID int64
 	ResumeCutoff   time.Time
+	AfterRun       int64
 	At             time.Time
 }
 
@@ -221,7 +235,12 @@ type StartRunRow struct {
 }
 
 func (q *Queries) StartRun(ctx context.Context, db DBTX, arg StartRunParams) (StartRunRow, error) {
-	row := db.QueryRow(ctx, startRun, arg.InstallationID, arg.ResumeCutoff, arg.At)
+	row := db.QueryRow(ctx, startRun,
+		arg.InstallationID,
+		arg.ResumeCutoff,
+		arg.AfterRun,
+		arg.At,
+	)
 	var i StartRunRow
 	err := row.Scan(
 		&i.ID,

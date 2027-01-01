@@ -1,0 +1,381 @@
+package jobs_test
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
+	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
+)
+
+type listedRepo struct {
+	id   int64
+	name string
+}
+
+// repoPage renders one GET /installation/repositories body with the given total.
+func repoPage(t *testing.T, total int, repos ...listedRepo) string {
+	t.Helper()
+	out := make([]map[string]any, 0, len(repos))
+	for _, r := range repos {
+		out = append(out, map[string]any{
+			"id": r.id, "name": r.name, "full_name": "acme/" + r.name, "owner": map[string]any{"id": 100, "login": "acme"},
+			"private": true, "fork": false, "archived": false, "visibility": "private", "default_branch": "main",
+		})
+	}
+	body, err := json.Marshal(map[string]any{"total_count": total, "repository_selection": "all", "repositories": out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// seedLive stores live repositories as a previous pass left them.
+func seedLive(t *testing.T, pool *pgxpool.Pool, repos ...listedRepo) {
+	t.Helper()
+	inst := &models.Installation{ID: instID, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme", Type: "Organization"}}
+	if err := tenancy.UpsertInstallation(t.Context(), pool, inst); err != nil {
+		t.Fatal(err)
+	}
+	stored := make([]models.Repository, 0, len(repos))
+	for _, r := range repos {
+		stored = append(stored, models.Repository{ID: r.id, Name: r.name, FullName: "acme/" + r.name, Owner: models.Owner{ID: 100}, Private: true})
+	}
+	if err := tenancy.UpsertRepositories(t.Context(), pool, instID, stored, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func syncWorker(t *testing.T, pool *pgxpool.Pool, gh *github.Client) *sync.Worker {
+	t.Helper()
+	return &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}
+}
+
+func lastSyncError(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	var code *string
+	if err := pool.QueryRow(t.Context(), `SELECT last_error_code FROM sync_state WHERE installation_id = $1`, instID).Scan(&code); err != nil {
+		t.Fatal(err)
+	}
+	if code == nil {
+		return ""
+	}
+	return *code
+}
+
+func TestSyncRejectsInventoryThatChangesBetweenPages(t *testing.T) {
+	api, web, infra := listedRepo{100, "api"}, listedRepo{101, "web"}, listedRepo{200, "infra"}
+	f := &fakeGitHub{}
+	f.listing = func(call int32, page int) (string, bool) {
+		if call == 1 {
+			// api leaves after the first page, so the offset read of page two skips infra.
+			if page == 1 {
+				return repoPage(t, 3, api, web), true
+			}
+			return repoPage(t, 2), false
+		}
+		return repoPage(t, 2, web, infra), false
+	}
+	pool, gh := setup(t, f)
+	seedLive(t, pool, api, web, infra)
+	w := syncWorker(t, pool, gh)
+
+	if err := work(t, w); err == nil {
+		t.Fatal("a listing whose total changed between pages succeeded")
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra,web" {
+		t.Fatalf("active repos after an inconsistent listing = %v, want none removed", got)
+	}
+	if code := lastSyncError(t, pool); code != "github_unavailable" {
+		t.Fatalf("last_error_code = %q, want github_unavailable", code)
+	}
+
+	if err := work(t, w); err != nil {
+		t.Fatalf("consistent retry: %v", err)
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "infra,web" {
+		t.Fatalf("active repos after retry = %v, want infra,web", got)
+	}
+}
+
+func TestSyncConfirmsRemovalsBeforeTombstoning(t *testing.T) {
+	api, web, zeta := listedRepo{100, "api"}, listedRepo{101, "web"}, listedRepo{300, "zeta"}
+	renamed := listedRepo{200, "infra-old"} // GitHub now lists it as infra-new
+	gone, moved, deselected := listedRepo{997, "gone"}, listedRepo{998, "moved"}, listedRepo{999, "deselected"}
+	f := &fakeGitHub{
+		installedAt:    map[string]int64{"acme/infra-new": instID, "acme/moved": 77},
+		lookupRedirect: map[string]string{"acme/infra-old": "/repos/acme/infra-new/installation"}, // a rename answers 301
+	}
+	f.listing = func(call int32, page int) (string, bool) {
+		if call == 1 {
+			// Consistent counts, but one repository left and another arrived, so infra was skipped.
+			if page == 1 {
+				return repoPage(t, 3, api, web), true
+			}
+			return repoPage(t, 3, zeta), false
+		}
+		return repoPage(t, 4, api, listedRepo{200, "infra-new"}, web, zeta), false
+	}
+	pool, gh := setup(t, f)
+	seedLive(t, pool, api, web, renamed, gone, moved, deselected)
+
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra-new,web,zeta" {
+		t.Fatalf("active repos = %v, want the skipped repository kept under its new name", got)
+	}
+	if n := f.lookups.Load(); n != 5 {
+		t.Fatalf("installation lookups = %d, want one per removal candidate plus the followed redirect", n)
+	}
+	if n := f.listings.Load(); n != 2 {
+		t.Fatalf("repository listings = %d, want a second one to confirm by ID", n)
+	}
+}
+
+func TestSyncConfirmsManyRemovalsWithOneListing(t *testing.T) {
+	stale := make([]listedRepo, 0, 31)
+	for i := range 31 {
+		stale = append(stale, listedRepo{int64(500 + i), "old-" + strconv.Itoa(i)})
+	}
+	f := &fakeGitHub{}
+	f.listing = func(call int32, _ int) (string, bool) {
+		if call == 1 {
+			return repoPage(t, 1, listedRepo{100, "api"}), false
+		}
+		// The confirming listing still has one of them, under a new name.
+		return repoPage(t, 2, listedRepo{100, "api"}, listedRepo{507, "kept"}), false
+	}
+	pool, gh := setup(t, f)
+	seedLive(t, pool, append(stale, listedRepo{100, "api"})...)
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,kept" {
+		t.Fatalf("active repos = %v, want api,kept", got)
+	}
+	if n := f.lookups.Load(); n != 0 {
+		t.Fatalf("installation lookups = %d, want none for a large removal", n)
+	}
+}
+
+func TestSyncRejectsMissingRepositoryArrayOnLaterPage(t *testing.T) {
+	api, web, infra := listedRepo{100, "api"}, listedRepo{101, "web"}, listedRepo{200, "infra"}
+	for name, last := range map[string]string{
+		"absent": `{"total_count":3}`,
+		"null":   `{"total_count":3,"repositories":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeGitHub{}
+			f.listing = func(_ int32, page int) (string, bool) {
+				if page == 1 {
+					return repoPage(t, 3, api, web), true
+				}
+				return last, false
+			}
+			pool, gh := setup(t, f)
+			seedLive(t, pool, api, web, infra)
+			if err := work(t, syncWorker(t, pool, gh)); err == nil {
+				t.Fatal("a page without its repository list succeeded")
+			}
+			if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra,web" {
+				t.Fatalf("active repos = %v, want infra kept", got)
+			}
+			if code := lastSyncError(t, pool); code != "github_unavailable" {
+				t.Fatalf("last_error_code = %q, want github_unavailable", code)
+			}
+		})
+	}
+}
+
+func TestSyncAcceptsExplicitlyEmptyInventory(t *testing.T) {
+	f := &fakeGitHub{}
+	f.listing = func(int32, int) (string, bool) { return `{"total_count":0,"repositories":[]}`, false }
+	pool, gh := setup(t, f)
+	seedLive(t, pool, listedRepo{100, "api"})
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatalf("empty inventory: %v", err)
+	}
+	if got := activeRepos(t, pool); len(got) != 0 {
+		t.Fatalf("active repos = %v, want none", got)
+	}
+}
+
+func TestSyncPersistsRenameInvalidationWhenLaterPageFails(t *testing.T) {
+	f := &fakeGitHub{}
+	f.listing = func(call int32, page int) (string, bool) {
+		switch {
+		case page == 1:
+			return repoPage(t, 3, listedRepo{100, "api"}, listedRepo{101, "web"}), true
+		case call == 1:
+			return "", false // the first pass fails on page two
+		default:
+			return repoPage(t, 3, listedRepo{200, "infra"}), false
+		}
+	}
+	pool, gh := setup(t, f)
+	// Repository 100 is stored as acme/old; GitHub's first page names it acme/api.
+	seedLive(t, pool, listedRepo{100, "old"}, listedRepo{101, "web"}, listedRepo{200, "infra"})
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, scored_generation, data_as_of, input_version)
+		VALUES ($1, 1, 1, now(), 3)`, instID); err != nil {
+		t.Fatal(err)
+	}
+	w := syncWorker(t, pool, gh)
+	if err := work(t, w); err == nil {
+		t.Fatal("want the failing second page to fail the pass")
+	}
+	if err := work(t, w); err != nil {
+		t.Fatalf("unchanged retry: %v", err)
+	}
+	var generation, scored int64
+	if err := pool.QueryRow(ctx, `SELECT generation, scored_generation FROM scoring_state WHERE installation_id = $1`, instID).Scan(&generation, &scored); err != nil {
+		t.Fatal(err)
+	}
+	if generation != 2 || scored != 1 {
+		t.Fatalf("generation=%d scored=%d, want one bump for the committed rename", generation, scored)
+	}
+	var jobs int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'score_organization'
+		AND (args->>'installation_id')::bigint = $1 AND (args->>'generation')::bigint = $2`, instID, generation).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 {
+		t.Fatalf("score jobs for generation %d = %d, want 1", generation, jobs)
+	}
+}
+
+func TestSyncBumpsScoringOnceForRenameInSuccessfulPass(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedLive(t, pool, listedRepo{100, "old"}, listedRepo{101, "web"}, listedRepo{200, "infra"})
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, scored_generation, data_as_of, input_version)
+		VALUES ($1, 1, 1, now(), 3)`, instID); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var generation int64
+	if err := pool.QueryRow(ctx, `SELECT generation FROM scoring_state WHERE installation_id = $1`, instID).Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	if generation != 2 {
+		t.Fatalf("generation = %d, want a single bump", generation)
+	}
+}
+
+func followupJobs(t *testing.T, pool *pgxpool.Pool) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind IN ('ingest_contributions', 'sync_people')
+		AND (args->>'installation_id')::bigint = $1`, instID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestSyncFinishesWhenListingStaysShortOfItsTotal(t *testing.T) {
+	api, web, infra, gone := listedRepo{100, "api"}, listedRepo{101, "web"}, listedRepo{200, "infra"}, listedRepo{300, "gone"}
+	// GitHub counts three repositories on every read but lists two.
+	f := &fakeGitHub{installedAt: map[string]int64{"acme/infra": instID}}
+	f.listing = func(int32, int) (string, bool) { return repoPage(t, 3, api, web), false }
+	pool, gh := setup(t, f)
+	seedLive(t, pool, api, web, infra, gone)
+	w := syncWorker(t, pool, gh)
+	for pass := 1; pass <= 2; pass++ {
+		if err := work(t, w); err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+		if code := lastSyncError(t, pool); code != "" {
+			t.Fatalf("pass %d: last_error_code = %q, want none", pass, code)
+		}
+	}
+	// infra is still installed but unlisted, so only the confirmed removal goes.
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra,web" {
+		t.Fatalf("active repos = %v, want api,infra,web", got)
+	}
+	if n := followupJobs(t, pool); n == 0 {
+		t.Fatal("a finished pass queued no collection or people sync")
+	}
+}
+
+func TestSyncKeepsRepositoryListingOmitsButLookupStillReports(t *testing.T) {
+	api, web, infra := listedRepo{100, "api"}, listedRepo{101, "web"}, listedRepo{200, "infra"}
+	f := &fakeGitHub{installedAt: map[string]int64{"acme/infra": instID}}
+	f.listing = func(int32, int) (string, bool) { return repoPage(t, 2, api, web), false }
+	pool, gh := setup(t, f)
+	seedLive(t, pool, api, web, infra)
+	w := syncWorker(t, pool, gh)
+
+	// The first attempt keeps the repository and finishes, so follow-up work is not held back.
+	if err := work(t, w); err != nil {
+		t.Fatalf("a lookup and listing that disagree failed the pass: %v", err)
+	}
+	if code := lastSyncError(t, pool); code != "" {
+		t.Fatalf("last_error_code = %q, want none", code)
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra,web" {
+		t.Fatalf("active repos = %v, want infra kept", got)
+	}
+	if n := followupJobs(t, pool); n == 0 {
+		t.Fatal("the pass queued no follow-up work")
+	}
+	// Once the lookup agrees with the listing, the repository goes.
+	f.mu.Lock()
+	delete(f.installedAt, "acme/infra")
+	f.mu.Unlock()
+	if err := work(t, w); err != nil {
+		t.Fatalf("agreeing pass: %v", err)
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,web" {
+		t.Fatalf("active repos = %v, want api,web", got)
+	}
+}
+
+func TestSyncLeavesRefusedLookupsToTheListing(t *testing.T) {
+	api := listedRepo{100, "api"}
+	refused := []listedRepo{{401, "unauthorized"}, {403, "forbidden"}, {422, "invalid"}, {302, "elsewhere"}, {500, "listed"}}
+	f := &fakeGitHub{
+		lookupStatus:   map[string]int{"acme/unauthorized": 401, "acme/forbidden": 403, "acme/invalid": 422, "acme/listed": 422},
+		lookupRedirect: map[string]string{"acme/elsewhere": "http://outside.invalid/repos/acme/elsewhere/installation"},
+	}
+	f.listing = func(call int32, _ int) (string, bool) {
+		if call == 1 {
+			return repoPage(t, 1, api), false
+		}
+		return repoPage(t, 2, api, listedRepo{500, "listed"}), false
+	}
+	pool, gh := setup(t, f)
+	seedLive(t, pool, append(refused, api)...)
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,listed" {
+		t.Fatalf("active repos = %v, want the listing to decide", got)
+	}
+}
+
+func TestSyncRetriesWhenLookupIsUnavailable(t *testing.T) {
+	api, infra := listedRepo{100, "api"}, listedRepo{200, "infra"}
+	f := &fakeGitHub{lookupStatus: map[string]int{"acme/infra": 502}}
+	f.listing = func(int32, int) (string, bool) { return repoPage(t, 1, api), false }
+	pool, gh := setup(t, f)
+	seedLive(t, pool, api, infra)
+	if err := work(t, syncWorker(t, pool, gh)); err == nil {
+		t.Fatal("an unavailable lookup let the pass remove the repository")
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra" {
+		t.Fatalf("active repos = %v, want infra kept", got)
+	}
+}

@@ -92,8 +92,8 @@ Queued/running require a live matching River job; abandoned attempts become
 `failed/interrupted` without repairing data on GET. Requested/start/finish/success
 timestamps remain distinct, failed attempts preserve the last success, and
 `error` is a fixed code, never upstream text. Metadata success does not claim
-completed directory or contribution coverage. Live refresh jobs coalesce within
-the minute; a completed sync/People pass cannot absorb a new request.
+completed directory or contribution coverage. A request joins a sync or People
+job that has not started yet; a running or completed pass cannot absorb it.
 
 
 
@@ -189,7 +189,7 @@ Conventions for Stage 2 and later. Nothing below is implemented.
 
 **Verified** now:
 
-- `POST …/sync`: River unique job by args. A repeated request while a sync is pending returns the same `job_id` with `duplicate: true`.
+- `POST …/sync`: a repeated request while a sync is queued or running returns the same `job_id` with `duplicate: true`.
 - `POST /webhooks/github`: primary key on `X-GitHub-Delivery`.
 - `POST /v1/auth/logout`: deleting a missing session is a no-op.
 

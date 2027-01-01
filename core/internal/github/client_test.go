@@ -94,8 +94,8 @@ func TestRedirectOutsideAPIHostIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.do(t.Context(), "test", "app", req, nil); err == nil {
-		t.Fatal("followed redirect outside API host")
+	if _, err := c.do(t.Context(), "test", "app", req, nil); !errors.Is(err, ErrRedirectRefused) {
+		t.Fatalf("redirect outside API host: %v, want ErrRedirectRefused", err)
 	}
 }
 

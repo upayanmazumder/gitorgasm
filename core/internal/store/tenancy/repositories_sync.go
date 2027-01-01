@@ -124,10 +124,34 @@ func SetRepositoryParent(ctx context.Context, q store.DBTX, installationID, repo
 	})
 }
 
-// TombstoneUnseenRepositoriesWithDelta tombstones unseen repositories and reports whether any public repository was deleted.
-func TombstoneUnseenRepositoriesWithDelta(ctx context.Context, q store.DBTX, installationID int64, syncStartedAt time.Time) (RepositorySyncDelta, error) {
-	row, err := queries.TombstoneUnseenRepositoriesWithDelta(ctx, q, tenancydb.TombstoneUnseenRepositoriesWithDeltaParams{
+// UnseenRepository is a live repository that the current pass has not listed.
+type UnseenRepository struct {
+	ID       int64
+	FullName string
+}
+
+// UnseenRepositories returns the repositories a pass started at syncStartedAt would tombstone.
+func UnseenRepositories(ctx context.Context, q store.DBTX, installationID int64, syncStartedAt time.Time) ([]UnseenRepository, error) {
+	rows, err := queries.ListUnseenRepositories(ctx, q, tenancydb.ListUnseenRepositoriesParams{
 		InstallationID: installationID, SyncStartedAt: syncStartedAt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UnseenRepository, len(rows))
+	for i, row := range rows {
+		out[i] = UnseenRepository{ID: row.GithubID, FullName: row.FullName}
+	}
+	return out, nil
+}
+
+// TombstoneUnseenRepositoriesWithDelta tombstones unseen repositories other than keep and reports whether any public repository was deleted.
+func TombstoneUnseenRepositoriesWithDelta(ctx context.Context, q store.DBTX, installationID int64, syncStartedAt time.Time, keep []int64) (RepositorySyncDelta, error) {
+	if keep == nil {
+		keep = []int64{}
+	}
+	row, err := queries.TombstoneUnseenRepositoriesWithDelta(ctx, q, tenancydb.TombstoneUnseenRepositoriesWithDeltaParams{
+		InstallationID: installationID, SyncStartedAt: syncStartedAt, Keep: keep,
 	})
 	if err != nil {
 		return RepositorySyncDelta{}, err
