@@ -13,7 +13,7 @@ const lockConfirmationByIdempotencyKey = `-- name: LockConfirmationByIdempotency
 SELECT o.id, o.fingerprint FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
 	AND ui.user_id = o.actor_user_id
 WHERE o.actor_user_id = $1::bigint AND o.installation_id = $2::bigint
 	AND o.account_id = $3::bigint
@@ -48,7 +48,7 @@ const lockOperationForCancel = `-- name: LockOperationForCancel :one
 SELECT o.status FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
 	AND ui.user_id = o.actor_user_id
 WHERE o.id = $1 AND o.actor_user_id = $2::bigint
 	AND o.installation_id = $3::bigint FOR UPDATE OF o
@@ -73,7 +73,7 @@ SELECT o.mode, o.status,
 FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
 	AND ui.user_id = o.actor_user_id
 WHERE o.id = $1 AND o.actor_user_id = $2::bigint
 	AND o.installation_id = $3::bigint AND o.account_id = $4::bigint

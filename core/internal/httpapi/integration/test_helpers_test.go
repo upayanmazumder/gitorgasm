@@ -192,7 +192,34 @@ func (h *harness) seedTenant(userGitHubID int64, org string, orgID, instID int64
 	}); err != nil {
 		h.t.Fatal(err)
 	}
+	h.verifySessionGrants(session)
 	return session
+}
+
+// dropGrants removes matching grants from the user-wide set and from every session, as losing
+// access on GitHub and re-verifying does.
+func (h *harness) dropGrants(where string, args ...any) {
+	h.t.Helper()
+	h.exec(`DELETE FROM user_installations WHERE `+where, args...)
+	h.exec(`DELETE FROM session_installations WHERE `+where, args...)
+}
+
+// addGrant grants an installation to a user and to each of the user's live sessions.
+func (h *harness) addGrant(userID, installationID int64) {
+	h.t.Helper()
+	h.exec(`INSERT INTO user_installations (user_id, installation_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, userID, installationID)
+	h.exec(`INSERT INTO session_installations (session_id_hash, user_id, installation_id)
+		SELECT id_hash, user_id, $2 FROM sessions WHERE user_id = $1 ON CONFLICT DO NOTHING`, userID, installationID)
+}
+
+// verifySessionGrants records the user's current grants as verified by this session, as a
+// successful sign-in does.
+func (h *harness) verifySessionGrants(session string) {
+	h.t.Helper()
+	h.exec(`WITH s AS (UPDATE sessions SET session_grants_verified_at = now() WHERE id_hash = $1 RETURNING id_hash, user_id)
+		INSERT INTO session_installations (session_id_hash, user_id, installation_id)
+		SELECT s.id_hash, s.user_id, ui.installation_id FROM s JOIN user_installations ui ON ui.user_id = s.user_id
+		ON CONFLICT DO NOTHING`, secure.Hash(session))
 }
 
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {

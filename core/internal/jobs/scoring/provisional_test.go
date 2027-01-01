@@ -105,10 +105,11 @@ func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := testdb.API(t, owner)
+	principal := testdb.Session(t, owner, userID, installationID)
 	load := func(generation int64, wantProvisional bool) json.RawMessage {
 		t.Helper()
 		var data json.RawMessage
-		err := store.WithInstallation(ctx, api, userID, installationID, func(tx pgx.Tx) error {
+		err := store.WithInstallation(ctx, api, principal, installationID, func(tx pgx.Tx) error {
 			var err error
 			data, err = scores.LoadSnapshot(ctx, tx, installationID, generation, userID, 0, "default")
 			if err != nil {

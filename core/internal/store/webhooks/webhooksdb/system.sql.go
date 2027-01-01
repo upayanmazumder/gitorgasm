@@ -9,6 +9,15 @@ import (
 	"context"
 )
 
+const deleteSessionInstallationsByInstallation = `-- name: DeleteSessionInstallationsByInstallation :exec
+DELETE FROM session_installations WHERE installation_id = $1
+`
+
+func (q *Queries) DeleteSessionInstallationsByInstallation(ctx context.Context, db DBTX, installationID int64) error {
+	_, err := db.Exec(ctx, deleteSessionInstallationsByInstallation, installationID)
+	return err
+}
+
 const deleteSessionsByGitHubUser = `-- name: DeleteSessionsByGitHubUser :exec
 DELETE FROM sessions
  WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
@@ -39,10 +48,12 @@ func (q *Queries) DeleteUserInstallationsByInstallation(ctx context.Context, db 
 }
 
 const expireUserGrants = `-- name: ExpireUserGrants :exec
-UPDATE sessions SET grants_verified_at = '-infinity'
+UPDATE sessions SET grants_verified_at = '-infinity', session_grants_verified_at = '-infinity',
+       grants_generation = grants_generation + 1
  WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
 `
 
+// A verification that started before this expiry no longer publishes its result.
 func (q *Queries) ExpireUserGrants(ctx context.Context, db DBTX, githubID int64) error {
 	_, err := db.Exec(ctx, expireUserGrants, githubID)
 	return err

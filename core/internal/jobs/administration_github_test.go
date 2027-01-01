@@ -415,11 +415,26 @@ func newAdminFixture(t *testing.T, f *orgGitHub) *adminFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	grantActorSession(t, pool, instID)
 	gh := github.New(&config.GitHub{AppID: 42, PrivateKey: key, APIBaseURL: srv.URL, WebBaseURL: srv.URL, RequestTimeout: 5 * time.Second})
 	return &adminFixture{
 		pool: pool, gh: f, userID: userID,
 		worker: &adminjobs.Worker{Pool: testdb.Worker(t, pool), GitHub: gh, Keyring: sealer, Now: time.Now, Log: slog.New(slog.DiscardHandler), WriteInterval: time.Millisecond},
 	}
+}
+
+// grantActorSession records installations as verified by the actor's session.
+func grantActorSession(t *testing.T, pool *pgxpool.Pool, installationIDs ...int64) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `WITH s AS (UPDATE sessions SET session_grants_verified_at = now() WHERE id_hash = $1 RETURNING id_hash, user_id)
+		INSERT INTO session_installations (session_id_hash, user_id, installation_id)
+		SELECT s.id_hash, s.user_id, unnest($2::bigint[]) FROM s ON CONFLICT DO NOTHING`, secure.Hash(actorSession), installationIDs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (a *adminFixture) principal() store.Principal {
+	return store.Principal{UserID: a.userID, SessionHash: secure.Hash(actorSession)}
 }
 
 // submit stores an operation the way the API does and returns its id.
@@ -438,7 +453,7 @@ func (a *adminFixture) submit(t *testing.T, body string) string {
 	}
 	id := secure.RandomToken()
 	ctx := t.Context()
-	err = store.WithInstallation(ctx, a.pool, a.userID, instID, func(tx pgx.Tx) error {
+	err = store.WithInstallation(ctx, a.pool, a.principal(), instID, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, adminstore.NewOperation{
 			ID: id, InstallationID: instID, AccountID: 100, ActorUserID: a.userID, SessionHash: secure.Hash(actorSession),
 			IdempotencyKey: fmt.Sprintf("00000000-0000-4000-8000-%012d", a.keys), Fingerprint: req.Fingerprint(),

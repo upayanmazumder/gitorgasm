@@ -47,9 +47,17 @@ type SessionUser struct {
 	Login       string  `json:"login"`
 	Name        *string `json:"name"`
 	AvatarURL   *string `json:"avatar_url"`
-	// GrantsStale reports that GitHub has not confirmed the user's installation grants
-	// through this session within the maximum age passed to LookupSession.
+	// GrantsStale reports that GitHub has not confirmed this session's installation grants
+	// through its own token within the maximum age passed to LookupSession.
 	GrantsStale bool `json:"-"`
+	// GrantsGeneration counts grant publications and expiries of this session. A verification
+	// publishes only if no other one has changed the session's grants since it started.
+	GrantsGeneration int64 `json:"-"`
+}
+
+// Principal names this session and its user for a user-bound database transaction.
+func (u *SessionUser) Principal() store.Principal {
+	return store.Principal{UserID: u.UserID, SessionHash: u.SessionHash}
 }
 
 // lookupSession updates last_seen_at at most once per minute to limit writes.
@@ -59,7 +67,8 @@ func lookupSession(ctx context.Context, q store.DBTX, idHash []byte, maxGrantAge
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
-	return &SessionUser{UserID: row.ID, GitHubID: row.GithubID, Login: row.Login, Name: row.Name, AvatarURL: row.AvatarUrl, GrantsStale: row.GrantsStale}, err
+	return &SessionUser{UserID: row.ID, GitHubID: row.GithubID, Login: row.Login, Name: row.Name, AvatarURL: row.AvatarUrl,
+		GrantsStale: row.GrantsStale, GrantsGeneration: row.GrantsGeneration}, err
 }
 
 // deleteSession removes one session resolved only by its opaque cookie hash.
@@ -67,7 +76,35 @@ func deleteSession(ctx context.Context, q store.DBTX, idHash []byte) error {
 	return queries.DeleteSession(ctx, q, idHash)
 }
 
-// MarkGrantsVerified records that GitHub just confirmed the grants for this session.
-func MarkGrantsVerified(ctx context.Context, q store.DBTX, idHash []byte) error {
-	return queries.MarkGrantsVerified(ctx, q, idHash)
+// ErrSessionGone reports that the session ended before its verified grants could be published.
+var ErrSessionGone = errors.New("session ended before grant publication")
+
+// ErrGrantsSuperseded reports that another verification or an expiry changed the session's
+// grants after this verification started, so its older result is not published.
+var ErrGrantsSuperseded = errors.New("session grants changed during verification")
+
+// lockSessionGrants locks one live session and checks that no other verification or expiry
+// changed its grants since expected was read.
+func lockSessionGrants(ctx context.Context, q store.DBTX, p store.Principal, expected int64) error {
+	generation, err := queries.LockSessionGrants(ctx, q, identitydb.LockSessionGrantsParams{IDHash: p.SessionHash, UserID: p.UserID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrSessionGone
+	}
+	if err != nil {
+		return err
+	}
+	if generation != expected {
+		return ErrGrantsSuperseded
+	}
+	return nil
+}
+
+// publishSessionGrants replaces the grants of one session and marks them verified.
+func publishSessionGrants(ctx context.Context, q store.DBTX, userID int64, idHash []byte, installationIDs []int64) error {
+	if err := queries.ReplaceSessionInstallations(ctx, q, identitydb.ReplaceSessionInstallationsParams{
+		IDHash: idHash, UserID: userID, InstallationIds: installationIDs,
+	}); err != nil {
+		return err
+	}
+	return queries.MarkGrantsVerified(ctx, q, identitydb.MarkGrantsVerifiedParams{IDHash: idHash, UserID: userID})
 }

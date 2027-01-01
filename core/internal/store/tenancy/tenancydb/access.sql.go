@@ -15,7 +15,7 @@ const storeLiveAccess = `-- name: StoreLiveAccess :one
 UPDATE installations i SET permissions = $1::jsonb, events = $2::jsonb,
 repository_selection = $3::text, suspended_at = $4::timestamptz,
 permissions_checked_at = now(), updated_at = now()
-FROM user_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = $5::bigint
+FROM session_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = $5::bigint
 AND i.github_id = $6::bigint AND i.account_id = $7::bigint AND i.deleted_at IS NULL
 RETURNING i.permissions_checked_at
 `

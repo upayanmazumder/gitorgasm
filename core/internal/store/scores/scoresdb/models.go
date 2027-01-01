@@ -349,18 +349,27 @@ type ScoringState struct {
 }
 
 type Session struct {
-	IDHash                 []byte
-	UserID                 int64
-	KeyVersion             int16
-	GithubTokenSealed      []byte
-	GithubRefreshSealed    []byte
-	GithubTokenExpiresAt   *time.Time
-	CreatedAt              time.Time
-	LastSeenAt             time.Time
-	ExpiresAt              time.Time
-	GrantsVerifiedAt       time.Time
-	GithubRefreshExpiresAt *time.Time
-	TokenRefreshedAt       *time.Time
+	IDHash                  []byte
+	UserID                  int64
+	KeyVersion              int16
+	GithubTokenSealed       []byte
+	GithubRefreshSealed     []byte
+	GithubTokenExpiresAt    *time.Time
+	CreatedAt               time.Time
+	LastSeenAt              time.Time
+	ExpiresAt               time.Time
+	GrantsVerifiedAt        time.Time
+	GithubRefreshExpiresAt  *time.Time
+	TokenRefreshedAt        *time.Time
+	SessionGrantsVerifiedAt *time.Time
+	GrantsGeneration        int64
+}
+
+type SessionInstallation struct {
+	SessionIDHash  []byte
+	UserID         int64
+	InstallationID int64
+	VerifiedAt     time.Time
 }
 
 type StagedContribution struct {

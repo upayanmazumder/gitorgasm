@@ -112,7 +112,7 @@ func GetSyncStatus(ctx context.Context, q store.DBTX, userID, installationID int
 			OR (s.requested_at IS NOT NULL AND (s.last_finished_at IS NULL OR s.requested_at > s.last_finished_at)))
 			THEN 'interrupted' ELSE s.last_error_code END
 		, now()
-		FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
+		FROM installations i JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 		LEFT JOIN sync_state s ON s.installation_id = i.github_id
 		CROSS JOIN LATERAL (SELECT
 			COALESCE(bool_or(j.state = 'running' AND j.attempted_at >= now() - interval '30 minutes'), false) AS running,

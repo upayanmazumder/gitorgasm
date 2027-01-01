@@ -46,12 +46,14 @@ func (s *System) Finish(ctx context.Context, deliveryID, errText string) error {
 	return finishWebhookDelivery(ctx, s.pool, deliveryID, errText)
 }
 
+// RevokeGitHubUser removes every session of a GitHub user, with their grants, and the user-wide grants.
+// Sessions go first, the same lock order as grant publication.
 func (s *System) RevokeGitHubUser(ctx context.Context, githubID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := queries.DeleteUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
+		if err := queries.DeleteSessionsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
-		if err := queries.DeleteSessionsByGitHubUser(ctx, tx, githubID); err != nil {
+		if err := queries.DeleteUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
 		return audit.Audit(ctx, tx, audit.AuditEvent{Action: "session.revoked_by_github", Target: fmt.Sprintf("github_user:%d", githubID)})
@@ -102,12 +104,15 @@ func (s *System) BootstrapInstallation(ctx context.Context, installation *models
 	return err
 }
 
-// RevokeInstallation atomically withdraws an installation and every user's authorization grant.
+// RevokeInstallation atomically withdraws an installation and every user's and session's grant.
 func (s *System) RevokeInstallation(ctx context.Context, installationID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := queries.SoftDeleteInstallation(ctx, tx, installationID); err != nil {
 			return err
 		}
-		return queries.DeleteUserInstallationsByInstallation(ctx, tx, installationID)
+		if err := queries.DeleteUserInstallationsByInstallation(ctx, tx, installationID); err != nil {
+			return err
+		}
+		return queries.DeleteSessionInstallationsByInstallation(ctx, tx, installationID)
 	})
 }

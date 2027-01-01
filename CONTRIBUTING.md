@@ -73,7 +73,7 @@ See the quick start in [README.md](README.md). Tests need Docker: `make test` st
 
 - Build with Go 1.27.5 or newer for the patched standard library (GO-2026-7037). Keep the `core/go.mod` toolchain and `core/Dockerfile` build image aligned; CI reads the toolchain from `core/go.mod`. The module's minimum language version remains 1.27.1.
 - All SQL lives in `internal/store`. Handlers and workers never build SQL.
-- Every org-scoped query joins `user_installations`. Inaccessible organizations return 404.
+- Every org-scoped query joins `session_installations`, the grants of the requesting session. Inaccessible organizations return 404.
 - A job that follows a data change is inserted with `InsertTx` in the same transaction.
 - GitHub calls go through `internal/github`. Verify each new endpoint against the pinned REST description (`github/rest-api-description` v2.1.0) or docs.github.com before you use it. Record the operationId in the doc comment.
 - Return classified errors. Workers map them through `internal/jobs/internal/execution`.

@@ -60,8 +60,7 @@ func (s *Handler) RequireSession(next func(http.ResponseWriter, *http.Request, *
 		sessionHash := secure.Hash(c.Value)
 		u, err := s.Identity.LookupSession(r.Context(), sessionHash, GrantMaxAge)
 		if errors.Is(err, store.ErrNotFound) {
-			s.clearCookie(w, sessionCookie)
-			response.Error(w, r, http.StatusUnauthorized, "unauthenticated", "session expired")
+			s.sessionEnded(w, r)
 			return
 		}
 		if err != nil {
@@ -98,6 +97,12 @@ func (s *Handler) RequireSession(next func(http.ResponseWriter, *http.Request, *
 		}
 		next(w, r, u)
 	}
+}
+
+// sessionEnded clears the cookie of a session that no longer exists.
+func (s *Handler) sessionEnded(w http.ResponseWriter, r *http.Request) {
+	s.clearCookie(w, sessionCookie)
+	response.Error(w, r, http.StatusUnauthorized, "unauthenticated", "session expired")
 }
 
 func (s *Handler) Me(w http.ResponseWriter, _ *http.Request, u *identity.SessionUser) {

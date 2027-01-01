@@ -60,9 +60,9 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 		out = scoreResponse{Period: ref.Period, State: ref.State, Fresh: ref.Fresh, Stale: ref.Stale}
 		return out.loadPage(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key, board)
 	}
-	err := s.ensureSnapshot(ctx, id, u.UserID, decoded, load)
+	err := s.ensureSnapshot(ctx, id, u.Principal(), decoded, load)
 	if errors.Is(err, errScoresPending) || errors.Is(err, scores.ErrStaleGeneration) {
-		err = s.lastResult(ctx, id, u.UserID, decoded, err, load)
+		err = s.lastResult(ctx, id, u.Principal(), decoded, err, load)
 	}
 	if err != nil {
 		s.scoreError(w, r, err)
@@ -74,20 +74,21 @@ func (s *Handler) Query(w http.ResponseWriter, r *http.Request, u *identity.Sess
 // ensureSnapshot is shared by JSON queries and exports so neither can score different inputs.
 // It calculates and stores the snapshot when the current generation has none, then invokes load
 // inside the same verification transaction before any concurrent trim can evict it.
-func (s *Handler) ensureSnapshot(ctx context.Context, id, userID int64, decoded scoreQuery, load func(pgx.Tx, snapshotRef) error) error {
+func (s *Handler) ensureSnapshot(ctx context.Context, id int64, p store.Principal, decoded scoreQuery, load func(pgx.Tx, snapshotRef) error) error {
+	userID := p.UserID
 	run := &snapshotRun{}
 	defer run.close(s.Runs)
 	// Slots come before the snapshot transaction: waiting for one inside it would hold a pooled
 	// connection for the whole scorer wait. A busy runner ends the first attempt, the wait happens
 	// outside any transaction, and the second attempt uses the reservation.
-	err := s.snapshotAttempt(ctx, id, userID, decoded, run)
+	err := s.snapshotAttempt(ctx, id, p, decoded, run)
 	if errors.Is(err, errScorerSlotNeeded) {
 		run.reserved, err = s.Scorer.Reserve(ctx, id, userID)
 		if err == nil {
-			err = s.snapshotAttempt(ctx, id, userID, decoded, run)
+			err = s.snapshotAttempt(ctx, id, p, decoded, run)
 		}
 	}
-	return s.finishSnapshot(ctx, id, userID, err, run, load)
+	return s.finishSnapshot(ctx, id, p, err, run, load)
 }
 
 // errScorerSlotNeeded ends a snapshot attempt that must score but found every slot taken.
@@ -113,8 +114,9 @@ func (run *snapshotRun) close(runs *ScoreGuard) {
 	}
 }
 
-func (s *Handler) snapshotAttempt(ctx context.Context, id, userID int64, decoded scoreQuery, run *snapshotRun) error {
-	return scorer.ReadOnlyUser(ctx, s.Pool, userID, id, scoreStatementLimit, func(tx pgx.Tx) error {
+func (s *Handler) snapshotAttempt(ctx context.Context, id int64, p store.Principal, decoded scoreQuery, run *snapshotRun) error {
+	userID := p.UserID
+	return scorer.ReadOnlyUser(ctx, s.Pool, p, id, scoreStatementLimit, func(tx pgx.Tx) error {
 		state, err := scores.GetScoringState(ctx, tx, id, userID)
 		if err != nil {
 			return err
@@ -170,9 +172,10 @@ func (s *Handler) snapshotAttempt(ctx context.Context, id, userID int64, decoded
 	})
 }
 
-func (s *Handler) finishSnapshot(ctx context.Context, id, userID int64, err error, run *snapshotRun,
+func (s *Handler) finishSnapshot(ctx context.Context, id int64, p store.Principal, err error, run *snapshotRun,
 	load func(pgx.Tx, snapshotRef) error,
 ) error {
+	userID := p.UserID
 	ref, input := run.ref, run.input
 	if errors.Is(err, errInvalidPeriod) {
 		err = scorer.ErrInvalidQuery
@@ -190,7 +193,7 @@ func (s *Handler) finishSnapshot(ctx context.Context, id, userID int64, err erro
 	}
 	// The input transaction must close before publication. CAS rejects any generation
 	// that advanced while the subprocess was running, including on cached requests.
-	err = store.WithInstallation(ctx, s.Pool, userID, id, func(tx pgx.Tx) error {
+	err = store.WithInstallation(ctx, s.Pool, p, id, func(tx pgx.Tx) error {
 		if data != nil {
 			snap := scores.QuerySnapshot{Key: ref.Key, RequestKey: ref.RequestKey, DataAsOf: ref.DataAsOf}
 			if err := scores.StoreSnapshot(ctx, tx, id, ref.Generation, userID, snap, data); err != nil {
@@ -209,7 +212,7 @@ func (s *Handler) finishSnapshot(ctx context.Context, id, userID int64, err erro
 		return load(tx, ref)
 	})
 	if errors.Is(err, scores.ErrStaleGeneration) {
-		if ensureErr := s.ensureCurrent(ctx, id, userID); ensureErr != nil {
+		if ensureErr := s.ensureCurrent(ctx, id, p); ensureErr != nil {
 			return ensureErr
 		}
 	}
@@ -240,8 +243,9 @@ func requestKey(effective scoreQuery) string {
 
 // lastResult answers a request that cannot be scored yet with the last stored result of the same
 // query, marked stale. Without one it returns cause.
-func (s *Handler) lastResult(ctx context.Context, id, userID int64, decoded scoreQuery, cause error, load func(pgx.Tx, snapshotRef) error) error {
-	return scorer.ReadOnlyUser(ctx, s.Pool, userID, id, scoreStatementLimit, func(tx pgx.Tx) error {
+func (s *Handler) lastResult(ctx context.Context, id int64, p store.Principal, decoded scoreQuery, cause error, load func(pgx.Tx, snapshotRef) error) error {
+	userID := p.UserID
+	return scorer.ReadOnlyUser(ctx, s.Pool, p, id, scoreStatementLimit, func(tx pgx.Tx) error {
 		state, err := scores.GetScoringState(ctx, tx, id, userID)
 		if err != nil {
 			return err
@@ -283,8 +287,9 @@ func isDefaultPresetQuery(decoded scoreQuery) bool {
 	return ok && len(period) == 2 && period["kind"] == "preset" && period["preset"] == "last30_days"
 }
 
-func (s *Handler) ensureCurrent(ctx context.Context, id, userID int64) error {
-	return store.WithInstallation(ctx, s.Pool, userID, id, func(tx pgx.Tx) error {
+func (s *Handler) ensureCurrent(ctx context.Context, id int64, p store.Principal) error {
+	userID := p.UserID
+	return store.WithInstallation(ctx, s.Pool, p, id, func(tx pgx.Tx) error {
 		state, err := scores.GetScoringState(ctx, tx, id, userID)
 		if err != nil {
 			return err

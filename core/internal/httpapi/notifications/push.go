@@ -98,7 +98,7 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, u *identity.
 		response.InternalError(h.Log, w, r, err)
 		return
 	}
-	err := store.WithUser(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		return storenotifications.SaveSubscription(r.Context(), tx, u.UserID, storenotifications.PushSubscription{
 			Endpoint: in.Endpoint, P256dh: p256dh, Auth: auth, UserAgent: agent})
 	})
@@ -121,7 +121,7 @@ func (h *Handler) Unsubscribe(w http.ResponseWriter, r *http.Request, u *identit
 		response.Error(w, r, http.StatusBadRequest, "invalid_subscription", "endpoint must hold 1 to 1024 characters")
 		return
 	}
-	err := store.WithUser(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		return storenotifications.RemoveSubscription(r.Context(), tx, u.UserID, in.Endpoint)
 	})
 	if err != nil {

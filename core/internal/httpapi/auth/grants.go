@@ -10,6 +10,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 )
 
@@ -63,46 +64,78 @@ func (s *Handler) mayReadInstallation(ctx context.Context, token string, githubU
 	}
 }
 
-// reverifyGrants replaces the user's grants from GitHub using this session's own token.
+// reverifyGrants replaces this session's grants from GitHub using the session's own token.
 // It writes the response itself and returns false when the request must not continue.
 func (s *Handler) reverifyGrants(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) bool {
 	ctx := r.Context()
-	reauthenticate := func() bool {
-		response.Error(w, r, http.StatusUnauthorized, "github_reauthentication_required", "Sign in again to reconnect your GitHub account.")
-		return false
+	for attempt := 0; ; attempt++ {
+		insts, ok := s.verifySessionInstallations(w, r, u)
+		if !ok {
+			return false
+		}
+		err := s.Identity.RefreshGrants(ctx, u.Principal(), u.GrantsGeneration, insts)
+		switch {
+		case err == nil:
+			return true
+		case errors.Is(err, identity.ErrSessionGone):
+			s.sessionEnded(w, r)
+			return false
+		case errors.Is(err, identity.ErrGrantsSuperseded):
+			// Another request published newer grants, or they were expired, while GitHub answered.
+			current, lookupErr := s.Identity.LookupSession(ctx, u.SessionHash, GrantMaxAge)
+			if errors.Is(lookupErr, store.ErrNotFound) {
+				s.sessionEnded(w, r)
+				return false
+			}
+			if lookupErr != nil {
+				response.InternalError(s.Log, w, r, lookupErr)
+				return false
+			}
+			u.GrantsGeneration = current.GrantsGeneration
+			if !current.GrantsStale {
+				return true
+			}
+			if attempt > 0 {
+				response.Error(w, r, http.StatusServiceUnavailable, "github_unavailable", "GitHub could not confirm your access; retry later")
+				return false
+			}
+		default:
+			response.InternalError(s.Log, w, r, err)
+			return false
+		}
 	}
+}
+
+// verifySessionInstallations reads the installations this session's token may read as a whole.
+func (s *Handler) verifySessionInstallations(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) ([]models.Installation, bool) {
+	ctx := r.Context()
 	token, err := s.tokenManager().Valid(ctx, u.UserID, u.SessionHash)
 	if err != nil {
 		s.tokenFailure(w, r, err)
-		return false
+		return nil, false
 	}
-
 	insts, err := s.verifiedInstallations(ctx, token, u.GitHubID)
 	if github.IsKind(err, github.KindUnauthorized) {
 		// Another process may have rotated the token during this GitHub read.
 		current, tokenErr := s.tokenManager().Valid(ctx, u.UserID, u.SessionHash)
 		if tokenErr != nil {
 			s.tokenFailure(w, r, tokenErr)
-			return false
+			return nil, false
 		}
 		if current != token {
 			insts, err = s.verifiedInstallations(ctx, current, u.GitHubID)
 		}
 		if github.IsKind(err, github.KindUnauthorized) {
-			return reauthenticate()
+			response.Error(w, r, http.StatusUnauthorized, "github_reauthentication_required", "Sign in again to reconnect your GitHub account.")
+			return nil, false
 		}
 	}
 	if err != nil {
 		// Fail closed: a user must not keep access by making GitHub verification fail.
 		s.refreshFailure(w, r, err)
-		return false
+		return nil, false
 	}
-	err = s.Identity.RefreshGrants(ctx, u.UserID, u.SessionHash, insts)
-	if err != nil {
-		response.InternalError(s.Log, w, r, err)
-		return false
-	}
-	return true
+	return insts, true
 }
 
 // refreshFailure maps a failed re-verification to a retryable error without upstream detail.

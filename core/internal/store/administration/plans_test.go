@@ -22,7 +22,7 @@ func (f fixture) insertIntent(t *testing.T, in adminstore.NewOperation, enqueue 
 	t.Helper()
 	ctx := t.Context()
 	var op adminstore.Operation
-	err := store.WithInstallation(ctx, f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.principal, in.InstallationID, func(tx pgx.Tx) error {
 		var created bool
 		var err error
 		op, created, err = adminstore.InsertOperation(ctx, tx, in)
@@ -79,7 +79,7 @@ func (f fixture) confirm(t *testing.T, in adminstore.Confirmation) (adminstore.O
 	t.Helper()
 	var op adminstore.Operation
 	var created bool
-	err := store.WithInstallation(t.Context(), f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
+	err := store.WithInstallation(t.Context(), f.pool, f.principal, in.InstallationID, func(tx pgx.Tx) error {
 		var err error
 		op, created, err = adminstore.ConfirmPlan(t.Context(), tx, in)
 		return err
@@ -229,11 +229,11 @@ func TestConfirmPlanOriginalActorAccountGrantAndReadiness(t *testing.T) {
 	if _, _, err := f.confirm(t, f.confirmation(pending.ID, 2)); !errors.Is(err, adminstore.ErrPlanNotReady) {
 		t.Fatalf("queued plan = %v", err)
 	}
-	f.exec(t, `DELETE FROM user_installations WHERE user_id = $1 AND installation_id = 10`, f.actor)
+	f.exec(t, `DELETE FROM session_installations WHERE user_id = $1 AND installation_id = 10`, f.actor)
 	if _, _, err := f.confirm(t, base); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("revoked grant = %v", err)
 	}
-	f.exec(t, `INSERT INTO user_installations (user_id, installation_id) VALUES ($1, 10)`, f.actor)
+	f.exec(t, `INSERT INTO session_installations (session_id_hash, user_id, installation_id) VALUES ($2, $1, 10)`, f.actor, f.principal.SessionHash)
 	f.exec(t, `UPDATE installations SET deleted_at = now() WHERE github_id = 10`)
 	if _, _, err := f.confirm(t, base); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("deleted installation = %v", err)
@@ -256,7 +256,7 @@ func TestConfirmPlanConcurrentIdempotency(t *testing.T) {
 			in := f.confirmation(plan.ID, 1)
 			in.ID = fmt.Sprintf("concurrent-confirmation-%d", n)
 			var r result
-			r.err = store.WithInstallation(t.Context(), f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
+			r.err = store.WithInstallation(t.Context(), f.pool, f.principal, in.InstallationID, func(tx pgx.Tx) error {
 				var err error
 				r.op, r.created, err = adminstore.ConfirmPlan(t.Context(), tx, in)
 				return err
@@ -282,7 +282,7 @@ func TestPlanningCountsTowardCapsButReadyDoesNot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err := store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.principal, 10, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, f.input(100))
 		return err
 	})

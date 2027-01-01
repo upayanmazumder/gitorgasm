@@ -1,16 +1,16 @@
 -- name: ListScoringPresets :many
 SELECT p.name, p.query, p.is_active FROM scoring_presets p
-JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE p.installation_id = sqlc.arg(installation_id) ORDER BY lower(p.name), p.name;
 
 -- name: GetScoringPresetQuery :one
 SELECT p.query FROM scoring_presets p
-JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE p.installation_id = sqlc.arg(installation_id) AND p.name = sqlc.arg(name);
 
 -- name: ActiveRules :one
 SELECT NULLIF(p.query->'rules', 'null'::jsonb)::jsonb AS rules FROM scoring_presets p
-JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE p.installation_id = sqlc.arg(installation_id) AND p.is_active;
 
 -- name: WorkerActiveRules :one
@@ -19,7 +19,7 @@ JOIN installations i ON i.github_id = p.installation_id AND i.deleted_at IS NULL
 WHERE p.installation_id = sqlc.arg(installation_id) AND p.is_active;
 
 -- name: HasPresetAccess :one
-SELECT EXISTS (SELECT 1 FROM user_installations ui
+SELECT EXISTS (SELECT 1 FROM session_installations ui
 	JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 	WHERE ui.installation_id = sqlc.arg(installation_id) AND ui.user_id = sqlc.arg(user_id));
 
@@ -36,36 +36,36 @@ SELECT sqlc.arg(installation_id)::bigint, sqlc.arg(name)::text, sqlc.arg(query):
 WHERE ((SELECT count(*) FROM scoring_presets WHERE installation_id = sqlc.arg(installation_id)) < sqlc.arg(max_presets)::bigint
 	OR EXISTS (SELECT 1 FROM scoring_presets WHERE installation_id = sqlc.arg(installation_id) AND name = sqlc.arg(name)))
 	-- A missing row means the preset limit, or a grant revoked after lockPresets; the caller tells them apart.
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = sqlc.arg(installation_id)::bigint AND ui.user_id = sqlc.arg(user_id))
 ON CONFLICT (installation_id, name) DO UPDATE SET query = EXCLUDED.query, updated_at = now()
 RETURNING name, query, is_active;
 
 -- name: GetScoringPreset :one
 SELECT name, query, is_active FROM scoring_presets WHERE scoring_presets.installation_id = sqlc.arg(installation_id) AND scoring_presets.name = sqlc.arg(name)
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = sqlc.arg(user_id));
 
 -- name: GetScoringPresetActive :one
 SELECT is_active FROM scoring_presets WHERE scoring_presets.installation_id = sqlc.arg(installation_id) AND scoring_presets.name = sqlc.arg(name)
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = sqlc.arg(user_id));
 
 -- name: DeleteScoringPreset :exec
 DELETE FROM scoring_presets WHERE scoring_presets.installation_id = sqlc.arg(installation_id) AND scoring_presets.name = sqlc.arg(name)
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = sqlc.arg(user_id));
 
 -- name: DeactivateScoringPresets :exec
 UPDATE scoring_presets SET is_active = false, updated_at = now()
 WHERE scoring_presets.installation_id = sqlc.arg(installation_id) AND scoring_presets.is_active
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = sqlc.arg(user_id));
 
 -- name: ActivateScoringPreset :exec
 UPDATE scoring_presets SET is_active = true, updated_at = now()
 WHERE scoring_presets.installation_id = sqlc.arg(installation_id) AND scoring_presets.name = sqlc.arg(name)
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = sqlc.arg(user_id));
 
 -- name: GetScoringState :one
@@ -79,7 +79,7 @@ SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.score
 	state.provisional_bucket
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)
 WHERE i.github_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL;
 
 -- name: GetWorkerScoringState :one
@@ -101,7 +101,7 @@ SELECT COALESCE((SELECT generation FROM scoring_state
 
 -- name: LockScoringGeneration :one
 SELECT state.generation FROM scoring_state state
-JOIN user_installations ui ON ui.installation_id = state.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = state.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE state.installation_id = sqlc.arg(installation_id) FOR UPDATE OF state;
 
 -- name: LockWorkerScoringGeneration :one
@@ -167,7 +167,7 @@ SELECT last.generation, last.query_key, last.provisional, last.data_as_of::times
 		COALESCE(ss.data_as_of, (SELECT p.data_as_of FROM score_snapshots p WHERE p.installation_id = ss.installation_id
 			AND p.generation = ss.generation AND p.query_key = 'public')) AS data_as_of
 	FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
+	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE ss.installation_id = sqlc.arg(installation_id) AND NOT ss.provisional
 		AND CASE WHEN sqlc.arg(request_key)::text = '' THEN ss.query_key = 'default' ELSE ss.request_key = sqlc.arg(request_key)::text END
 ) last
@@ -177,7 +177,7 @@ ORDER BY last.generation DESC LIMIT 1;
 -- name: LoadSnapshot :one
 WITH snap AS (
 	SELECT ss.result FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
+	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key)
 ), visible_teams AS (
 	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
@@ -197,7 +197,7 @@ FROM snap;
 -- name: VisibleTeamsDigest :one
 SELECT COALESCE(md5(string_agg(t.github_id::text, ',' ORDER BY t.github_id)), '')::text AS digest
 FROM teams t
-JOIN user_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE t.installation_id = sqlc.arg(installation_id) AND (t.privacy <> 'secret'
 	OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
 		AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
@@ -206,13 +206,13 @@ WHERE t.installation_id = sqlc.arg(installation_id) AND (t.privacy <> 'secret'
 
 -- name: SnapshotExists :one
 SELECT EXISTS (SELECT FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
+	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key));
 
 -- name: LoadSnapshotPage :one
 WITH snap AS (
 	SELECT ss.result, ss.provisional FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
+	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key)
 ), visible_teams AS (
 	-- Stored team rows are authorized by GitHub team id; a row without one is not served.

@@ -31,7 +31,7 @@ type accessResponse struct {
 // Access reports a live installation check, never a cached success during an outage.
 func (s *Handler) Access(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
 	var stored *tenancy.AdministrationInstallation
-	err := store.WithUser(r.Context(), s.Pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), s.Pool, u.Principal(), func(tx pgx.Tx) error {
 		var err error
 		stored, err = tenancy.AccessibleAdministrationInstallation(r.Context(), tx, u.UserID, r.PathValue("login"))
 		return err
@@ -60,7 +60,7 @@ func (s *Handler) Access(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		return
 	}
 	var checked time.Time
-	err = store.WithInstallation(r.Context(), s.Pool, u.UserID, stored.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallation(r.Context(), s.Pool, u.Principal(), stored.InstallationID, func(tx pgx.Tx) error {
 		var err error
 		checked, err = tenancy.StoreLiveAccess(r.Context(), tx, u.UserID, inst)
 		return err

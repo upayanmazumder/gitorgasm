@@ -14,7 +14,7 @@ import (
 const activateScoringPreset = `-- name: ActivateScoringPreset :exec
 UPDATE scoring_presets SET is_active = true, updated_at = now()
 WHERE scoring_presets.installation_id = $1 AND scoring_presets.name = $2
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = $3)
 `
 
@@ -31,7 +31,7 @@ func (q *Queries) ActivateScoringPreset(ctx context.Context, db DBTX, arg Activa
 
 const activeRules = `-- name: ActiveRules :one
 SELECT NULLIF(p.query->'rules', 'null'::jsonb)::jsonb AS rules FROM scoring_presets p
-JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $1
 WHERE p.installation_id = $2 AND p.is_active
 `
 
@@ -84,7 +84,7 @@ func (q *Queries) ClaimProvisionalScoringSlot(ctx context.Context, db DBTX, arg 
 const deactivateScoringPresets = `-- name: DeactivateScoringPresets :exec
 UPDATE scoring_presets SET is_active = false, updated_at = now()
 WHERE scoring_presets.installation_id = $1 AND scoring_presets.is_active
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = $2)
 `
 
@@ -135,7 +135,7 @@ func (q *Queries) DeleteReplacedQuerySnapshots(ctx context.Context, db DBTX, arg
 
 const deleteScoringPreset = `-- name: DeleteScoringPreset :exec
 DELETE FROM scoring_presets WHERE scoring_presets.installation_id = $1 AND scoring_presets.name = $2
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = $3)
 `
 
@@ -188,7 +188,7 @@ func (q *Queries) GetPublicScoringState(ctx context.Context, db DBTX, installati
 
 const getScoringPreset = `-- name: GetScoringPreset :one
 SELECT name, query, is_active FROM scoring_presets WHERE scoring_presets.installation_id = $1 AND scoring_presets.name = $2
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = $3)
 `
 
@@ -213,7 +213,7 @@ func (q *Queries) GetScoringPreset(ctx context.Context, db DBTX, arg GetScoringP
 
 const getScoringPresetActive = `-- name: GetScoringPresetActive :one
 SELECT is_active FROM scoring_presets WHERE scoring_presets.installation_id = $1 AND scoring_presets.name = $2
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = scoring_presets.installation_id AND ui.user_id = $3)
 `
 
@@ -232,7 +232,7 @@ func (q *Queries) GetScoringPresetActive(ctx context.Context, db DBTX, arg GetSc
 
 const getScoringPresetQuery = `-- name: GetScoringPresetQuery :one
 SELECT p.query FROM scoring_presets p
-JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $1
 WHERE p.installation_id = $2 AND p.name = $3
 `
 
@@ -260,7 +260,7 @@ SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.score
 	state.provisional_bucket
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 WHERE i.github_id = $2 AND i.deleted_at IS NULL
 `
 
@@ -358,7 +358,7 @@ func (q *Queries) GetWorkerScoringState(ctx context.Context, db DBTX, installati
 }
 
 const hasPresetAccess = `-- name: HasPresetAccess :one
-SELECT EXISTS (SELECT 1 FROM user_installations ui
+SELECT EXISTS (SELECT 1 FROM session_installations ui
 	JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 	WHERE ui.installation_id = $1 AND ui.user_id = $2)
 `
@@ -381,7 +381,7 @@ SELECT last.generation, last.query_key, last.provisional, last.data_as_of::times
 		COALESCE(ss.data_as_of, (SELECT p.data_as_of FROM score_snapshots p WHERE p.installation_id = ss.installation_id
 			AND p.generation = ss.generation AND p.query_key = 'public')) AS data_as_of
 	FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
+	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
 	WHERE ss.installation_id = $2 AND NOT ss.provisional
 		AND CASE WHEN $3::text = '' THEN ss.query_key = 'default' ELSE ss.request_key = $3::text END
 ) last
@@ -417,7 +417,7 @@ func (q *Queries) LastFinalSnapshot(ctx context.Context, db DBTX, arg LastFinalS
 
 const listScoringPresets = `-- name: ListScoringPresets :many
 SELECT p.name, p.query, p.is_active FROM scoring_presets p
-JOIN user_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = p.installation_id AND ui.user_id = $1
 WHERE p.installation_id = $2 ORDER BY lower(p.name), p.name
 `
 
@@ -530,7 +530,7 @@ func (q *Queries) LoadPublicSnapshotPage(ctx context.Context, db DBTX, arg LoadP
 const loadSnapshot = `-- name: LoadSnapshot :one
 WITH snap AS (
 	SELECT ss.result FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
+	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
 	WHERE ss.installation_id = $2 AND ss.generation = $3 AND ss.query_key = $4
 ), visible_teams AS (
 	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
@@ -572,7 +572,7 @@ func (q *Queries) LoadSnapshot(ctx context.Context, db DBTX, arg LoadSnapshotPar
 const loadSnapshotPage = `-- name: LoadSnapshotPage :one
 WITH snap AS (
 	SELECT ss.result, ss.provisional FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
+	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
 	WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
 ), visible_teams AS (
 	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
@@ -704,7 +704,7 @@ func (q *Queries) LockProvisionalScoringState(ctx context.Context, db DBTX, inst
 
 const lockScoringGeneration = `-- name: LockScoringGeneration :one
 SELECT state.generation FROM scoring_state state
-JOIN user_installations ui ON ui.installation_id = state.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = state.installation_id AND ui.user_id = $1
 WHERE state.installation_id = $2 FOR UPDATE OF state
 `
 
@@ -748,7 +748,7 @@ func (q *Queries) MarkGenerationScored(ctx context.Context, db DBTX, arg MarkGen
 
 const snapshotExists = `-- name: SnapshotExists :one
 SELECT EXISTS (SELECT FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
+	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
 	WHERE ss.installation_id = $2 AND ss.generation = $3 AND ss.query_key = $4)
 `
 
@@ -826,7 +826,7 @@ SELECT $1::bigint, $2::text, $3::jsonb
 WHERE ((SELECT count(*) FROM scoring_presets WHERE installation_id = $1) < $4::bigint
 	OR EXISTS (SELECT 1 FROM scoring_presets WHERE installation_id = $1 AND name = $2))
 	-- A missing row means the preset limit, or a grant revoked after lockPresets; the caller tells them apart.
-	AND EXISTS (SELECT 1 FROM user_installations ui
+	AND EXISTS (SELECT 1 FROM session_installations ui
 		WHERE ui.installation_id = $1::bigint AND ui.user_id = $5)
 ON CONFLICT (installation_id, name) DO UPDATE SET query = EXCLUDED.query, updated_at = now()
 RETURNING name, query, is_active
@@ -862,7 +862,7 @@ func (q *Queries) UpsertScoringPreset(ctx context.Context, db DBTX, arg UpsertSc
 const visibleTeamsDigest = `-- name: VisibleTeamsDigest :one
 SELECT COALESCE(md5(string_agg(t.github_id::text, ',' ORDER BY t.github_id)), '')::text AS digest
 FROM teams t
-JOIN user_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = $1
 WHERE t.installation_id = $2 AND (t.privacy <> 'secret'
 	OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
 		AND m.team_id = t.github_id AND m.github_user_id = $3)

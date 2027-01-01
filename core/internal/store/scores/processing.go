@@ -78,7 +78,7 @@ const processingStatusSQL = `WITH tenant AS (
 	SELECT i.github_id, s.generation, s.scored_generation, s.last_ingested_at, s.last_failed_at,
 		s.input_provisional, s.provisional_bucket,
 		owner.id AS active_run_id, owner.source_repository_id, owner.kind AS ingestion_kind
-	FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
+	FROM installations i JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
 	LEFT JOIN scoring_state s ON s.installation_id = i.github_id
 	LEFT JOIN LATERAL (
 		SELECT cr.id, cr.source_repository_id, CASE WHEN cr.source_scope IS NULL THEN $5::text ELSE $6::text END AS kind

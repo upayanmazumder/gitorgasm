@@ -17,6 +17,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/db"
 	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
 // New creates a database, applies all migrations, and drops it when the test ends.
@@ -144,4 +145,21 @@ func runtimePool(t testing.TB, owner *pgxpool.Pool, role string) *pgxpool.Pool {
 	}
 	cached[role] = pool
 	return pool
+}
+
+// Session seeds a live session of an existing user whose own verified grants are exactly
+// installationIDs, and returns the principal that binds it. owner must come from New.
+func Session(t testing.TB, owner *pgxpool.Pool, userID int64, installationIDs ...int64) store.Principal {
+	t.Helper()
+	hash := secure.Hash(secure.RandomToken())
+	if _, err := owner.Exec(t.Context(), `
+		WITH s AS (
+			INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at, session_grants_verified_at)
+			VALUES ($1, $2, 1, '\x00'::bytea, now() + interval '1 hour', now()) RETURNING id_hash, user_id
+		)
+		INSERT INTO session_installations (session_id_hash, user_id, installation_id)
+		SELECT s.id_hash, s.user_id, unnest($3::bigint[]) FROM s`, hash, userID, installationIDs); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	return store.Principal{UserID: userID, SessionHash: hash}
 }

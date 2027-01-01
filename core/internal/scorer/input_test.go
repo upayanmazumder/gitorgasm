@@ -116,8 +116,11 @@ func TestReadOnlyRejectsMissingUserAndNonworkerLogins(t *testing.T) {
 		called = true
 		return nil
 	}
-	if err := scorer.ReadOnlyUser(ctx, api, 0, 10, time.Second, fn); err == nil {
+	if err := scorer.ReadOnlyUser(ctx, api, store.Principal{SessionHash: make([]byte, 32)}, 10, time.Second, fn); err == nil {
 		t.Fatal("zero user ID established an API scoring context")
+	}
+	if err := scorer.ReadOnlyUser(ctx, api, store.Principal{UserID: 1}, 10, time.Second, fn); err == nil {
+		t.Fatal("a user without a session established an API scoring context")
 	}
 	for _, pool := range []*pgxpool.Pool{api, owner} {
 		if err := scorer.ReadOnlyWorker(ctx, pool, 10, time.Second, fn); err == nil {

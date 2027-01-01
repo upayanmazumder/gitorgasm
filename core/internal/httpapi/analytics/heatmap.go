@@ -39,7 +39,7 @@ func (s *Handler) Heatmap(w http.ResponseWriter, r *http.Request, u *identity.Se
 		return
 	}
 	out := HeatmapResponse{Days: []analyticsstore.Day{}}
-	err = s.readOnly(r.Context(), id, u.UserID, func(tx pgx.Tx, raw scores.ScoringState) error {
+	err = s.readOnly(r.Context(), id, u.Principal(), func(tx pgx.Tx, raw scores.ScoringState) error {
 		out.State = s.state(raw)
 		if _, err := analyticsstore.ContributorLogin(r.Context(), tx, id, u.UserID, contributor); err != nil {
 			return err

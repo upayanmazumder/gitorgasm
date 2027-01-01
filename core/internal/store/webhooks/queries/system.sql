@@ -7,7 +7,9 @@ DELETE FROM sessions
  WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id));
 
 -- name: ExpireUserGrants :exec
-UPDATE sessions SET grants_verified_at = '-infinity'
+-- A verification that started before this expiry no longer publishes its result.
+UPDATE sessions SET grants_verified_at = '-infinity', session_grants_verified_at = '-infinity',
+       grants_generation = grants_generation + 1
  WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id));
 
 -- name: InsertAccountIfAbsent :exec
@@ -26,3 +28,6 @@ UPDATE installations SET deleted_at = now(), updated_at = now()
 
 -- name: DeleteUserInstallationsByInstallation :exec
 DELETE FROM user_installations WHERE installation_id = sqlc.arg(installation_id);
+
+-- name: DeleteSessionInstallationsByInstallation :exec
+DELETE FROM session_installations WHERE installation_id = sqlc.arg(installation_id);

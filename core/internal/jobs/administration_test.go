@@ -179,7 +179,7 @@ func TestAdministrationReauthorizesEachTarget(t *testing.T) {
 						t.Error(err)
 					}
 				case "grant":
-					_, err := a.pool.Exec(t.Context(), `DELETE FROM user_installations WHERE user_id=$1`, a.userID)
+					_, err := a.pool.Exec(t.Context(), `DELETE FROM session_installations WHERE user_id=$1`, a.userID)
 					if err != nil {
 						t.Error(err)
 					}
@@ -470,13 +470,14 @@ func TestAdministrationLockDoesNotBlockAnotherInstallation(t *testing.T) {
 	if err := tenancy.ReplaceUserInstallations(ctx, a.pool, a.userID, []int64{instID, other}); err != nil {
 		t.Fatal(err)
 	}
+	grantActorSession(t, a.pool, other)
 	first := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
 	req, err := administration.ParseRequest([]byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	secondID := secure.RandomToken()
-	err = store.WithInstallation(ctx, a.pool, a.userID, other, func(tx pgx.Tx) error {
+	err = store.WithInstallation(ctx, a.pool, a.principal(), other, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, adminstore.NewOperation{
 			ID: secondID, InstallationID: other, AccountID: 200, ActorUserID: a.userID, SessionHash: secure.Hash(actorSession),
 			IdempotencyKey: "00000000-0000-4000-8000-0000000000aa", Fingerprint: req.Fingerprint(),
@@ -734,7 +735,7 @@ func TestAdministrationConfirmedPlanRechecksChangedMembershipAndIdempotency(t *t
 	confirm := func() (adminstore.Operation, bool, error) {
 		var op adminstore.Operation
 		var created bool
-		err := store.WithInstallation(ctx, a.pool, a.userID, instID, func(tx pgx.Tx) error {
+		err := store.WithInstallation(ctx, a.pool, a.principal(), instID, func(tx pgx.Tx) error {
 			var err error
 			op, created, err = adminstore.ConfirmPlan(ctx, tx, adminstore.Confirmation{
 				ID: secure.RandomToken(), PlanID: planID, InstallationID: instID, AccountID: 100, ActorUserID: a.userID,

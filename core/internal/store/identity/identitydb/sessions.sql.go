@@ -53,14 +53,35 @@ func (q *Queries) DeleteSession(ctx context.Context, db DBTX, idHash []byte) err
 	return err
 }
 
+const lockSessionGrants = `-- name: LockSessionGrants :one
+SELECT grants_generation FROM sessions
+ WHERE id_hash = $1 AND user_id = $2 AND expires_at > now()
+   FOR UPDATE
+`
+
+type LockSessionGrantsParams struct {
+	IDHash []byte
+	UserID int64
+}
+
+// Publication requires the exact live session. Revocation and sign-out lock this row first too.
+func (q *Queries) LockSessionGrants(ctx context.Context, db DBTX, arg LockSessionGrantsParams) (int64, error) {
+	row := db.QueryRow(ctx, lockSessionGrants, arg.IDHash, arg.UserID)
+	var grants_generation int64
+	err := row.Scan(&grants_generation)
+	return grants_generation, err
+}
+
 const lookupSession = `-- name: LookupSession :one
 WITH s AS (
   UPDATE sessions SET last_seen_at = now()
    WHERE id_hash = $2 AND expires_at > now() AND last_seen_at < now() - interval '1 minute'
   RETURNING user_id
 )
-SELECT u.id, u.github_id, u.login, u.name, u.avatar_url,
-       (ss.grants_verified_at <= now() - make_interval(secs => $1::float8))::boolean AS grants_stale
+SELECT u.id, u.github_id, u.login, u.name, u.avatar_url, ss.grants_generation,
+       (ss.session_grants_verified_at IS NULL
+        OR ss.session_grants_verified_at <= now() - make_interval(secs => $1::float8)
+        OR ss.grants_verified_at <= now() - make_interval(secs => $1::float8))::boolean AS grants_stale
   FROM sessions ss JOIN users u ON u.id = ss.user_id
  WHERE ss.id_hash = $2 AND ss.expires_at > now()
 `
@@ -71,14 +92,17 @@ type LookupSessionParams struct {
 }
 
 type LookupSessionRow struct {
-	ID          int64
-	GithubID    int64
-	Login       string
-	Name        *string
-	AvatarUrl   *string
-	GrantsStale bool
+	ID               int64
+	GithubID         int64
+	Login            string
+	Name             *string
+	AvatarUrl        *string
+	GrantsGeneration int64
+	GrantsStale      bool
 }
 
+// A session that never published its own grants, or whose grants were expired by either
+// release, is stale and re-verifies before it reads anything private.
 func (q *Queries) LookupSession(ctx context.Context, db DBTX, arg LookupSessionParams) (LookupSessionRow, error) {
 	row := db.QueryRow(ctx, lookupSession, arg.MaxGrantAgeSecs, arg.IDHash)
 	var i LookupSessionRow
@@ -88,17 +112,47 @@ func (q *Queries) LookupSession(ctx context.Context, db DBTX, arg LookupSessionP
 		&i.Login,
 		&i.Name,
 		&i.AvatarUrl,
+		&i.GrantsGeneration,
 		&i.GrantsStale,
 	)
 	return i, err
 }
 
 const markGrantsVerified = `-- name: MarkGrantsVerified :exec
-UPDATE sessions SET grants_verified_at = now() WHERE id_hash = $1
+UPDATE sessions SET grants_verified_at = now(), session_grants_verified_at = now(),
+       grants_generation = grants_generation + 1
+ WHERE id_hash = $1 AND user_id = $2
 `
 
-func (q *Queries) MarkGrantsVerified(ctx context.Context, db DBTX, idHash []byte) error {
-	_, err := db.Exec(ctx, markGrantsVerified, idHash)
+type MarkGrantsVerifiedParams struct {
+	IDHash []byte
+	UserID int64
+}
+
+func (q *Queries) MarkGrantsVerified(ctx context.Context, db DBTX, arg MarkGrantsVerifiedParams) error {
+	_, err := db.Exec(ctx, markGrantsVerified, arg.IDHash, arg.UserID)
+	return err
+}
+
+const replaceSessionInstallations = `-- name: ReplaceSessionInstallations :exec
+WITH removed AS (
+  DELETE FROM session_installations
+   WHERE session_id_hash = $1
+     AND NOT (installation_id = ANY(coalesce($3::bigint[], '{}'::bigint[])))
+)
+INSERT INTO session_installations (session_id_hash, user_id, installation_id)
+SELECT $1, $2::bigint, unnest(coalesce($3::bigint[], '{}'::bigint[]))
+ON CONFLICT (session_id_hash, installation_id) DO UPDATE SET verified_at = now()
+`
+
+type ReplaceSessionInstallationsParams struct {
+	IDHash          []byte
+	UserID          int64
+	InstallationIds []int64
+}
+
+func (q *Queries) ReplaceSessionInstallations(ctx context.Context, db DBTX, arg ReplaceSessionInstallationsParams) error {
+	_, err := db.Exec(ctx, replaceSessionInstallations, arg.IDHash, arg.UserID, arg.InstallationIds)
 	return err
 }
 

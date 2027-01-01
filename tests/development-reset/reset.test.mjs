@@ -19,7 +19,7 @@ const dataTables = [
   'people_sync_pages', 'people_sync_runs', 'people_sync_state', 'public_reports', 'push_subscriptions',
   'repositories', 'repository_ingest_state', 'river_job', 'river_leader',
   'river_notification', 'river_queue', 'score_snapshots', 'scoring_presets', 'scoring_state',
-  'sessions', 'staged_contributions', 'sync_state', 'team_memberships', 'team_repositories', 'teams',
+  'session_installations', 'sessions', 'staged_contributions', 'sync_state', 'team_memberships', 'team_repositories', 'teams',
   'user_installations', 'users', 'webhook_deliveries',
 ];
 const dataSequences = ['announcements_id_seq', 'audit_events_id_seq', 'contribution_runs_id_seq', 'notifications_id_seq', 'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'];

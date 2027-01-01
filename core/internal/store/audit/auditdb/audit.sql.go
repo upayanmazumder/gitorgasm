@@ -13,7 +13,7 @@ import (
 
 const hasAuditAccess = `-- name: HasAuditAccess :one
 SELECT true FROM installations i
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 WHERE i.github_id = $2 AND i.deleted_at IS NULL
 `
 
@@ -63,7 +63,7 @@ SELECT e.id, e.occurred_at, e.actor_user_id, au.login AS actor_login, au.github_
 	e.action, e.target, e.metadata, e.request_id, count(*) OVER () AS total
 FROM audit_events e
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 LEFT JOIN actors au ON au.user_id = e.actor_user_id
 WHERE e.installation_id = $2 AND ($3::text = '' OR e.action = $3::text)
 ORDER BY

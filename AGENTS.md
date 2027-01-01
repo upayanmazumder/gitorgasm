@@ -35,7 +35,7 @@ make manifests # render and validate Kubernetes manifests
 ## Rules
 
 - GitHub behavior must be verified against docs.github.com or the pinned REST description (`github/rest-api-description` v2.1.0). Do not invent endpoints, fields, permissions, or webhook events. If you cannot verify a fact, stop and report it.
-- Every org-scoped query must join `user_installations`. Return 404, not 403, for organizations the caller cannot access.
+- Every org-scoped query must join `session_installations`, the grants of the requesting session. Return 404, not 403, for organizations the caller cannot access. Bind user transactions with a `store.Principal`.
 - Jobs that follow a data change use `InsertTx` in the same transaction.
 - A sync pass may mark rows deleted only after every page succeeded.
 - Never log or commit tokens, cookies, webhook payloads, or data exports.

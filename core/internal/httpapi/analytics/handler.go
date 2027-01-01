@@ -73,15 +73,15 @@ var (
 	errOrganizationNotFound = errors.New("organization not found")
 )
 
-func (s *Handler) readOnly(ctx context.Context, installationID, userID int64, fn func(pgx.Tx, scores.ScoringState) error) error {
+func (s *Handler) readOnly(ctx context.Context, installationID int64, p store.Principal, fn func(pgx.Tx, scores.ScoringState) error) error {
 	return pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT set_config('statement_timeout', $1, true)", analyticsStatementTimeoutMS); err != nil {
 			return err
 		}
-		if err := store.BindInstallation(ctx, tx, userID, installationID); err != nil {
+		if err := store.BindInstallation(ctx, tx, p, installationID); err != nil {
 			return err
 		}
-		raw, err := scores.GetScoringState(ctx, tx, installationID, userID)
+		raw, err := scores.GetScoringState(ctx, tx, installationID, p.UserID)
 		if errors.Is(err, store.ErrNotFound) {
 			return errOrganizationNotFound
 		}

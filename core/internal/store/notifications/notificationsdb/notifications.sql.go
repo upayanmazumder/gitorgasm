@@ -14,7 +14,7 @@ const countNotifications = `-- name: CountNotifications :one
 SELECT count(*) FROM notifications n
 WHERE n.user_id = $1::bigint AND (NOT $2::boolean OR n.read_at IS NULL)
 	AND (n.installation_id IS NULL OR EXISTS (
-		SELECT FROM user_installations ui
+		SELECT FROM session_installations ui
 		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id))
 `
@@ -35,7 +35,7 @@ const countUnread = `-- name: CountUnread :one
 SELECT count(*) FROM notifications n
 WHERE n.user_id = $1::bigint AND n.read_at IS NULL
 	AND (n.installation_id IS NULL OR EXISTS (
-		SELECT FROM user_installations ui
+		SELECT FROM session_installations ui
 		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id))
 `
@@ -101,7 +101,7 @@ const listNotifications = `-- name: ListNotifications :many
 
 SELECT n.id, n.category, a.login AS organization, n.title, n.body, n.url, n.created_at, n.read_at
 FROM notifications n
-LEFT JOIN user_installations ui ON ui.user_id = n.user_id AND ui.installation_id = n.installation_id
+LEFT JOIN session_installations ui ON ui.user_id = n.user_id AND ui.installation_id = n.installation_id
 LEFT JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 LEFT JOIN accounts a ON a.github_id = i.account_id
 WHERE n.user_id = $1::bigint
@@ -170,7 +170,7 @@ func (q *Queries) ListNotifications(ctx context.Context, db DBTX, arg ListNotifi
 const listPreferences = `-- name: ListPreferences :many
 SELECT p.installation_id, a.login, p.category, p.push, p.inbox
 FROM notification_preferences p
-LEFT JOIN user_installations ui ON ui.user_id = p.user_id AND ui.installation_id = p.installation_id
+LEFT JOIN session_installations ui ON ui.user_id = p.user_id AND ui.installation_id = p.installation_id
 LEFT JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 LEFT JOIN accounts a ON a.github_id = i.account_id
 WHERE p.user_id = $1::bigint
@@ -216,7 +216,7 @@ const markAllNotificationsRead = `-- name: MarkAllNotificationsRead :exec
 UPDATE notifications n SET read_at = now()
 WHERE n.user_id = $1::bigint AND n.read_at IS NULL
 	AND (n.installation_id IS NULL OR EXISTS (
-		SELECT FROM user_installations ui
+		SELECT FROM session_installations ui
 		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id))
 `
@@ -230,7 +230,7 @@ const markNotificationRead = `-- name: MarkNotificationRead :execrows
 UPDATE notifications n SET read_at = coalesce(n.read_at, now())
 WHERE n.id = $1::bigint AND n.user_id = $2::bigint
 	AND (n.installation_id IS NULL OR EXISTS (
-		SELECT FROM user_installations ui
+		SELECT FROM session_installations ui
 		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 		WHERE ui.user_id = n.user_id AND ui.installation_id = n.installation_id))
 `

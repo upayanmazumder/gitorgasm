@@ -12,7 +12,7 @@ import (
 
 const getSyncState = `-- name: GetSyncState :one
 SELECT s.last_started_at, s.last_succeeded_at, s.last_finished_at, s.last_error_code
-FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
+FROM installations i JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
 LEFT JOIN people_sync_state s ON s.installation_id = i.github_id
 WHERE i.github_id = $2::bigint AND i.deleted_at IS NULL
 `
@@ -44,7 +44,7 @@ func (q *Queries) GetSyncState(ctx context.Context, db DBTX, arg GetSyncStatePar
 const listInvitations = `-- name: ListInvitations :many
 SELECT invitation.github_id, invitation.invitee_id, invitation.invitee_login,
 invitation.role, invitation.invited_at, invitation.team_count, count(*) OVER () AS total
-FROM organization_invitations invitation JOIN user_installations ui
+FROM organization_invitations invitation JOIN session_installations ui
 ON ui.installation_id = invitation.installation_id AND ui.user_id = $1::bigint
 JOIN installations i ON i.github_id = invitation.installation_id AND i.deleted_at IS NULL
 WHERE invitation.installation_id = $2::bigint
@@ -103,7 +103,7 @@ func (q *Queries) ListInvitations(ctx context.Context, db DBTX, arg ListInvitati
 
 const listMembers = `-- name: ListMembers :many
 SELECT m.github_user_id, m.login, m.role, count(*) OVER () AS total
-FROM organization_members m JOIN user_installations ui
+FROM organization_members m JOIN session_installations ui
 ON ui.installation_id = m.installation_id AND ui.user_id = $1::bigint
 JOIN installations i ON i.github_id = m.installation_id AND i.deleted_at IS NULL
 WHERE m.installation_id = $2::bigint AND ($3::text = '' OR m.role = $3::text)

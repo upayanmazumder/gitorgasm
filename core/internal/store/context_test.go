@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,8 +97,8 @@ func TestAPIIdentityActorAndTenantBoundaries(t *testing.T) {
 	seedIsolation(t, owner)
 	api := testdb.API(t, owner)
 	ctx := t.Context()
-	if err := store.WithUser(ctx, api, 1, func(tx pgx.Tx) error {
-		for _, table := range []string{"users", "sessions", "user_installations", "installations", "accounts"} {
+	if err := store.WithUser(ctx, api, principal(1), func(tx pgx.Tx) error {
+		for _, table := range []string{"users", "sessions", "user_installations", "session_installations", "installations", "accounts"} {
 			assertCount(t, tx, "SELECT count(*) FROM public."+table, 1)
 		}
 		assertCount(t, tx, "SELECT count(*) FROM repositories", 0)
@@ -105,7 +106,7 @@ func TestAPIIdentityActorAndTenantBoundaries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.WithInstallation(ctx, api, 1, 20, func(tx pgx.Tx) error {
+	if err := store.WithInstallation(ctx, api, principal(1), 20, func(tx pgx.Tx) error {
 		for _, table := range []string{"installations", "accounts", "repositories", "score_snapshots", "audit_events"} {
 			assertCount(t, tx, "SELECT count(*) FROM public."+table, 0)
 		}
@@ -115,7 +116,7 @@ func TestAPIIdentityActorAndTenantBoundaries(t *testing.T) {
 	}
 	// User 3 has both grants. The installation binding still narrows every tenant
 	// row, while receipt history remains limited to the original actor.
-	if err := store.WithInstallation(ctx, api, 3, 10, func(tx pgx.Tx) error {
+	if err := store.WithInstallation(ctx, api, principal(3), 10, func(tx pgx.Tx) error {
 		assertCount(t, tx, "SELECT count(*) FROM repositories WHERE github_id=101", 1)
 		assertCount(t, tx, "SELECT count(*) FROM repositories WHERE github_id=201", 0)
 		assertCount(t, tx, "SELECT count(*) FROM administration_operations", 1)
@@ -126,7 +127,7 @@ func TestAPIIdentityActorAndTenantBoundaries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.WithInstallation(ctx, api, 1, 10, func(tx pgx.Tx) error {
+	if err := store.WithInstallation(ctx, api, principal(1), 10, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE scoring_presets SET query='{"period":{"days":99}}' WHERE installation_id=20`)
 		if err == nil && tag.RowsAffected() != 0 {
 			return errors.New("updated a foreign preset")
@@ -142,7 +143,7 @@ func TestAPIIdentityActorAndTenantBoundaries(t *testing.T) {
 	if err := owner.QueryRow(ctx, "SELECT (query->'period'->>'days')::integer FROM scoring_presets WHERE installation_id=20").Scan(&days); err != nil || days != 30 {
 		t.Fatalf("foreign write days=%d err=%v", days, err)
 	}
-	assertDenied(t, store.WithInstallation(ctx, api, 1, 10, func(tx pgx.Tx) error {
+	assertDenied(t, store.WithInstallation(ctx, api, principal(1), 10, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO audit_events(actor_user_id,installation_id,action) VALUES(2,10,'organization.forged')`)
 		return err
 	}))
@@ -151,7 +152,7 @@ func TestAPIIdentityActorAndTenantBoundaries(t *testing.T) {
 		`INSERT INTO administration_operations SELECT (jsonb_populate_record(NULL::administration_operations,to_jsonb(o)||'{"installation_id":20}'::jsonb)).* FROM administration_operations o WHERE id='operation_a'`,
 		`INSERT INTO administration_targets SELECT (jsonb_populate_record(NULL::administration_targets,to_jsonb(t)||'{"operation_id":"operation_b"}'::jsonb)).* FROM administration_targets t WHERE operation_id='operation_a'`,
 	} {
-		assertDenied(t, store.WithInstallation(ctx, api, 1, 10, func(tx pgx.Tx) error {
+		assertDenied(t, store.WithInstallation(ctx, api, principal(1), 10, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, attack)
 			return err
 		}))
@@ -173,7 +174,7 @@ func TestContextPoolReuseAndRoleEscalation(t *testing.T) {
 	}
 	t.Cleanup(api.Close)
 	for _, scope := range []struct{ user, installation, repository int64 }{{1, 10, 101}, {2, 20, 201}, {1, 10, 101}} {
-		if err := store.WithInstallation(ctx, api, scope.user, scope.installation, func(tx pgx.Tx) error {
+		if err := store.WithInstallation(ctx, api, principal(scope.user), scope.installation, func(tx pgx.Tx) error {
 			var id int64
 			if err := tx.QueryRow(ctx, "SELECT github_id FROM repositories").Scan(&id); err != nil {
 				return err
@@ -188,7 +189,7 @@ func TestContextPoolReuseAndRoleEscalation(t *testing.T) {
 		assertCount(t, api, "SELECT count(*) FROM repositories", 0)
 	}
 	rollback := errors.New("rollback binding")
-	if err := store.WithInstallation(ctx, api, 1, 10, func(pgx.Tx) error { return rollback }); !errors.Is(err, rollback) {
+	if err := store.WithInstallation(ctx, api, principal(1), 10, func(pgx.Tx) error { return rollback }); !errors.Is(err, rollback) {
 		t.Fatal(err)
 	}
 	assertCount(t, api, "SELECT count(*) FROM repositories", 0)
@@ -253,6 +254,11 @@ INSERT INTO score_snapshots(installation_id,generation,query_key,result) VALUES(
 	assertCount(t, api, "SELECT count(*) FROM repositories", 0)
 }
 
+// principal names the seeded session of user id, whose hash repeats the byte id.
+func principal(id int64) store.Principal {
+	return store.Principal{UserID: id, SessionHash: bytes.Repeat([]byte{byte(id)}, 32)}
+}
+
 func assertCount(t *testing.T, q store.DBTX, query string, want int) {
 	t.Helper()
 	var got int
@@ -278,7 +284,11 @@ INSERT INTO installations(github_id,account_id,repository_selection) VALUES(10,1
 INSERT INTO user_installations(user_id,installation_id) VALUES(1,10),(2,20),(3,10),(3,20);
 INSERT INTO sessions(id_hash,user_id,key_version,github_token_sealed,expires_at)
 VALUES(decode(repeat('01',32),'hex'),1,1,decode('01','hex'),now()+interval '1 day'),
-      (decode(repeat('02',32),'hex'),2,1,decode('02','hex'),now()+interval '1 day');
+      (decode(repeat('02',32),'hex'),2,1,decode('02','hex'),now()+interval '1 day'),
+      (decode(repeat('03',32),'hex'),3,1,decode('03','hex'),now()+interval '1 day');
+INSERT INTO session_installations(session_id_hash,user_id,installation_id)
+VALUES(decode(repeat('01',32),'hex'),1,10),(decode(repeat('02',32),'hex'),2,20),
+      (decode(repeat('03',32),'hex'),3,10),(decode(repeat('03',32),'hex'),3,20);
 INSERT INTO repositories(github_id,installation_id,owner_id,name,full_name,private,fork,archived,synced_at)
 VALUES(101,10,100,'repo','alpha/repo',false,false,false,now()),(201,20,200,'repo','beta/repo',false,false,false,now());
 INSERT INTO sync_state(installation_id) VALUES(10),(20);

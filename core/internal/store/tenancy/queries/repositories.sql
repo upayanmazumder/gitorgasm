@@ -3,7 +3,7 @@ SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.arc
 	r.default_branch, r.language, r.stargazers, r.pushed_at, r.synced_at, count(*) OVER () AS total
 FROM repositories r
 JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
 WHERE r.installation_id = sqlc.arg(installation_id)::bigint AND r.deleted_at IS NULL
 AND (sqlc.arg(search_pattern)::text = '' OR lower(r.full_name) LIKE sqlc.arg(search_pattern)::text ESCAPE '\')
 AND (sqlc.arg(visibility)::text = 'all' OR (sqlc.arg(visibility)::text = 'public') = NOT r.private)

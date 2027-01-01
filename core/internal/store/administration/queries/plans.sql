@@ -4,7 +4,7 @@ SELECT o.mode, o.status,
 FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
 	AND ui.user_id = o.actor_user_id
 WHERE o.id = sqlc.arg(id) AND o.actor_user_id = sqlc.arg(actor_user_id)::bigint
 	AND o.installation_id = sqlc.arg(installation_id)::bigint AND o.account_id = sqlc.arg(account_id)::bigint
@@ -14,7 +14,7 @@ FOR UPDATE OF o;
 SELECT o.id, o.fingerprint FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
 	AND ui.user_id = o.actor_user_id
 WHERE o.actor_user_id = sqlc.arg(actor_user_id)::bigint AND o.installation_id = sqlc.arg(installation_id)::bigint
 	AND o.account_id = sqlc.arg(account_id)::bigint
@@ -24,7 +24,7 @@ WHERE o.actor_user_id = sqlc.arg(actor_user_id)::bigint AND o.installation_id = 
 SELECT o.status FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
 	AND ui.user_id = o.actor_user_id
 WHERE o.id = sqlc.arg(id) AND o.actor_user_id = sqlc.arg(actor_user_id)::bigint
 	AND o.installation_id = sqlc.arg(installation_id)::bigint FOR UPDATE OF o;

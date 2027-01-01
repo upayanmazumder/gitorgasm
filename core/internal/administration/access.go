@@ -114,34 +114,36 @@ func (a *Authorizer) check(ctx context.Context, userID int64, sessionHash []byte
 	}
 	var tenant *tenancy.AdministrationInstallation
 	var credential *identity.SessionCredential
+	principal := store.Principal{UserID: userID, SessionHash: sessionHash}
 	withUser := func(fn func(pgx.Tx) error) error {
 		if a.InstallationID > 0 {
-			return store.WithInstallation(ctx, a.Pool, userID, a.InstallationID, fn)
+			return store.WithInstallation(ctx, a.Pool, principal, a.InstallationID, fn)
 		}
-		return store.WithUser(ctx, a.Pool, userID, fn)
-	}
-	err := withUser(func(tx pgx.Tx) error {
-		var err error
-		tenant, err = tenancy.AccessibleAdministrationInstallation(ctx, tx, userID, organization)
-		return err
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, organizationNotFound()
-	}
-	if err != nil {
-		return nil, internalAccessError()
+		return store.WithUser(ctx, a.Pool, principal, fn)
 	}
 	now := time.Now()
 	if a.Now != nil {
 		now = a.Now()
 	}
-	err = withUser(func(tx pgx.Tx) error {
+	err := withUser(func(tx pgx.Tx) error {
 		var err error
 		credential, err = identity.LookupSessionCredential(ctx, tx, userID, sessionHash, now)
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, accessError(http.StatusUnauthorized, "session_expired", "Your session has expired. Sign in again.")
+	}
+	if err != nil {
+		return nil, internalAccessError()
+	}
+	// Grants belong to the session, so an ended session is reported before its grants.
+	err = withUser(func(tx pgx.Tx) error {
+		var err error
+		tenant, err = tenancy.AccessibleAdministrationInstallation(ctx, tx, userID, organization)
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, organizationNotFound()
 	}
 	if err != nil {
 		return nil, internalAccessError()

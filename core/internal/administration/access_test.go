@@ -53,6 +53,9 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 		if err := identity.CreateSession(ctx, pool, identity.NewSession{IDHash: secure.Hash(name), UserID: userID, KeyVersion: sealer.Version(), TokenSealed: sealer.Seal([]byte(token), []byte(strconv.FormatInt(userID, 10))), ExpiresAt: expiry, TokenExpiresAt: te}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := pool.Exec(ctx, `INSERT INTO session_installations (session_id_hash, user_id, installation_id) VALUES ($1, $2, 7)`, secure.Hash(name), userID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	makeSession("actor", "exact-actor-token", now.Add(time.Hour), time.Time{})
 	makeSession("latest", "wrong-latest-token", now.Add(2*time.Hour), time.Time{})
@@ -187,7 +190,7 @@ func TestAuthorizerBindsTenantExactSessionAndLiveOrganization(t *testing.T) {
 		assertCode(err, tc.code, tc.result)
 	}
 	fail = 0
-	if err := tenancy.ReplaceUserInstallations(ctx, pool, userID, nil); err != nil {
+	if _, err := pool.Exec(ctx, `DELETE FROM session_installations WHERE session_id_hash = $1`, secure.Hash("actor")); err != nil {
 		t.Fatal(err)
 	}
 	calls.Store(0)

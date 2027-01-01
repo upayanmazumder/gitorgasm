@@ -38,7 +38,7 @@ func TestScoreQueryShowsLastResultWhileScoresUpdate(t *testing.T) {
 	if rec := h.do("POST", "/v1/organizations/acme/scores/export", alice, []byte(query), headers); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("export must not fall back to old scores: %d %s", rec.Code, rec.Body)
 	}
-	h.exec(`DELETE FROM user_installations WHERE installation_id=10`)
+	h.dropGrants(`installation_id=10`)
 	if rec := h.do("POST", "/v1/organizations/acme/scores/query", alice, []byte(query), headers); rec.Code != http.StatusNotFound {
 		t.Fatalf("grant loss = %d %s", rec.Code, rec.Body)
 	}

@@ -2,6 +2,6 @@
 UPDATE installations i SET permissions = sqlc.arg(permissions)::jsonb, events = sqlc.arg(events)::jsonb,
 repository_selection = sqlc.arg(repository_selection)::text, suspended_at = sqlc.narg(suspended_at)::timestamptz,
 permissions_checked_at = now(), updated_at = now()
-FROM user_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
+FROM session_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
 AND i.github_id = sqlc.arg(installation_id)::bigint AND i.account_id = sqlc.arg(account_id)::bigint AND i.deleted_at IS NULL
 RETURNING i.permissions_checked_at;

@@ -54,7 +54,7 @@ func (s *Handler) Repositories(w http.ResponseWriter, r *http.Request, u *identi
 	}
 	var repos []tenancy.Repository
 	var total int64
-	err = store.WithInstallationReadOnly(r.Context(), s.Pool, u.UserID, instID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), s.Pool, u.Principal(), instID, func(tx pgx.Tx) error {
 		var err error
 		repos, total, err = tenancy.UserListRepositories(r.Context(), tx, u.UserID, instID, search, sort.Key, sort.Descending,
 			visibility, kind, page.Offset(), page.PerPage)

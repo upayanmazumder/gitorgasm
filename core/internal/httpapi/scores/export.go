@@ -73,7 +73,7 @@ func (s *Handler) Export(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	ctx, cancel := context.WithTimeout(r.Context(), scoreRequestTimeout)
 	defer cancel()
 	var data json.RawMessage
-	err = s.ensureSnapshot(ctx, id, u.UserID, query, func(tx pgx.Tx, ref snapshotRef) error {
+	err = s.ensureSnapshot(ctx, id, u.Principal(), query, func(tx pgx.Tx, ref snapshotRef) error {
 		var err error
 		data, err = scores.LoadSnapshot(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key)
 		if err == nil && data == nil {

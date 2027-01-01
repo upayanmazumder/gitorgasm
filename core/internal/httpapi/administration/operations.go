@@ -46,7 +46,7 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		return
 	}
 	var operation adminstore.Operation
-	err = store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallation(r.Context(), h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 		var created bool
 		var err error
 		operation, created, err = adminstore.InsertOperation(r.Context(), tx, adminstore.NewOperation{
@@ -121,7 +121,7 @@ func (h *Handler) GetOperation(w http.ResponseWriter, r *http.Request, u *identi
 		return
 	}
 	var operation adminstore.Operation
-	err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err := store.WithInstallation(r.Context(), h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 		var err error
 		operation, err = adminstore.GetOperation(r.Context(), tx, u.UserID, access.InstallationID, id)
 		return err
@@ -152,7 +152,7 @@ func (h *Handler) ListOperations(w http.ResponseWriter, r *http.Request, u *iden
 	}
 	var operations []adminstore.OperationSummary
 	var total int64
-	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 		var err error
 		operations, total, err = adminstore.ListOperations(r.Context(), tx, u.UserID, access.InstallationID, page.Offset(), page.PerPage)
 		return err

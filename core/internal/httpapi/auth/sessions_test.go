@@ -33,6 +33,9 @@ func TestRequireSessionBindsExactCookieHashWithoutExposingIt(t *testing.T) {
 		if err := identity.CreateSession(ctx, pool, identity.NewSession{IDHash: secure.Hash(cookie), UserID: userID, KeyVersion: keyring.Version(), TokenSealed: keyring.Seal([]byte("token"), []byte(strconv.FormatInt(userID, 10))), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := pool.Exec(ctx, `UPDATE sessions SET session_grants_verified_at = now() WHERE id_hash = $1`, secure.Hash(cookie)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h := Handler{Pool: testdb.API(t, pool), Identity: identity.NewSystem(testdb.System(t, pool)), Keyring: keyring, Cfg: &config.Config{}, Log: slog.New(slog.DiscardHandler)}
 	for _, cookie := range []string{"first-cookie", "second-cookie"} {

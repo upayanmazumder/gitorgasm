@@ -30,7 +30,7 @@ func TestAdministrationAuditIsTenantScopedOrderedAndPaged(t *testing.T) {
 	alice := h.seedActor(1, "alice", "token-alice")
 	h.seedActor(3, "carol", "token-carol")
 	h.seedTenant(4, "globex", 200, 20)
-	h.exec(`INSERT INTO user_installations (user_id, installation_id) VALUES ($1,20)`, h.userID(1))
+	h.addGrant(h.userID(1), 20)
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"], f.roles["token-carol"] = "admin", "admin" })
 	const path = "/v1/organizations/acme/administration/audit"
 	// Identical timestamps force the stable ID tie-breaker across every page.
@@ -83,7 +83,7 @@ func TestAdministrationAuditIsTenantScopedOrderedAndPaged(t *testing.T) {
 		}
 	}
 	assertInvalidPages(h, path, alice)
-	h.exec(`DELETE FROM user_installations WHERE user_id = $1 AND installation_id = 10`, h.userID(1))
+	h.dropGrants(`user_id = $1 AND installation_id = 10`, h.userID(1))
 	if rec := h.do("GET", path, alice, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("audit revoked grant = %d %s", rec.Code, rec.Body)
 	}
@@ -126,7 +126,7 @@ func TestAdministrationAuditNamesOnlyActorsGrantedOnTheOrganization(t *testing.T
 	h.seedActor(3, "carol", "token-carol")
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"] = "admin" })
 	// carol keeps her account but loses the acme grant, so her past actions stay anonymous.
-	h.exec(`DELETE FROM user_installations WHERE user_id = $1 AND installation_id = 10`, h.userID(3))
+	h.dropGrants(`user_id = $1 AND installation_id = 10`, h.userID(3))
 	h.exec(`INSERT INTO audit_events (installation_id, actor_user_id, action, target, metadata)
 		VALUES (10, $1, 'installation.sync_requested', 'installation:10', '{}'),
 		       (10, $2, 'installation.sync_requested', 'installation:10', '{}'),

@@ -123,16 +123,20 @@ func TestInstallationReturnRefreshesOnlyGitHubGrants(t *testing.T) {
 		t.Fatal("refresh affected another user's grants")
 	}
 
-	// Refreshing with no installations is authoritative, including for already-issued sessions.
+	// A sign-in that verifies no installations binds none to its own session. Grants that another
+	// session verified with its own token stay with that session until it re-verifies.
 	emptyGrants.Store(true)
 	cookie, state, verifier = startOAuth(t, h, newCookie.Value)
 	rec = completeOAuth(t, h, cookie, state, newCookie.Value)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("empty grant refresh = %d %s", rec.Code, rec.Body)
 	}
-	for _, session := range []string{oldSession, newCookie.Value, responseCookie(t, rec, "__Host-gitorgasm_session").Value} {
+	for _, session := range []string{oldSession, responseCookie(t, rec, "__Host-gitorgasm_session").Value} {
 		if rec := h.do("GET", "/v1/organizations/fresh/repositories", session, nil, nil); rec.Code != http.StatusNotFound {
-			t.Fatalf("revoked grant = %d", rec.Code)
+			t.Fatalf("session without its own grant = %d", rec.Code)
 		}
+	}
+	if rec := h.do("GET", "/v1/organizations/fresh/repositories", newCookie.Value, nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("a narrower sign-in removed another session's grant: %d", rec.Code)
 	}
 }

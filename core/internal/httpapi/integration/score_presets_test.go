@@ -16,6 +16,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
+	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -247,7 +249,7 @@ func TestPresetMutationsRecheckLiveOwnerAndHideOtherTenants(t *testing.T) {
 		}
 	}
 	fixture.set(func(f *adminGitHub) { f.roles["owner-token"] = "admin" })
-	h.exec(`DELETE FROM user_installations WHERE user_id = $1`, h.userID(1))
+	h.dropGrants(`user_id = $1`, h.userID(1))
 	calls, _, _, _ := fixture.snapshot()
 	for _, request := range []struct{ method, path string }{
 		{"PUT", "/v1/organizations/acme/scores/presets/saved"},
@@ -290,7 +292,16 @@ func TestDefaultPresetSeedPreservesSavedQueryAndActiveChoice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	presets, err := scores.ListScoringPresets(t.Context(), h.pool, 10, h.userID(1))
+	list := func() ([]scores.ScoringPreset, error) {
+		var presets []scores.ScoringPreset
+		err := store.WithInstallation(t.Context(), h.api, store.Principal{UserID: h.userID(1), SessionHash: secure.Hash(owner)}, 10, func(tx pgx.Tx) error {
+			var err error
+			presets, err = scores.ListScoringPresets(t.Context(), tx, 10, h.userID(1))
+			return err
+		})
+		return presets, err
+	}
+	presets, err := list()
 	if err != nil || len(presets) != 2 || presets[0].Name != "Default" || presets[0].IsActive || !presets[1].IsActive {
 		t.Fatalf("idempotent default seed = %+v, %v", presets, err)
 	}
@@ -309,7 +320,7 @@ func TestDefaultPresetSeedPreservesSavedQueryAndActiveChoice(t *testing.T) {
 	if err := tenancy.UpsertInstallation(t.Context(), h.pool, inst); err != nil {
 		t.Fatal(err)
 	}
-	presets, err = scores.ListScoringPresets(t.Context(), h.pool, 10, h.userID(1))
+	presets, err = list()
 	if err != nil || len(presets) != 2 || !presets[0].IsActive || presets[1].IsActive {
 		t.Fatalf("existing Default adoption = %+v, %v", presets, err)
 	}

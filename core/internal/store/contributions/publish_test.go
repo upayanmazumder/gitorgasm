@@ -39,6 +39,7 @@ func newFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	f.exec(t, `INSERT INTO user_installations (user_id, installation_id) VALUES ($1, 11)`, f.userID)
+	testdb.Session(t, f.pool, f.userID, 11)
 	return f
 }
 

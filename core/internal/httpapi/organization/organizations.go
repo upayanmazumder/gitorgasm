@@ -17,9 +17,9 @@ type organizationList struct {
 
 func (s *Handler) List(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
 	var orgs []tenancy.Organization
-	err := store.WithUser(r.Context(), s.Pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), s.Pool, u.Principal(), func(tx pgx.Tx) error {
 		var err error
-		orgs, err = tenancy.ListOrganizations(r.Context(), tx, u.UserID)
+		orgs, err = tenancy.ListOrganizations(r.Context(), tx, u.Principal())
 		return err
 	})
 	if err != nil {

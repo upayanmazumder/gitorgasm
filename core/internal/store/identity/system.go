@@ -30,10 +30,16 @@ func (s *System) DeleteSession(ctx context.Context, hash []byte) error {
 	return deleteSession(ctx, s.pool, hash)
 }
 
-// RefreshGrants atomically bootstraps metadata and publishes upstream-verified grants.
-func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []byte, installations []models.Installation) error {
+// RefreshGrants atomically bootstraps metadata and publishes grants that GitHub verified with
+// this session's token. It publishes nothing when the session ended (ErrSessionGone) or when its
+// grants changed after generation was read (ErrGrantsSuperseded). The session row is locked
+// first, the same order as sign-out and revocation.
+func (s *System) RefreshGrants(ctx context.Context, p store.Principal, generation int64, installations []models.Installation) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := store.BindUser(ctx, tx, userID); err != nil {
+		if err := store.BindUser(ctx, tx, p); err != nil {
+			return err
+		}
+		if err := lockSessionGrants(ctx, tx, p, generation); err != nil {
 			return err
 		}
 		ids := make([]int64, 0, len(installations))
@@ -43,10 +49,11 @@ func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []
 			}
 			ids = append(ids, installations[i].ID)
 		}
-		if err := tenancy.ReplaceUserInstallations(ctx, tx, userID, ids); err != nil {
+		// The previous release and background jobs still read the user-wide set.
+		if err := tenancy.ReplaceUserInstallations(ctx, tx, p.UserID, ids); err != nil {
 			return err
 		}
-		return MarkGrantsVerified(ctx, tx, sessionHash)
+		return publishSessionGrants(ctx, tx, p.UserID, p.SessionHash, ids)
 	})
 }
 
@@ -71,6 +78,9 @@ func (s *System) PublishOAuth(ctx context.Context, user *models.User, installati
 		session := seal(userID)
 		session.UserID = userID
 		if err := CreateSession(ctx, tx, session); err != nil {
+			return err
+		}
+		if err := publishSessionGrants(ctx, tx, userID, session.IDHash, ids); err != nil {
 			return err
 		}
 		for _, id := range ids {

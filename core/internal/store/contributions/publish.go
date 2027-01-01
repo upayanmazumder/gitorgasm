@@ -74,7 +74,7 @@ func RecordIngestionFailure(ctx context.Context, q store.DBTX, installationID in
 // ContributionRows is an API-authorized deterministic stream; workers use WorkerContributionRows.
 func ContributionRows(ctx context.Context, q store.DBTX, installationID, userID int64) (pgx.Rows, error) {
 	// sqlc cannot express: the scorer streams pgx.Rows, while generated :many methods buffer a slice.
-	return q.Query(ctx, contributionColumns+` JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $2
+	return q.Query(ctx, contributionColumns+` JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $2
 		WHERE e.installation_id = $1 AND r.deleted_at IS NULL ORDER BY e.occurred_at, e.repository_id, e.event_id`, installationID, userID)
 }
 

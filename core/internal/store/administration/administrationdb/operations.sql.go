@@ -33,7 +33,7 @@ SELECT EXISTS (
 	SELECT 1 FROM administration_operations o
 	JOIN installations i ON i.github_id = o.installation_id
 		AND i.account_id = o.account_id AND i.deleted_at IS NULL
-	JOIN user_installations ui ON ui.installation_id = o.installation_id
+	JOIN session_installations ui ON ui.installation_id = o.installation_id
 		AND ui.user_id = o.actor_user_id
 	WHERE o.actor_user_id = $1::bigint AND o.installation_id = $2::bigint
 		AND o.idempotency_key = $3::text
@@ -63,7 +63,7 @@ SELECT $1::text, i.github_id, i.account_id, ui.user_id, $2::bytea, $3::text,
 	CASE WHEN $5::text = 'organization_role' THEN $7::text ELSE NULL END,
 	$8::int, $9::text, $10::text, $11::jsonb
 FROM installations i
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $12::bigint
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $12::bigint
 WHERE i.github_id = $13::bigint AND i.account_id = $14::bigint AND i.deleted_at IS NULL
 ON CONFLICT (actor_user_id, installation_id, idempotency_key) DO NOTHING
 RETURNING id
@@ -136,7 +136,7 @@ const lockOperationByIdempotencyKey = `-- name: LockOperationByIdempotencyKey :o
 SELECT o.id, o.fingerprint FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
 	AND ui.user_id = o.actor_user_id
 WHERE o.actor_user_id = $1::bigint AND o.installation_id = $2::bigint
 	AND o.idempotency_key = $3::text AND o.account_id = $4::bigint FOR UPDATE OF o
