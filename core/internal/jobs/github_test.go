@@ -36,6 +36,7 @@ type fakeGitHub struct {
 	mu                 sync.Mutex
 	repoStatus         map[string]int // per repository commits status override, for example 404 or 403
 	commitCalls        map[string]int
+	duringRead         func() // runs while the installation read is in flight
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -70,6 +71,9 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			w.WriteHeader(f.installationStatus)
 			_, _ = w.Write([]byte(`{"message":"private installation failure"}`))
 			return
+		}
+		if f.duringRead != nil {
+			f.duringRead()
 		}
 		suspendedAt := "null"
 		if f.suspended.Load() {

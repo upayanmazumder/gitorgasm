@@ -47,6 +47,37 @@ FROM installation
 ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
 	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
 
+-- name: RefreshSyncedInstallation :exec
+-- A sync only lifts the removal and suspension it saw before its GitHub read; a newer one stays, and a read may only add a suspension.
+WITH account AS (
+	INSERT INTO accounts (github_id, login, type, avatar_url)
+	VALUES (sqlc.arg(account_id)::bigint, sqlc.arg(login)::text, sqlc.arg(account_type)::text, sqlc.arg(avatar_url)::text)
+	ON CONFLICT (github_id) DO UPDATE
+	   SET login = EXCLUDED.login, type = EXCLUDED.type, avatar_url = EXCLUDED.avatar_url, updated_at = now()
+	RETURNING github_id
+), installation AS (
+	INSERT INTO installations (github_id, account_id, repository_selection, permissions, suspended_at, events)
+	SELECT sqlc.arg(installation_id)::bigint, account.github_id, sqlc.arg(repository_selection)::text,
+		sqlc.arg(permissions)::jsonb, sqlc.narg(suspended_at)::timestamptz, sqlc.arg(events)::jsonb FROM account
+	ON CONFLICT (github_id) DO UPDATE
+	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
+	       permissions = EXCLUDED.permissions, events = EXCLUDED.events, updated_at = now(),
+	       suspended_at = CASE WHEN installations.suspended_at IS NOT DISTINCT FROM sqlc.narg(seen_suspended_at)::timestamptz
+	           THEN EXCLUDED.suspended_at ELSE coalesce(installations.suspended_at, EXCLUDED.suspended_at) END,
+	       deleted_at = CASE WHEN installations.deleted_at IS NOT DISTINCT FROM sqlc.narg(seen_deleted_at)::timestamptz
+	           THEN NULL ELSE installations.deleted_at END
+	RETURNING github_id
+)
+INSERT INTO scoring_presets (installation_id, name, query, is_active)
+SELECT installation.github_id, 'Default', '{}'::jsonb,
+	NOT EXISTS (SELECT 1 FROM scoring_presets p WHERE p.installation_id = installation.github_id AND p.is_active)
+FROM installation
+ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
+	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
+
+-- name: GetInstallationRestriction :one
+SELECT deleted_at, suspended_at FROM installations WHERE github_id = sqlc.arg(installation_id)::bigint;
+
 -- name: DeleteStaleUserInstallations :exec
 DELETE FROM user_installations
 WHERE user_id = sqlc.arg(user_id)::bigint

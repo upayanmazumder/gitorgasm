@@ -427,3 +427,69 @@ func TestSyncBooksProvisionalScoreAfterFinishedBucket(t *testing.T) {
 		t.Fatalf("changed generation %d has no provisional score waiting: bucket=%s pending=%d", generation, stored, pending)
 	}
 }
+
+// An uninstall recorded while the sync's installation read is in flight outlives the read.
+func TestSyncKeepsRemovalRecordedDuringRead(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	revocations := webhooks.NewSystem(testdb.System(t, pool))
+	f.duringRead = func() {
+		if err := revocations.RevokeInstallation(context.Background(), instID); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: revocations, GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var deleted bool
+	if err := pool.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM installations WHERE github_id = $1`, instID).Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted || f.repositoryLists.Load() != 0 {
+		t.Fatalf("deleted=%v repository lists=%d, want the removal kept and no listing", deleted, f.repositoryLists.Load())
+	}
+}
+
+// A suspension recorded while the sync's installation read is in flight outlives the read.
+func TestSyncKeepsSuspensionRecordedDuringRead(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	f.duringRead = func() {
+		if err := tenancy.SuspendInstallation(context.Background(), pool, instID, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var suspended bool
+	if err := pool.QueryRow(t.Context(), `SELECT suspended_at IS NOT NULL FROM installations WHERE github_id = $1`, instID).Scan(&suspended); err != nil {
+		t.Fatal(err)
+	}
+	if !suspended || f.repositoryLists.Load() != 0 {
+		t.Fatalf("suspended=%v repository lists=%d, want the suspension kept and no listing", suspended, f.repositoryLists.Load())
+	}
+}
+
+// A removal and suspension recorded before the read are lifted when GitHub shows the installation live.
+func TestSyncLiftsRestrictionSeenBeforeRead(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE installations SET deleted_at = now() - interval '1 hour',
+		suspended_at = now() - interval '1 hour' WHERE github_id = $1`, instID); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var restricted bool
+	if err := pool.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL OR suspended_at IS NOT NULL FROM installations WHERE github_id = $1`, instID).Scan(&restricted); err != nil {
+		t.Fatal(err)
+	}
+	if restricted || f.repositoryLists.Load() == 0 {
+		t.Fatalf("restricted=%v repository lists=%d, want the installation live and listed", restricted, f.repositoryLists.Load())
+	}
+}

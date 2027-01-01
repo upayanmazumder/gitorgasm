@@ -68,6 +68,22 @@ func (q *Queries) GetInstallationLogin(ctx context.Context, db DBTX, arg GetInst
 	return login, err
 }
 
+const getInstallationRestriction = `-- name: GetInstallationRestriction :one
+SELECT deleted_at, suspended_at FROM installations WHERE github_id = $1::bigint
+`
+
+type GetInstallationRestrictionRow struct {
+	DeletedAt   *time.Time
+	SuspendedAt *time.Time
+}
+
+func (q *Queries) GetInstallationRestriction(ctx context.Context, db DBTX, installationID int64) (GetInstallationRestrictionRow, error) {
+	row := db.QueryRow(ctx, getInstallationRestriction, installationID)
+	var i GetInstallationRestrictionRow
+	err := row.Scan(&i.DeletedAt, &i.SuspendedAt)
+	return i, err
+}
+
 const getOrganizationSyncSummary = `-- name: GetOrganizationSyncSummary :one
 SELECT
 	(SELECT count(*) FROM repositories r
@@ -238,6 +254,66 @@ func (q *Queries) PublishGrantedInstallation(ctx context.Context, db DBTX, arg P
 		arg.Permissions,
 		arg.SuspendedAt,
 		arg.Events,
+	)
+	return err
+}
+
+const refreshSyncedInstallation = `-- name: RefreshSyncedInstallation :exec
+WITH account AS (
+	INSERT INTO accounts (github_id, login, type, avatar_url)
+	VALUES ($1::bigint, $2::text, $3::text, $4::text)
+	ON CONFLICT (github_id) DO UPDATE
+	   SET login = EXCLUDED.login, type = EXCLUDED.type, avatar_url = EXCLUDED.avatar_url, updated_at = now()
+	RETURNING github_id
+), installation AS (
+	INSERT INTO installations (github_id, account_id, repository_selection, permissions, suspended_at, events)
+	SELECT $5::bigint, account.github_id, $6::text,
+		$7::jsonb, $8::timestamptz, $9::jsonb FROM account
+	ON CONFLICT (github_id) DO UPDATE
+	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
+	       permissions = EXCLUDED.permissions, events = EXCLUDED.events, updated_at = now(),
+	       suspended_at = CASE WHEN installations.suspended_at IS NOT DISTINCT FROM $10::timestamptz
+	           THEN EXCLUDED.suspended_at ELSE coalesce(installations.suspended_at, EXCLUDED.suspended_at) END,
+	       deleted_at = CASE WHEN installations.deleted_at IS NOT DISTINCT FROM $11::timestamptz
+	           THEN NULL ELSE installations.deleted_at END
+	RETURNING github_id
+)
+INSERT INTO scoring_presets (installation_id, name, query, is_active)
+SELECT installation.github_id, 'Default', '{}'::jsonb,
+	NOT EXISTS (SELECT 1 FROM scoring_presets p WHERE p.installation_id = installation.github_id AND p.is_active)
+FROM installation
+ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
+	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active
+`
+
+type RefreshSyncedInstallationParams struct {
+	AccountID           int64
+	Login               string
+	AccountType         string
+	AvatarUrl           string
+	InstallationID      int64
+	RepositorySelection string
+	Permissions         json.RawMessage
+	SuspendedAt         *time.Time
+	Events              json.RawMessage
+	SeenSuspendedAt     *time.Time
+	SeenDeletedAt       *time.Time
+}
+
+// A sync only lifts the removal and suspension it saw before its GitHub read; a newer one stays, and a read may only add a suspension.
+func (q *Queries) RefreshSyncedInstallation(ctx context.Context, db DBTX, arg RefreshSyncedInstallationParams) error {
+	_, err := db.Exec(ctx, refreshSyncedInstallation,
+		arg.AccountID,
+		arg.Login,
+		arg.AccountType,
+		arg.AvatarUrl,
+		arg.InstallationID,
+		arg.RepositorySelection,
+		arg.Permissions,
+		arg.SuspendedAt,
+		arg.Events,
+		arg.SeenSuspendedAt,
+		arg.SeenDeletedAt,
 	)
 	return err
 }

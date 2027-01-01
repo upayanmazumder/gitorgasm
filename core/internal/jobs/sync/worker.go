@@ -103,6 +103,14 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAtt
 			})
 		}))
 	}()
+	var before tenancy.InstallationRestriction
+	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		var err error
+		before, err = tenancy.GetInstallationRestriction(ctx, tx, id)
+		return err
+	}); err != nil {
+		return err
+	}
 	inst, err := w.GitHub.GetInstallation(ctx, id)
 	if github.IsKind(err, github.KindNotFound) {
 		code = "installation_not_found"
@@ -120,12 +128,20 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAtt
 		code = "github_invalid"
 		return errors.New("GitHub returned a different installation identity")
 	}
+	var after tenancy.InstallationRestriction
 	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		return tenancy.UpsertInstallation(ctx, tx, inst)
+		var err error
+		after, err = tenancy.RefreshSyncedInstallation(ctx, tx, inst, before)
+		return err
 	}); err != nil {
 		return err
 	}
-	if inst.SuspendedAt != nil {
+	// A removal or suspension recorded during the read outranks it.
+	if after.DeletedAt != nil {
+		code = "installation_not_found"
+		return nil
+	}
+	if after.SuspendedAt != nil {
 		code = "installation_suspended"
 		return nil
 	}

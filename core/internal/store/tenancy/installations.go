@@ -56,6 +56,37 @@ func installationParams(inst *models.Installation) (tenancydb.UpsertInstallation
 	}, nil
 }
 
+// InstallationRestriction is an installation's removal and suspension as last recorded.
+type InstallationRestriction struct {
+	DeletedAt   *time.Time
+	SuspendedAt *time.Time
+}
+
+// GetInstallationRestriction reads an installation's removal and suspension; a missing row has neither.
+func GetInstallationRestriction(ctx context.Context, q store.DBTX, installationID int64) (InstallationRestriction, error) {
+	row, err := queries.GetInstallationRestriction(ctx, q, installationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InstallationRestriction{}, nil
+	}
+	return InstallationRestriction(row), err
+}
+
+// RefreshSyncedInstallation mirrors a sync's installation read, lifting only the restriction seen before that read.
+func RefreshSyncedInstallation(ctx context.Context, q store.DBTX, inst *models.Installation, seen InstallationRestriction) (InstallationRestriction, error) {
+	p, err := installationParams(inst)
+	if err != nil {
+		return InstallationRestriction{}, err
+	}
+	if err := queries.RefreshSyncedInstallation(ctx, q, tenancydb.RefreshSyncedInstallationParams{
+		AccountID: p.AccountID, Login: p.Login, AccountType: p.AccountType, AvatarUrl: p.AvatarUrl,
+		InstallationID: p.InstallationID, RepositorySelection: p.RepositorySelection, Permissions: p.Permissions,
+		SuspendedAt: p.SuspendedAt, Events: p.Events, SeenSuspendedAt: seen.SuspendedAt, SeenDeletedAt: seen.DeletedAt,
+	}); err != nil {
+		return InstallationRestriction{}, err
+	}
+	return GetInstallationRestriction(ctx, q, inst.ID)
+}
+
 // SuspendInstallation marks a live installation suspended without touching any other field.
 func SuspendInstallation(ctx context.Context, q store.DBTX, installationID int64, at time.Time) error {
 	return queries.SuspendInstallation(ctx, q, tenancydb.SuspendInstallationParams{InstallationID: installationID, SuspendedAt: at})
