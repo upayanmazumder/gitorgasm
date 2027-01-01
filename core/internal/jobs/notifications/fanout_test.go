@@ -486,6 +486,10 @@ func TestPushOutcomeAppliesOnlyToTheRegistrationThatWasSent(t *testing.T) {
 	if got, _ := stored(); got.failures != 1 {
 		t.Fatalf("current failure not counted: %+v", got)
 	}
+	deliver("redirected", func() {}, push.ErrRedirected)
+	if got, _ := stored(); got.failures != 2 || got.sent {
+		t.Fatalf("redirect not counted as a failure: %+v", got)
+	}
 	deliver("sent", func() {}, nil)
 	if got, _ := stored(); got.failures != 0 || !got.sent {
 		t.Fatalf("current success not recorded: %+v", got)
