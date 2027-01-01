@@ -40,14 +40,21 @@ func collectionTargets(repositories []models.Repository, now time.Time) []target
 	return targets
 }
 
+// coverage counts the targets whose window was read in full, and those that stopped early but kept their events.
+type coverage struct {
+	complete int
+	partial  int
+}
+
 // collectEvents reads each target's last 30 days, a few repositories at a time. Cost is bounded by GitHub
 // requests, not time: the report shares one request budget and no repository may spend more than its share, so a
-// huge repository cannot starve the rest. A repository that reaches its share keeps what it gathered and is left
-// out of scanned. A repository the token cannot read is skipped, a rate limit is returned for the caller to
-// snooze on, and any other failure aborts the report.
-func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, now time.Time) (events []models.Contribution, scanned []target, err error) {
+// huge repository cannot starve the rest. A repository that reaches its share keeps what it gathered and counts
+// as partial. A repository the token cannot read is skipped, a rate limit is returned for the caller to snooze
+// on, and any other failure aborts the report.
+func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, now time.Time) (events []models.Contribution, covered coverage, err error) {
 	since := now.Add(-reportWindow)
-	window := models.ContributionWindow{CommitsSince: since, ActivitySince: since, Until: now}
+	// The floor keeps a merged pull request's commit refresh inside the window instead of rereading all history.
+	window := models.ContributionWindow{CommitsSince: since, ActivitySince: since, Until: now, HistoryFloor: since}
 	budget := &requestBudget{limit: reportRequestBudget}
 	results := make([]repositoryResult, len(targets))
 
@@ -72,7 +79,7 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 			case err == nil:
 				results[i] = repositoryResult{events: found, complete: true}
 			case errors.Is(err, errRequestBudget), deadlineCtx.Err() != nil && ctx.Err() == nil:
-				results[i] = repositoryResult{events: found}
+				results[i] = repositoryResult{events: found, partial: true}
 			case github.IsKind(err, github.KindNotFound), github.IsKind(err, github.KindForbidden):
 			default:
 				return err
@@ -81,16 +88,19 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 		})
 	}
 	if err := group.Wait(); err != nil {
-		return nil, nil, err
+		return nil, coverage{}, err
 	}
 
 	seen := make(map[string]struct{})
-	for i, r := range results {
-		if r.complete {
-			scanned = append(scanned, targets[i])
+	for _, r := range results {
+		switch {
+		case r.complete:
+			covered.complete++
+		case r.partial:
+			covered.partial++
 		}
 		for _, e := range r.events {
-			// The collector keeps older pull and issue facts; the report covers its window only.
+			// The report covers its window only, whatever bounds the collector applied.
 			if _, dup := seen[e.EventID]; dup || e.OccurredAt.Before(since) || !e.OccurredAt.Before(now) {
 				continue
 			}
@@ -108,11 +118,12 @@ func collectEvents(ctx context.Context, api github.TokenAPI, targets []target, n
 		}
 		return cmp.Compare(a.EventID, b.EventID)
 	})
-	return events, scanned, nil
+	return events, covered, nil
 }
 
-// repositoryResult is what one repository gave: complete when its whole window was read.
+// repositoryResult is what one repository gave: complete when its whole window was read, partial when it stopped early.
 type repositoryResult struct {
 	events   []models.Contribution
 	complete bool
+	partial  bool
 }

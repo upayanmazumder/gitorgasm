@@ -57,6 +57,25 @@ func Get(ctx context.Context, q store.DBTX, loginKey string) (Report, error) {
 	return Report(row), err
 }
 
+// LockForRequest serializes report requests for one login, also while it has no row, and reads the row under
+// that lock. It returns store.ErrNotFound when no row exists; the lock lasts until tx ends.
+func LockForRequest(ctx context.Context, tx pgx.Tx, loginKey string) (Report, error) {
+	// sqlc cannot express: pg_advisory_xact_lock is a function call with no table to type.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('gitorgasm:public_report:' || $1::text, 0))`, loginKey); err != nil {
+		return Report{}, err
+	}
+	row, err := queries.LockPublicReport(ctx, tx, loginKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Report{}, store.ErrNotFound
+	}
+	return Report(row), err
+}
+
+// ClearExpiredData drops the documents of a successful run collected before expiredBefore.
+func ClearExpiredData(ctx context.Context, q store.DBTX, loginKey string, expiredBefore time.Time) error {
+	return queries.ClearExpiredPublicReportData(ctx, q, publicreportsdb.ClearExpiredPublicReportDataParams{LoginKey: loginKey, ExpiredBefore: expiredBefore})
+}
+
 // Request queues a report, keeping the data of an earlier successful run.
 func Request(ctx context.Context, q store.DBTX, loginKey, login string) (Report, error) {
 	row, err := queries.RequestPublicReport(ctx, q, publicreportsdb.RequestPublicReportParams{LoginKey: loginKey, Login: login})

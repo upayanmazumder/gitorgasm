@@ -61,6 +61,15 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Rate-limit and token-expiry errors in organization administration now tell you when to retry.
 - An administration plan can be confirmed only once. A second confirmation of the same plan is
   refused instead of running the changes twice.
+- Public reports spend their GitHub requests on the last 30 days. Before, a merged pull request in
+  an old repository could use up the repository's share on old commits and leave out recent issues.
+- A public report now tells repositories it read in full apart from repositories it stopped
+  reading at its limit. Activity from partly read repositories still counts.
+- Asking for a new public report no longer shows data older than 30 days again while the new
+  report is built, or after it fails.
+- Several visitors asking for the same public report at once now count as one build against the
+  hourly report limit, and a report that has just finished is no longer queued again. Asking
+  while an earlier build is still finishing asks you to retry shortly and does not count.
 
 ### Security
 
