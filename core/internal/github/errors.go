@@ -110,6 +110,10 @@ func classify(op string, resp *http.Response, body []byte, now time.Time) *APIEr
 		e.Kind = KindNotFound
 	case resp.StatusCode >= 500:
 		e.Kind = KindTransient
+	case resp.StatusCode == http.StatusConflict && strings.Contains(strings.ToLower(summarize(body)), "repository is empty"):
+		// A fixed reason, so an empty repository can be told apart from other conflicts.
+		e.Kind = KindInvalid
+		e.Message = "repository is empty"
 	default:
 		e.Kind = KindInvalid
 	}
