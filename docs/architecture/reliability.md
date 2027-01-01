@@ -84,7 +84,7 @@ Design (**Verified** cluster mechanism in `cluster-audit.md` §6, **Planned** fo
 
 | Scenario                               | RPO                                                                        | RTO                                                                                          |
 | -------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Postgres data corruption, node healthy | ≤ 30 min (local snapshot)                                                  | manual. Estimate < 1 h (restore dump into empty PV, run migrate, start worker). Not measured |
+| Postgres data corruption, node healthy | ≤ 30 min (local snapshot)                                                  | manual. Estimate < 1 h (provision roles, restore dump, check, start worker). Not measured|
 | Node or disk loss                      | ≤ 1.5 h worst case (30 min dump interval + 1 h copy interval)              | node rebuild per cluster `docs/disaster-recovery.md`, then restore. Not measured             |
 | GitHub-derived data                    | 0 effective: reconcile rebuilds repositories and installations from GitHub | one reconcile pass                                                                           |
 
@@ -92,8 +92,9 @@ Design (**Verified** cluster mechanism in `cluster-audit.md` §6, **Planned** fo
 
 Restore runbook outline (Planned, write in Stage 1.5):
 
-1. Scale `worker` and `api` to 0.
+1. Stop all writers through GitOps. Argo CD runs with automated prune and self-heal, so it undoes `kubectl scale`. Open a reviewed maintenance pull request that sets the desired replicas of `api` and `worker` to 0, merge it, and let Argo CD sync. Wait until no `api` or `worker` pod is left, including terminating pods and `migrate` init containers. Keep that change synced until step 6 is done.
 2. `restic restore` the latest class A snapshot for `gitorgasm`.
-3. `pg_restore --clean --if-exists` into the postgres pod.
-4. Run `gitorgasm migrate`. Start `worker`. `RunOnStart` reconcile re-syncs all installations.
-5. Start `api`. Users with lost sessions log in again.
+3. Make sure the runtime roles exist with working passwords **before** you restore objects that depend on them. `gitorgasm migrate` creates missing roles but does not set passwords, and the migration history in the dump means it does not replay policy creation. Run `scripts/bootstrap-database-roles.sql` as a cluster administrator with the three `GITORGASM_*_DATABASE_PASSWORD` values that match the passwords in the runtime database URLs of the SOPS secret. If the snapshot also holds the cluster globals (roles), restore those first instead.
+4. `pg_restore --clean --if-exists --exit-on-error --single-transaction` into the postgres pod. Stop on the first error; do not accept a restore that printed errors.
+5. Check before you reopen: every table with row level security has its policies, and each runtime role (`gitorgasm_api`, `gitorgasm_worker`, `gitorgasm_system`) can log in with the password from its secret.
+6. Revert the maintenance pull request. Argo CD starts `worker` and `api`; their `migrate` init containers apply any newer migrations. `RunOnStart` reconcile re-syncs all installations. Users with lost sessions log in again.
