@@ -64,7 +64,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
   organization. It is retried later, and everything else keeps updating. Its activity stays in your
   scores until GitHub confirms that it was deleted.
 - The daily collection of your organization's activity no longer waits for days behind a paused
-  update, and a repository that keeps failing for an hour no longer keeps it from finishing. The
+  update, and a repository that GitHub keeps refusing for an hour no longer keeps it from finishing. The
   update continues afterwards, and that repository is tried again on the next day. A short GitHub
   error or a failed sign-in of the app does not skip a repository.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
