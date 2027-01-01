@@ -31,8 +31,10 @@ type failureFixture struct {
 	gh           *github.Client
 	healthyGets  atomic.Int32
 	issue5Gets   atomic.Int32
-	issue5       http.HandlerFunc // issues/get for acme/api#5
-	timeline5    http.HandlerFunc // its timeline
+	issue5       http.HandlerFunc            // issues/get for acme/api#5
+	timeline5    http.HandlerFunc            // its timeline
+	routes       map[string]http.HandlerFunc // other paths a test answers, checked first
+	base         http.Handler                // the shared fake GitHub
 }
 
 func issueJSON(id, number int64, at time.Time) string {
@@ -52,7 +54,13 @@ func newFailureFixture(t *testing.T) *failureFixture {
 	}
 	f.key = key
 	base := f.handler(t)
+	fx.base = base
+	fx.routes = map[string]http.HandlerFunc{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if route, ok := fx.routes[r.URL.Path]; ok {
+			route(w, r)
+			return
+		}
 		switch r.URL.Path {
 		case "/repos/acme/api/issues/5":
 			fx.issue5Gets.Add(1)
@@ -292,28 +300,50 @@ func TestIncrementalTransientFailureOfASupersededRevisionDoesNotHoldTheQueue(t *
 	}
 }
 
-// A run that an earlier release skipped without writing its finished checkpoint is finished and acknowledged.
-func TestIncrementalFinishesASkippedRunLeftByAnEarlierRelease(t *testing.T) {
-	fx := newFailureFixture(t)
-	fx.issue5 = func(w http.ResponseWriter, _ *http.Request) { t.Error("a skipped source was read again") }
-	fx.markQueued(t)
-	if err := store.WithWorker(t.Context(), fx.worker, instID, func(tx pgx.Tx) error {
-		source, err := contributions.ClaimDirtySource(t.Context(), tx, instID, time.Now().UTC())
-		if err != nil {
-			return err
-		}
-		if _, err := contributions.ClaimRunRepository(t.Context(), tx, source.Run, source.RepositoryID); err != nil {
-			return err
-		}
-		return contributions.SkipRunRepository(t.Context(), tx, source.Run.ID, source.RepositoryID)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := fx.work(t); err != nil {
-		t.Fatalf("drain: %v", err)
-	}
-	if fx.state(t, "issue:5") != nil || !fx.published(t, "issue:8") {
-		t.Fatal("the skipped source must be acknowledged and the queue drained")
+// A run that an earlier release skipped is not proof that its source is gone: the source is read again.
+func TestIncrementalRevalidatesASkippedRunLeftByAnEarlierRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{{"source still exists", http.StatusOK}, {"source answers 404", http.StatusNotFound}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+				if tc.status != http.StatusOK {
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+					return
+				}
+				_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+			}
+			fx.markQueued(t)
+			fx.publishedEvent(t, "kept", "issue:5")
+			if err := store.WithWorker(t.Context(), fx.worker, instID, func(tx pgx.Tx) error {
+				source, err := contributions.ClaimDirtySource(t.Context(), tx, instID, time.Now().UTC())
+				if err != nil {
+					return err
+				}
+				if _, err := contributions.ClaimRunRepository(t.Context(), tx, source.Run, source.RepositoryID); err != nil {
+					return err
+				}
+				return contributions.SkipRunRepository(t.Context(), tx, source.Run.ID, source.RepositoryID)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain: %v", err)
+			}
+			if fx.issue5Gets.Load() == 0 || !fx.published(t, "issue:8") {
+				t.Fatalf("the skipped source was not read again (reads %d)", fx.issue5Gets.Load())
+			}
+			// A complete read replaces the source's events; an unproven 404 keeps them.
+			if s := fx.state(t, "issue:5"); (tc.status == http.StatusOK) != (s == nil) || !fx.published(t, "issue:5") {
+				t.Fatalf("source state = %+v, events kept %v", s, fx.hasEvent(t, "kept"))
+			}
+			if tc.status != http.StatusOK && !fx.hasEvent(t, "kept") {
+				t.Fatal("a skipped run removed published events")
+			}
+		})
 	}
 }
 
@@ -362,14 +392,15 @@ func TestIncrementalNestedGoneChecksTheIssueItself(t *testing.T) {
 	})
 }
 
-// Removing a missing source's unpublished work and finishing its checkpoint commit together.
+// Removing a deleted source's unpublished work, publishing it empty and acknowledging it commit together.
 func TestIncrementalMissingSourceCleanupIsAtomic(t *testing.T) {
 	fx := newFailureFixture(t)
 	fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+		w.WriteHeader(http.StatusGone)
+		_, _ = fmt.Fprint(w, `{"message":"This issue was deleted"}`)
 	}
 	fx.markQueued(t)
+	fx.publishedEvent(t, "deleted-issue-event", "issue:5")
 	// The first write of a finished checkpoint fails once, as a lost connection would.
 	if _, err := fx.pool.Exec(t.Context(), `CREATE SEQUENCE checkpoint_failures;
 		CREATE FUNCTION fail_first_done() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -382,10 +413,32 @@ func TestIncrementalMissingSourceCleanupIsAtomic(t *testing.T) {
 	if err := fx.work(t); err == nil {
 		t.Fatal("first drain succeeded despite the failed checkpoint write")
 	}
+	if s := fx.state(t, "issue:5"); s == nil || !fx.hasEvent(t, "deleted-issue-event") {
+		t.Fatalf("a failed retirement left partial state: %+v", s)
+	}
 	if err := fx.work(t); err != nil {
 		t.Fatalf("retry after the failed checkpoint write: %v", err)
 	}
-	if s := fx.state(t, "issue:5"); s != nil || !fx.published(t, "issue:8") {
-		t.Fatalf("the missing source must be acknowledged on retry and the queue drained: %+v %v", s, fx.published(t, "issue:8"))
+	if s := fx.state(t, "issue:5"); s != nil || fx.hasEvent(t, "deleted-issue-event") || !fx.published(t, "issue:8") {
+		t.Fatalf("the deleted source must be published empty and acknowledged on retry: %+v %v", s, fx.published(t, "issue:8"))
 	}
+}
+
+// publishedEvent stores an already published event of scope in acme/api.
+func (fx *failureFixture) publishedEvent(t *testing.T, id, scope string) {
+	t.Helper()
+	if _, err := fx.pool.Exec(t.Context(), `INSERT INTO contribution_events (installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, source_scope)
+		VALUES ($1, $2, $3, 7, 'alice', CASE WHEN $4 LIKE 'comment:%' THEN 'comment' ELSE 'issue_open' END, now() - interval '2 days', false, $4)`,
+		instID, apiRepoID, id, scope); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (fx *failureFixture) hasEvent(t *testing.T, id string) bool {
+	t.Helper()
+	var n int
+	if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM contribution_events WHERE installation_id = $1 AND event_id = $2`, instID, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n > 0
 }

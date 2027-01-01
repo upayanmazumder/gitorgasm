@@ -34,8 +34,9 @@ func (w *Worker) Timeout(*river.Job[queue.IngestIncremental]) time.Duration {
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncremental]) error {
 	id := job.Args.InstallationID
+	last := job.JobRow != nil && job.Attempt >= job.MaxAttempts
 	return execution.WithSessionLock(ctx, w.Pool, ingest.LockKey, id, func(conn *pgxpool.Conn) error {
-		err := w.ingest(ctx, conn, id)
+		err := w.ingest(ctx, conn, id, last)
 		var snooze *river.JobSnoozeError
 		if err == nil || errors.As(err, &snooze) || ctx.Err() != nil {
 			return err
@@ -51,8 +52,13 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncrementa
 	})
 }
 
-func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error {
-	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+// ingest drains due sources; last is River's final attempt, after which an error discards the job.
+func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last bool) error {
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
+	err = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		if _, err := tenancy.WorkerInstallationLogin(ctx, tx, id); err != nil {
 			return err
 		}
@@ -62,6 +68,10 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 		}
 		if kind == "full" {
 			return river.JobSnooze(time.Minute)
+		}
+		if last {
+			// If this attempt fails or dies, the run it keeps resumes in a job queued after its timeout.
+			return w.wakeBy(ctx, client, tx, id, w.Now().UTC().Add(queue.IngestionTimeout))
 		}
 		return nil
 	})
@@ -87,19 +97,23 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 		if source == nil {
 			return w.wakeForRetry(ctx, conn, id)
 		}
-		if err := w.collectSource(ctx, conn, source, deadline); err != nil {
-			if err := w.dispose(ctx, conn, source, err); err != nil {
+		retire, err := w.collectSource(ctx, conn, source, deadline)
+		if err != nil {
+			if err := w.dispose(ctx, conn, source, err, last); err != nil {
 				return err
 			}
 			continue
 		}
-		client, err := execution.InsertClient(ctx, w.Pool)
-		if err != nil {
-			return err
-		}
 		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-			generation, err := contributions.PublishDirtySource(ctx, tx, source)
-			if err != nil {
+			var generation int64
+			var err error
+			published := true
+			if retire {
+				generation, published, err = contributions.RetireDirtySource(ctx, tx, source)
+			} else {
+				generation, err = contributions.PublishDirtySource(ctx, tx, source)
+			}
+			if err != nil || !published {
 				return err
 			}
 			_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)

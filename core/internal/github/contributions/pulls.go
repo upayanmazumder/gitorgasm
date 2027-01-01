@@ -75,9 +75,6 @@ func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 		if pull.State == "closed" && pull.ClosedAt == nil {
 			return invalidf("github pulls: missing closure timestamp")
 		}
-		if pull.MergedAt != nil && pull.MergeCommitSHA == "" {
-			return invalidf("github pulls: missing merge commit SHA")
-		}
 		p.state.Pull = &pull
 		p.state.RefreshCommits = p.state.RefreshCommits || pull.MergedAt != nil
 		p.cursor.NestedStep = "reviews"

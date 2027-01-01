@@ -61,7 +61,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
 - One GitHub item that cannot be read no longer stops score updates for the rest of your
-  organization. It is retried later, and everything else keeps updating.
+  organization. It is retried later, and everything else keeps updating. Its activity stays in your
+  scores until GitHub confirms that it was deleted.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"

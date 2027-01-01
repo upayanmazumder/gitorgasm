@@ -103,14 +103,16 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 			continue // Incomplete answers use REST for this commit only.
 		}
 		merged := false
+		// A null nodes list was never read, even when no further page follows.
+		complete := node.AssociatedPullRequests.Nodes != nil && !node.AssociatedPullRequests.PageInfo.HasNextPage
 		for _, pull := range node.AssociatedPullRequests.Nodes {
 			if pull == nil || pull.Number <= 0 {
-				return invalidf("github commit associations: missing pull identity")
+				// The connection allows a null entry; the REST list reads this commit's associations instead.
+				complete = false
+				continue
 			}
 			merged = merged || (pull.MergedAt != nil && pull.MergedAt.Before(p.window.Until))
 		}
-		// A null nodes list was never read, even when no further page follows.
-		complete := node.AssociatedPullRequests.Nodes != nil && !node.AssociatedPullRequests.PageInfo.HasNextPage
 		p.facts[sha] = commitFacts{
 			Detail:   models.ContributionCommitDetail{SHA: sha, Additions: *node.Additions, Deletions: *node.Deletions},
 			Merged:   merged,

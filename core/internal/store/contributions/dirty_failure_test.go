@@ -78,3 +78,111 @@ func TestNextDirtyRetryReportsADueRetry(t *testing.T) {
 		t.Fatalf("next retry = %v, %v; want the due retry", next, err)
 	}
 }
+
+type failureState struct {
+	Attempts    int32
+	Code        *string
+	RetryAt     *time.Time
+	Quarantined bool
+	First       time.Time
+}
+
+func (f fixture) failureState(t *testing.T, scope string) failureState {
+	t.Helper()
+	var s failureState
+	if err := f.pool.QueryRow(t.Context(), `SELECT attempts, last_error_code, retry_at, quarantined_at IS NOT NULL, first_requested_at
+		FROM contribution_dirty_sources WHERE installation_id = 11 AND repository_id = 101 AND source_scope = $1`, scope).
+		Scan(&s.Attempts, &s.Code, &s.RetryAt, &s.Quarantined, &s.First); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func (s failureState) clean() bool {
+	return s.Attempts == 0 && s.Code == nil && s.RetryAt == nil && !s.Quarantined
+}
+
+// A new revision clears a quarantine even when an older release writes it, naming none of the failure columns.
+func TestNewRevisionFromAnOlderWriterClearsTheQuarantine(t *testing.T) {
+	f := newFixture(t)
+	f.markAt(t, "issue:40", sourceTime)
+	f.fail(t, f.dirty(t, sourceTime.Add(time.Hour)), true)
+	if s := f.failureState(t, "issue:40"); !s.Quarantined {
+		t.Fatalf("state = %+v, want quarantined", s)
+	}
+	// The previous release's re-mark.
+	f.exec(t, `INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time, is_deleted, full_history)
+		VALUES (11, 101, 'issue:40', now(), false, false)
+		ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = contribution_dirty_sources.revision + 1,
+		requested_at = now(), event_time = GREATEST(contribution_dirty_sources.event_time, EXCLUDED.event_time)`)
+	if s := f.failureState(t, "issue:40"); !s.clean() {
+		t.Fatalf("state after a new revision = %+v, want clean", s)
+	}
+	if next := f.dirty(t, sourceTime.Add(2*time.Hour)); next == nil || next.Revision != 2 {
+		t.Fatalf("next claim = %+v, want revision 2", next)
+	}
+}
+
+// A row recreated with the claimed revision number after its run was removed is not blamed for the old claim.
+func TestFailureOfAVanishedRunLeavesARecreatedRowClean(t *testing.T) {
+	f := newFixture(t)
+	f.markAt(t, "issue:40", sourceTime)
+	claimed := f.dirty(t, sourceTime.Add(time.Hour))
+	// A transfer away removes the run and the row; the transfer back queues the object again at revision 1.
+	f.exec(t, `DELETE FROM contribution_runs WHERE id = $1`, claimed.Run.ID)
+	f.exec(t, `DELETE FROM contribution_dirty_sources WHERE source_scope = 'issue:40'`)
+	f.markAt(t, "issue:40", sourceTime.Add(time.Minute))
+	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
+		if attempts, err := contributions.NoteDirtySourceAttempt(t.Context(), tx, claimed, "github_unavailable"); err != nil || attempts != 0 {
+			t.Errorf("attempt of a vanished run counted: %d, %v", attempts, err)
+		}
+		if err := contributions.FailDirtySource(t.Context(), tx, claimed, "github_not_found", false); err != nil {
+			return err
+		}
+		return contributions.FailDirtySource(t.Context(), tx, claimed, "invalid_object", true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.failureState(t, "issue:40"); !s.clean() {
+		t.Fatalf("recreated row state = %+v, want clean", s)
+	}
+}
+
+// A reclassified pull keeps the issue's queue age, and a quarantined pull does not count as coverage.
+func TestReclassifyCarriesQueueAgeAndRevivesAQuarantinedPull(t *testing.T) {
+	hint := sourceTime.Add(time.Hour)
+	t.Run("new pull source", func(t *testing.T) {
+		f := newFixture(t)
+		f.markAt(t, "issue:40", hint)
+		f.exec(t, `UPDATE contribution_dirty_sources SET first_requested_at = now() - interval '3 days' WHERE source_scope = 'issue:40'`)
+		issue := f.failureState(t, "issue:40")
+		if err := f.reclassify(t, f.dirty(t, hint.Add(2*time.Hour)), "pull:40"); err != nil {
+			t.Fatal(err)
+		}
+		if pull := f.failureState(t, "pull:40"); !pull.First.Equal(issue.First) {
+			t.Fatalf("pull first_requested_at = %v, want the issue's %v", pull.First, issue.First)
+		}
+	})
+	t.Run("quarantined pull source", func(t *testing.T) {
+		f := newFixture(t)
+		f.markAt(t, "pull:40", hint)
+		f.fail(t, f.dirty(t, hint.Add(time.Hour)), true)
+		f.markAt(t, "issue:40", hint)
+		claimed := f.dirty(t, hint.Add(2*time.Hour))
+		if claimed == nil || claimed.SourceScope != "issue:40" {
+			t.Fatalf("claimed %+v, want issue:40", claimed)
+		}
+		if err := f.reclassify(t, claimed, "pull:40"); err != nil {
+			t.Fatal(err)
+		}
+		if f.dirtyRow(t, "issue:40") != nil {
+			t.Fatal("issue source was not acknowledged")
+		}
+		if pull := f.failureState(t, "pull:40"); !pull.clean() {
+			t.Fatalf("pull state = %+v, want a runnable revision", pull)
+		}
+		if next := f.dirty(t, hint.Add(3*time.Hour)); next == nil || next.SourceScope != "pull:40" {
+			t.Fatalf("next claim = %+v, want pull:40", next)
+		}
+	})
+}

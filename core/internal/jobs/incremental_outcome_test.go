@@ -1,0 +1,320 @@
+package jobs_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/incremental"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
+)
+
+func answer(status int, body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = fmt.Fprint(w, body)
+	}
+}
+
+// A 404 can come from a transfer or a missing permission, so it never removes published events.
+func TestIncrementalAmbiguousNotFoundKeepsPublishedEvents(t *testing.T) {
+	notFound := answer(http.StatusNotFound, `{"message":"Not Found"}`)
+	for _, tc := range []struct {
+		name  string
+		scope string
+		setup func(fx *failureFixture)
+	}{
+		{"issue answers 404", "issue:5", func(fx *failureFixture) { fx.issue5 = notFound }},
+		{"timeline and issue answer 404", "issue:5", func(fx *failureFixture) {
+			var reads atomic.Int32
+			fx.issue5 = func(w http.ResponseWriter, r *http.Request) {
+				if reads.Add(1) == 1 {
+					_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+					return
+				}
+				notFound(w, r)
+			}
+			fx.timeline5 = notFound
+		}},
+		{"comment answers 404", "comment:123", func(fx *failureFixture) {
+			fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+			}
+			fx.routes["/repos/acme/api/issues/comments/123"] = notFound
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			tc.setup(fx)
+			fx.markQueued(t)
+			if tc.scope != "issue:5" {
+				if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, tc.scope, time.Now().UTC(), false, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fx.publishedEvent(t, "kept", tc.scope)
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain: %v", err)
+			}
+			s := fx.state(t, tc.scope)
+			if !fx.hasEvent(t, "kept") || s == nil || s.RetryAt == nil || s.Quarantined || s.OpenRun {
+				t.Fatalf("an unproven deletion removed events or the source: state %+v", s)
+			}
+			if !fx.published(t, "issue:8") {
+				t.Fatal("the healthy source was not published")
+			}
+		})
+	}
+}
+
+// A newer delivery that arrives while a deleted source waits to publish keeps its events until that revision is read.
+func TestIncrementalRetirementChecksTheLiveRevision(t *testing.T) {
+	fx := newFailureFixture(t)
+	var reads atomic.Int32
+	fx.issue5 = func(w http.ResponseWriter, r *http.Request) {
+		if reads.Add(1) == 1 {
+			answer(http.StatusGone, `{"message":"This issue was deleted"}`)(w, r)
+			return
+		}
+		answer(http.StatusForbidden, `{"message":"Resource not accessible by integration"}`)(w, r)
+	}
+	fx.markQueued(t)
+	fx.publishedEvent(t, "kept", "issue:5")
+	ctx := t.Context()
+	// Publication takes the scoring input lock first; hold it to let a new delivery land in between.
+	holder, err := fx.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
+	if err := store.LockScoringInput(ctx, holder, instID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- fx.work(t) }()
+	waitForAdvisoryWaiter(t, fx)
+	if err := contributions.MarkDirtySource(ctx, fx.pool, instID, apiRepoID, "issue:5", time.Now().UTC(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	s := fx.state(t, "issue:5")
+	if !fx.hasEvent(t, "kept") || s == nil || s.RetryAt == nil || s.OpenRun {
+		t.Fatalf("publication of the old revision removed events that the newer revision still has to read: %+v", s)
+	}
+}
+
+// waitForAdvisoryWaiter returns once a backend of the test database waits for an advisory lock.
+func waitForAdvisoryWaiter(t *testing.T, fx *failureFixture) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for {
+		var waiting bool
+		if err := fx.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("no backend waited for the scoring input lock")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// A GitHub 422 is not proof of a bad object: the source backs off and publishes on its retry without a new delivery.
+func TestIncrementalUnprocessableAnswerBacksOffAndRetries(t *testing.T) {
+	fx := newFailureFixture(t)
+	var reads atomic.Int32
+	fx.issue5 = func(w http.ResponseWriter, r *http.Request) {
+		if reads.Add(1) == 1 {
+			answer(http.StatusUnprocessableEntity, `{"message":"Validation Failed"}`)(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+	}
+	fx.markQueued(t)
+	if err := fx.work(t); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	s := fx.state(t, "issue:5")
+	if s == nil || s.Quarantined || s.RetryAt == nil || time.Until(*s.RetryAt) > 90*time.Second {
+		t.Fatalf("after a 422: %+v, want about one minute of backoff and no quarantine", s)
+	}
+	if wakes := fx.queuedWakes(t); len(wakes) != 1 {
+		t.Fatalf("wakes = %v, want one for the retry", wakes)
+	}
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET retry_at = now() - interval '1 second' WHERE source_scope = 'issue:5'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.work(t); err != nil || fx.state(t, "issue:5") != nil || !fx.published(t, "issue:5") {
+		t.Fatalf("the retry did not publish the source: err=%v state=%+v", err, fx.state(t, "issue:5"))
+	}
+}
+
+// A failure to mint the installation token is the job's, never a source's.
+func TestIncrementalTokenFailureLeavesEverySourceUntouched(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			fx := newFailureFixture(t)
+			fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+			}
+			fx.markQueued(t)
+			fx.gh.ForgetInstallation(instID)
+			var failing atomic.Bool
+			failing.Store(true)
+			fx.routes[fmt.Sprintf("/app/installations/%d/access_tokens", instID)] = func(w http.ResponseWriter, r *http.Request) {
+				if failing.Load() {
+					answer(status, `{"message":"refused"}`)(w, r)
+					return
+				}
+				fx.base.ServeHTTP(w, r)
+			}
+			if err := fx.work(t); !github.IsKind(err, github.KindForbidden) && !github.IsKind(err, github.KindNotFound) && !github.IsKind(err, github.KindInvalid) {
+				t.Fatalf("drain = %v, want the credential failure for River to retry", err)
+			}
+			for _, scope := range []string{"issue:5", "issue:8"} {
+				if s := fx.state(t, scope); s == nil || s.Attempts != 0 || s.RetryAt != nil || s.Quarantined {
+					t.Fatalf("%s state = %+v, want no failure recorded on the source", scope, s)
+				}
+			}
+			failing.Store(false)
+			if err := fx.work(t); err != nil || !fx.published(t, "issue:5") || !fx.published(t, "issue:8") {
+				t.Fatalf("after the credential recovered: err=%v", err)
+			}
+		})
+	}
+}
+
+// A comment's source is never probed as an issue of the same number, so an unrelated 404 cannot remove it.
+func TestIncrementalCommentIsNotProbedAsAnIssue(t *testing.T) {
+	fx := newFailureFixture(t)
+	fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+	}
+	if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, "comment:123", time.Now().UTC(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	fx.publishedEvent(t, "comment-123", "comment:123")
+	fx.gh.ForgetInstallation(instID)
+	var mints atomic.Int32
+	fx.routes[fmt.Sprintf("/app/installations/%d/access_tokens", instID)] = func(w http.ResponseWriter, r *http.Request) {
+		if mints.Add(1) == 1 {
+			answer(http.StatusNotFound, `{"message":"Not Found"}`)(w, r)
+			return
+		}
+		fx.base.ServeHTTP(w, r)
+	}
+	fx.routes["/repos/acme/api/issues/123"] = answer(http.StatusNotFound, `{"message":"Not Found"}`)
+	fx.routes["/repos/acme/api/issues/comments/123"] = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"id":123,"user":{"id":7,"login":"alice","type":"User"},"created_at":%q}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
+	}
+	_ = fx.work(t)
+	if !fx.hasEvent(t, "comment-123") {
+		t.Fatal("a failed token mint and an unrelated issue's 404 removed the comment")
+	}
+	if err := fx.work(t); err != nil || !fx.published(t, "comment:123") || fx.state(t, "comment:123") != nil {
+		t.Fatalf("the comment did not publish after the credential recovered: %v", err)
+	}
+}
+
+// lastAttempt runs the drain as River's final attempt of the job.
+func (fx *failureFixture) lastAttempt(t *testing.T) error {
+	t.Helper()
+	ingester := &incremental.Worker{Pool: fx.worker, GitHub: fx.gh, Now: time.Now}
+	return ingester.Work(t.Context(), &river.Job[queue.IngestIncremental]{
+		JobRow: &rivertype.JobRow{Attempt: 8, MaxAttempts: 8}, Args: queue.IngestIncremental{InstallationID: instID}})
+}
+
+// On River's final attempt a transient failure backs the source off with a wake instead of discarding the job with its run open.
+func TestIncrementalLastAttemptDoesNotStrandARun(t *testing.T) {
+	fx := newFailureFixture(t)
+	fx.issue5 = answer(http.StatusBadGateway, `{"message":"Server Error"}`)
+	fx.markQueued(t)
+	if err := fx.lastAttempt(t); err != nil {
+		t.Fatalf("final attempt = %v, want the source deferred and the job finished", err)
+	}
+	s := fx.state(t, "issue:5")
+	if s == nil || s.OpenRun || s.RetryAt == nil || !fx.published(t, "issue:8") {
+		t.Fatalf("after the final attempt: %+v, healthy published %v", s, fx.published(t, "issue:8"))
+	}
+	wakes := fx.queuedWakes(t)
+	if len(wakes) == 0 || wakes[0].Sub(*s.RetryAt).Abs() > time.Second {
+		t.Fatalf("wakes = %v, want one at the retry time %v", wakes, *s.RetryAt)
+	}
+}
+
+// A retry time is written with its wake, so a job that then ends another way still leaves the source a wake.
+func TestIncrementalBackoffBooksItsWakeInTheSameTransaction(t *testing.T) {
+	fx := newFailureFixture(t)
+	fx.issue5 = answer(http.StatusForbidden, `{"message":"Resource not accessible by integration"}`)
+	fx.routes["/repos/acme/web/issues/8"] = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
+	}
+	fx.markQueued(t)
+	if _, ok := errors.AsType[*river.JobSnoozeError](fx.work(t)); !ok {
+		t.Fatal("the rate-limited source did not snooze the job")
+	}
+	s := fx.state(t, "issue:5")
+	if s == nil || s.RetryAt == nil {
+		t.Fatalf("inaccessible source state = %+v", s)
+	}
+	wakes := fx.queuedWakes(t)
+	if len(wakes) != 1 || wakes[0].Sub(*s.RetryAt).Abs() > time.Second {
+		t.Fatalf("wakes = %v, want one at %v although the job snoozed for an hour", wakes, *s.RetryAt)
+	}
+}
+
+// countingBudget admits every request and fails to settle the first one, as a storage timeout would.
+type countingBudget struct{ observed atomic.Int32 }
+
+func (*countingBudget) Reserve(context.Context, int64, github.RateResource) (int64, time.Duration, error) {
+	return 1, 0, nil
+}
+
+func (b *countingBudget) Observe(context.Context, int64, github.RateResource, int64, github.BudgetObservation) error {
+	if b.observed.Add(1) == 1 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A storage timeout while settling the request budget retries the job and leaves the source's state and run alone.
+func TestIncrementalBudgetStorageFailureLeavesTheSourceAlone(t *testing.T) {
+	fx := newFailureFixture(t)
+	fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+	}
+	fx.markQueued(t)
+	fx.gh.SetInstallationRequestBudget(&countingBudget{})
+	if err := fx.work(t); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("drain = %v, want the budget failure for River to retry", err)
+	}
+	if s := fx.state(t, "issue:5"); s == nil || s.RetryAt != nil || s.Attempts != 0 || !s.OpenRun {
+		t.Fatalf("source state = %+v, want no failure recorded and its run kept", s)
+	}
+	if err := fx.work(t); err != nil || !fx.published(t, "issue:5") {
+		t.Fatalf("retry: %v", err)
+	}
+}

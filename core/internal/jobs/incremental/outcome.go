@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,10 +23,10 @@ import (
 const transientAttempts = 8
 
 // dispose settles one source that did not collect. A nil result means the drain goes on with the next source;
-// an error ends this job attempt and leaves retry policy to River.
-func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, err error) error {
+// an error ends this job attempt and leaves retry policy to River. last reports River's final attempt.
+func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, err error, last bool) error {
 	if wrongKind, ok := errors.AsType[*githubcontributions.WrongKindError](err); ok {
-		// This running job drains the queued pull source, so no new wake is inserted.
+		// This running job drains the queued pull source.
 		return w.settle(ctx, conn, source, func(tx pgx.Tx) error {
 			return contributions.ReclassifyDirtySource(ctx, tx, source, wrongKind.Equivalent)
 		})
@@ -37,6 +37,13 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	if _, ok := errors.AsType[*river.JobSnoozeError](err); ok || ctx.Err() != nil {
 		return err
 	}
+	if github.IsKind(err, github.KindRateLimited) {
+		return execution.RetryDecision(err)
+	}
+	if jobFailure(err) {
+		// No request for the object was answered, so the source and its run stay as they are.
+		return err
+	}
 	if _, ok := errors.AsType[*githubcontributions.InvalidObjectError](err); ok {
 		return w.fail(ctx, conn, source, "invalid_object", true)
 	}
@@ -45,51 +52,52 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	}
 	apiErr, ok := errors.AsType[*github.APIError](err)
 	switch {
-	case ok && apiErr.Kind == github.KindRateLimited:
-		return execution.RetryDecision(err)
-	case ok && apiErr.Kind == github.KindInvalid && deterministicStatus(apiErr.Status):
-		return w.fail(ctx, conn, source, execution.GitHubFailureCode(err), true)
 	case ok && apiErr.Kind == github.KindTransient:
-		return w.retryJob(ctx, conn, source, err, execution.GitHubFailureCode(err))
+		return w.retryJob(ctx, conn, source, err, execution.GitHubFailureCode(err), last)
 	case !ok && infrastructureError(err):
-		return w.retryJob(ctx, conn, source, err, "internal_error")
+		return w.retryJob(ctx, conn, source, err, "internal_error", last)
 	case ok:
+		// A status alone never proves a bad object: 400, 409 and 422 back off like any other refusal.
 		return w.fail(ctx, conn, source, execution.GitHubFailureCode(err), false)
 	default:
 		return w.fail(ctx, conn, source, "internal_error", false)
 	}
 }
 
+// jobFailure reports a failure of the installation's credential or of the request budget's storage.
+func jobFailure(err error) bool {
+	if _, ok := errors.AsType[*github.CredentialError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*github.BudgetError](err)
+	return ok
+}
+
 // retryJob backs off the job while GitHub or the database fails as a whole, and keeps the source's run
-// for resumption until the source has failed transientAttempts times.
-func (w *Worker) retryJob(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, err error, code string) error {
-	var attempts int32
+// for resumption until the source has failed transientAttempts times or River has no attempt left.
+func (w *Worker) retryJob(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, err error, code string, last bool) error {
+	keep := false
 	if serr := w.settle(ctx, conn, source, func(tx pgx.Tx) error {
-		var nerr error
-		attempts, nerr = contributions.NoteDirtySourceAttempt(ctx, tx, source, code)
-		if nerr == nil && attempts == 0 {
-			// A newer revision replaced the claimed one; its own run starts clean.
+		attempts, nerr := contributions.NoteDirtySourceAttempt(ctx, tx, source, code)
+		switch {
+		case nerr != nil:
+			return nerr
+		case attempts == 0:
+			// A newer revision replaced the claimed one, or the run is gone; a newer run starts clean.
 			return contributions.DropDirtyRun(ctx, tx, source)
+		case attempts < transientAttempts && !last:
+			keep = true
+			return nil
+		default:
+			return contributions.BackOffDirtySource(ctx, tx, source, code)
 		}
-		return nerr
 	}); serr != nil {
 		return errors.Join(err, serr)
 	}
-	switch {
-	case attempts == 0:
-		return nil
-	case attempts < transientAttempts:
+	if keep {
 		return err
-	default:
-		return w.settle(ctx, conn, source, func(tx pgx.Tx) error {
-			return contributions.BackOffDirtySource(ctx, tx, source, code)
-		})
 	}
-}
-
-// deterministicStatus reports a GitHub refusal that repeats for the same request.
-func deterministicStatus(status int) bool {
-	return status == http.StatusBadRequest || status == http.StatusConflict || status == http.StatusUnprocessableEntity
+	return nil
 }
 
 // infrastructureError reports a database or network failure rather than a property of the source.
@@ -111,8 +119,18 @@ func (w *Worker) fail(ctx context.Context, conn *pgxpool.Conn, source *contribut
 	})
 }
 
+// settle applies one disposition and, in the same transaction, makes sure a job wakes for the earliest retry.
 func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fn func(pgx.Tx) error) error {
-	return execution.WithWorkerConn(ctx, conn, source.InstallationID, fn)
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
+	return execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return w.wakeForRetryTx(ctx, client, tx, source.InstallationID)
+	})
 }
 
 // wakeForRetry queues one job for the earliest backed-off source unless a queued job already runs by then.
@@ -123,22 +141,30 @@ func (w *Worker) wakeForRetry(ctx context.Context, conn *pgxpool.Conn, id int64)
 		return err
 	}
 	return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		next, err := contributions.NextDirtyRetry(ctx, tx, id)
-		if err != nil || next == nil {
-			return err
-		}
-		at := *next
-		if now := w.Now().UTC(); at.Before(now) {
-			at = now
-		}
-		job := queue.IngestIncremental{InstallationID: id}
-		queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, job.Kind(), queue.GitHub, at)
-		if err != nil || queued {
-			return err
-		}
-		opts := job.InsertOpts()
-		opts.ScheduledAt = at
-		_, err = client.InsertTx(ctx, tx, job, &opts)
-		return err
+		return w.wakeForRetryTx(ctx, client, tx, id)
 	})
+}
+
+func (w *Worker) wakeForRetryTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64) error {
+	next, err := contributions.NextDirtyRetry(ctx, tx, id)
+	if err != nil || next == nil {
+		return err
+	}
+	return w.wakeBy(ctx, client, tx, id, *next)
+}
+
+// wakeBy queues a job for at, or now if at has passed, unless a queued job (not the running one) runs by then.
+func (w *Worker) wakeBy(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, at time.Time) error {
+	if now := w.Now().UTC(); at.Before(now) {
+		at = now
+	}
+	job := queue.IngestIncremental{InstallationID: id}
+	queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, job.Kind(), queue.GitHub, at)
+	if err != nil || queued {
+		return err
+	}
+	opts := job.InsertOpts()
+	opts.ScheduledAt = at
+	_, err = client.InsertTx(ctx, tx, job, &opts)
+	return err
 }

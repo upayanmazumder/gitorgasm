@@ -42,6 +42,18 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("github %s: status %d: %s", e.Operation, e.Status, e.Message)
 }
 
+// CredentialError reports that no installation token could be minted, so no request for the object was sent.
+type CredentialError struct{ Err error }
+
+func (e *CredentialError) Error() string { return "github installation credential: " + e.Err.Error() }
+func (e *CredentialError) Unwrap() error { return e.Err }
+
+// BudgetError reports that the shared installation request budget could not be read or settled in storage.
+type BudgetError struct{ Err error }
+
+func (e *BudgetError) Error() string { return e.Err.Error() }
+func (e *BudgetError) Unwrap() error { return e.Err }
+
 // IsKind reports whether err is an APIError of the given kind.
 func IsKind(err error, kind ErrorKind) bool {
 	var apiErr *APIError

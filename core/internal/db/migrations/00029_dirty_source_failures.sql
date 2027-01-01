@@ -13,7 +13,29 @@ UPDATE public.contribution_dirty_sources SET first_requested_at = requested_at;
 
 ALTER TABLE public.contribution_dirty_sources ALTER COLUMN first_requested_at SET NOT NULL;
 
+-- A new revision starts clean, also when an older release re-marks a row without naming these columns.
+-- +goose StatementBegin
+CREATE FUNCTION public.reset_dirty_source_failure() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.attempts := 0;
+    NEW.last_attempt_at := NULL;
+    NEW.last_error_code := NULL;
+    NEW.retry_at := NULL;
+    NEW.quarantined_at := NULL;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER reset_dirty_source_failure
+BEFORE UPDATE ON public.contribution_dirty_sources
+FOR EACH ROW WHEN (NEW.revision IS DISTINCT FROM OLD.revision)
+EXECUTE FUNCTION public.reset_dirty_source_failure();
+
 -- +goose Down
+DROP TRIGGER reset_dirty_source_failure ON public.contribution_dirty_sources;
+DROP FUNCTION public.reset_dirty_source_failure();
 ALTER TABLE public.contribution_dirty_sources
     DROP COLUMN quarantined_at,
     DROP COLUMN retry_at,
