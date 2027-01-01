@@ -2,7 +2,6 @@ package notifications
 
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/url"
@@ -24,12 +23,6 @@ import (
 )
 
 const maxUserAgent = 255
-
-// receiverKey decodes a base64url key; browsers omit padding, but a padded value is accepted.
-func receiverKey(s string, size int) bool {
-	b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
-	return err == nil && len(b) == size
-}
 
 type pushSubscriptionInput struct {
 	Endpoint string `json:"endpoint"`
@@ -58,13 +51,9 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, u *identity.
 		return
 	}
 	p256dh, auth := strings.TrimRight(in.Keys.P256dh, "="), strings.TrimRight(in.Keys.Auth, "=")
-	if !push.ServiceEndpoint(in.Endpoint) || !receiverKey(p256dh, 65) || !receiverKey(auth, 16) {
+	if !push.ServiceEndpoint(in.Endpoint) || push.ValidateKeys(p256dh, auth) != nil {
 		response.Error(w, r, http.StatusBadRequest, "invalid_subscription",
-			"endpoint must be an https URL of a browser push service; p256dh must be a 65-byte P-256 point and auth 16 bytes")
-		return
-	}
-	if raw, _ := base64.RawURLEncoding.DecodeString(p256dh); raw[0] != 0x04 {
-		response.Error(w, r, http.StatusBadRequest, "invalid_subscription", "p256dh must be an uncompressed P-256 point")
+			"endpoint must be an https URL of a browser push service; p256dh must be an uncompressed P-256 point and auth 16 bytes")
 		return
 	}
 	var agent *string
