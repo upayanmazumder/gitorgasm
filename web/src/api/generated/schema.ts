@@ -864,6 +864,8 @@ export interface paths {
          *     The name is trimmed. A named period is stored without `as_of`. Active rules apply to
          *     the last-30-days background scores and custom requests without explicit rules; saved period
          *     and filter remain view options. Editing active rules queues scoring atomically.
+         *     503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
          */
         put: {
             parameters: {
@@ -900,7 +902,11 @@ export interface paths {
             };
         };
         post?: never;
-        /** Remove inactive saved scoring options as a current live organization owner. */
+        /**
+         * Remove inactive saved scoring options as a current live organization owner.
+         * @description 503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -957,6 +963,8 @@ export interface paths {
          *     return preset_not_found. Validates the saved ScoreQuery with the scoring engine.
          *     Only rules change global scores; period and filter stay saved view options. Repeating
          *     activation of the active preset does not advance the generation or enqueue scoring.
+         *     503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
          */
         put: {
             parameters: {
