@@ -189,6 +189,60 @@ func (q *Queries) DeleteUnpublishedDirtyRun(ctx context.Context, db DBTX, arg De
 	return err
 }
 
+const dirtySourceCovers = `-- name: DirtySourceCovers :one
+SELECT EXISTS (SELECT 1 FROM contribution_dirty_sources WHERE installation_id = $1
+AND repository_id = $2::bigint AND source_scope = $3::text
+AND event_time >= $4::timestamptz)::boolean
+`
+
+type DirtySourceCoversParams struct {
+	InstallationID int64
+	RepositoryID   int64
+	SourceScope    string
+	EventTime      time.Time
+}
+
+func (q *Queries) DirtySourceCovers(ctx context.Context, db DBTX, arg DirtySourceCoversParams) (bool, error) {
+	row := db.QueryRow(ctx, dirtySourceCovers,
+		arg.InstallationID,
+		arg.RepositoryID,
+		arg.SourceScope,
+		arg.EventTime,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const ensureDirtySourceCovers = `-- name: EnsureDirtySourceCovers :exec
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, requested_at, event_time)
+SELECT i.github_id, r.github_id, $1::text, $2::timestamptz, $3::timestamptz
+FROM installations i JOIN repositories r ON r.installation_id = i.github_id
+WHERE i.github_id = $4 AND r.github_id = $5::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
+ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = contribution_dirty_sources.revision + 1,
+event_time = EXCLUDED.event_time
+WHERE contribution_dirty_sources.event_time < EXCLUDED.event_time
+`
+
+type EnsureDirtySourceCoversParams struct {
+	SourceScope    string
+	RequestedAt    time.Time
+	EventTime      time.Time
+	InstallationID int64
+	RepositoryID   int64
+}
+
+func (q *Queries) EnsureDirtySourceCovers(ctx context.Context, db DBTX, arg EnsureDirtySourceCoversParams) error {
+	_, err := db.Exec(ctx, ensureDirtySourceCovers,
+		arg.SourceScope,
+		arg.RequestedAt,
+		arg.EventTime,
+		arg.InstallationID,
+		arg.RepositoryID,
+	)
+	return err
+}
+
 const getDirtyRepository = `-- name: GetDirtyRepository :one
 SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.archived,
 r.visibility, r.default_branch, r.language, r.stargazers, r.pushed_at, r.synced_at
@@ -308,6 +362,36 @@ func (q *Queries) LockDirtyRunForPublish(ctx context.Context, db DBTX, arg LockD
 	)
 	var i LockDirtyRunForPublishRow
 	err := row.Scan(&i.WindowEnd, &i.CommitsSince, &i.FullHistory)
+	return i, err
+}
+
+const lockDirtySourceRevision = `-- name: LockDirtySourceRevision :one
+SELECT event_time, requested_at FROM contribution_dirty_sources
+WHERE installation_id = $1 AND repository_id = $2::bigint
+AND source_scope = $3::text AND revision = $4::bigint FOR UPDATE
+`
+
+type LockDirtySourceRevisionParams struct {
+	InstallationID int64
+	RepositoryID   int64
+	SourceScope    string
+	Revision       int64
+}
+
+type LockDirtySourceRevisionRow struct {
+	EventTime   time.Time
+	RequestedAt time.Time
+}
+
+func (q *Queries) LockDirtySourceRevision(ctx context.Context, db DBTX, arg LockDirtySourceRevisionParams) (LockDirtySourceRevisionRow, error) {
+	row := db.QueryRow(ctx, lockDirtySourceRevision,
+		arg.InstallationID,
+		arg.RepositoryID,
+		arg.SourceScope,
+		arg.Revision,
+	)
+	var i LockDirtySourceRevisionRow
+	err := row.Scan(&i.EventTime, &i.RequestedAt)
 	return i, err
 }
 

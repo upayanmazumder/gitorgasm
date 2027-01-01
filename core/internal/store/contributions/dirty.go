@@ -3,6 +3,8 @@ package contributions
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -144,4 +146,40 @@ func SkipDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) error {
 		WHERE installation_id = $1 AND repository_id = $2 AND source_scope = $3 AND revision = $4`,
 		d.InstallationID, d.RepositoryID, d.SourceScope, d.Revision)
 	return err
+}
+
+// ReclassifyDirtySource moves a claimed issue revision that is a pull request to the pull source, keeping newer revisions.
+func ReclassifyDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, target string) error {
+	kind, ref, ok := strings.Cut(d.SourceScope, ":")
+	if !ok || kind != "issue" || target != "pull:"+ref {
+		return fmt.Errorf("contributions: cannot reclassify %q as %q", d.SourceScope, target)
+	}
+	old, err := queries.LockDirtySourceRevision(ctx, tx, contributionsdb.LockDirtySourceRevisionParams{
+		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// A newer delivery advanced the source; only the claimed run is closed here.
+	case err != nil:
+		return err
+	default:
+		if err := queries.EnsureDirtySourceCovers(ctx, tx, contributionsdb.EnsureDirtySourceCoversParams{
+			InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: target,
+			RequestedAt: old.RequestedAt, EventTime: old.EventTime}); err != nil {
+			return err
+		}
+		covered, err := queries.DirtySourceCovers(ctx, tx, contributionsdb.DirtySourceCoversParams{
+			InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: target, EventTime: old.EventTime})
+		if err != nil {
+			return err
+		}
+		if !covered {
+			return fmt.Errorf("contributions: %s is not pending for repository %d", target, d.RepositoryID)
+		}
+		if err := queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
+			InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision}); err != nil {
+			return err
+		}
+	}
+	return queries.DeleteUnpublishedDirtyRun(ctx, tx, contributionsdb.DeleteUnpublishedDirtyRunParams{
+		RunID: d.Run.ID, InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision})
 }

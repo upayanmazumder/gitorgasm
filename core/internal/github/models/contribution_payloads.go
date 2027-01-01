@@ -52,9 +52,11 @@ type ContributionIssue struct {
 	Number      int64             `json:"number"`
 	User        *ContributionUser `json:"user"`
 	PullRequest *struct{}         `json:"pull_request"`
-	CreatedAt   time.Time         `json:"created_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
-	State       string            `json:"state"`
+	// RepositoryURL is read to confirm which repository an issues/get answer belongs to.
+	RepositoryURL string    `json:"repository_url,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	State         string    `json:"state"`
 }
 
 // ContributionIssueEvent decodes issues/list-events-for-timeline, never message text.

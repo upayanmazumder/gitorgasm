@@ -78,8 +78,8 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	}
 	err = githubcontributions.CollectSource(fetchCtx, w.GitHub.Installation(source.InstallationID), source.RepositoryID, owner, name,
 		progress.Window, progress.Cursor, source.SourceScope, options, stage)
-	if err == nil {
-		return nil
+	if _, wrongKind := errors.AsType[*githubcontributions.WrongKindError](err); err == nil || wrongKind {
+		return err
 	}
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
 		return river.JobSnooze(time.Second)

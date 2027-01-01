@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	githubcontributions "github.com/upayanmazumder/gitorgasm/core/internal/github/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/ingest"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
@@ -88,7 +89,17 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 			return nil
 		}
 		if err := w.collectSource(ctx, conn, source, deadline); err != nil {
-			return err
+			wrongKind, ok := errors.AsType[*githubcontributions.WrongKindError](err)
+			if !ok {
+				return err
+			}
+			// This running job drains the queued pull source, so no new wake is inserted.
+			if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+				return contributions.ReclassifyDirtySource(ctx, tx, source, wrongKind.Equivalent)
+			}); err != nil {
+				return err
+			}
+			continue
 		}
 		client, err := execution.InsertClient(ctx, w.Pool)
 		if err != nil {
