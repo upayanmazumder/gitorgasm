@@ -36,6 +36,35 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      # A new worker must not query a schema its migrations have not reached yet. One advisory lock
+      # serializes this and the api init container when they start together.
+      initContainers:
+        - name: migrate
+          image: gitorgasm-core
+          args: ["migrate"]
+          envFrom:
+            - configMapRef:
+                name: gitorgasm-core
+          env:
+            - name: GOMEMLIMIT
+              value: 100MiB
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: DATABASE_URL
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
       containers:
         - name: worker
           image: gitorgasm-core

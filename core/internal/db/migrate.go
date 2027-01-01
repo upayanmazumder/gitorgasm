@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -19,8 +20,53 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// Migrate applies goose and River migrations under advisory locks for concurrent runs.
+// migrationLockWait bounds how long a run waits for another pod's migrate run to finish.
+const migrationLockWait = 10 * time.Minute
+
+// Migrate applies goose and River migrations, then grants; one session advisory lock serializes whole runs.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("migration lock connection: %w", err)
+	}
+	defer conn.Release()
+	if err := acquireMigrationLock(ctx, conn); err != nil {
+		return err
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(704217803, 10)`); err != nil {
+			// A connection that cannot unlock must not return to the pool holding the lock.
+			_ = conn.Conn().Close(unlockCtx)
+		}
+	}()
+	return migrate(ctx, pool, log)
+}
+
+// acquireMigrationLock polls, so the wait is not cut short by the session lock_timeout.
+func acquireMigrationLock(ctx context.Context, conn *pgxpool.Conn) error {
+	deadline := time.Now().Add(migrationLockWait)
+	for {
+		var locked bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(704217803, 10)`).Scan(&locked); err != nil {
+			return fmt.Errorf("migration lock: %w", err)
+		}
+		if locked {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("migration lock: another migrate run held it for %s", migrationLockWait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = sqlDB.Close() }()
 	if err := migrateApp(ctx, sqlDB, log); err != nil {
