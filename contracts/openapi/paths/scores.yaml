@@ -151,7 +151,8 @@
   put:
     summary: Save scoring options as a current live organization owner (at most 50 presets).
     description: |
-      Requires the exact session's live owner authorization and App Members write permission.
+      Requires the exact session's live organization owner membership; the App's Members
+      permission is not needed.
       The name is trimmed. A named period is stored without `as_of`. Active rules apply to
       the last-30-days background scores and custom requests without explicit rules; saved period
       and filter remain view options. Editing active rules queues scoring atomically.
@@ -208,7 +209,7 @@
     summary: Activate a scoring preset as a current live organization owner.
     description: |
       Resolves the current tenant grant before GitHub authorization. Requires the exact
-      session's live owner membership and App Members write permission. Missing presets
+      session's live owner membership; the App's Members permission is not needed. Missing presets
       return preset_not_found. Validates the saved ScoreQuery with the scoring engine.
       Only rules change global scores; period and filter stay saved view options. Repeating
       activation of the active preset does not advance the generation or enqueue scoring.

@@ -92,3 +92,37 @@ func TestAPIDesignGuideDescribesNumberedPages(t *testing.T) {
 		t.Errorf("api-design.md does not describe numbered pages")
 	}
 }
+
+// Contract prose that clients and operators act on must match what the handlers do.
+func TestContractProseMatchesRuntimeRules(t *testing.T) {
+	loader := openapi3.NewLoader()
+	loader.IsExternalRefsAllowed = true
+	doc, err := loader.LoadFromFile("../../../../contracts/openapi/v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	presets := doc.Paths.Find("/v1/organizations/{login}/scores/presets/{name}").Put.Description +
+		doc.Paths.Find("/v1/organizations/{login}/scores/presets/{name}/active").Put.Description
+	if strings.Contains(presets, "Members write") {
+		t.Error("preset writes claim an App permission they do not check")
+	}
+	if audit := doc.Paths.Find("/v1/organizations/{login}/administration/audit").Get.Description; strings.Contains(audit, "scoped to the actor") {
+		t.Error("audit history claims an actor-only scope")
+	}
+	execute := doc.Paths.Find("/v2/organizations/{login}/administration/operations/{id}/execute").Post.Responses
+	for _, status := range []string{"200", "202"} {
+		if execute.Value(status).Value.Headers["Location"] == nil {
+			t.Errorf("execute %s does not declare Location", status)
+		}
+	}
+	if busy := doc.Paths.Find("/webhooks/github").Post.Responses.Value("503").Value.Description; strings.Contains(*busy, "GitHub redelivers") {
+		t.Error("busy webhook intake promises a redelivery")
+	}
+	org := doc.Components.Schemas["Notification"].Value.Properties["organization"].Value.Description
+	if strings.Contains(org, "can no longer access.") && !strings.Contains(org, "not listed") {
+		t.Error("notification organization claims hidden rows are returned")
+	}
+	if q := doc.Paths.Find("/v1/organizations/{login}/contributors").Get.Description; !strings.Contains(q, "only spaces") {
+		t.Error("contributor search does not describe a blank q")
+	}
+}

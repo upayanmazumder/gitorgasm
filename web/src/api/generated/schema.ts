@@ -774,8 +774,8 @@ export interface paths {
         };
         /**
          * Find all-time contributors by login, busiest first
-         * @description Optional q is a non-empty, trimmed case-insensitive literal substring of any login the contributor
-         *     used, at most 100 Unicode characters without controls. Returns at most 20 contributors,
+         * @description Optional q is a trimmed case-insensitive literal substring of any login the contributor
+         *     used, at most 100 Unicode characters without controls. A q of only spaces is the same as no q. Returns at most 20 contributors,
          *     ordered by recorded events, then GitHub ID.
          */
         get: operations["searchContributors"];
@@ -885,7 +885,8 @@ export interface paths {
         get?: never;
         /**
          * Save scoring options as a current live organization owner (at most 50 presets).
-         * @description Requires the exact session's live owner authorization and App Members write permission.
+         * @description Requires the exact session's live organization owner membership; the App's Members
+         *     permission is not needed.
          *     The name is trimmed. A named period is stored without `as_of`. Active rules apply to
          *     the last-30-days background scores and custom requests without explicit rules; saved period
          *     and filter remain view options. Editing active rules queues scoring atomically.
@@ -988,7 +989,7 @@ export interface paths {
         /**
          * Activate a scoring preset as a current live organization owner.
          * @description Resolves the current tenant grant before GitHub authorization. Requires the exact
-         *     session's live owner membership and App Members write permission. Missing presets
+         *     session's live owner membership; the App's Members permission is not needed. Missing presets
          *     return preset_not_found. Validates the saved ScoreQuery with the scoring engine.
          *     Only rules change global scores; period and filter stay saved view options. Repeating
          *     activation of the active preset does not advance the generation or enqueue scoring.
@@ -1334,7 +1335,8 @@ export interface paths {
         };
         /**
          * Read owner-only tenant audit history with exact-action filtering
-         * @description Pages are ordered newest first and scoped to the actor, installation and exact action.
+         * @description Pages are ordered newest first and cover every actor's events of this installation,
+         *     optionally narrowed to one exact action. The caller's own receipts are the operations route.
          *     Historical null-tenant rows are not guessed into an organization. Metadata
          *     contains safe outcome facts, never administration usernames, payloads or tokens.
          */
@@ -1390,7 +1392,10 @@ export interface paths {
                 401: components["responses"]["Error"];
                 413: components["responses"]["Error"];
                 500: components["responses"]["Error"];
-                /** @description Both intake slots are busy (`busy`; GitHub redelivers) or the GitHub App is not configured. */
+                /**
+                 * @description Both intake slots are busy (`busy`) or the GitHub App is not configured. GitHub does not
+                 *     redeliver a failed delivery by itself; periodic reconciliation picks up the missed change.
+                 */
                 503: {
                     headers: {
                         [name: string]: unknown;
@@ -2973,7 +2978,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             category: components["schemas"]["NotificationCategory"];
-            /** @description Organization login, or null for a global category or an organization the caller can no longer access. */
+            /** @description Organization login, or null for a global category. Notifications of an organization the caller can no longer access are not listed, counted or markable. */
             organization: string | null;
             title: string;
             body: string;
@@ -3601,6 +3606,8 @@ export interface operations {
             /** @description Existing terminal execution */
             200: {
                 headers: {
+                    /** @description Relative v2 execution receipt URL. */
+                    Location?: string;
                     [name: string]: unknown;
                 };
                 content: {

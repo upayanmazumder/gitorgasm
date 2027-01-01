@@ -284,6 +284,8 @@
             schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
       '200':
         description: Existing terminal execution
+        headers:
+          Location: { schema: { type: string }, description: Relative v2 execution receipt URL. }
         content:
           application/json:
             schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
@@ -358,7 +360,8 @@
     operationId: listAdministrationAudit
     summary: Read owner-only tenant audit history with exact-action filtering
     description: |
-      Pages are ordered newest first and scoped to the actor, installation and exact action.
+      Pages are ordered newest first and cover every actor's events of this installation,
+      optionally narrowed to one exact action. The caller's own receipts are the operations route.
       Historical null-tenant rows are not guessed into an organization. Metadata
       contains safe outcome facts, never administration usernames, payloads or tokens.
     parameters:

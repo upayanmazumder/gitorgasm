@@ -54,7 +54,8 @@
       '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503':
         description: |
-          Both intake slots are busy (`busy`; GitHub redelivers) or the GitHub App is not configured.
+          Both intake slots are busy (`busy`) or the GitHub App is not configured. GitHub does not
+          redeliver a failed delivery by itself; periodic reconciliation picks up the missed change.
         content:
           application/json:
             schema: { $ref: '../components/common.yaml#/schemas/Error' }

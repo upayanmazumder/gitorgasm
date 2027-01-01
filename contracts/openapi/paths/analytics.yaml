@@ -25,8 +25,8 @@
     operationId: searchContributors
     summary: Find all-time contributors by login, busiest first
     description: |
-      Optional q is a non-empty, trimmed case-insensitive literal substring of any login the contributor
-      used, at most 100 Unicode characters without controls. Returns at most 20 contributors,
+      Optional q is a trimmed case-insensitive literal substring of any login the contributor
+      used, at most 100 Unicode characters without controls. A q of only spaces is the same as no q. Returns at most 20 contributors,
       ordered by recorded events, then GitHub ID.
     parameters:
       - { name: login, in: path, required: true, schema: { type: string } }
