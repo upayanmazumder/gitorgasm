@@ -168,6 +168,7 @@ export interface paths {
                     content?: never;
                 };
                 400: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 502: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
@@ -253,6 +254,7 @@ export interface paths {
                     content?: never;
                 };
                 403: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -289,6 +291,8 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -329,6 +333,8 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -393,6 +399,8 @@ export interface paths {
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -437,6 +445,7 @@ export interface paths {
                 };
                 401: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 502: components["responses"]["Error"];
                 /** @description GitHub unavailable, unconfigured or rate limited */
                 503: {
@@ -495,6 +504,8 @@ export interface paths {
                 };
                 401: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -537,6 +548,8 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -608,6 +621,7 @@ export interface paths {
                 401: components["responses"]["Error"];
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -691,6 +705,7 @@ export interface paths {
                 413: components["responses"]["Error"];
                 415: components["responses"]["Error"];
                 429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -843,6 +858,8 @@ export interface paths {
                 401: components["responses"]["Error"];
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -903,6 +920,7 @@ export interface paths {
                 409: components["responses"]["Error"];
                 413: components["responses"]["Error"];
                 415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -945,6 +963,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -997,6 +1016,7 @@ export interface paths {
                 401: components["responses"]["Error"];
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1365,6 +1385,7 @@ export interface paths {
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
                 413: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 /** @description Both intake slots are busy (`busy`; GitHub redelivers) or the GitHub App is not configured. */
                 503: {
                     headers: {
@@ -1426,6 +1447,7 @@ export interface paths {
                     content?: never;
                 };
                 400: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1494,6 +1516,7 @@ export interface paths {
                 403: components["responses"]["Error"];
                 409: components["responses"]["Error"];
                 429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1547,6 +1570,7 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1616,6 +1640,7 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1687,6 +1712,7 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1737,8 +1763,17 @@ export interface paths {
                         "application/json": components["schemas"]["NotificationPage"];
                     };
                 };
+                /** @description Not modified */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1780,7 +1815,10 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1817,6 +1855,9 @@ export interface paths {
                     content?: never;
                 };
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1852,7 +1893,16 @@ export interface paths {
                         "application/json": components["schemas"]["NotificationPreferences"];
                     };
                 };
+                /** @description Not modified */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1887,8 +1937,12 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1926,6 +1980,7 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1976,7 +2031,10 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -2019,6 +2077,11 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -2062,7 +2125,9 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -2111,8 +2176,12 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -3035,6 +3104,7 @@ export interface operations {
             413: components["responses"]["Error"];
             415: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3072,6 +3142,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -3100,6 +3172,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -3141,6 +3215,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -3178,6 +3254,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -3208,6 +3286,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3242,6 +3321,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
@@ -3275,6 +3355,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
@@ -3316,6 +3397,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3350,6 +3432,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3384,6 +3467,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3440,6 +3524,7 @@ export interface operations {
             415: components["responses"]["Error"];
             422: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
@@ -3471,6 +3556,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3519,6 +3605,7 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3552,6 +3639,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3582,6 +3670,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3620,6 +3709,8 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

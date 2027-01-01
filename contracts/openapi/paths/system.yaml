@@ -51,6 +51,7 @@
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503':
         description: |
           Both intake slots are busy (`busy`; GitHub redelivers) or the GitHub App is not configured.

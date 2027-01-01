@@ -18,6 +18,8 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/contributors:
   get:
     operationId: searchContributors
@@ -39,6 +41,8 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/contributors/{userID}:
   get:
     operationId: getContributorAnalytics
@@ -61,6 +65,8 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/contributors/{userID}/heatmap:
   get:
     operationId: getContributorHeatmap
@@ -88,3 +94,5 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }

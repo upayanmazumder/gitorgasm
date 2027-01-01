@@ -141,7 +141,7 @@ Codes in use. **Verified** in HTTP handlers and `httpapi/response`:
 
 Known contract gaps (**Verified** by comparing the contract with code):
 
-- Closed: every non-probe operation in `v1.yaml` now has a shared `default` response that references `#/components/responses/Error` (**Verified** `contracts/openapi/v1.yaml`). This covers 500 `internal`, 503 `github_not_configured`, and other error codes that a path does not list explicitly.
+- Closed: every operation lists each status it can return, including 500 `internal`, session-layer 503 and 403 `origin_rejected` on browser writes. The shared `default` response stays, but the integration harness fails any response whose status the operation does not list, and checks that a 304 has no body (**Verified** `core/internal/httpapi/integration/test_helpers_test.go`).
 - `GET /v1/auth/callback` returns JSON errors to the browser. **Planned** (Stage 2): redirect to a frontend error page with the `code` as a query parameter.
 
 ## 4. Pagination

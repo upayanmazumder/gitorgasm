@@ -19,6 +19,7 @@
             schema: { $ref: '../components/public.yaml#/schemas/PublicOrganization' }
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/report:
   post:
@@ -54,6 +55,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/overview:
   get:
@@ -76,6 +78,7 @@
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/scores:
   get:
@@ -105,6 +108,7 @@
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/repositories:
   get:
@@ -142,4 +146,5 @@
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
