@@ -302,10 +302,12 @@ func (q *Queries) ResetRunRepository(ctx context.Context, db DBTX, arg ResetRunR
 
 const saveRunRepositoryProgress = `-- name: SaveRunRepositoryProgress :exec
 UPDATE contribution_run_repositories SET phase = $1::text, next_url = $2::text,
-item_id = $3::text, nested_step = $4::text, nested_url = $5::text, nested_state = $6::jsonb,
-completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || $7::text[]) scope ORDER BY scope),
-completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || $8::text[]) kind ORDER BY kind)
-WHERE run_id = $9 AND repository_id = $10
+item_id = $3::text, nested_step = $4::text, nested_url = $5::text,
+nested_state = ($6::jsonb - 'kept_scopes') || CASE WHEN nested_state->'kept_scopes' IS NULL AND COALESCE(cardinality($7::text[]), 0) = 0 THEN '{}'::jsonb
+	ELSE jsonb_build_object('kept_scopes', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(ARRAY(SELECT jsonb_array_elements_text(nested_state->'kept_scopes')) || $7::text[]) scope ORDER BY scope))) END,
+completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || $8::text[]) scope ORDER BY scope),
+completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || $9::text[]) kind ORDER BY kind)
+WHERE run_id = $10 AND repository_id = $11
 `
 
 type SaveRunRepositoryProgressParams struct {
@@ -315,12 +317,14 @@ type SaveRunRepositoryProgressParams struct {
 	NestedStep      string
 	NestedUrl       string
 	NestedState     json.RawMessage
+	KeptScopes      []string
 	CompletedScopes []string
 	CompletedKinds  []string
 	RunID           int64
 	RepositoryID    int64
 }
 
+// kept_scopes lives beside the pass's own nested state and accumulates until the repository's run is reset.
 func (q *Queries) SaveRunRepositoryProgress(ctx context.Context, db DBTX, arg SaveRunRepositoryProgressParams) error {
 	_, err := db.Exec(ctx, saveRunRepositoryProgress,
 		arg.Phase,
@@ -329,6 +333,7 @@ func (q *Queries) SaveRunRepositoryProgress(ctx context.Context, db DBTX, arg Sa
 		arg.NestedStep,
 		arg.NestedUrl,
 		arg.NestedState,
+		arg.KeptScopes,
 		arg.CompletedScopes,
 		arg.CompletedKinds,
 		arg.RunID,

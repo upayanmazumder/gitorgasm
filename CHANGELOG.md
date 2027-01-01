@@ -65,6 +65,12 @@ Rules that `node scripts/changelog.mjs check` enforces:
   scores until GitHub confirms that it was deleted.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
+- An issue moved to another repository of your organization no longer counts in both repositories.
+  Its credit moves to the new repository.
+- An issue turned into a pull request counts once, as the pull request.
+- When GitHub does not show where a moved issue went, or it went to a repository outside your
+  organization, its credit stays where it was, also during a full rebuild, and the issue is checked
+  again later.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"
   answer instead of starting a new build.
 - Rate-limit and token-expiry errors in organization administration now tell you when to retry.

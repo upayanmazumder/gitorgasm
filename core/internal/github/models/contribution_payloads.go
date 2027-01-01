@@ -35,6 +35,15 @@ type ContributionPull struct {
 	MergedAt  *time.Time        `json:"merged_at"`
 	MergedBy  *ContributionUser `json:"merged_by"`
 	State     string            `json:"state"`
+	// Base names the repository that a pulls/get answer belongs to, by its stable ID.
+	Base *ContributionPullBase `json:"base,omitempty"`
+}
+
+// ContributionPullBase keeps only the stable ID of a pull request's base repository.
+type ContributionPullBase struct {
+	Repo *struct {
+		ID int64 `json:"id"`
+	} `json:"repo"`
 }
 
 // ContributionReview decodes pulls/list-reviews.

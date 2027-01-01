@@ -1,0 +1,120 @@
+package contributions
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
+)
+
+// maxIssueRedirects bounds how many same-repository redirects one issues/get read follows.
+const maxIssueRedirects = 3
+
+// MovedError reports an issue source that GitHub redirects to an issue of another repository.
+// https://docs.github.com/en/rest/issues/issues#get-an-issue answers 301 for a transferred issue.
+type MovedError struct {
+	Scope        string
+	RepositoryID int64
+	Number       int64
+}
+
+func (e *MovedError) Error() string {
+	return "github contributions: source " + e.Scope + " moved to repository " + number(e.RepositoryID)
+}
+
+// UnverifiedRedirectError reports a redirect whose target does not prove where the issue now is.
+type UnverifiedRedirectError struct{ Scope string }
+
+func (e *UnverifiedRedirectError) Error() string {
+	return "github contributions: source " + e.Scope + " redirected to an unverified target"
+}
+
+// RedirectTargetUnavailableError reports a redirect to a named repository that repos/get refused, so
+// where the issue is stays unknown. Status is GitHub's answer to repos/get.
+type RedirectTargetUnavailableError struct {
+	Scope  string
+	Status int
+}
+
+func (e *RedirectTargetUnavailableError) Error() string {
+	return "github contributions: source " + e.Scope + " redirected to a repository that answered " + strconv.Itoa(e.Status)
+}
+
+// issueTarget is a redirect target named by repository ID and issue number; zero values mean unknown.
+type issueTarget struct{ repositoryID, number int64 }
+
+// repositoryName matches the characters GitHub allows in an owner or repository name.
+var repositoryName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// getIssue reads issues/get without following redirects blindly. A redirect to the same repository ID
+// and number, as a repository rename gives, is followed by ID; byID then reports that the path proved the repository.
+func (p *contributionPass) getIssue(ctx context.Context, id int64, issue *models.ContributionIssue) (byID bool, err error) {
+	scope := "issue:" + number(id)
+	path := p.base + "/issues/" + number(id)
+	for hop := 0; ; hop++ {
+		err := p.api.GetObject(ctx, path, "issues/get", issue)
+		redirect, ok := errors.AsType[*github.RedirectError](err)
+		if !ok {
+			return hop > 0, err
+		}
+		if hop == maxIssueRedirects {
+			return false, &UnverifiedRedirectError{Scope: scope}
+		}
+		target, err := p.issueTarget(ctx, scope, redirect.Path)
+		switch {
+		case err != nil:
+			return false, err
+		case target.repositoryID == 0 || target.number == 0:
+			return false, &UnverifiedRedirectError{Scope: scope}
+		case target.repositoryID != p.repoID:
+			return false, &MovedError{Scope: scope, RepositoryID: target.repositoryID, Number: target.number}
+		case target.number != id:
+			return false, &UnverifiedRedirectError{Scope: scope}
+		}
+		// A name can be reassigned after repos/get, so the next read names the proven repository ID.
+		path = "/repositories/" + number(p.repoID) + "/issues/" + number(id)
+	}
+}
+
+// issueTarget parses /repositories/{id}/issues/{n} or /repos/{owner}/{repo}/issues/{n}; a named
+// repository is resolved to its stable ID with repos/get. Anything else is an unknown target.
+func (p *contributionPass) issueTarget(ctx context.Context, scope, path string) (issueTarget, error) {
+	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	var target issueTarget
+	switch {
+	case len(segments) == 4 && segments[0] == "repositories" && segments[2] == "issues":
+		target.repositoryID = positiveNumber(segments[1])
+	case len(segments) == 5 && segments[0] == "repos" && segments[3] == "issues" &&
+		repositoryName.MatchString(segments[1]) && repositoryName.MatchString(segments[2]):
+		// https://docs.github.com/en/rest/repos/repos#get-a-repository
+		var repo struct {
+			ID int64 `json:"id"`
+		}
+		if _, err := p.api.GetPage(ctx, "/repos/"+segments[1]+"/"+segments[2], "repos/get", &repo); err != nil {
+			// A refusal is GitHub's answer about the target, not proof about the issue; anything else is the job's to retry.
+			apiErr, ok := errors.AsType[*github.APIError](err)
+			if ok && apiErr.Status > 0 && !github.IsKind(err, github.KindRateLimited) && !github.IsKind(err, github.KindTransient) {
+				return issueTarget{}, &RedirectTargetUnavailableError{Scope: scope, Status: apiErr.Status}
+			}
+			return issueTarget{}, err
+		}
+		target.repositoryID = max(repo.ID, 0)
+	default:
+		return issueTarget{}, nil
+	}
+	target.number = positiveNumber(segments[len(segments)-1])
+	return target, nil
+}
+
+// positiveNumber parses a canonical positive decimal, or returns 0.
+func positiveNumber(text string) int64 {
+	v, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || v <= 0 || number(v) != text {
+		return 0
+	}
+	return v
+}

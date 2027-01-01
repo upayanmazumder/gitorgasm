@@ -84,4 +84,6 @@ type ContributionPage struct {
 	CommitDetails   []ContributionCommitDetail
 	CompletedScopes []string
 	CompletedKinds  []string
+	// KeptScopes are sources this pass could not read; their published facts stay and their own source retries them.
+	KeptScopes []string
 }

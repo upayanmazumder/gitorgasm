@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,7 +114,8 @@ func PublishDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (int64, 
 	until := locked.WindowEnd
 	if err := queries.DeleteSourceEvents(ctx, tx, contributionsdb.DeleteSourceEventsParams{
 		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope,
-		FullHistory: locked.FullHistory, Since: locked.CommitsSince, Until: until}); err != nil {
+		FullHistory: locked.FullHistory, Since: locked.CommitsSince, Until: until,
+		RetiredScope: retiredAlias(d.SourceScope, locked.CompletedScopes)}); err != nil {
 		return 0, err
 	}
 	if err := insertStaged(ctx, tx, d.Run.ID, d.InstallationID); err != nil {
@@ -154,6 +156,15 @@ func RetireDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (generati
 	}
 	generation, err = PublishDirtySource(ctx, tx, d)
 	return generation, err == nil, err
+}
+
+// retiredAlias is issue:<n> when the collector proved that this pull:<n> source is the same object, or empty.
+func retiredAlias(scope string, completed []string) string {
+	kind, ref, ok := strings.Cut(scope, ":")
+	if !ok || kind != "pull" || !slices.Contains(completed, "issue:"+ref) {
+		return ""
+	}
+	return "issue:" + ref
 }
 
 // FailDirtySource deletes the claimed unpublished run and backs off or quarantines only the claimed revision.

@@ -9,6 +9,14 @@ requested_at = now(), event_time = GREATEST(contribution_dirty_sources.event_tim
 is_deleted = CASE WHEN EXCLUDED.event_time >= contribution_dirty_sources.event_time THEN EXCLUDED.is_deleted ELSE contribution_dirty_sources.is_deleted END,
 full_history = contribution_dirty_sources.full_history OR EXCLUDED.full_history;
 
+-- name: EnsureDirtySourcePending :exec
+-- Queues a source that a full pass could not read, keeping the failure state of one already pending.
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT i.github_id, r.github_id, sqlc.arg(source_scope)::text, now()
+FROM installations i JOIN repositories r ON r.installation_id = i.github_id
+WHERE i.github_id = sqlc.arg(installation_id) AND r.github_id = sqlc.arg(repository_id)::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING;
+
 -- name: GetDirtyRepository :one
 SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.archived,
 r.visibility, r.default_branch, r.language, r.stargazers, r.pushed_at, r.synced_at
@@ -47,7 +55,7 @@ VALUES (sqlc.arg(installation_id), sqlc.arg(window_end)::timestamptz, sqlc.arg(i
 sqlc.arg(source_repository_id)::bigint, sqlc.arg(source_scope)::text, sqlc.arg(dirty_revision)::bigint, sqlc.arg(source_deleted)) RETURNING id;
 
 -- name: LockDirtyRunForPublish :one
-SELECT cr.window_end, rr.commits_since, cr.full_history FROM contribution_runs cr
+SELECT cr.window_end, rr.commits_since, cr.full_history, rr.completed_scopes FROM contribution_runs cr
 JOIN contribution_run_repositories rr ON rr.run_id = cr.id AND rr.repository_id = cr.source_repository_id
 JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = cr.installation_id
 JOIN installations i ON i.github_id = cr.installation_id
@@ -56,9 +64,11 @@ AND cr.dirty_revision = sqlc.arg(revision)::bigint AND cr.completed_at IS NULL A
 AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL FOR UPDATE OF cr;
 
 -- name: DeleteSourceEvents :exec
+-- retired_scope is another scope of the same object that publication replaces with none, or ''.
 DELETE FROM contribution_events WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
 AND ((source_scope = sqlc.arg(source_scope)::text AND sqlc.arg(source_scope)::text <> 'commits') OR (sqlc.arg(source_scope)::text = 'commits' AND kind = 'commit'
-AND (sqlc.arg(full_history)::boolean OR (occurred_at >= sqlc.arg(since)::timestamptz AND occurred_at < sqlc.arg(until)::timestamptz))));
+AND (sqlc.arg(full_history)::boolean OR (occurred_at >= sqlc.arg(since)::timestamptz AND occurred_at < sqlc.arg(until)::timestamptz)))
+OR (sqlc.arg(retired_scope)::text <> '' AND source_scope = sqlc.arg(retired_scope)::text));
 
 -- name: AdvanceScoringGeneration :one
 INSERT INTO scoring_state (installation_id, generation, data_as_of) VALUES (sqlc.arg(installation_id), 1, sqlc.arg(data_as_of)::timestamptz)

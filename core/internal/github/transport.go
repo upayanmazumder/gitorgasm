@@ -53,6 +53,9 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 		}
 		return resp.Header, &APIError{Operation: op, Kind: KindTransient, Message: err.Error(), Err: err}
 	}
+	if isRedirect(resp.StatusCode) && redirectsRefused(req.Context()) {
+		return resp.Header, c.redirectError(op, resp, body)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		if credential == "oauth" {
 			var failure struct {

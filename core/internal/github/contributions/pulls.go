@@ -140,6 +140,11 @@ func (p *contributionPass) finishPull(id int64) error {
 			return err
 		}
 	}
+	scopes := []string{scope}
+	if pull.Base != nil && pull.Base.Repo != nil && pull.Base.Repo.ID == p.repoID {
+		// Issues and pull requests share one number sequence, so an issue scope with this number is the same object's retired alias.
+		scopes = append(scopes, "issue:"+number(id))
+	}
 	p.resetItem()
-	return p.checkpoint(events, nil, []string{scope}, nil)
+	return p.checkpoint(events, nil, scopes, nil)
 }

@@ -125,7 +125,8 @@ func (q *Queries) DeleteDirtySourcesOfDeletedRepositories(ctx context.Context, d
 const deleteSourceEvents = `-- name: DeleteSourceEvents :exec
 DELETE FROM contribution_events WHERE installation_id = $1 AND repository_id = $2::bigint
 AND ((source_scope = $3::text AND $3::text <> 'commits') OR ($3::text = 'commits' AND kind = 'commit'
-AND ($4::boolean OR (occurred_at >= $5::timestamptz AND occurred_at < $6::timestamptz))))
+AND ($4::boolean OR (occurred_at >= $5::timestamptz AND occurred_at < $6::timestamptz)))
+OR ($7::text <> '' AND source_scope = $7::text))
 `
 
 type DeleteSourceEventsParams struct {
@@ -135,8 +136,10 @@ type DeleteSourceEventsParams struct {
 	FullHistory    bool
 	Since          time.Time
 	Until          time.Time
+	RetiredScope   string
 }
 
+// retired_scope is another scope of the same object that publication replaces with none, or ”.
 func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSourceEventsParams) error {
 	_, err := db.Exec(ctx, deleteSourceEvents,
 		arg.InstallationID,
@@ -145,6 +148,7 @@ func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSou
 		arg.FullHistory,
 		arg.Since,
 		arg.Until,
+		arg.RetiredScope,
 	)
 	return err
 }
@@ -253,6 +257,26 @@ func (q *Queries) EnsureDirtySourceCovers(ctx context.Context, db DBTX, arg Ensu
 		arg.InstallationID,
 		arg.RepositoryID,
 	)
+	return err
+}
+
+const ensureDirtySourcePending = `-- name: EnsureDirtySourcePending :exec
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT i.github_id, r.github_id, $1::text, now()
+FROM installations i JOIN repositories r ON r.installation_id = i.github_id
+WHERE i.github_id = $2 AND r.github_id = $3::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING
+`
+
+type EnsureDirtySourcePendingParams struct {
+	SourceScope    string
+	InstallationID int64
+	RepositoryID   int64
+}
+
+// Queues a source that a full pass could not read, keeping the failure state of one already pending.
+func (q *Queries) EnsureDirtySourcePending(ctx context.Context, db DBTX, arg EnsureDirtySourcePendingParams) error {
+	_, err := db.Exec(ctx, ensureDirtySourcePending, arg.SourceScope, arg.InstallationID, arg.RepositoryID)
 	return err
 }
 
@@ -380,7 +404,7 @@ func (q *Queries) InsertDirtyRun(ctx context.Context, db DBTX, arg InsertDirtyRu
 }
 
 const lockDirtyRunForPublish = `-- name: LockDirtyRunForPublish :one
-SELECT cr.window_end, rr.commits_since, cr.full_history FROM contribution_runs cr
+SELECT cr.window_end, rr.commits_since, cr.full_history, rr.completed_scopes FROM contribution_runs cr
 JOIN contribution_run_repositories rr ON rr.run_id = cr.id AND rr.repository_id = cr.source_repository_id
 JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = cr.installation_id
 JOIN installations i ON i.github_id = cr.installation_id
@@ -399,9 +423,10 @@ type LockDirtyRunForPublishParams struct {
 }
 
 type LockDirtyRunForPublishRow struct {
-	WindowEnd    time.Time
-	CommitsSince time.Time
-	FullHistory  bool
+	WindowEnd       time.Time
+	CommitsSince    time.Time
+	FullHistory     bool
+	CompletedScopes []string
 }
 
 func (q *Queries) LockDirtyRunForPublish(ctx context.Context, db DBTX, arg LockDirtyRunForPublishParams) (LockDirtyRunForPublishRow, error) {
@@ -414,7 +439,12 @@ func (q *Queries) LockDirtyRunForPublish(ctx context.Context, db DBTX, arg LockD
 		arg.InputVersion,
 	)
 	var i LockDirtyRunForPublishRow
-	err := row.Scan(&i.WindowEnd, &i.CommitsSince, &i.FullHistory)
+	err := row.Scan(
+		&i.WindowEnd,
+		&i.CommitsSince,
+		&i.FullHistory,
+		&i.CompletedScopes,
+	)
 	return i, err
 }
 

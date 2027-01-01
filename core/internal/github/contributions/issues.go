@@ -41,11 +41,21 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 				p.cursor.ItemID = number(issue.Number)
 			}
 			if err := p.collectIssue(ctx, issue.Number); err != nil {
-				// A listed issue that became a pull request belongs to the pull phase; keep the pass going.
-				if _, ok := errors.AsType[*WrongKindError](err); !ok {
+				_, wrongKind := errors.AsType[*WrongKindError](err)
+				kept := keptIssue(err)
+				// A listed issue that became a pull request, moved away or cannot be located is not this
+				// phase's to collect; keep the pass going.
+				if !wrongKind && kept == "" {
 					return false, err
 				}
 				p.resetItem()
+				if kept != "" {
+					// A move is verified, and the old facts retired, only by the issue's own source, which also
+					// queues the destination; until then the published facts stay.
+					if err := p.emitKept(kept); err != nil {
+						return false, err
+					}
+				}
 			}
 		}
 		if next != "" {
@@ -57,6 +67,20 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 		}
 		return true, p.advance(models.PhaseComments)
 	})
+}
+
+// keptIssue is the scope of an issue that redirected elsewhere or to a target that did not show where it is, or empty.
+func keptIssue(err error) string {
+	if e, ok := errors.AsType[*MovedError](err); ok {
+		return e.Scope
+	}
+	if e, ok := errors.AsType[*UnverifiedRedirectError](err); ok {
+		return e.Scope
+	}
+	if e, ok := errors.AsType[*RedirectTargetUnavailableError](err); ok {
+		return e.Scope
+	}
+	return ""
 }
 
 // WrongKindError reports an issue source that is a pull request of the same repository and number.
@@ -85,10 +109,11 @@ func (p *contributionPass) ownRepositoryURL(raw string) bool {
 func (p *contributionPass) collectIssue(ctx context.Context, id int64) error {
 	if p.cursor.NestedStep == "" || p.cursor.NestedStep == "detail" {
 		var issue models.ContributionIssue
-		if _, err := p.api.GetPage(ctx, p.base+"/issues/"+number(id), "issues/get", &issue); err != nil {
+		byID, err := p.getIssue(ctx, id, &issue)
+		if err != nil {
 			return err
 		}
-		if issue.PullRequest != nil && issue.ID > 0 && issue.Number == id && p.ownRepositoryURL(issue.RepositoryURL) {
+		if issue.PullRequest != nil && issue.ID > 0 && issue.Number == id && (byID || p.ownRepositoryURL(issue.RepositoryURL)) {
 			return &WrongKindError{Scope: "issue:" + number(id), Equivalent: "pull:" + number(id)}
 		}
 		if issue.ID <= 0 || issue.Number != id || issue.CreatedAt.IsZero() || issue.UpdatedAt.IsZero() || issue.PullRequest != nil {

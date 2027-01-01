@@ -75,6 +75,16 @@ func (p *contributionPass) checkpoint(events []models.Contribution, details []mo
 	return p.emit(models.ContributionPage{Events: events, Next: p.cursor, CommitDetails: details, CompletedScopes: scopes, CompletedKinds: kinds})
 }
 
+// emitKept checkpoints a scope whose published facts a full-history replacement must keep.
+func (p *contributionPass) emitKept(scope string) error {
+	state, err := json.Marshal(p.state)
+	if err != nil {
+		return err
+	}
+	p.cursor.NestedState = state
+	return p.emit(models.ContributionPage{Next: p.cursor, KeptScopes: []string{scope}})
+}
+
 func (p *contributionPass) resetItem() {
 	p.state = nestedState{Parent: p.state.Parent, RefreshCommits: p.state.RefreshCommits, CommitRefresh: p.state.CommitRefresh}
 	p.cursor.NestedStep = ""

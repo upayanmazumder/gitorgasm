@@ -48,7 +48,9 @@ const deleteReplacedEvents = `-- name: DeleteReplacedEvents :exec
 DELETE FROM contribution_events e USING contribution_run_repositories rr
 WHERE rr.run_id = $1 AND e.installation_id = $2 AND e.repository_id = rr.repository_id
 AND rr.repository_id = ANY($3::bigint[])
-AND ($4::boolean OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $5::timestamptz)
+AND (($4::boolean AND NOT COALESCE(rr.nested_state->'kept_scopes' @> jsonb_build_array(e.source_scope), false)
+      AND NOT EXISTS (SELECT 1 FROM contribution_dirty_sources d WHERE d.installation_id = e.installation_id
+          AND d.repository_id = e.repository_id AND d.source_scope = e.source_scope AND d.source_scope <> 'commits')) OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $5::timestamptz)
      OR e.source_scope = ANY(rr.completed_scopes) OR e.kind = ANY(rr.completed_kinds))
 `
 
@@ -60,6 +62,7 @@ type DeleteReplacedEventsParams struct {
 	Until          time.Time
 }
 
+// A full-history replacement keeps kept scopes it did not complete and scopes whose own dirty source is open, as a list omits a moved issue.
 func (q *Queries) DeleteReplacedEvents(ctx context.Context, db DBTX, arg DeleteReplacedEventsParams) error {
 	_, err := db.Exec(ctx, deleteReplacedEvents,
 		arg.RunID,

@@ -112,10 +112,14 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last 
 			var generation int64
 			var err error
 			published := true
-			if retire {
+			if retire != nil {
 				generation, published, err = contributions.RetireDirtySource(ctx, tx, source)
 			} else {
 				generation, err = contributions.PublishDirtySource(ctx, tx, source)
+			}
+			if err == nil && retire != nil && retire.destinationScope != "" {
+				// The transferred issue's new source is queued with the retirement, so a crash cannot lose it.
+				err = w.queueDestination(ctx, client, tx, id, retire)
 			}
 			if err != nil || !published {
 				return err

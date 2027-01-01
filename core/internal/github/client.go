@@ -37,6 +37,9 @@ func New(cfg *config.GitHub) *Client {
 			Timeout:   cfg.RequestTimeout,
 			Transport: otelhttp.NewTransport(http.DefaultTransport),
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if redirectsRefused(req.Context()) {
+					return http.ErrUseLastResponse
+				}
 				if len(via) >= 10 {
 					return fmt.Errorf("stopped after %d redirects", len(via))
 				}

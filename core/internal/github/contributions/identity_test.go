@@ -1,0 +1,292 @@
+package contributions
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
+)
+
+const issueSeven = `{"id":7007,"number":7,"user":{"id":2,"login":"bob","type":"User"},"created_at":"2026-10-26T10:00:00Z","updated_at":"2026-10-26T20:00:00Z","state":"open"}`
+
+// collectIssueSeven runs CollectSource for issue:7 of repository 99 and returns its events and completed scopes.
+func collectIssueSeven(t *testing.T, handler http.HandlerFunc) ([]models.Contribution, []string, error) {
+	t.Helper()
+	c, _ := contributionClient(t, handler)
+	var events []models.Contribution
+	var scopes []string
+	err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "issue:7", Options{},
+		func(p models.ContributionPage) error {
+			events = append(events, p.Events...)
+			scopes = append(scopes, p.CompletedScopes...)
+			return nil
+		})
+	return events, scopes, err
+}
+
+func redirectTo(w http.ResponseWriter, location string) {
+	w.Header().Set("Location", location)
+	w.WriteHeader(http.StatusMovedPermanently)
+	_, _ = fmt.Fprint(w, `{"message":"Moved Permanently"}`)
+}
+
+// A transferred issue is reported as moved after one read; the destination is never read with this source's identity.
+func TestCollectSourceReportsATransferredIssueAsMoved(t *testing.T) {
+	for _, tc := range []struct{ name, location string }{
+		{"to another number", "/repositories/555/issues/3"},
+		{"keeping its number", "/repositories/555/issues/7"},
+		{"as an absolute URL", "{origin}/repositories/555/issues/3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads, destination int
+			events, _, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/repos/org/repo/issues/7":
+					reads++
+					redirectTo(w, strings.ReplaceAll(tc.location, "{origin}", "http://"+r.Host))
+				case strings.HasPrefix(r.URL.Path, "/repositories/555/"):
+					destination++
+					_, _ = fmt.Fprint(w, issueSeven)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			moved, ok := errors.AsType[*MovedError](err)
+			_, number, _ := strings.Cut(strings.TrimPrefix(tc.location, "{origin}"), "/issues/")
+			if !ok || moved.Scope != "issue:7" || moved.RepositoryID != 555 || number != fmt.Sprint(moved.Number) {
+				t.Fatalf("CollectSource = %v, want the move to repository 555", err)
+			}
+			if reads != 1 || destination != 0 || len(events) != 0 {
+				t.Fatalf("reads %d, destination reads %d, events %v; want one read and nothing published", reads, destination, events)
+			}
+		})
+	}
+}
+
+// A named target is resolved to its stable ID before it counts as a move.
+func TestCollectSourceResolvesANamedRedirectTarget(t *testing.T) {
+	_, _, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/issues/7":
+			redirectTo(w, "/repos/acme/other/issues/3")
+		case "/repos/acme/other":
+			_, _ = fmt.Fprint(w, `{"id":555}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	if moved, ok := errors.AsType[*MovedError](err); !ok || moved.RepositoryID != 555 || moved.Number != 3 {
+		t.Fatalf("CollectSource = %v, want the move to repository 555", err)
+	}
+}
+
+// A renamed repository redirects to itself; the read follows it by the proven repository ID, never by a
+// name that could be reassigned after repos/get, and collects the issue as usual.
+func TestCollectSourceFollowsARenameOfTheSameRepository(t *testing.T) {
+	for _, tc := range []struct{ name, location string }{
+		{"by ID", "/repositories/99/issues/7"}, {"by name", "/repos/org/renamed/issues/7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events, scopes, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/org/repo/issues/7":
+					redirectTo(w, tc.location)
+				case "/repos/org/renamed":
+					_, _ = fmt.Fprint(w, `{"id":99}`)
+				case "/repositories/99/issues/7":
+					_, _ = fmt.Fprint(w, issueSeven)
+				case "/repos/org/repo/issues/7/timeline":
+					_, _ = fmt.Fprint(w, `[]`)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			if err != nil || len(events) != 1 || events[0].EventID != "99:issue_open:7007" || !slices.Contains(scopes, "issue:7") {
+				t.Fatalf("CollectSource = %v, events %v, scopes %v; want the renamed issue collected", err, events, scopes)
+			}
+		})
+	}
+}
+
+// After a rename, a pull request answer is reclassified by the repository ID that the redirect proved.
+func TestCollectSourceReclassifiesAPullRequestBehindARename(t *testing.T) {
+	_, _, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/issues/7":
+			redirectTo(w, "/repositories/99/issues/7")
+		case "/repositories/99/issues/7":
+			_, _ = fmt.Fprint(w, `{"id":7007,"number":7,"repository_url":"https://api.github.com/repos/org/renamed","pull_request":{},"created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-26T08:00:00Z"}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	if wrongKind, ok := errors.AsType[*WrongKindError](err); !ok || wrongKind.Equivalent != "pull:7" {
+		t.Fatalf("CollectSource = %v, want the equivalent pull source", err)
+	}
+}
+
+// A redirect that does not prove where the issue is keeps the source's facts: nothing is published or moved.
+func TestCollectSourceDoesNotTrustAnUnverifiedRedirect(t *testing.T) {
+	for _, tc := range []struct{ name, location string }{
+		{"unparsable", "/somewhere/else"},
+		{"other origin", "https://elsewhere.example/repositories/555/issues/3"},
+		{"not an issue", "/repositories/555/pulls/3"},
+		{"bad number", "/repositories/555/issues/03"},
+		{"same repository, other number", "/repositories/99/issues/8"},
+		{"odd name", "/repos/acme/a%20b/issues/3"},
+		{"no target", ""},
+		{"endless rename", "/repositories/99/issues/7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			events, scopes, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/org/repo/issues/7", "/repositories/99/issues/7":
+					reads++
+					if tc.location == "" {
+						w.WriteHeader(http.StatusMovedPermanently)
+						return
+					}
+					redirectTo(w, tc.location)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			if unverified, ok := errors.AsType[*UnverifiedRedirectError](err); !ok || unverified.Scope != "issue:7" {
+				t.Fatalf("CollectSource = %v, want an unverified redirect", err)
+			}
+			if len(events) != 0 || len(scopes) != 0 || reads > maxIssueRedirects+1 {
+				t.Fatalf("events %v, scopes %v after %d reads; want nothing published within the redirect bound", events, scopes, reads)
+			}
+		})
+	}
+}
+
+// A named target that repos/get refuses is reported as such: the refusal does not show where the issue is.
+func TestCollectSourceReportsARefusedRedirectTarget(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			events, scopes, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/org/repo/issues/7":
+					redirectTo(w, "/repos/acme/hidden/issues/3")
+				case "/repos/acme/hidden":
+					w.WriteHeader(status)
+					_, _ = fmt.Fprint(w, `{"message":"refused"}`)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			refused, ok := errors.AsType[*RedirectTargetUnavailableError](err)
+			if !ok || refused.Scope != "issue:7" || refused.Status != status {
+				t.Fatalf("CollectSource = %v, want the refused target", err)
+			}
+			if _, isAPI := errors.AsType[*github.APIError](err); isAPI || len(events) != 0 || len(scopes) != 0 {
+				t.Fatalf("error %v exposes a GitHub status as the source's own, or events %v, scopes %v were published", err, events, scopes)
+			}
+		})
+	}
+}
+
+// A rate limit while resolving a named target is the job's to wait out, not a property of the source.
+func TestCollectSourceKeepsARateLimitWhileResolvingATarget(t *testing.T) {
+	_, _, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/issues/7":
+			redirectTo(w, "/repos/acme/other/issues/3")
+		default:
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	})
+	if !github.IsKind(err, github.KindRateLimited) {
+		t.Fatalf("CollectSource = %v, want the rate limit", err)
+	}
+}
+
+// A listed issue that moved away or cannot be located during a full pass is kept for its own source, which alone
+// verifies a move and retires the old facts; the pass continues.
+func TestCollectIssuePhaseKeepsAnIssueItCannotLocate(t *testing.T) {
+	for _, tc := range []struct{ name, location string }{
+		{"unverified target", "/somewhere/else"}, {"refused target", "/repos/acme/hidden/issues/3"}, {"moved", "/repositories/555/issues/3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			visits := map[string]int{}
+			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+				visits[r.URL.Path]++
+				body := "[]"
+				switch r.URL.Path {
+				case "/repos/org/repo/issues":
+					body = `[{"id":7007,"number":7,"updated_at":"2026-10-26T08:00:00Z"},` + issueSix + `]`
+				case "/repos/org/repo/issues/7":
+					redirectTo(w, tc.location)
+					return
+				case "/repos/acme/hidden":
+					w.WriteHeader(http.StatusNotFound)
+					return
+				case "/repos/org/repo/issues/6":
+					body = issueSix
+				case "/repos/org/repo/issues/6/timeline", "/repos/org/repo/issues/comments", "/repos/org/repo/pulls/comments":
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				_, _ = fmt.Fprint(w, body)
+			})
+			var completed, kept []string
+			err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{Phase: models.PhaseIssues}, Options{},
+				func(p models.ContributionPage) error {
+					completed = append(completed, p.CompletedScopes...)
+					kept = append(kept, p.KeptScopes...)
+					return nil
+				})
+			if err != nil || !slices.Equal(kept, []string{"issue:7"}) || slices.Contains(completed, "issue:7") || !slices.Contains(completed, "issue:6") {
+				t.Fatalf("Collect = %v, kept %v, completed %v; want issue:7 kept and issue:6 collected", err, kept, completed)
+			}
+			if visits["/repos/org/repo/pulls/comments"] != 1 {
+				t.Fatal("the pass stopped before its comment phases")
+			}
+		})
+	}
+}
+
+// A pull request whose base repository is this one retires the issue scope of its number; another base does not.
+func TestCollectSourcePullRetiresTheIssueAliasOfTheSameRepository(t *testing.T) {
+	for _, tc := range []struct {
+		name, base string
+		retired    bool
+	}{{"same repository", `,"base":{"repo":{"id":99}}`, true}, {"other repository", `,"base":{"repo":{"id":555}}`, false}, {"no base", ``, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			pull := strings.TrimSuffix(closedPull, "}") + tc.base + "}"
+			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/org/repo/pulls/4":
+					_, _ = fmt.Fprint(w, pull)
+				case "/repos/org/repo/pulls/4/reviews", "/repos/org/repo/issues/4/timeline":
+					_, _ = fmt.Fprint(w, `[]`)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			var scopes []string
+			err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "pull:4", Options{},
+				func(p models.ContributionPage) error { scopes = append(scopes, p.CompletedScopes...); return nil })
+			if err != nil || !slices.Contains(scopes, "pull:4") || slices.Contains(scopes, "issue:4") != tc.retired {
+				t.Fatalf("CollectSource = %v, completed %v; issue:4 retired should be %v", err, scopes, tc.retired)
+			}
+		})
+	}
+}
