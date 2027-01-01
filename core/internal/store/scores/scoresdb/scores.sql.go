@@ -99,21 +99,25 @@ func (q *Queries) DeactivateScoringPresets(ctx context.Context, db DBTX, arg Dea
 }
 
 const deleteOlderScoreSnapshots = `-- name: DeleteOlderScoreSnapshots :exec
-DELETE FROM score_snapshots WHERE installation_id = $1 AND generation < $2::bigint
-	AND (query_key = 'default' OR (query_key = 'public' AND NOT $3::boolean)
-		OR (query_key NOT IN ('default', 'public') AND request_key IS NULL))
+DELETE FROM score_snapshots AS ss WHERE ss.installation_id = $1 AND ss.generation < $2::bigint
+	AND ((ss.query_key = 'default' AND NOT ($3::boolean AND NOT ss.provisional AND ss.generation = (
+			SELECT max(f.generation) FROM score_snapshots f WHERE f.installation_id = ss.installation_id
+				AND f.query_key = 'default' AND NOT f.provisional AND f.generation < $2::bigint)))
+		OR (ss.query_key = 'public' AND NOT $3::boolean)
+		OR (ss.query_key NOT IN ('default', 'public') AND ss.request_key IS NULL))
 `
 
 type DeleteOlderScoreSnapshotsParams struct {
 	InstallationID int64
 	Generation     int64
-	KeepPublic     bool
+	Provisional    bool
 }
 
 // Custom results with a request_key stay as the last result of their query until a newer one
-// replaces them or TrimQuerySnapshots evicts them.
+// replaces them or TrimQuerySnapshots evicts them. A provisional publication keeps the public boards and
+// the newest final default board, which a stale default query shows, until a final publication.
 func (q *Queries) DeleteOlderScoreSnapshots(ctx context.Context, db DBTX, arg DeleteOlderScoreSnapshotsParams) error {
-	_, err := db.Exec(ctx, deleteOlderScoreSnapshots, arg.InstallationID, arg.Generation, arg.KeepPublic)
+	_, err := db.Exec(ctx, deleteOlderScoreSnapshots, arg.InstallationID, arg.Generation, arg.Provisional)
 	return err
 }
 
@@ -571,7 +575,10 @@ func (q *Queries) LoadSnapshot(ctx context.Context, db DBTX, arg LoadSnapshotPar
 
 const loadSnapshotPage = `-- name: LoadSnapshotPage :one
 WITH snap AS (
-	SELECT ss.result, ss.provisional FROM score_snapshots ss
+	-- Older final boards stored no watermark of their own; the public board of their generation has it.
+	SELECT ss.result, ss.provisional, COALESCE(ss.data_as_of, (SELECT p.data_as_of FROM score_snapshots p
+		WHERE p.installation_id = ss.installation_id AND p.generation = ss.generation AND p.query_key = 'public')) AS data_as_of
+	FROM score_snapshots ss
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
 	WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
 ), visible_teams AS (
@@ -615,7 +622,7 @@ SELECT COALESCE((SELECT jsonb_agg(p.value - 'teamId' ORDER BY p.pos)
 	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
 	(SELECT count(*) FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) AS v(value)
 		WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams))::bigint AS teams,
-	snap.provisional
+	snap.provisional, snap.data_as_of
 FROM snap
 `
 
@@ -640,6 +647,7 @@ type LoadSnapshotPageRow struct {
 	Repositories int64
 	Teams        int64
 	Provisional  bool
+	DataAsOf     *time.Time
 }
 
 func (q *Queries) LoadSnapshotPage(ctx context.Context, db DBTX, arg LoadSnapshotPageParams) (LoadSnapshotPageRow, error) {
@@ -664,6 +672,7 @@ func (q *Queries) LoadSnapshotPage(ctx context.Context, db DBTX, arg LoadSnapsho
 		&i.Repositories,
 		&i.Teams,
 		&i.Provisional,
+		&i.DataAsOf,
 	)
 	return i, err
 }
@@ -744,6 +753,25 @@ type MarkGenerationScoredParams struct {
 func (q *Queries) MarkGenerationScored(ctx context.Context, db DBTX, arg MarkGenerationScoredParams) error {
 	_, err := db.Exec(ctx, markGenerationScored, arg.Generation, arg.InstallationID)
 	return err
+}
+
+const scheduleProvisionalBucket = `-- name: ScheduleProvisionalBucket :one
+UPDATE scoring_state SET provisional_bucket = GREATEST(provisional_bucket, $1::timestamptz)
+WHERE installation_id = $2 AND input_provisional AND generation > scored_generation
+RETURNING provisional_bucket::timestamptz AS provisional_bucket
+`
+
+type ScheduleProvisionalBucketParams struct {
+	Bucket         time.Time
+	InstallationID int64
+}
+
+// Moves the provisional bucket to at least the given one, never back, while a provisional generation waits.
+func (q *Queries) ScheduleProvisionalBucket(ctx context.Context, db DBTX, arg ScheduleProvisionalBucketParams) (time.Time, error) {
+	row := db.QueryRow(ctx, scheduleProvisionalBucket, arg.Bucket, arg.InstallationID)
+	var provisional_bucket time.Time
+	err := row.Scan(&provisional_bucket)
+	return provisional_bucket, err
 }
 
 const snapshotExists = `-- name: SnapshotExists :one

@@ -111,6 +111,12 @@ SELECT generation FROM scoring_state WHERE installation_id = sqlc.arg(installati
 SELECT provisional_bucket, provisional_claimed_until FROM scoring_state
 WHERE installation_id = sqlc.arg(installation_id) AND input_provisional AND generation > scored_generation FOR UPDATE;
 
+-- name: ScheduleProvisionalBucket :one
+-- Moves the provisional bucket to at least the given one, never back, while a provisional generation waits.
+UPDATE scoring_state SET provisional_bucket = GREATEST(provisional_bucket, sqlc.arg(bucket)::timestamptz)
+WHERE installation_id = sqlc.arg(installation_id) AND input_provisional AND generation > scored_generation
+RETURNING provisional_bucket::timestamptz AS provisional_bucket;
+
 -- name: ClaimProvisionalScoringSlot :exec
 UPDATE scoring_state SET provisional_claimed_until = sqlc.arg(claimed_until)::timestamptz WHERE installation_id = sqlc.arg(installation_id);
 
@@ -144,10 +150,14 @@ SELECT COALESCE((SELECT ss.result->'contributors' IS NOT DISTINCT FROM (sqlc.arg
 
 -- name: DeleteOlderScoreSnapshots :exec
 -- Custom results with a request_key stay as the last result of their query until a newer one
--- replaces them or TrimQuerySnapshots evicts them.
-DELETE FROM score_snapshots WHERE installation_id = sqlc.arg(installation_id) AND generation < sqlc.arg(generation)::bigint
-	AND (query_key = 'default' OR (query_key = 'public' AND NOT sqlc.arg(keep_public)::boolean)
-		OR (query_key NOT IN ('default', 'public') AND request_key IS NULL));
+-- replaces them or TrimQuerySnapshots evicts them. A provisional publication keeps the public boards and
+-- the newest final default board, which a stale default query shows, until a final publication.
+DELETE FROM score_snapshots AS ss WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation < sqlc.arg(generation)::bigint
+	AND ((ss.query_key = 'default' AND NOT (sqlc.arg(provisional)::boolean AND NOT ss.provisional AND ss.generation = (
+			SELECT max(f.generation) FROM score_snapshots f WHERE f.installation_id = ss.installation_id
+				AND f.query_key = 'default' AND NOT f.provisional AND f.generation < sqlc.arg(generation)::bigint)))
+		OR (ss.query_key = 'public' AND NOT sqlc.arg(provisional)::boolean)
+		OR (ss.query_key NOT IN ('default', 'public') AND ss.request_key IS NULL));
 
 -- name: DeleteReplacedQuerySnapshots :exec
 DELETE FROM score_snapshots WHERE installation_id = sqlc.arg(installation_id) AND request_key = sqlc.arg(request_key)::text
@@ -211,7 +221,10 @@ SELECT EXISTS (SELECT FROM score_snapshots ss
 
 -- name: LoadSnapshotPage :one
 WITH snap AS (
-	SELECT ss.result, ss.provisional FROM score_snapshots ss
+	-- Older final boards stored no watermark of their own; the public board of their generation has it.
+	SELECT ss.result, ss.provisional, COALESCE(ss.data_as_of, (SELECT p.data_as_of FROM score_snapshots p
+		WHERE p.installation_id = ss.installation_id AND p.generation = ss.generation AND p.query_key = 'public')) AS data_as_of
+	FROM score_snapshots ss
 	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key)
 ), visible_teams AS (
@@ -255,7 +268,7 @@ SELECT COALESCE((SELECT jsonb_agg(p.value - 'teamId' ORDER BY p.pos)
 	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
 	(SELECT count(*) FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) AS v(value)
 		WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams))::bigint AS teams,
-	snap.provisional
+	snap.provisional, snap.data_as_of
 FROM snap;
 
 -- name: GetPublicScoringState :one

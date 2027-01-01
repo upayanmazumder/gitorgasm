@@ -11,6 +11,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	notifyjobs "github.com/upayanmazumder/gitorgasm/core/internal/jobs/notifications"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
@@ -30,8 +31,8 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 		if err != nil {
 			return err
 		}
-		if changed && metaUpdate.InputProvisional && metaUpdate.ProvisionalBucket != nil {
-			if _, err := client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: id, Bucket: *metaUpdate.ProvisionalBucket}, nil); err != nil {
+		if changed && metaUpdate.InputProvisional {
+			if err := scoring.ScheduleProvisional(ctx, tx, client, id, w.Now()); err != nil {
 				return err
 			}
 		}

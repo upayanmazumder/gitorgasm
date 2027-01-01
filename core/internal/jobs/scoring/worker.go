@@ -109,7 +109,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		if err != nil {
 			return err
 		}
-		if err := scores.StoreWorkerSnapshot(ctx, tx, id, generation, "default", result, true); err != nil {
+		if err := scores.StoreWorkerSnapshot(ctx, tx, id, generation, dataAsOf, result); err != nil {
 			return err
 		}
 		if unchanged {
@@ -203,12 +203,7 @@ func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {
 			return nil
 		}
 		if state.InputProvisional {
-			bucket := queue.ProvisionalScoreBucketEnd(time.Now().UTC())
-			if state.ProvisionalBucket != nil {
-				bucket = *state.ProvisionalBucket
-			}
-			_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: id, Bucket: bucket}, nil)
-			return err
+			return ScheduleProvisional(ctx, tx, client, id, time.Now())
 		}
 		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: state.Generation}, nil)
 		return err

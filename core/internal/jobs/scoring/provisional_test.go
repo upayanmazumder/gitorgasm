@@ -114,9 +114,9 @@ func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, _, _, provisional, found, err := scores.LoadSnapshotPage(ctx, tx, installationID, generation, userID, 0,
+			page, found, err := scores.LoadSnapshotPage(ctx, tx, installationID, generation, userID, 0,
 				"default", scores.ViewContributors, "", "rank", false, 0, 1)
-			if err == nil && found && provisional != wantProvisional {
+			if err == nil && found && page.Provisional != wantProvisional {
 				return errors.New("snapshot publication label was incorrect")
 			}
 			return err
@@ -274,7 +274,7 @@ func TestProvisionalScoringClaimAndMonotonicPublication(t *testing.T) {
 	}
 	writeFinal := func(generation int64) error {
 		return store.WithWorker(ctx, worker, installationID, func(tx pgx.Tx) error {
-			return scores.StoreWorkerSnapshot(ctx, tx, installationID, generation, "default", json.RawMessage(`{"final":true}`), true)
+			return scores.StoreWorkerSnapshot(ctx, tx, installationID, generation, base, json.RawMessage(`{"final":true}`))
 		})
 	}
 	if err := writeFinal(3); !errors.Is(err, scores.ErrStaleGeneration) {
@@ -310,7 +310,7 @@ func TestProvisionalScoringPreservesPublicSnapshot(t *testing.T) {
 		if err := scores.StoreWorkerPublicSnapshot(ctx, tx, installationID, 1, finalAsOf, json.RawMessage(`{"contributors":[],"repositories":[]}`)); err != nil {
 			return err
 		}
-		return scores.StoreWorkerSnapshot(ctx, tx, installationID, 1, "default", json.RawMessage(`{"contributors":[],"repositories":[],"teams":[]}`), true)
+		return scores.StoreWorkerSnapshot(ctx, tx, installationID, 1, finalAsOf, json.RawMessage(`{"contributors":[],"repositories":[],"teams":[]}`))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -328,5 +328,45 @@ func TestProvisionalScoringPreservesPublicSnapshot(t *testing.T) {
 	}
 	if pub.ScoredGeneration != 1 || pub.DataAsOf == nil || !pub.DataAsOf.Equal(finalAsOf) {
 		t.Fatalf("public scoring state = %+v, want generation 1 as_of %s", pub, finalAsOf)
+	}
+}
+
+func TestProvisionalGenerationAfterFinishedBucketGetsNewBucket(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	client, err := queue.NewInsertClient(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := queue.ProvisionalScoreBucketEnd(time.Now()).Add(-10 * time.Minute)
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, scored_generation, data_as_of, input_version, input_provisional, provisional_bucket)
+		VALUES (11, 3, 2, $1, $2, true, $1)`, finished, contributions.InputVersion); err != nil {
+		t.Fatal(err)
+	}
+	// The job of the stored bucket already scored generation 2.
+	if err := store.WithWorker(ctx, worker, installationID, func(tx pgx.Tx) error {
+		_, err := client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: installationID, Bucket: finished}, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `UPDATE river_job SET state = 'completed', attempted_at = now(), finalized_at = now() WHERE kind = $1`,
+		queue.ScoreProvisional{}.Kind()); err != nil {
+		t.Fatal(err)
+	}
+	// Generation 3 comes from a change that asks for a final score while input is provisional.
+	w := scoring.Worker{Pool: worker, Scorer: scorer.New(os.Getenv("SCORING_BIN"), 1, time.Minute)}
+	if err := w.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: installationID, Generation: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	var stored time.Time
+	var pending int
+	if err := owner.QueryRow(ctx, `SELECT s.provisional_bucket, (SELECT count(*) FROM river_job j WHERE j.kind = $1 AND j.state <> 'completed'
+			AND (j.args->>'bucket')::timestamptz = s.provisional_bucket)
+		FROM scoring_state s WHERE s.installation_id = 11`, queue.ScoreProvisional{}.Kind()).Scan(&stored, &pending); err != nil {
+		t.Fatal(err)
+	}
+	if !stored.After(finished) || pending != 1 {
+		t.Fatalf("generation 3 has no provisional score waiting: bucket=%s pending=%d", stored, pending)
 	}
 }

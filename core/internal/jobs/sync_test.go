@@ -385,3 +385,45 @@ func TestSyncTransfersRepositoryAcrossTenantsUnderRLS(t *testing.T) {
 		t.Fatalf("stale public snapshot err = %v, want ErrStaleGeneration", err)
 	}
 }
+
+func TestSyncBooksProvisionalScoreAfterFinishedBucket(t *testing.T) {
+	pool, gh := setup(t, &fakeGitHub{})
+	seedStale(t, pool)
+	ctx := t.Context()
+	finished := queue.ProvisionalScoreBucketEnd(time.Now()).Add(-10 * time.Minute)
+	if _, err := pool.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, scored_generation, data_as_of, input_version, input_provisional, provisional_bucket)
+		VALUES ($1, 2, 2, $2, $3, true, $2)`, instID, finished, contributions.InputVersion); err != nil {
+		t.Fatal(err)
+	}
+	client, err := queue.NewInsertClient(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The job of the stored bucket already scored generation 2.
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		_, err := client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: instID, Bucket: finished}, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE river_job SET state = 'completed', attempted_at = now(), finalized_at = now() WHERE kind = $1`,
+		queue.ScoreProvisional{}.Kind()); err != nil {
+		t.Fatal(err)
+	}
+	// Removing a repository changes the scored input and bumps the generation.
+	w := &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}
+	if err := work(t, w); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var generation int64
+	var stored time.Time
+	var pending int
+	if err := pool.QueryRow(ctx, `SELECT s.generation, s.provisional_bucket, (SELECT count(*) FROM river_job j WHERE j.kind = $2
+			AND j.state <> 'completed' AND (j.args->>'bucket')::timestamptz = s.provisional_bucket)
+		FROM scoring_state s WHERE s.installation_id = $1`, instID, queue.ScoreProvisional{}.Kind()).Scan(&generation, &stored, &pending); err != nil {
+		t.Fatal(err)
+	}
+	if generation != 3 || !stored.After(finished) || pending != 1 {
+		t.Fatalf("changed generation %d has no provisional score waiting: bucket=%s pending=%d", generation, stored, pending)
+	}
+}
