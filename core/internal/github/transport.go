@@ -51,7 +51,8 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 				return resp.Header, failure
 			}
 		}
-		return resp.Header, &APIError{Operation: op, Kind: KindTransient, Message: err.Error(), Err: err}
+		// Keep the status: a success whose body broke off may already have taken effect at GitHub.
+		return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindTransient, Message: "response body could not be read", Err: err}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		if credential == "oauth" {

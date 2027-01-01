@@ -642,7 +642,9 @@ export interface paths {
          *     signals before scoring. The teams board and `totals.teams` omit secret teams unless the
          *     caller is a member of the team or an organization owner. 429 `score_rate_limited` with
          *     `Retry-After` means this user or organization spent its allowance of new calculations;
-         *     a cached result is never charged.
+         *     a cached result is never charged. The body must be one `application/json` object
+         *     (415 otherwise) of at most 16 KiB (413 `request_too_large` otherwise); the same holds
+         *     for scores/export and saving a preset.
          */
         post: {
             parameters: {
@@ -686,6 +688,8 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
                 429: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
@@ -897,6 +901,8 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -3026,6 +3032,8 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
             429: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];

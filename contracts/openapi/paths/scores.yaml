@@ -46,7 +46,9 @@
       signals before scoring. The teams board and `totals.teams` omit secret teams unless the
       caller is a member of the team or an organization owner. 429 `score_rate_limited` with
       `Retry-After` means this user or organization spent its allowance of new calculations;
-      a cached result is never charged.
+      a cached result is never charged. The body must be one `application/json` object
+      (415 otherwise) of at most 16 KiB (413 `request_too_large` otherwise); the same holds
+      for scores/export and saving a preset.
     parameters:
       - { name: login, in: path, required: true, schema: { type: string } }
       - { $ref: '../components/scores.yaml#/parameters/ScoreView' }
@@ -72,6 +74,8 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '415': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/export:
@@ -107,6 +111,8 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '415': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
@@ -162,6 +168,8 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '415': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
   delete:
     summary: Remove inactive saved scoring options as a current live organization owner.

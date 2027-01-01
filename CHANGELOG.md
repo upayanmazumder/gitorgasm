@@ -69,13 +69,19 @@ Rules that `node scripts/changelog.mjs check` enforces:
   or activate them. Before, they could be activated and then stop every new score.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
+- A score request must be one JSON object. An oversized score request now says it is too large
+  instead of calling the filters invalid.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"
   answer instead of starting a new build.
 - Rate-limit and token-expiry errors in organization administration now tell you when to retry.
+- If GitHub's answer breaks off while Gitorgasm renews your sign-in, you are asked to sign in again
+  instead of seeing repeated errors.
 - An administration plan can be confirmed only once. A second confirmation of the same plan is
   refused instead of running the changes twice.
 - Saving, deleting or activating a scoring preset while your organization's scores are being updated
   now asks you to try again in a few seconds instead of showing an internal error.
+- Cancelling an administration change that already stopped now shows the same interrupted result
+  as the change's page, instead of saying it is still running.
 - Public reports spend their GitHub requests on the last 30 days. Before, a merged pull request in
   an old repository could use up the repository's share on old commits and leave out recent issues.
 - A public report now tells repositories it read in full apart from repositories it stopped
@@ -85,6 +91,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Several visitors asking for the same public report at once now count as one build against the
   hourly report limit, and a report that has just finished is no longer queued again. Asking
   while an earlier build is still finishing asks you to retry shortly and does not count.
+- When a new GitHub organization takes the name of one that was renamed, public pages and your
+  organization pages show the same, most recently updated organization.
 - Saving notification settings with a missing choice is refused instead of turning that
   notification off or clearing your organization settings.
 - Saving notification settings from two tabs at once keeps one of the two, never a mix of both.
