@@ -11,6 +11,22 @@ import (
 	"time"
 )
 
+const clearExpiredPublicReportData = `-- name: ClearExpiredPublicReportData :exec
+UPDATE public_reports
+SET data_as_of = NULL, period_start = NULL, period_end = NULL, overview = NULL, repositories = NULL, scoreboards = NULL
+WHERE login_key = $1::text AND data_as_of < $2::timestamptz
+`
+
+type ClearExpiredPublicReportDataParams struct {
+	LoginKey      string
+	ExpiredBefore time.Time
+}
+
+func (q *Queries) ClearExpiredPublicReportData(ctx context.Context, db DBTX, arg ClearExpiredPublicReportDataParams) error {
+	_, err := db.Exec(ctx, clearExpiredPublicReportData, arg.LoginKey, arg.ExpiredBefore)
+	return err
+}
+
 const failPublicReport = `-- name: FailPublicReport :execrows
 UPDATE public_reports SET status = 'failed', error_code = $1::text, finished_at = now()
 WHERE login_key = $2::text
@@ -240,6 +256,47 @@ func (q *Queries) LoadPublicReportScoresPage(ctx context.Context, db DBTX, arg L
 		&i.Total,
 		&i.Contributors,
 		&i.Repositories,
+	)
+	return i, err
+}
+
+const lockPublicReport = `-- name: LockPublicReport :one
+SELECT login_key, login, account_id, status, error_code, requested_at, started_at, finished_at,
+	data_as_of, period_start, period_end, overview
+FROM public_reports WHERE login_key = $1::text FOR UPDATE
+`
+
+type LockPublicReportRow struct {
+	LoginKey    string
+	Login       string
+	AccountID   *int64
+	Status      string
+	ErrorCode   *string
+	RequestedAt time.Time
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
+	DataAsOf    *time.Time
+	PeriodStart *time.Time
+	PeriodEnd   *time.Time
+	Overview    json.RawMessage
+}
+
+func (q *Queries) LockPublicReport(ctx context.Context, db DBTX, loginKey string) (LockPublicReportRow, error) {
+	row := db.QueryRow(ctx, lockPublicReport, loginKey)
+	var i LockPublicReportRow
+	err := row.Scan(
+		&i.LoginKey,
+		&i.Login,
+		&i.AccountID,
+		&i.Status,
+		&i.ErrorCode,
+		&i.RequestedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.DataAsOf,
+		&i.PeriodStart,
+		&i.PeriodEnd,
+		&i.Overview,
 	)
 	return i, err
 }

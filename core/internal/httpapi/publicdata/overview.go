@@ -22,6 +22,7 @@ type overviewResponse struct {
 	To                 *time.Time                 `json:"to"`
 	RepositoryCount    int64                      `json:"repository_count"`
 	RepositoriesScan   *int64                     `json:"repositories_scanned"`
+	RepositoriesPart   *int64                     `json:"repositories_partially_scanned"`
 	MemberCount        *int64                     `json:"member_count"`
 	MemberCountCapped  bool                       `json:"member_count_capped"`
 	ActiveContributors int64                      `json:"active_contributors"`
@@ -29,10 +30,11 @@ type overviewResponse struct {
 	TopContributors    []analytics.TopContributor `json:"top_contributors"`
 }
 
-// storedOverview is the overview document a finished report carries.
+// storedOverview is the overview document a finished report carries; older ones lack partial coverage.
 type storedOverview struct {
 	RepositoryCount    int64                      `json:"repository_count"`
 	RepositoriesScan   *int64                     `json:"repositories_scanned"`
+	RepositoriesPart   *int64                     `json:"repositories_partially_scanned"`
 	MemberCount        *int64                     `json:"member_count"`
 	MemberCountCapped  bool                       `json:"member_count_capped"`
 	ActiveContributors int64                      `json:"active_contributors"`
@@ -105,7 +107,7 @@ func reportOverview(sub subject) (overviewResponse, error) {
 	return overviewResponse{
 		Login: sub.Login, Source: sourceReport, DataAsOf: sub.Report.DataAsOf,
 		From: sub.Report.PeriodStart, To: sub.Report.PeriodEnd,
-		RepositoryCount: stored.RepositoryCount, RepositoriesScan: stored.RepositoriesScan,
+		RepositoryCount: stored.RepositoryCount, RepositoriesScan: stored.RepositoriesScan, RepositoriesPart: stored.RepositoriesPart,
 		MemberCount: stored.MemberCount, MemberCountCapped: stored.MemberCountCapped,
 		ActiveContributors: stored.ActiveContributors, Counts: counts, TopContributors: top,
 	}, nil

@@ -1440,7 +1440,8 @@ export interface paths {
          *     409 `organization_installed` when Gitorgasm is installed (use the public data routes),
          *     503 `public_reports_disabled` when the server has no public GitHub token, and
          *     429 `public_report_rate_limited` with `Retry-After` when the allowance of 5 requests per hour per visitor
-         *     or of 30 requests per hour per process is spent, or during the 5-minute cooldown after a failed report.
+         *     or of 30 requests per hour per process is spent, during the 5-minute cooldown after a failed report,
+         *     or while an earlier build of the same report is still finishing (that request is not counted).
          *     The per-visitor allowance applies only when the deployment can identify the visitor from the forwarded
          *     address.
          *     503 `busy` when too many anonymous requests are in flight; retry later.
@@ -1498,8 +1499,8 @@ export interface paths {
         };
         /**
          * Activity of the last 30 days over public repositories
-         * @description Anonymous. 404 `public_data_not_found` when the organization has neither installed data nor a finished report.
-         *     For installed organizations, `repositories_scanned` and `member_count` are null.
+         * @description Anonymous. 404 `public_data_not_found` when the organization has neither installed data nor report data at most 30 days old.
+         *     For installed organizations, `repositories_scanned`, `repositories_partially_scanned` and `member_count` are null.
          *     503 `busy` when too many anonymous requests are in flight; retry later.
          */
         get: {
@@ -2697,7 +2698,7 @@ export interface components {
             finished_at: string | null;
             /**
              * Format: date-time
-             * @description End of the window of the last successful run; data survives later failed runs.
+             * @description End of the window of the last successful run; data survives later failed runs and is null once older than 30 days.
              */
             data_as_of: string | null;
         };
@@ -2727,9 +2728,14 @@ export interface components {
             repository_count: number;
             /**
              * Format: int64
-             * @description Repositories a report collected activity from; null for installed data.
+             * @description Repositories whose whole window a report read; null for installed data.
              */
             repositories_scanned: number | null;
+            /**
+             * Format: int64
+             * @description Repositories a report started but stopped at its request or time limit; their activity so far is still counted. Null for installed data and for reports built before this field existed.
+             */
+            repositories_partially_scanned?: number | null;
             /**
              * Format: int64
              * @description Public members only; null for installed data.

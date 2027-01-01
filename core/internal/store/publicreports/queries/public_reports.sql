@@ -3,6 +3,16 @@ SELECT login_key, login, account_id, status, error_code, requested_at, started_a
 	data_as_of, period_start, period_end, overview
 FROM public_reports WHERE login_key = sqlc.arg(login_key)::text;
 
+-- name: LockPublicReport :one
+SELECT login_key, login, account_id, status, error_code, requested_at, started_at, finished_at,
+	data_as_of, period_start, period_end, overview
+FROM public_reports WHERE login_key = sqlc.arg(login_key)::text FOR UPDATE;
+
+-- name: ClearExpiredPublicReportData :exec
+UPDATE public_reports
+SET data_as_of = NULL, period_start = NULL, period_end = NULL, overview = NULL, repositories = NULL, scoreboards = NULL
+WHERE login_key = sqlc.arg(login_key)::text AND data_as_of < sqlc.arg(expired_before)::timestamptz;
+
 -- name: RequestPublicReport :one
 INSERT INTO public_reports (login_key, login, status, requested_at)
 VALUES (sqlc.arg(login_key)::text, sqlc.arg(login)::text, 'queued', now())
