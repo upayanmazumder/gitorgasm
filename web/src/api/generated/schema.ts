@@ -2793,7 +2793,22 @@ export interface components {
             reports_enabled: boolean;
             /** Format: date-time */
             data_as_of: string | null;
-            report: components["schemas"]["PublicReportStatus"] | null;
+            /** @description The last public report request, or null when there is none. */
+            report: {
+                /** @enum {string} */
+                status: "queued" | "collecting" | "ready" | "failed";
+                /** @description Fixed code of the last failed run, for example organization_not_found, collection_failed or public_reports_disabled. */
+                error_code: string | null;
+                /** Format: date-time */
+                requested_at: string;
+                /** Format: date-time */
+                finished_at: string | null;
+                /**
+                 * Format: date-time
+                 * @description End of the window of the last successful run; data survives later failed runs and is null once older than 30 days.
+                 */
+                data_as_of: string | null;
+            } | null;
         };
         PublicOverview: {
             login: string;
