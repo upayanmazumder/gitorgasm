@@ -60,6 +60,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
   it could show the dates of newer activity that was not scored yet.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
+- An organization's sync status shows a waiting activity collection as queued. Before, an old,
+  abandoned collection could make it show failed or finished, with that collection's progress.
 - A score query with a date you chose, and the same query that uses the latest data, each keep
   showing their last result while new scores are prepared. Before, one of them could say scores
   were not ready.
