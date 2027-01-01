@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,6 +21,7 @@ type ProvisionalWorker struct {
 	river.WorkerDefaults[queue.ScoreProvisional]
 	Pool   *pgxpool.Pool
 	Scorer *scorer.Runner
+	Log    *slog.Logger
 }
 
 // ScheduleProvisional stores a bucket no earlier than the one after now and inserts its job in tx, so a finished older job cannot absorb it.
@@ -85,6 +87,9 @@ func (w *ProvisionalWorker) Work(ctx context.Context, job *river.Job[queue.Score
 		return fmt.Errorf("provisional score: prepare input: %w", err)
 	}
 	result, err := w.Scorer.Calculate(ctx, input)
+	if errors.Is(err, scorer.ErrInvalidQuery) {
+		return cancelUnscorable(ctx, w.Log, id)
+	}
 	if err != nil {
 		return fmt.Errorf("provisional score: calculate: %w", err)
 	}

@@ -60,6 +60,13 @@ Rules that `node scripts/changelog.mjs check` enforces:
   it could show the dates of newer activity that was not scored yet.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
+- A score query with a date you chose, and the same query that uses the latest data, each keep
+  showing their last result while new scores are prepared. Before, one of them could say scores
+  were not ready.
+- The public overview of an installed organization now matches its public scoreboard. Before, the
+  overview could count activity that the scoreboard did not include yet.
+- Scoring rules with points so large that totals cannot be calculated are refused when you save
+  or activate them. Before, they could be activated and then stop every new score.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"

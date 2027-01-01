@@ -35,6 +35,12 @@ func readScoreQuery(w http.ResponseWriter, r *http.Request) (scoreQuery, bool) {
 			return nil, false
 		}
 	}
+	// A null as_of means the relative preset, so it gets the same request key as an omitted one.
+	if period, ok := query["period"].(map[string]any); ok && period["kind"] == "preset" {
+		if asOf, present := period["as_of"]; present && asOf == nil {
+			delete(period, "as_of")
+		}
+	}
 	return query, true
 }
 
