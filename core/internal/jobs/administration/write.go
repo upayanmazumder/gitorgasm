@@ -38,13 +38,14 @@ func (w *Worker) writeTarget(ctx context.Context, op *adminstore.Execution, acce
 		return unknown()
 	}
 	if err != nil {
+		// Name collisions are prechecked; a 422 here is any validation failure, so only 409 is a conflict.
 		if op.Kind == administration.KindTeamCreate || op.Kind == administration.KindTeamUpdate {
 			var api *github.APIError
-			if errors.As(err, &api) && (api.Status == 409 || api.Status == 422) {
+			if errors.As(err, &api) && api.Status == 409 {
 				return terminal("failed", "team_conflict")
 			}
 		}
-		return writeFailure(ctx, err)
+		return writeFailure(ctx, op.Kind, err)
 	}
 	switch op.Kind {
 	case administration.KindTeamMembership:
