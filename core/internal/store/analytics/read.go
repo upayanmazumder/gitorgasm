@@ -126,10 +126,21 @@ func eventBound(t time.Time) time.Time {
 
 // PublicOverview is the public-repository slice of an installed organization's activity.
 type PublicOverview struct {
-	RepositoryCount    int64
-	ActiveContributors int64
-	Counts             Counts
-	TopContributors    []TopContributor
+	RepositoryCount int64
+	PublicActivity
+}
+
+// PublicActivity is the event activity of public, live repositories in one window.
+type PublicActivity struct {
+	ActiveContributors int64            `json:"active_contributors"`
+	Counts             Counts           `json:"counts"`
+	TopContributors    []TopContributor `json:"top_contributors"`
+}
+
+// PublicActivityWindow is the 30 days ending at a public board's watermark.
+func PublicActivityWindow(asOf time.Time) (from, to time.Time) {
+	to = asOf.UTC()
+	return to.AddDate(0, 0, -30), to
 }
 
 // ReadPublicOverview counts only public, live repositories and never touches membership.
@@ -143,7 +154,14 @@ func ReadPublicOverview(ctx context.Context, q store.DBTX, installationID int64,
 	if from == nil || to == nil {
 		return out, nil
 	}
-	fromAt, toAt := eventBound(*from), eventBound(*to)
+	out.PublicActivity, err = ReadPublicActivity(ctx, q, installationID, *from, *to)
+	return out, err
+}
+
+// ReadPublicActivity reads the activity of public, live repositories in [from, to).
+func ReadPublicActivity(ctx context.Context, q store.DBTX, installationID int64, from, to time.Time) (PublicActivity, error) {
+	out := PublicActivity{Counts: EmptyCounts(), TopContributors: []TopContributor{}}
+	fromAt, toAt := eventBound(from), eventBound(to)
 	rows, err := queries.ReadPublicTotals(ctx, q, analyticsdb.ReadPublicTotalsParams{InstallationID: installationID, FromAt: fromAt, ToAt: toAt})
 	if err != nil {
 		return out, err

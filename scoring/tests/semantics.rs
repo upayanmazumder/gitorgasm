@@ -149,6 +149,67 @@ fn rules_reject_non_finite_or_negative_inputs_and_scores_count_all_events() {
 }
 
 #[test]
+fn rules_whose_single_signal_could_overflow_totals_are_rejected_before_scoring() {
+    use gitorgasm_scoring::{MultiplierKind, MultiplierRule, ReviewStateWeight};
+
+    let at = "2026-01-05T10:00:00Z";
+    let two = vec![
+        signal(1, SignalType::Commit, "api", at),
+        signal(1, SignalType::Commit, "api", at),
+    ];
+    assert_eq!(
+        score(&two, &[], &[], &ScoreQuery::default()).unwrap().contributors[0]
+            .totals
+            .score,
+        2.0
+    );
+
+    let mut huge = ScoreQuery::default();
+    huge.rules.base_points[0].points = 1e308;
+    assert_eq!(huge.validate(), Err(ScoringError::InvalidRule("basePoints.points")));
+    assert_eq!(
+        score(&two, &[], &[], &huge),
+        Err(ScoringError::InvalidRule("basePoints.points"))
+    );
+
+    let factor = |factor, applies_to| MultiplierRule {
+        kind: MultiplierKind::FirstActivity,
+        factor,
+        applies_to,
+    };
+    let mut stacked = ScoreQuery::default();
+    stacked.rules.multipliers = (0..400).map(|_| factor(10.0, vec![SignalType::Commit])).collect();
+    assert_eq!(stacked.validate(), Err(ScoringError::InvalidRule("multipliers.factor")));
+    // A multiplier that can never apply to the type, or only shrinks it, is not counted.
+    stacked.rules.multipliers = vec![
+        MultiplierRule {
+            kind: MultiplierKind::PrLinkedToIssue,
+            factor: 1e300,
+            applies_to: vec![SignalType::Commit],
+        },
+        factor(1e-300, vec![SignalType::Commit]),
+        factor(1e6, vec![SignalType::Commit]),
+    ];
+    assert!(stacked.validate().is_ok());
+
+    let mut weighted = ScoreQuery::default();
+    weighted.rules.review_state_weights = vec![ReviewStateWeight {
+        state: "approved".into(),
+        weight: 1e300,
+    }];
+    assert_eq!(
+        weighted.validate(),
+        Err(ScoringError::InvalidRule("reviewStateWeights.weight"))
+    );
+
+    let mut penalty = ScoreQuery::default();
+    penalty.rules.spam_penalty = -1e300;
+    assert_eq!(penalty.validate(), Err(ScoringError::InvalidRule("spamPenalty")));
+    penalty.rules.spam_penalty = -1e12;
+    assert!(penalty.validate().is_ok());
+}
+
+#[test]
 fn utc_day_month_rollovers_reset_quotas_and_first_activity_multipliers() {
     use gitorgasm_scoring::{DailyQuota, MultiplierKind, MultiplierRule};
 
