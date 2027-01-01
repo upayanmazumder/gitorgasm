@@ -31,8 +31,19 @@ provisioned. Add missing values only through a reviewed SOPS-encrypted change:
 | `gitorgasm-core`     | owner `DATABASE_URL`, `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_PUBLIC_TOKEN` |
 | `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                                                                                           |
 
-The api and worker migration init containers alone use owner `DATABASE_URL`. API explicitly maps
-`API_DATABASE_URL` to its `DATABASE_URL`; worker maps `WORKER_DATABASE_URL`.
+Each container references only the keys it reads, one `secretKeyRef` per key; none uses `envFrom` on a Secret.
+`core/internal/deploycheck` (`container_secrets_test.go`) fails when a manifest and `core/internal/config` disagree.
+
+| Container                       | Keys of `gitorgasm-core`                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `migrate` (api and worker init) | owner `DATABASE_URL`                                                                                                                                                                                                                                                           |
+| `api`                           | `API_DATABASE_URL` as `DATABASE_URL`, `SYSTEM_DATABASE_URL`, `TOKEN_ENCRYPTION_KEY`, the six `GITHUB_*` App keys, `GITHUB_PUBLIC_TOKEN`; optional `TOKEN_ENCRYPTION_KEY_VERSION`, `TOKEN_ENCRYPTION_KEY_PREVIOUS`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `ADMIN_GITHUB_IDS` |
+| `worker`                        | the same as `api`, with `WORKER_DATABASE_URL` as `DATABASE_URL`                                                                                                                                                                                                                |
+| `userlist` (PgBouncer init)     | `API_DATABASE_URL`                                                                                                                                                                                                                                                             |
+| `pgbouncer`, `postgres`         | none (`postgres` reads `POSTGRES_PASSWORD` from `gitorgasm-postgres`)                                                                                                                                                                                                          |
+
+A new Secret key reaches no container until its manifest references it. An optional key may be absent.
+A required key that is missing keeps the pod in `CreateContainerConfigError`, and the previous pods keep serving.
 Both use `SYSTEM_DATABASE_URL` only through narrow privileged store constructors.
 Provision nonowner `gitorgasm_api` / `gitorgasm_worker` NOBYPASSRLS and separate
 nonowner `gitorgasm_system` BYPASSRLS with the reviewed bootstrap SQL before
@@ -67,7 +78,19 @@ the existing scratch restore drill. See the [StatefulSet rollback guidance](http
 
 ## Changing a Secret value
 
-`api` and `worker` read `gitorgasm-core` through `envFrom`, which is read once at start. A merge that only changes `deploy/argocd/secrets.sops.yaml` syncs the Secret but does not restart them, so the new value is not seen. After Argo CD reports the sync, an operator runs `kubectl -n gitorgasm rollout restart deploy/api deploy/worker` and waits for both rollouts. Verify the change took effect, for example `reports_enabled` in `GET /v1/public/organizations/{login}` after changing `GITHUB_PUBLIC_TOKEN`.
+Containers read their `gitorgasm-core` keys once at start. A merge that only changes `deploy/argocd/secrets.sops.yaml` syncs the Secret but does not restart them, so the new value is not seen. After Argo CD reports the sync, an operator restarts every Deployment whose containers read the changed key (table under [Secrets](#secrets)) and waits for each rollout. For most keys that is `kubectl -n gitorgasm rollout restart deploy/api deploy/worker`. Verify the change took effect, for example `reports_enabled` in `GET /v1/public/organizations/{login}` after changing `GITHUB_PUBLIC_TOKEN`.
+
+### Rotating the api database password
+
+PgBouncer's `userlist` init container copies the api credentials from `API_DATABASE_URL` into a memory volume when its pod starts. Neither a Secret sync nor an api restart rewrites that file, and PgBouncer's TCP probes stay green while it holds a retired password. Rotate in one window:
+
+1. Set the new password on `gitorgasm_api` in PostgreSQL and write the same password into `API_DATABASE_URL` with `sops`. Merge and wait for the Argo CD sync.
+2. `kubectl -n gitorgasm rollout restart deploy/pgbouncer` and wait for the rollout, so the new pod writes a fresh `userlist.txt`.
+3. `kubectl -n gitorgasm rollout restart deploy/api` and wait for the rollout.
+4. Accept the rotation only on a fresh authenticated connection as the api role: a new api pod must report Ready on `/readyz` (it pings the database through its own pool), and a public request that reads the database, such as `GET /v1/public/organizations/{login}`, must succeed. PgBouncer's readiness is not proof.
+5. Check that the retired password no longer authenticates as `gitorgasm_api`, directly or through PgBouncer.
+
+Between steps 1 and 3, new api connections may fail; existing pooled connections keep working. The worker and system passwords have no PgBouncer copy: change the role password and its DSN, then restart the Deployments that read that key.
 
 ## Network
 
