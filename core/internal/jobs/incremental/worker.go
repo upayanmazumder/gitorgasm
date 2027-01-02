@@ -35,10 +35,14 @@ func (w *Worker) Timeout(*river.Job[queue.IngestIncremental]) time.Duration {
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncremental]) error {
 	id := job.Args.InstallationID
 	last := job.JobRow != nil && job.Attempt >= job.MaxAttempts
-	yield := func(conn *pgxpool.Conn, by time.Time) (bool, error) {
-		return execution.IncrementalWaiting(ctx, conn, id, by)
+	handOff := func(conn *pgxpool.Conn, by time.Time) error {
+		client, err := execution.InsertClient(ctx, w.Pool)
+		if err != nil {
+			return err
+		}
+		return execution.IncrementalRetry(ctx, conn, client, id, by)
 	}
-	return execution.WithSessionLockOrYield(ctx, w.Pool, ingest.LockKey, id, yield, func(conn *pgxpool.Conn) error {
+	return execution.WithSessionLockOrHandOff(ctx, w.Pool, ingest.LockKey, id, handOff, func(conn *pgxpool.Conn) error {
 		err := w.ingest(ctx, conn, id, last)
 		if err == nil {
 			// The drain finished, so a failure that an earlier drain recorded no longer holds.
