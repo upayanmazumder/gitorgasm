@@ -262,8 +262,12 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 	f.stage(t, run.ID, 101, models.ContributionPage{Events: []models.Contribution{b, a}, CompletedScopes: []string{"pull:8"}, CompletedKinds: []string{"comment", "review_comment"}, Next: models.ContributionCursor{Phase: models.PhaseDone}})
 	f.stage(t, run.ID, 102, models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}})
 	f.publish(t, run.ID)
-	if got := f.ids(t); !reflect.DeepEqual(got, []string{"a", "b", "keep"}) {
+	// The unlisted comment waits for its own read instead of being deleted with its kind.
+	if got := f.ids(t); !reflect.DeepEqual(got, []string{"a", "b", "deleted-comment", "keep"}) {
 		t.Fatalf("complete source/kind replacement failed: %v", got)
+	}
+	if got := f.dirtyScopes(t); !reflect.DeepEqual(got, []string{"11/101/comment:9"}) {
+		t.Fatalf("unlisted comment was not queued for its own read: %v", got)
 	}
 	rows, err := contributions.ContributionRows(ctx, f.pool, 11, f.userID)
 	if err != nil {
@@ -291,7 +295,7 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(kinds, []string{"issue_open", "commit", "review_comment"}) {
+	if !reflect.DeepEqual(kinds, []string{"comment", "issue_open", "commit", "review_comment"}) {
 		t.Fatalf("unstable equal-time event order: %v", kinds)
 	}
 	rows, err = contributions.ContributionRows(ctx, f.pool, 11, 0)
@@ -304,11 +308,11 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 	}
 	rows.Close()
 	var removed, count, adds, dels int64
-	if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind IN ('comment', 'review')), COALESCE(sum(event_count),0), COALESCE(sum(additions),0), COALESCE(sum(deletions),0)
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'review'), COALESCE(sum(event_count),0), COALESCE(sum(additions),0), COALESCE(sum(deletions),0)
 		FROM contribution_daily_rollups WHERE installation_id = 11`).Scan(&removed, &count, &adds, &dels); err != nil {
 		t.Fatal(err)
 	}
-	if removed != 0 || count != 3 || adds != 12 || dels != 4 {
+	if removed != 0 || count != 4 || adds != 12 || dels != 4 {
 		t.Fatalf("rollups retained removed dates or lost facts: removed=%d count=%d +%d -%d", removed, count, adds, dels)
 	}
 }

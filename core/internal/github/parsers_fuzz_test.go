@@ -29,8 +29,8 @@ func FuzzNextLink(f *testing.F) {
 	f.Add(`; rel="next"`)
 	f.Add(``)
 	f.Fuzz(func(t *testing.T, header string) {
-		next := nextLink(header)
-		if next != "" && !strings.Contains(header, next) {
+		next, err := nextLink([]string{header})
+		if err == nil && next != "" && !strings.Contains(header, next) {
 			t.Fatalf("next %q is not in the header %q", next, header)
 		}
 	})

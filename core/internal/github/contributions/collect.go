@@ -16,6 +16,8 @@ import (
 type Options struct {
 	CommitDetail     func(context.Context, string) (models.ContributionCommitDetail, bool, error)
 	WindowedComments bool
+	// StoredIssues, when set, lists the stored issue numbers for a complete issue inventory after the issue phase.
+	StoredIssues func(context.Context) ([]int64, error)
 }
 
 // Collect emits facts and resumable progress after every parent or nested page.

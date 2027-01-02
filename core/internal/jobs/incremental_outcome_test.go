@@ -226,7 +226,8 @@ func TestIncrementalCommentIsNotProbedAsAnIssue(t *testing.T) {
 	}
 	fx.routes["/repos/acme/api/issues/123"] = answer(http.StatusNotFound, `{"message":"Not Found"}`)
 	fx.routes["/repos/acme/api/issues/comments/123"] = func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"id":123,"user":{"id":7,"login":"alice","type":"User"},"created_at":%q}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
+		_, _ = fmt.Fprintf(w, `{"id":123,"user":{"id":7,"login":"alice","type":"User"},"created_at":%q,"issue_url":"https://api.github.com/repos/acme/api/issues/5"}`,
+			time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
 	}
 	_ = fx.work(t)
 	if !fx.hasEvent(t, "comment-123") {

@@ -19,6 +19,8 @@ type RepositorySyncDelta struct {
 	PublicExposed bool
 	Added         int64 // repositories that were not live in this installation before the pass
 	Removed       int64 // repositories the pass tombstoned
+	// BranchChanged lists live repositories of this page whose default branch is now another one.
+	BranchChanged []int64
 }
 
 // MetadataScoreUpdate describes a scoring generation bumped by repository metadata changes.
@@ -63,7 +65,7 @@ func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int6
 	// sqlc cannot express: unnest over arrays with NULL elements (nullable text/bigint/timestamptz[]); generated slices cannot hold NULL
 	err := q.QueryRow(ctx, `
 		WITH existing AS (
-			SELECT github_id, full_name, private, deleted_at
+			SELECT github_id, full_name, private, deleted_at, default_branch
 			FROM repositories
 			WHERE installation_id = $1 AND github_id = ANY($3::bigint[])
 		), upserted AS (
@@ -85,16 +87,18 @@ func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int6
 			       github_updated_at = EXCLUDED.github_updated_at, synced_at = EXCLUDED.synced_at, deleted_at = NULL,
 			       github_size = COALESCE(EXCLUDED.github_size, repositories.github_size),
 			       github_created_at = COALESCE(EXCLUDED.github_created_at, repositories.github_created_at)
-			RETURNING github_id, full_name, private
+			RETURNING github_id, full_name, private, default_branch
 		)
 		SELECT COALESCE(bool_or(e.full_name IS DISTINCT FROM u.full_name OR e.private IS DISTINCT FROM u.private OR e.deleted_at IS NOT NULL), false),
 		       COALESCE(bool_or(NOT e.private AND e.deleted_at IS NULL AND u.private), false),
 		       (SELECT count(*) FROM upserted n
-		         WHERE NOT EXISTS (SELECT FROM existing x WHERE x.github_id = n.github_id AND x.deleted_at IS NULL))::bigint
+		         WHERE NOT EXISTS (SELECT FROM existing x WHERE x.github_id = n.github_id AND x.deleted_at IS NULL))::bigint,
+		       COALESCE(array_agg(u.github_id ORDER BY u.github_id) FILTER (WHERE e.deleted_at IS NULL AND u.default_branch IS NOT NULL
+		         AND e.default_branch IS DISTINCT FROM u.default_branch), '{}')::bigint[]
 		FROM upserted u
 		JOIN existing e ON e.github_id = u.github_id`,
 		installationID, syncedAt, ids, owners, names, fulls, descs, priv, fork, arch, vis, branches, langs, stars,
-		pushed, updated, sizes, created).Scan(&delta.ScoreAffected, &delta.PublicExposed, &delta.Added)
+		pushed, updated, sizes, created).Scan(&delta.ScoreAffected, &delta.PublicExposed, &delta.Added, &delta.BranchChanged)
 	return delta, err
 }
 

@@ -179,8 +179,31 @@ Nested detail/review/timeline/commit-association progress, normalized accumulato
 events and successful immutable facts stage atomically after every nested page.
 Retries resume the failed page, including empty or filtered pages. Complete-source
 markers remove obsolete reopened-PR/dismissed-review signals. Fully paginated
-repository comment passes replace their complete kinds, recovering deletions even
-when a webhook was missed. Issue-close attribution uses the actual timeline
+repository comment passes replace the comments they returned. List pages are
+numbered, so a deletion between two reads can hide a surviving comment: every
+stored comment a complete pass did not return becomes a `comment:<id>` or
+`review_comment:<id>` source and is read on its own. A 404 alone does not prove a
+deletion, so that source keeps its events and backs off. The comment is retired
+with its rollups only when a later complete pass of its kind, whose collection of
+the repository began after that 404 and after the source's last request, does not
+return it either; that pass deletes the event and the locked dirty row in one
+transaction. This is how the comments of a deleted issue stop counting, since
+GitHub sends no event for them, and a wrong retirement is undone by the next pass
+that lists the comment. Once a week per
+repository, a daily pass also lists every issue by creation date; a stored issue
+it does not list becomes an `issue:<number>` source, retired only when
+`issues/get` answers 410 (deleted) after the repository check on two attempts at
+least one hour apart; the first keeps the events and retries in an hour with
+`gone_pending`, and a different answer in between starts over. One inventory checks
+at most 5000 stored issues; a larger repository is checked in turn, week by week.
+A comment read on its own must belong to an issue or pull request of this
+repository (`issue_url`, `pull_request_url`), since GitHub follows a transferred
+issue's old comment address. It is retired only when `repos/get` shows its parent
+repository under another ID, or answers 404 for it while this repository answers
+under its own ID and another name, and this repository's access check passes; a
+parent that cannot be shown keeps the comment's events and backs the source off.
+An `issue:<number>` source read through a redirect to another repository
+(`repository_url`) is settled the same way, not quarantined. Issue-close attribution uses the actual timeline
 actor/event ID. Typed `cross-referenced.source.issue.pull_request` distinguishes
 PR links from issue links; untyped `connected` events do not invent link flags.
 
@@ -196,10 +219,21 @@ coverage, no pending dirty/backfill work, and matching scored generation.
 Contribution webhooks are hints, not event copies. Active installation/repository
 identity is checked before dirtying `commits`, `pull:<number>`, `issue:<number>`,
 `comment:<id>`, or `review_comment:<id>`. Only default-branch pushes refresh commits;
-force pushes replace complete branch history after successful collection. PR and
+force pushes, and a default branch that a repository sync finds changed, replace
+complete branch history after successful collection. A source whose hint time is
+not before the worker's clock waits for a later window, since the window end is
+exclusive. A written hint is capped five minutes past the database clock, and a
+stored hint ten minutes or more ahead (written uncapped by an earlier release) is
+collected at once and logged once, so a wrong timestamp cannot hold a source back. PR and
 issue scopes collect complete history, so delayed delivery does not miss old
-activity. Exact signed comment tombstones and object 404s delete a source only
-after a repository-access/identity check; permission loss preserves history.
+activity. A source's events are removed only by an exact signed comment
+tombstone, an issue's 410 on two attempts an hour apart while the repository
+has issues turned on, or a
+comment or issue moved to another repository (shown by that repository's ID,
+or hidden while this repository answers under its own ID and another name),
+each after a
+repository-access/identity check. A 404, a permission loss or any other
+uncertain answer keeps the events.
 Claimed revision acknowledgement is compare-and-swap, leaving arrivals during
 collection pending. Daily and scoped passes share an installation lock and defer
 behind an unfinished run of the other type, preventing an older paused pass from
@@ -273,6 +307,8 @@ Gaps (**Planned**):
 - Snooze does not apply exponential growth on repeated secondary limits. River's attempt counter does not grow on snooze. Add a per-installation backoff record in Stage 3.
 - No proactive throttle on `x-ratelimit-remaining`. Metric `gitorgasm_github_rate_limit_remaining{credential,resource}` exists. Add a pre-check that snoozes when remaining is below a floor.
 - A 404 from a page call (not the installation call) retries with backoff. It cannot tombstone. This is safe.
+
+Pagination (`github/pagination.go` `nextLink`) reads the `rel=next` target from every `Link` field, as [RFC 8288 section 3](https://www.rfc-editor.org/rfc/rfc8288.html#section-3) allows: a quoted or bare relation, several relation types in one value, parameters in any order. A malformed field, or two different next targets, fails the page as a transient error, so a list is never taken as complete on a header it could not read. On a full pass it fails the repository with the code `invalid_pagination`: that coordinator stops dispatching the repository, the failure shows on the organization, and a later pass resumes the checkpoint.
 
 Security guard (**Verified**, `github/transport.go` `newRequest`): `Link` URLs must start with `APIBaseURL + "/"`. Else the client refuses. This prevents a token leak to another host through a forged `Link` header. Every request is built with `http.NewRequestWithContext`, so job and request cancellation and timeouts reach the GitHub call.
 

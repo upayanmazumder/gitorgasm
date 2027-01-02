@@ -114,6 +114,21 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	if jobFailure(err) {
 		return false, err
 	}
+	if parent, ok := errors.AsType[*githubcontributions.ParentRepositoryError](err); ok {
+		if !parent.Moved {
+			// Ownership is unknown, so the source's events stay until a later read settles it.
+			code := "comment_parent_unverified"
+			if strings.HasPrefix(source.SourceScope, "issue:") {
+				code = "issue_repository_unverified"
+			}
+			return false, w.preserveSource(ctx, conn, source, code)
+		}
+		// The source now belongs to another repository, verified by ID; this repository no longer has it.
+		if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
+			return false, w.accessFailure(ctx, conn, source, fetchCtx, err)
+		}
+		return true, nil
+	}
 	apiErr, ok := errors.AsType[*github.APIError](err)
 	if ok && missingStatus(apiErr.Status) && apiErr.Operation != directSourceOperation(source.SourceScope) {
 		if !childOperation(source.SourceScope, apiErr.Operation) {

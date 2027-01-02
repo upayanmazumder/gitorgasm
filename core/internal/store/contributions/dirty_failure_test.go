@@ -56,7 +56,7 @@ func TestBackedOffDirtySourceWaitsForItsRetryTime(t *testing.T) {
 	var next *time.Time
 	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
 		var err error
-		next, err = contributions.NextDirtyRetry(t.Context(), tx, 11)
+		next, err = contributions.NextDirtyRetry(t.Context(), tx, 11, sourceTime.Add(2*time.Hour))
 		return err
 	}); err != nil || next == nil || !next.Equal(retry) {
 		t.Fatalf("next retry = %v, %v; want %v", next, err, retry)
@@ -73,7 +73,7 @@ func TestNextDirtyRetryReportsADueRetry(t *testing.T) {
 	var next *time.Time
 	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
 		var err error
-		next, err = contributions.NextDirtyRetry(t.Context(), tx, 11)
+		next, err = contributions.NextDirtyRetry(t.Context(), tx, 11, sourceTime.Add(2*time.Hour))
 		return err
 	}); err != nil || next == nil {
 		t.Fatalf("next retry = %v, %v; want the due retry", next, err)
@@ -231,5 +231,109 @@ func TestReclassifyIntoACoveringPullKeepsTheOlderQueueAge(t *testing.T) {
 				t.Fatalf("pull first_requested_at = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// A hint at or after the claim time waits for a later window; other sources are claimed meanwhile.
+func TestDirtySourceHintAheadOfTheClockWaitsForALaterWindow(t *testing.T) {
+	f := newFixture(t)
+	f.markAt(t, "issue:40", sourceTime.Add(5*time.Second))
+	f.markAt(t, "issue:41", sourceTime.Add(-time.Hour))
+	f.exec(t, `UPDATE contribution_dirty_sources SET requested_at = now() - interval '1 day' WHERE source_scope = 'issue:40'`)
+	if claimed := f.dirty(t, sourceTime); claimed == nil || claimed.SourceScope != "issue:41" {
+		t.Fatalf("claim = %+v, want issue:41 while issue:40 is ahead of the window", claimed)
+	}
+	f.exec(t, `DELETE FROM contribution_runs`)
+	f.exec(t, `DELETE FROM contribution_dirty_sources WHERE source_scope = 'issue:41'`)
+	if claimed := f.dirty(t, sourceTime.Add(5*time.Second)); claimed != nil {
+		t.Fatalf("claim at the hint time = %+v, want none: the window end is exclusive", claimed)
+	}
+	var next *time.Time
+	var dbNow time.Time
+	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(t.Context(), `SELECT now()`).Scan(&dbNow); err != nil {
+			return err
+		}
+		var err error
+		next, err = contributions.NextDirtyRetry(t.Context(), tx, 11, sourceTime)
+		return err
+	}); err != nil || next == nil {
+		t.Fatalf("next wake = %v, %v; want one for the waiting hint", next, err)
+	}
+	if want := dbNow.Add(6 * time.Second); !next.Equal(want) {
+		t.Fatalf("wake = %v, want %v", next, want)
+	}
+	if claimed := f.dirty(t, sourceTime.Add(6*time.Second)); claimed == nil || claimed.SourceScope != "issue:40" || !claimed.Run.WindowEnd.After(sourceTime.Add(5*time.Second)) {
+		t.Fatalf("later claim = %+v, want issue:40 with a window that covers its hint", claimed)
+	}
+}
+
+// A hint far ahead of every clock is capped when written and, when an earlier release stored it uncapped,
+// claimed at once instead of waiting for a window that never comes. A backed-off source keeps its retry wake.
+func TestFarFutureHintDoesNotHoldItsSourceBack(t *testing.T) {
+	f := newFixture(t)
+	future := time.Now().Add(100 * 365 * 24 * time.Hour)
+	f.markAt(t, "issue:40", future)
+	var capped bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT event_time <= now() + interval '5 minutes' FROM contribution_dirty_sources
+		WHERE source_scope = 'issue:40'`).Scan(&capped); err != nil || !capped {
+		t.Fatalf("stored hint capped = %t, %v; want at most five minutes past the database clock", capped, err)
+	}
+	// An earlier release stored hints as sent.
+	f.exec(t, `UPDATE contribution_dirty_sources SET event_time = now() + interval '100 years' WHERE source_scope = 'issue:40'`)
+	claimed := f.dirty(t, time.Now())
+	if claimed == nil || claimed.SourceScope != "issue:40" || claimed.HintLead < contributions.UncappedHintLead {
+		t.Fatalf("claim = %+v, want issue:40 claimed now with its lead reported", claimed)
+	}
+	f.fail(t, claimed, false)
+	var retry time.Time
+	if err := f.pool.QueryRow(t.Context(), `SELECT retry_at FROM contribution_dirty_sources WHERE source_scope = 'issue:40'`).Scan(&retry); err != nil {
+		t.Fatal(err)
+	}
+	var next *time.Time
+	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
+		var err error
+		next, err = contributions.NextDirtyRetry(t.Context(), tx, 11, time.Now())
+		return err
+	}); err != nil || next == nil || !next.Equal(retry) {
+		t.Fatalf("next wake = %v, %v; want the retry at %v, not the far hint", next, err, retry)
+	}
+	// A later delivery caps the stored hint too, so a newer hint and its deletion flag are not ignored behind it.
+	f.markAt(t, "issue:40", time.Now())
+	if err := f.pool.QueryRow(t.Context(), `SELECT event_time <= now() + interval '5 minutes' FROM contribution_dirty_sources
+		WHERE source_scope = 'issue:40'`).Scan(&capped); err != nil || !capped {
+		t.Fatalf("merged hint capped = %t, %v", capped, err)
+	}
+}
+
+// A source that stays missing or of unverified ownership is read weekly; other failures stay daily.
+func TestLastingMissingSourceBacksOffWeekly(t *testing.T) {
+	for code, want := range map[string]time.Duration{
+		"github_not_found": 7 * 24 * time.Hour, "comment_parent_unverified": 7 * 24 * time.Hour,
+		"issue_repository_unverified": 7 * 24 * time.Hour, "issues_disabled": 7 * 24 * time.Hour, "internal_error": 24 * time.Hour,
+	} {
+		f := newFixture(t)
+		f.markAt(t, "issue:40", sourceTime)
+		for attempts, wantAt := range map[int]time.Duration{14: 24 * time.Hour, 15: want} {
+			f.exec(t, `UPDATE contribution_dirty_sources SET attempts = $1, retry_at = NULL`, attempts-1)
+			claimed := f.dirty(t, sourceTime.Add(time.Duration(attempts)*time.Hour))
+			if claimed == nil {
+				t.Fatalf("%s: nothing to claim at attempt %d", code, attempts)
+			}
+			if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
+				_, err := contributions.FailDirtySource(t.Context(), tx, claimed, code, false)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var wait time.Duration
+			if err := f.pool.QueryRow(t.Context(), `SELECT extract(epoch FROM retry_at - last_attempt_at)::bigint * 1000000000
+				FROM contribution_dirty_sources WHERE source_scope = 'issue:40'`).Scan(&wait); err != nil {
+				t.Fatal(err)
+			}
+			if wait != wantAt {
+				t.Fatalf("%s after %d failures waits %v, want %v", code, attempts, wait, wantAt)
+			}
+		}
 	}
 }

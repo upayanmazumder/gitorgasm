@@ -20,3 +20,17 @@ func (e *CheckpointError) Error() string { return e.msg }
 func checkpointf(format string, args ...any) error {
 	return &CheckpointError{msg: fmt.Sprintf(format, args...)}
 }
+
+// ParentRepositoryError reports a comment whose issue or pull request, or an issue itself, is not shown to be in the claimed repository.
+// Moved is set only when GitHub showed the parent in another repository by its ID; otherwise ownership is unknown.
+type ParentRepositoryError struct {
+	Scope string
+	Moved bool
+}
+
+func (e *ParentRepositoryError) Error() string {
+	if e.Moved {
+		return "github contributions: source " + e.Scope + " belongs to another repository"
+	}
+	return "github contributions: source " + e.Scope + " has an unverified parent repository"
+}
