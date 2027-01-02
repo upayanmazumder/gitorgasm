@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,30 +14,78 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy/tenancydb"
 )
 
-// UpsertInstallation mirrors an installation and its account.
+// UpsertInstallation mirrors an installation and its account from an authoritative installation read.
 func UpsertInstallation(ctx context.Context, q store.DBTX, inst *models.Installation) error {
+	p, err := installationParams(inst)
+	if err != nil {
+		return err
+	}
+	return queries.UpsertInstallation(ctx, q, p)
+}
+
+// PublishGrantedInstallation mirrors an installation found by a user's grant check without undoing a removal or suspension.
+func PublishGrantedInstallation(ctx context.Context, q store.DBTX, inst *models.Installation) error {
+	p, err := installationParams(inst)
+	if err != nil {
+		return err
+	}
+	return queries.PublishGrantedInstallation(ctx, q, tenancydb.PublishGrantedInstallationParams(p))
+}
+
+func installationParams(inst *models.Installation) (tenancydb.UpsertInstallationParams, error) {
 	if inst.Account == nil {
-		return errors.New("installation has no account")
+		return tenancydb.UpsertInstallationParams{}, errors.New("installation has no account")
 	}
 	perms := []byte("{}") // a nil map would marshal to JSON null, which the CHECK rejects
 	if inst.Permissions != nil {
 		var err error
 		if perms, err = json.Marshal(inst.Permissions); err != nil {
-			return err
+			return tenancydb.UpsertInstallationParams{}, err
 		}
 	}
 	events := []byte("[]")
 	if inst.Events != nil {
 		var err error
 		if events, err = json.Marshal(inst.Events); err != nil {
-			return err
+			return tenancydb.UpsertInstallationParams{}, err
 		}
 	}
-	return queries.UpsertInstallation(ctx, q, tenancydb.UpsertInstallationParams{
+	return tenancydb.UpsertInstallationParams{
 		AccountID: inst.Account.ID, Login: inst.Account.Name(), AccountType: inst.Account.Kind(),
 		AvatarUrl: inst.Account.AvatarURL, InstallationID: inst.ID, RepositorySelection: inst.RepositorySelection,
 		Permissions: perms, SuspendedAt: inst.SuspendedAt, Events: events,
-	})
+	}, nil
+}
+
+// InstallationRestriction is an installation's removal and suspension as last recorded.
+type InstallationRestriction struct {
+	DeletedAt   *time.Time
+	SuspendedAt *time.Time
+}
+
+// GetInstallationRestriction reads an installation's removal and suspension; a missing row has neither.
+func GetInstallationRestriction(ctx context.Context, q store.DBTX, installationID int64) (InstallationRestriction, error) {
+	row, err := queries.GetInstallationRestriction(ctx, q, installationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InstallationRestriction{}, nil
+	}
+	return InstallationRestriction(row), err
+}
+
+// RefreshSyncedInstallation mirrors a sync's installation read, lifting only the restriction seen before that read.
+func RefreshSyncedInstallation(ctx context.Context, q store.DBTX, inst *models.Installation, seen InstallationRestriction) (InstallationRestriction, error) {
+	p, err := installationParams(inst)
+	if err != nil {
+		return InstallationRestriction{}, err
+	}
+	if err := queries.RefreshSyncedInstallation(ctx, q, tenancydb.RefreshSyncedInstallationParams{
+		AccountID: p.AccountID, Login: p.Login, AccountType: p.AccountType, AvatarUrl: p.AvatarUrl,
+		InstallationID: p.InstallationID, RepositorySelection: p.RepositorySelection, Permissions: p.Permissions,
+		SuspendedAt: p.SuspendedAt, Events: p.Events, SeenSuspendedAt: seen.SuspendedAt, SeenDeletedAt: seen.DeletedAt,
+	}); err != nil {
+		return InstallationRestriction{}, err
+	}
+	return GetInstallationRestriction(ctx, q, inst.ID)
 }
 
 // SuspendInstallation marks a live installation suspended without touching any other field.
@@ -46,6 +95,7 @@ func SuspendInstallation(ctx context.Context, q store.DBTX, installationID int64
 
 // ReplaceUserInstallations removes stale grants while setting GitHub's current access list.
 func ReplaceUserInstallations(ctx context.Context, q store.DBTX, userID int64, installationIDs []int64) error {
+	installationIDs = slices.Sorted(slices.Values(installationIDs))
 	if err := queries.DeleteStaleUserInstallations(ctx, q, tenancydb.DeleteStaleUserInstallationsParams{
 		UserID: userID, InstallationIds: installationIDs,
 	}); err != nil {

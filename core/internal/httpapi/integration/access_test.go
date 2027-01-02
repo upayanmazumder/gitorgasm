@@ -21,6 +21,8 @@ type installationAccessFixture struct {
 	members   string
 	suspended bool
 	calls     int
+	// during runs while GitHub answers, after the handler read the stored installation.
+	during func()
 }
 
 func newAccessHarness(t *testing.T) (*harness, *installationAccessFixture) {
@@ -45,6 +47,9 @@ func newAccessHarness(t *testing.T) (*harness, *installationAccessFixture) {
 			w.WriteHeader(f.status)
 			_, _ = w.Write([]byte(`{"message":"private upstream message"}`))
 			return
+		}
+		if f.during != nil {
+			f.during()
 		}
 		var suspended any
 		if f.suspended {
@@ -151,5 +156,33 @@ func TestAccessOutageNeverReturnsCachedSuccessOrPrivateErrors(t *testing.T) {
 	var account int64
 	if err := h.pool.QueryRow(t.Context(), `SELECT account_id FROM installations WHERE github_id=10`).Scan(&account); err != nil || account != 100 {
 		t.Fatalf("account = %d (%v)", account, err)
+	}
+}
+
+func TestAccessReportsSuspensionRecordedDuringCheck(t *testing.T) {
+	h, f := newAccessHarness(t)
+	session := h.seedTenant(1, "acme", 100, 10)
+	f.mu.Lock()
+	f.during = func() {
+		if _, err := h.pool.Exec(t.Context(), `UPDATE installations SET suspended_at = '2026-10-01T00:00:00Z' WHERE github_id = 10`); err != nil {
+			t.Error(err)
+		}
+	}
+	f.mu.Unlock()
+	// GitHub answers without a suspension, but one was recorded while it answered.
+	rec := h.do("GET", "/v1/organizations/acme/access", session, nil, nil)
+	got := decode[struct {
+		Suspended    bool                     `json:"suspended"`
+		Capabilities permissions.Capabilities `json:"capabilities"`
+	}](t, rec)
+	if rec.Code != 200 || !got.Suspended || got.Capabilities != (permissions.Capabilities{}) {
+		t.Fatalf("access during a recorded suspension = %d %s", rec.Code, rec.Body)
+	}
+	var suspended bool
+	if err := h.pool.QueryRow(t.Context(), `SELECT suspended_at IS NOT NULL FROM installations WHERE github_id = 10`).Scan(&suspended); err != nil {
+		t.Fatal(err)
+	}
+	if !suspended {
+		t.Fatal("the suspension recorded during the check was not kept")
 	}
 }

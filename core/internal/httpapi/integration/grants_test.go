@@ -348,3 +348,97 @@ func TestExpiredUserTokenCannotReverifyGrants(t *testing.T) {
 		t.Fatalf("expired token = %d %s with %d GitHub calls", rec.Code, rec.Body, gh.calls())
 	}
 }
+
+// heldMembership pauses the membership answer for one organization until released.
+type heldMembership struct {
+	*fakeGitHub
+	org      string
+	reached  chan struct{}
+	released chan struct{}
+}
+
+func (h *heldMembership) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/user/memberships/orgs/"+h.org {
+		close(h.reached)
+		<-h.released
+	}
+	h.fakeGitHub.ServeHTTP(w, r)
+}
+
+// A grant check that confirmed access before an uninstall must not restore the installation when it publishes.
+func TestGrantRefreshKeepsALaterInstallationRemoval(t *testing.T) {
+	gh := &fakeGitHub{token: "alice-token", installs: "[" + orgInstallation(10, "acme", 100) + "]",
+		memberships: map[string]string{"acme": membershipJSON("acme", 100, "active", "member")}}
+	held := &heldMembership{fakeGitHub: gh, org: "acme", reached: make(chan struct{}), released: make(chan struct{})}
+	upstream := httptest.NewServer(held)
+	t.Cleanup(upstream.Close)
+	h := newHarnessWithGitHub(t, &config.GitHub{
+		APIBaseURL: upstream.URL, WebBaseURL: upstream.URL, InstallURL: upstream.URL + "/install",
+		OAuthCallback: appOrigin + "/api/v1/auth/callback", RequestTimeout: 10 * time.Second,
+	})
+	session := h.seedTenant(1, "acme", 100, 10, "repo")
+	h.sealSessionToken(session, "alice-token", nil)
+	h.ageGrants(session)
+
+	done := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodGet, "/v1/organizations/acme/repositories", nil)
+		req.AddCookie(&http.Cookie{Name: "__Host-gitorgasm_session", Value: session})
+		rec := httptest.NewRecorder()
+		h.srv.ServeHTTP(rec, req)
+		done <- rec.Code
+	}()
+	<-held.reached
+	if err := webhooks.NewSystem(h.system).RevokeInstallation(t.Context(), 10); err != nil {
+		close(held.released)
+		t.Fatal(err)
+	}
+	close(held.released)
+	if code := <-done; code != http.StatusNotFound {
+		t.Fatalf("request after removal = %d, want 404", code)
+	}
+
+	var deleted bool
+	if err := h.pool.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM installations WHERE github_id = 10`).Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted || h.grantCount() != 0 {
+		t.Fatalf("after publication deleted=%v grants=%d, want true and 0", deleted, h.grantCount())
+	}
+}
+
+// A grant check whose GitHub answer shows no suspension must not lift one that was recorded.
+func TestGrantRefreshNeverLiftsASuspension(t *testing.T) {
+	gh := &fakeGitHub{token: "alice-token", installs: "[" + orgInstallation(10, "acme", 100) + "]",
+		memberships: map[string]string{"acme": membershipJSON("acme", 100, "active", "member")}}
+	upstream := httptest.NewServer(gh)
+	t.Cleanup(upstream.Close)
+	h := newHarnessWithGitHub(t, &config.GitHub{
+		APIBaseURL: upstream.URL, WebBaseURL: upstream.URL, InstallURL: upstream.URL + "/install",
+		OAuthCallback: appOrigin + "/api/v1/auth/callback", RequestTimeout: 10 * time.Second,
+	})
+	session := h.seedTenant(1, "acme", 100, 10, "repo")
+	h.sealSessionToken(session, "alice-token", nil)
+	if _, err := h.pool.Exec(t.Context(), `UPDATE installations SET suspended_at = now() WHERE github_id = 10`); err != nil {
+		t.Fatal(err)
+	}
+	h.ageGrants(session)
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/organizations", nil)
+	req.AddCookie(&http.Cookie{Name: "__Host-gitorgasm_session", Value: session})
+	rec := httptest.NewRecorder()
+	h.srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"suspended":true`) {
+		t.Fatalf("organization list after grant check = %d %s, want acme still suspended", rec.Code, rec.Body)
+	}
+	var suspended bool
+	if err := h.pool.QueryRow(t.Context(), `SELECT suspended_at IS NOT NULL FROM installations WHERE github_id = 10`).Scan(&suspended); err != nil {
+		t.Fatal(err)
+	}
+	if !suspended {
+		t.Fatal("grant check lifted the recorded suspension")
+	}
+	if gh.calls() == 0 {
+		t.Fatal("grant check did not run")
+	}
+}

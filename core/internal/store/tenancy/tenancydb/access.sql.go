@@ -13,34 +13,44 @@ import (
 
 const storeLiveAccess = `-- name: StoreLiveAccess :one
 UPDATE installations i SET permissions = $1::jsonb, events = $2::jsonb,
-repository_selection = $3::text, suspended_at = $4::timestamptz,
+repository_selection = $3::text,
+suspended_at = CASE WHEN i.suspended_at IS NOT DISTINCT FROM $4::timestamptz
+	THEN $5::timestamptz ELSE greatest(i.suspended_at, $5::timestamptz) END,
 permissions_checked_at = now(), updated_at = now()
-FROM user_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = $5::bigint
-AND i.github_id = $6::bigint AND i.account_id = $7::bigint AND i.deleted_at IS NULL
-RETURNING i.permissions_checked_at
+FROM user_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = $6::bigint
+AND i.github_id = $7::bigint AND i.account_id = $8::bigint AND i.deleted_at IS NULL
+RETURNING i.permissions_checked_at, i.suspended_at
 `
 
 type StoreLiveAccessParams struct {
 	Permissions         json.RawMessage
 	Events              json.RawMessage
 	RepositorySelection string
+	SeenSuspendedAt     *time.Time
 	SuspendedAt         *time.Time
 	UserID              int64
 	InstallationID      int64
 	AccountID           int64
 }
 
-func (q *Queries) StoreLiveAccess(ctx context.Context, db DBTX, arg StoreLiveAccessParams) (*time.Time, error) {
+type StoreLiveAccessRow struct {
+	PermissionsCheckedAt *time.Time
+	SuspendedAt          *time.Time
+}
+
+// Only the suspension read before the GitHub request may be lifted; a newer one stays, and the later of two wins.
+func (q *Queries) StoreLiveAccess(ctx context.Context, db DBTX, arg StoreLiveAccessParams) (StoreLiveAccessRow, error) {
 	row := db.QueryRow(ctx, storeLiveAccess,
 		arg.Permissions,
 		arg.Events,
 		arg.RepositorySelection,
+		arg.SeenSuspendedAt,
 		arg.SuspendedAt,
 		arg.UserID,
 		arg.InstallationID,
 		arg.AccountID,
 	)
-	var permissions_checked_at *time.Time
-	err := row.Scan(&permissions_checked_at)
-	return permissions_checked_at, err
+	var i StoreLiveAccessRow
+	err := row.Scan(&i.PermissionsCheckedAt, &i.SuspendedAt)
+	return i, err
 }
