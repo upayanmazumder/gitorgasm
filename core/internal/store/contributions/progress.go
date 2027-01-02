@@ -146,6 +146,11 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 	if err != nil {
 		return err
 	}
+	if page.ResetCommits {
+		if err := queries.DeleteStagedCommits(ctx, tx, contributionsdb.DeleteStagedCommitsParams{RunID: runID, RepositoryID: repositoryID}); err != nil {
+			return err
+		}
+	}
 	for _, scope := range page.KeptScopes {
 		if !keptScope(scope) {
 			return fmt.Errorf("contributions: cannot keep scope %q", scope)

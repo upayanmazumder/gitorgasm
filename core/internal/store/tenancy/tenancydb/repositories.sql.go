@@ -57,33 +57,34 @@ func (q *Queries) FinishSync(ctx context.Context, db DBTX, arg FinishSyncParams)
 	return err
 }
 
-const listForksWithoutParent = `-- name: ListForksWithoutParent :many
-SELECT github_id, full_name FROM repositories
+const listForks = `-- name: ListForks :many
+SELECT github_id, full_name, (parent_full_name IS NOT NULL)::boolean AS resolved FROM repositories
 WHERE installation_id = $1::bigint AND github_id = ANY($2::bigint[])
-AND fork AND parent_full_name IS NULL
+AND fork
 ORDER BY github_id
 `
 
-type ListForksWithoutParentParams struct {
+type ListForksParams struct {
 	InstallationID int64
 	Ids            []int64
 }
 
-type ListForksWithoutParentRow struct {
+type ListForksRow struct {
 	GithubID int64
 	FullName string
+	Resolved bool
 }
 
-func (q *Queries) ListForksWithoutParent(ctx context.Context, db DBTX, arg ListForksWithoutParentParams) ([]ListForksWithoutParentRow, error) {
-	rows, err := db.Query(ctx, listForksWithoutParent, arg.InstallationID, arg.Ids)
+func (q *Queries) ListForks(ctx context.Context, db DBTX, arg ListForksParams) ([]ListForksRow, error) {
+	rows, err := db.Query(ctx, listForks, arg.InstallationID, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListForksWithoutParentRow{}
+	items := []ListForksRow{}
 	for rows.Next() {
-		var i ListForksWithoutParentRow
-		if err := rows.Scan(&i.GithubID, &i.FullName); err != nil {
+		var i ListForksRow
+		if err := rows.Scan(&i.GithubID, &i.FullName, &i.Resolved); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -317,6 +318,8 @@ const setRepositoryParent = `-- name: SetRepositoryParent :exec
 UPDATE repositories SET parent_full_name = $1::text,
 	parent_default_branch = NULLIF($2::text, '')
 WHERE installation_id = $3::bigint AND github_id = $4::bigint
+AND (parent_full_name IS DISTINCT FROM $1::text
+	OR parent_default_branch IS DISTINCT FROM NULLIF($2::text, ''))
 `
 
 type SetRepositoryParentParams struct {

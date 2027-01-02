@@ -119,6 +119,10 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Changing a repository's default branch now recounts its commits from the new branch's full
   history. Before, older commits from the old branch kept counting and older commits of the new
   branch were missed.
+- A fork's commits no longer stop counting when GitHub cannot compare the fork with its parent.
+  Gitorgasm keeps the commits it already counted and tries the fork again later. Each repository
+  sync also looks up every fork's parent again, so a renamed parent branch or a parent that became
+  visible is used from then on.
 - An issue or comment created moments before an update started is no longer skipped when the
   server clock runs a little behind GitHub.
 - Organizations with more than one page of repositories keep all of them when GitHub splits its

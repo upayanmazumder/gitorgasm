@@ -135,6 +135,20 @@ func (q *Queries) ClaimRunRepository(ctx context.Context, db DBTX, arg ClaimRunR
 	return i, err
 }
 
+const deleteStagedCommits = `-- name: DeleteStagedCommits :exec
+DELETE FROM staged_contributions WHERE run_id = $1 AND repository_id = $2 AND kind = 'commit'
+`
+
+type DeleteStagedCommitsParams struct {
+	RunID        int64
+	RepositoryID int64
+}
+
+func (q *Queries) DeleteStagedCommits(ctx context.Context, db DBTX, arg DeleteStagedCommitsParams) error {
+	_, err := db.Exec(ctx, deleteStagedCommits, arg.RunID, arg.RepositoryID)
+	return err
+}
+
 const deleteStagedRepository = `-- name: DeleteStagedRepository :exec
 DELETE FROM staged_contributions WHERE run_id = $1 AND repository_id = $2
 `

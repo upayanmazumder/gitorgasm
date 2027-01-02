@@ -84,6 +84,8 @@ type ContributionPage struct {
 	CommitDetails   []ContributionCommitDetail
 	CompletedScopes []string
 	CompletedKinds  []string
+	// ResetCommits drops the commits staged so far, before this page's facts are staged.
+	ResetCommits bool
 	// KeptScopes are sources this pass could not read; their published facts stay and their own source retries them.
 	KeptScopes []string
 	// RevalidateScopes are stored sources the pass could not find; each is confirmed by its own read.
