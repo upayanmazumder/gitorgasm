@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,5 +99,31 @@ func TestIncrementalDrainDoesNotWaitForAFarFutureHint(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "far ahead of the worker clock"); n != 1 {
 		t.Fatalf("skew logged %d times, want once:\n%s", n, logs.String())
+	}
+}
+
+// A hint that falls due between the drain's last claim and its wake lookup is either collected or woken, since
+// the lookup counts hints from the claim's window end. The clock moves one second on each read, and the hint is
+// placed at each second in turn, so one of them lands between the two reads.
+func TestIncrementalDrainWakesForAHintDueAfterItsLastClaim(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second)
+	for offset := range 16 {
+		fx := newFailureFixture(t)
+		hint := base.Add(time.Duration(offset) * time.Second)
+		fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprint(w, issueJSON(5005, 5, hint))
+		}
+		if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, "issue:5", hint, false, false); err != nil {
+			t.Fatal(err)
+		}
+		var reads atomic.Int64
+		clock := func() time.Time { return base.Add(time.Duration(reads.Add(1)-1) * time.Second) }
+		w := &incremental.Worker{Pool: fx.worker, GitHub: fx.gh, Now: clock}
+		if err := w.Work(t.Context(), &river.Job[queue.IngestIncremental]{Args: queue.IngestIncremental{InstallationID: instID}}); err != nil {
+			t.Fatalf("offset %d: drain: %v", offset, err)
+		}
+		if fx.issue5Gets.Load() == 0 && len(fx.queuedWakes(t)) == 0 {
+			t.Fatalf("offset %d: the hint was neither collected nor woken", offset)
+		}
 	}
 }

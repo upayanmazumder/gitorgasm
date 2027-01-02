@@ -110,15 +110,16 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last 
 			return river.JobSnooze(time.Second)
 		}
 		var source *contributions.DirtySource
+		claimedAt := w.Now().UTC()
 		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 			var err error
-			source, err = contributions.ClaimDirtySource(ctx, tx, id, w.Now().UTC())
+			source, err = contributions.ClaimDirtySource(ctx, tx, id, claimedAt)
 			return err
 		}); err != nil {
 			return err
 		}
 		if source == nil {
-			return w.wakeForRetry(ctx, conn, id)
+			return w.wakeForRetry(ctx, conn, id, claimedAt)
 		}
 		if source.HintLead > 0 && w.Log != nil {
 			// Logged once per claimed revision: the source is collected now rather than woken again.

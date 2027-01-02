@@ -130,7 +130,7 @@ func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contrib
 		if err != nil {
 			return err
 		}
-		if err := w.wakeForRetryTx(ctx, client, tx, source.InstallationID, false); err != nil || written == nil {
+		if err := w.wakeForRetryTx(ctx, client, tx, source.InstallationID, source.ClaimedAt, false); err != nil || written == nil {
 			return err
 		}
 		return w.wakeAt(ctx, client, tx, source.InstallationID, *written)
@@ -139,19 +139,20 @@ func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contrib
 
 // wakeForRetry queues one job for the earliest backed-off or future-hinted source unless a queued job
 // already runs by then. Quarantined sources wait for a new revision, which queues its own job.
-func (w *Worker) wakeForRetry(ctx context.Context, conn *pgxpool.Conn, id int64) error {
+func (w *Worker) wakeForRetry(ctx context.Context, conn *pgxpool.Conn, id int64, claimedAt time.Time) error {
 	client, err := execution.InsertClient(ctx, w.Pool)
 	if err != nil {
 		return err
 	}
 	return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		return w.wakeForRetryTx(ctx, client, tx, id, true)
+		return w.wakeForRetryTx(ctx, client, tx, id, claimedAt, true)
 	})
 }
 
 // wakeForRetryTx books the earliest retry, a future one within a minute after it; mid-drain (due false) a due retry is the running job's, covered on a crash by River's retry or the last-attempt continuation.
-func (w *Worker) wakeForRetryTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, due bool) error {
-	next, err := contributions.NextDirtyRetry(ctx, tx, id, w.Now().UTC())
+// A hint counts from claimedAt, the last claim's window end, since one that fell due after it was not claimed.
+func (w *Worker) wakeForRetryTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, claimedAt time.Time, due bool) error {
+	next, err := contributions.NextDirtyRetry(ctx, tx, id, claimedAt)
 	if err != nil || next == nil {
 		return err
 	}

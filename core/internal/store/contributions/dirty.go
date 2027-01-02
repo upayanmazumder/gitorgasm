@@ -25,7 +25,9 @@ type DirtySource struct {
 	FullHistory    bool
 	// HintLead is how far a newly claimed source's hint was ahead of the window end, from UncappedHintLead; otherwise 0.
 	HintLead time.Duration
-	Run      *ContributionRun
+	// ClaimedAt is the window end of the claim that returned the source; a later wake counts hints from it.
+	ClaimedAt time.Time
+	Run       *ContributionRun
 }
 
 // MaxHintLead caps how far past the database clock a written hint may be, so a wrong timestamp cannot hold
@@ -71,7 +73,7 @@ func ClaimDirtySource(ctx context.Context, tx pgx.Tx, installationID int64, now 
 	if err := queries.DeleteDirtySourcesOfDeletedRepositories(ctx, tx, installationID); err != nil {
 		return nil, err
 	}
-	d := &DirtySource{InstallationID: installationID, Run: &ContributionRun{InstallationID: installationID, InputVersion: InputVersion}}
+	d := &DirtySource{InstallationID: installationID, ClaimedAt: now, Run: &ContributionRun{InstallationID: installationID, InputVersion: InputVersion}}
 	open, err := queries.ClaimOpenDirtyRun(ctx, tx, installationID)
 	if err == nil {
 		d.Run.ID, d.RepositoryID, d.SourceScope, d.Revision = open.ID, deref(open.SourceRepositoryID), deref(open.SourceScope), deref(open.DirtyRevision)
@@ -236,9 +238,9 @@ func NoteDirtySourceAttempt(ctx context.Context, tx pgx.Tx, d *DirtySource, code
 }
 
 // NextDirtyRetry is the earliest wake for a backed-off source of a live repository, or for a hint that is
-// not before now and so waits for a later window; it can be in the past.
-func NextDirtyRetry(ctx context.Context, q store.DBTX, installationID int64, now time.Time) (*time.Time, error) {
-	wake, err := queries.NextDirtyRetry(ctx, q, contributionsdb.NextDirtyRetryParams{InstallationID: installationID, WindowEnd: now})
+// not before claimedAt, the window end of the last claim, and so waits for a later window; it can be in the past.
+func NextDirtyRetry(ctx context.Context, q store.DBTX, installationID int64, claimedAt time.Time) (*time.Time, error) {
+	wake, err := queries.NextDirtyRetry(ctx, q, contributionsdb.NextDirtyRetryParams{InstallationID: installationID, WindowEnd: claimedAt})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
