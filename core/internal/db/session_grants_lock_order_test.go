@@ -2,10 +2,13 @@ package db
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,8 +39,20 @@ func TestGrantMigrationWaitsForSignInHoldingUser(t *testing.T) {
 
 	migrated := make(chan error, 1)
 	go func() { migrated <- Migrate(ctx, pool, slog.New(slog.DiscardHandler)) }()
-	// The migration reaches a table lock that the open sign-in holds.
-	waitForMigrationLockWait(ctx, t, pool, signInPID, migrated)
+	// The migration reaches a table lock that the open sign-in holds: it waits for users and
+	// holds nothing on sessions, which the sign-in writes next.
+	waiter := waitForMigrationLockWait(ctx, t, pool, signInPID, migrated)
+	var waitsFor string
+	var holdsSessions bool
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT string_agg(relation::regclass::text, ',') FROM pg_locks WHERE pid = $1 AND NOT granted),
+		EXISTS (SELECT FROM pg_locks WHERE pid = $1 AND granted AND relation = 'public.sessions'::regclass)`, waiter).
+		Scan(&waitsFor, &holdsSessions); err != nil {
+		t.Fatal(err)
+	}
+	if waitsFor != "users" || holdsSessions {
+		t.Fatalf("migration waits for %q and holds sessions = %t; want it to wait for users before it locks sessions", waitsFor, holdsSessions)
+	}
 
 	if _, err := signIn.Exec(ctx, `INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at)
 		VALUES (decode(repeat('01', 32), 'hex'), $1, 1, '\x01', now() + interval '1 day')`, userID); err != nil {
@@ -98,9 +113,15 @@ func TestGrantMigrationYieldsToRefreshHoldingSession(t *testing.T) {
 	// The migration holds users and installations and waits for the session row's table.
 	waitForMigrationLockWait(ctx, t, pool, refreshPID, migrated)
 
+	// The migration ends its wait before PostgreSQL's deadlock check (deadlock_timeout, 1s),
+	// so the refresh's upsert goes on without that check choosing a victim.
+	started := time.Now()
 	if _, err := refresh.Exec(ctx, `INSERT INTO installations (github_id, account_id, repository_selection)
 		VALUES (10, 100, 'selected') ON CONFLICT (github_id) DO UPDATE SET repository_selection = EXCLUDED.repository_selection`); err != nil {
 		t.Fatalf("refresh installation upsert: %v", err)
+	}
+	if waited := time.Since(started); waited >= 900*time.Millisecond {
+		t.Fatalf("refresh upsert waited %s for the migration; want it released before the deadlock check", waited)
 	}
 	if err := refresh.Commit(ctx); err != nil {
 		t.Fatalf("refresh commit: %v", err)
@@ -119,18 +140,18 @@ func TestGrantMigrationYieldsToRefreshHoldingSession(t *testing.T) {
 	}
 }
 
-// waitForMigrationLockWait returns once a backend other than holder waits for a lock, and fails
-// if the migration ends first.
-func waitForMigrationLockWait(ctx context.Context, t *testing.T, pool *pgxpool.Pool, holder int, migrated <-chan error) {
+// waitForMigrationLockWait returns the pid of a backend other than holder once it waits for a
+// lock, and fails if the migration ends first.
+func waitForMigrationLockWait(ctx context.Context, t *testing.T, pool *pgxpool.Pool, holder int, migrated <-chan error) int {
 	t.Helper()
 	for {
-		var waiting bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock')`, holder).Scan(&waiting); err != nil {
+		var waiter *int
+		if err := pool.QueryRow(ctx, `SELECT min(pid) FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock'`, holder).Scan(&waiter); err != nil {
 			t.Fatal(err)
 		}
-		if waiting {
-			return
+		if waiter != nil {
+			return *waiter
 		}
 		select {
 		case err := <-migrated:
@@ -139,5 +160,17 @@ func waitForMigrationLockWait(ctx context.Context, t *testing.T, pool *pgxpool.P
 			t.Fatal(ctx.Err())
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+}
+
+// Migrate applies a migration again after a lock timeout or a deadlock, and after nothing else.
+func TestMigrateRetriesLockTimeoutsAndDeadlocks(t *testing.T) {
+	for code, want := range map[string]bool{"55P03": true, "40P01": true, "57014": false, "23505": false} {
+		if got := lockTimedOut(fmt.Errorf("apply: %w", &pgconn.PgError{Code: code})); got != want {
+			t.Errorf("retry after %s = %t, want %t", code, got, want)
+		}
+	}
+	if lockTimedOut(errors.New("other")) {
+		t.Error("retry after a non-PostgreSQL error")
 	}
 }

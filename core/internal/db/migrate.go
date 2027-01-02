@@ -118,8 +118,8 @@ func migrateApp(ctx context.Context, sqlDB *sql.DB, log *slog.Logger) error {
 		if !lockTimedOut(err) || attempt == lockTimeoutAttempts {
 			return fmt.Errorf("apply migrations: %w", err)
 		}
-		// A migration that gave up waiting for a table lock rolled back; it is tried again once other queries ran.
-		log.Warn("migration lock wait timed out; retrying", "attempt", attempt)
+		// A migration that gave up waiting for a table lock, or lost a deadlock, rolled back; it is tried again once other queries ran.
+		log.Warn("migration lock wait ended; retrying", "attempt", attempt)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
