@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
@@ -119,5 +120,81 @@ func TestConcurrentGrantRefreshesLockInstallationsInOneOrder(t *testing.T) {
 		if err := <-results; err != nil {
 			t.Fatalf("concurrent grant refresh failed: %v", err)
 		}
+	}
+}
+
+// auditAsUser records an audit event with the user as actor, as a request does after its own writes.
+func auditAsUser(t *testing.T, tx pgx.Tx, userID int64) error {
+	t.Helper()
+	if _, err := tx.Exec(t.Context(), `INSERT INTO audit_events (actor_user_id, action) VALUES ($1, 'test.audit')`, userID); err != nil {
+		return err
+	}
+	return tx.Commit(t.Context())
+}
+
+func TestGrantRefreshLetsSameUserRequestAuditWhileItWaits(t *testing.T) {
+	owner := testdb.New(t)
+	ctx := t.Context()
+	userID := seedGrantUser(t, owner, 1, "session-a")
+	system := identity.NewSystem(testdb.System(t, owner))
+	acme := grantInstallation(10, 100, "acme")
+	if err := system.RefreshGrants(ctx, userID, sessionHash("session-a"), []models.Installation{acme}); err != nil {
+		t.Fatal(err)
+	}
+	// Another request of the same user holds the default preset, as activating a preset does.
+	request, err := owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = request.Rollback(t.Context()) }()
+	if _, err := request.Exec(ctx, `UPDATE scoring_presets SET updated_at = now() WHERE installation_id = 10 AND name = 'Default'`); err != nil {
+		t.Fatal(err)
+	}
+	refreshed := make(chan error, 1)
+	go func() {
+		refreshed <- system.RefreshGrants(ctx, userID, sessionHash("session-a"), []models.Installation{acme})
+	}()
+	waitForLockWaits(t, owner, 1)
+	if err := auditAsUser(t, request, userID); err != nil {
+		t.Fatalf("audit by the same user during a grant refresh: %v", err)
+	}
+	if err := <-refreshed; err != nil {
+		t.Fatalf("grant refresh: %v", err)
+	}
+}
+
+func TestRevocationLetsSameUserRequestAuditWhileItWaits(t *testing.T) {
+	owner := testdb.New(t)
+	ctx := t.Context()
+	userID := seedGrantUser(t, owner, 1, "session-a")
+	if _, err := InsertWebhookDelivery(ctx, owner, WebhookDelivery{
+		DeliveryID: "delivery-1", Event: "github_app_authorization", Payload: []byte(`{}`), ReceivedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Another request of the same user holds its session row, as a grant check does.
+	request, err := owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = request.Rollback(t.Context()) }()
+	if _, err := request.Exec(ctx, `UPDATE sessions SET grants_verified_at = now() WHERE id_hash = $1`, sessionHash("session-a")); err != nil {
+		t.Fatal(err)
+	}
+	revoked := make(chan error, 1)
+	go func() { revoked <- NewSystem(testdb.System(t, owner)).RevokeGitHubUser(ctx, "delivery-1", 1) }()
+	waitForLockWaits(t, owner, 1)
+	if err := auditAsUser(t, request, userID); err != nil {
+		t.Fatalf("audit by the same user during a revocation: %v", err)
+	}
+	if err := <-revoked; err != nil {
+		t.Fatalf("revocation: %v", err)
+	}
+	var sessions int
+	if err := owner.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE user_id = $1`, userID).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 {
+		t.Fatalf("revocation left %d sessions", sessions)
 	}
 }

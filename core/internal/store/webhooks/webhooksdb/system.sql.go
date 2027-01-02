@@ -92,7 +92,7 @@ func (q *Queries) InsertInstallationIfAbsent(ctx context.Context, db DBTX, arg I
 }
 
 const lockGitHubUser = `-- name: LockGitHubUser :exec
-SELECT id FROM users WHERE github_id = $1 FOR UPDATE
+SELECT id FROM users WHERE github_id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockGitHubUser(ctx context.Context, db DBTX, githubID int64) error {

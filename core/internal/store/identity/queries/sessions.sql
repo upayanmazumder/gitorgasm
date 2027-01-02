@@ -32,5 +32,5 @@ DELETE FROM sessions WHERE id_hash = sqlc.arg(id_hash) AND user_id = sqlc.arg(us
 UPDATE sessions SET grants_verified_at = now() WHERE id_hash = sqlc.arg(id_hash) AND expires_at > now();
 
 -- name: LockUser :exec
--- Every writer of a user's sessions and grants takes this row lock first.
-SELECT id FROM users WHERE id = sqlc.arg(id) FOR UPDATE;
+-- Every writer of a user's sessions and grants takes this row lock first; it still admits foreign key checks.
+SELECT id FROM users WHERE id = sqlc.arg(id) FOR NO KEY UPDATE;

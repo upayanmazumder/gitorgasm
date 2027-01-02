@@ -68,10 +68,10 @@ func (q *Queries) DeleteUserSession(ctx context.Context, db DBTX, arg DeleteUser
 }
 
 const lockUser = `-- name: LockUser :exec
-SELECT id FROM users WHERE id = $1 FOR UPDATE
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
 `
 
-// Every writer of a user's sessions and grants takes this row lock first.
+// Every writer of a user's sessions and grants takes this row lock first; it still admits foreign key checks.
 func (q *Queries) LockUser(ctx context.Context, db DBTX, id int64) error {
 	_, err := db.Exec(ctx, lockUser, id)
 	return err
