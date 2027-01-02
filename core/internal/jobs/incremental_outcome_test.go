@@ -458,6 +458,7 @@ func TestIncrementalGoneIssueNeedsIssuesOnAroundItsAnswer(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api","has_issues":%v}`, apiRepoID, on)
 			}
 			fx.markQueued(t)
+			fx.holdGone(t, "issue:5", "61 minutes")
 			fx.publishedEvent(t, "kept", "issue:5")
 			if err := fx.work(t); err != nil {
 				t.Fatalf("drain = %v", err)
@@ -518,6 +519,7 @@ func TestIncrementalGoneIssueWithAFailedBudgetWriteKeepsItsEvents(t *testing.T) 
 		gone(w, r)
 	}
 	fx.markQueued(t)
+	fx.holdGone(t, "issue:5", "61 minutes")
 	fx.publishedEvent(t, "kept", "issue:5")
 	fx.gh.SetInstallationRequestBudget(budget)
 	if err := fx.work(t); !errors.Is(err, context.DeadlineExceeded) {
@@ -529,7 +531,83 @@ func TestIncrementalGoneIssueWithAFailedBudgetWriteKeepsItsEvents(t *testing.T) 
 	if !fx.hasEvent(t, "kept") {
 		t.Fatal("the issue's events were removed on an answer whose budget was not recorded")
 	}
-	if s := fx.state(t, "issue:5"); s == nil || s.RetryAt != nil || s.Attempts != 0 {
-		t.Fatalf("source state = %+v, want no failure recorded", s)
+	if s := fx.state(t, "issue:5"); s == nil || s.Attempts != 1 || s.Code == nil || *s.Code != "gone_unconfirmed" {
+		t.Fatalf("source state = %+v, want the earlier 410 kept and no failure recorded", s)
+	}
+}
+
+// holdGone records that the source's current revision got a confirmed 410 ago, and makes it due again.
+func (fx *failureFixture) holdGone(t *testing.T, scope, ago string) {
+	t.Helper()
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET attempts = 1, last_error_code = 'gone_unconfirmed',
+		last_attempt_at = now() - $1::interval, retry_at = now() - interval '1 second' WHERE source_scope = $2`, ago, scope); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A daily pass reads only recent activity, so an issue is retired only when two attempts at least an hour apart each
+// read a 410 while the repository reports issues on; any other answer keeps its events.
+func TestIncrementalGoneIssueRetiresOnlyAfterTwoAttemptsAnHourApart(t *testing.T) {
+	gone := answer(http.StatusGone, `{"message":"This issue was deleted"}`)
+	for _, tc := range []struct {
+		name    string
+		held    string // age of an earlier confirmed 410, empty for none
+		issues  bool   // has_issues of every repos/get
+		second  http.HandlerFunc
+		retired bool
+		code    string
+	}{
+		{"first 410", "", true, gone, false, "gone_unconfirmed"},
+		{"second 410 an hour later", "61 minutes", true, gone, true, ""},
+		{"second 410 within the hour", "30 minutes", true, gone, false, "gone_unconfirmed"},
+		{"second 410 with issues off", "61 minutes", false, gone, false, "issues_disabled"},
+		{"second attempt finds the issue", "61 minutes", true, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+		}, false, "gone_differs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			var reads atomic.Int32
+			fx.issue5 = func(w http.ResponseWriter, r *http.Request) {
+				if reads.Add(1) == 1 {
+					gone(w, r)
+					return
+				}
+				tc.second(w, r)
+			}
+			fx.routes["/repos/acme/api"] = func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api","has_issues":%v}`, apiRepoID, tc.issues)
+			}
+			fx.markQueued(t)
+			if tc.held != "" {
+				fx.holdGone(t, "issue:5", tc.held)
+			}
+			fx.publishedEvent(t, "kept", "issue:5")
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain = %v", err)
+			}
+			if fx.hasEvent(t, "kept") == tc.retired || !fx.published(t, "issue:8") {
+				t.Fatalf("events kept = %v, want retired %v; healthy published %v", fx.hasEvent(t, "kept"), tc.retired, fx.published(t, "issue:8"))
+			}
+			s := fx.state(t, "issue:5")
+			if tc.retired {
+				if s != nil {
+					t.Fatalf("source state = %+v, want it acknowledged", s)
+				}
+				return
+			}
+			if s == nil || s.Quarantined || s.RetryAt == nil || s.Code == nil || *s.Code != tc.code {
+				t.Fatalf("source state = %+v, want a backoff with %s", s, tc.code)
+			}
+			if tc.code == "gone_unconfirmed" {
+				// The repeat read must come an hour later, not after the daily backoff of a source that failed often.
+				if wait := time.Until(*s.RetryAt); wait < 59*time.Minute || wait > 61*time.Minute {
+					t.Fatalf("retry in %v, want one hour", wait)
+				}
+				if wakes := fx.queuedWakes(t); len(wakes) != 1 || wakes[0].Sub(*s.RetryAt).Abs() > time.Second {
+					t.Fatalf("wakes = %v, want one at %v", wakes, *s.RetryAt)
+				}
+			}
+		})
 	}
 }

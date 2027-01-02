@@ -146,9 +146,22 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	return false, err
 }
 
-// confirmIssueGone accepts an issue's 410 as a deletion only if a second 410 falls between two repository reads
-// that both report issues on: issues/get also answers 410 while the owner has issues turned off, which can be undone.
+// goneHold is the code of an issue whose 410 waits for a repeat an hour later.
+const goneHold = "gone_unconfirmed"
+
+// confirmIssueGone accepts an issue's 410 as a deletion only if two attempts at least an hour apart each read a second
+// 410 between two repository reads that report issues on: issues/get also answers 410 while issues are off, and a
+// daily pass reads only recent activity, so events removed by mistake would not come back.
 func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fetchCtx context.Context, owner, name string) (bool, error) {
+	// Read before this attempt's answers, so the earlier 410 precedes each of them by at least the hour.
+	var held bool
+	if err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
+		var err error
+		held, err = contributions.DirtySourceHeldAnHour(ctx, tx, source, goneHold)
+		return err
+	}); err != nil {
+		return false, err
+	}
 	issuesOn := func() (bool, error) {
 		issues, err := w.repositoryAccess(fetchCtx, source, owner, name)
 		if err != nil {
@@ -173,14 +186,23 @@ func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, sourc
 	if apiErr, ok := errors.AsType[*github.APIError](err); !ok || apiErr.Operation != directSourceOperation(source.SourceScope) || apiErr.Status != http.StatusGone {
 		if err == nil || (ok && missingStatus(apiErr.Status)) {
 			// The second answer differs from the first, so the events stay and the source is read again later.
-			return false, w.preserveSource(ctx, conn, source, "gone_unconfirmed")
+			return false, w.preserveSource(ctx, conn, source, "gone_differs")
 		}
 		return false, err
 	}
 	if on, err := issuesOn(); !on {
 		return false, err
 	}
-	return true, nil
+	if held {
+		return true, nil
+	}
+	// The first confirmed 410 keeps the events and asks again in an hour.
+	if err := w.settle(ctx, conn, source, func(tx pgx.Tx) (*time.Time, error) {
+		return contributions.HoldDirtySource(ctx, tx, source, goneHold)
+	}); err != nil {
+		return false, err
+	}
+	return false, errSourceDeferred
 }
 
 func missingStatus(status int) bool {
