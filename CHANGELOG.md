@@ -121,6 +121,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - An issue moved to another repository, and its comments, no longer count for the old repository,
   also when the new repository is not shared with Gitorgasm. An issue or comment whose new place
   cannot be confirmed keeps counting until it can.
+- Scores no longer stay marked as updating because of an issue or comment that GitHub does not show
+  right now, or whose deletion GitHub does not confirm. It keeps counting and is checked again later.
 - A score request must be one JSON object. An oversized score request now says it is too large
   instead of calling the filters invalid.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"
