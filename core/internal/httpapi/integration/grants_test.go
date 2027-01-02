@@ -30,6 +30,7 @@ type fakeGitHub struct {
 	memberships   map[string]string // org login -> membership JSON; a missing org answers 404
 	forbidden     map[string]bool   // org login -> 403
 	installsCode  int               // non-zero replaces the GET /user/installations answer
+	installsNext  string            // when set, page 1 links to a page 2 with this body
 	installsCalls int
 	token         string
 }
@@ -71,6 +72,13 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.installsCode)
 			_, _ = w.Write([]byte(`{"message":"upstream-private-detail"}`))
 			return
+		}
+		if f.installsNext != "" {
+			if r.URL.Query().Get("page") == "2" {
+				_, _ = w.Write([]byte(f.installsNext))
+				return
+			}
+			w.Header().Set("Link", `<http://`+r.Host+`/user/installations?per_page=100&page=2>; rel="next"`)
 		}
 		_, _ = w.Write([]byte(`{"total_count":0,"installations":` + f.installs + `}`))
 	case strings.HasPrefix(r.URL.Path, "/user/memberships/orgs/"):
@@ -332,6 +340,41 @@ func TestFailedReverificationNeverServesStaleGrants(t *testing.T) {
 	}
 	if rec := h.do("GET", "/v1/me", session, nil, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("session after revoked token = %d, want 401", rec.Code)
+	}
+}
+
+func TestMalformedInstallationPageKeepsGrants(t *testing.T) {
+	gh := &fakeGitHub{token: "alice-token", installs: "[" + orgInstallation(10, "acme", 100) + "]",
+		memberships: map[string]string{
+			"acme": membershipJSON("acme", 100, "active", "member"),
+			"beta": membershipJSON("beta", 200, "active", "member"),
+		}}
+	h := newGrantHarness(t, gh)
+	h.seedTenant(1, "beta", 200, 20, "tool")
+	session := h.seedTenant(1, "acme", 100, 10, "repo")
+	h.exec(`INSERT INTO user_installations (user_id, installation_id) SELECT id, 20 FROM users WHERE github_id = 1`)
+	h.sealSessionToken(session, "alice-token", nil)
+
+	// The second page omits its required installation list: that is not proof of an empty page.
+	for _, body := range []string{`{"total_count":2}`, `{"total_count":2,"installations":null}`} {
+		gh.set(func() { gh.installsNext = body })
+		h.ageGrants(session)
+		if rec := h.do("GET", "/v1/organizations/beta/repositories", session, nil, nil); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("malformed page %s = %d %s, want 503", body, rec.Code, rec.Body)
+		}
+		if h.grantCount() != 2 {
+			t.Fatalf("grants after malformed page %s = %d, want both kept", body, h.grantCount())
+		}
+	}
+
+	gh.set(func() {
+		gh.installsNext = `{"total_count":2,"installations":[` + orgInstallation(20, "beta", 200) + `]}`
+	})
+	if rec := h.do("GET", "/v1/organizations/beta/repositories", session, nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("healthy verification = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if h.grantCount() != 2 {
+		t.Fatalf("grants after healthy verification = %d, want 2", h.grantCount())
 	}
 }
 

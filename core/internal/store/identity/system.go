@@ -96,10 +96,7 @@ func (s *System) PublishOAuth(ctx context.Context, user *models.User, installati
 			}
 		}
 		for _, id := range ids {
-			if err := tenancy.SyncRequested(ctx, tx, id); err != nil {
-				return err
-			}
-			if _, err := jobs.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, nil); err != nil {
+			if _, _, err := tenancy.EnqueueSync(ctx, tx, jobs, queue.SyncInstallation{InstallationID: id}); err != nil {
 				return err
 			}
 		}

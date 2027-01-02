@@ -97,7 +97,7 @@ Not in one transaction (**Verified**, `jobs/sync` `Worker.Work`):
 **Verified** (`jobs/jobs.go` package comment): "Package jobs uses River's transactional outbox for durable PostgreSQL-backed work." A job is committed atomically with the data change that caused it.
 
 - A job row exists if and only if its cause committed. No separate outbox table and no relay process exist.
-- Dedupe: sync and webhook argument types in `internal/jobs/queue` use `UniqueOpts{ByArgs: true}`. A second insert while a matching job is pending returns `UniqueSkippedAsDuplicate`. `requestSync` returns this as `duplicate: true`.
+- Dedupe: `tenancy.EnqueueSync` and `people.EnqueueSync` lock a matching job that has not started yet and join it; otherwise they insert one. A running pass never absorbs a request, because it may already have read the changed page. The sync endpoint returns a joined job as `duplicate: true`. Webhook deliveries stay unique by delivery id.
 - Retry policy: `sync_installation` has `MaxAttempts: 8` and a 15-minute timeout. `process_webhook` has `MaxAttempts: 10`. Rate limits snooze the job. 401, 403, and other 4xx cancel it (`internal/jobs/internal/execution`).
 - **Alternative considered**: NATS JetStream as an event bus. Rejected: a second stateful system for no current consumer (decisions item 4).
 

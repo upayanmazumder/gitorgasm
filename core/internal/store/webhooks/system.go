@@ -107,10 +107,7 @@ func (s *System) BootstrapInstallation(ctx context.Context, installation *models
 		if err := tenancy.UpsertInstallation(ctx, tx, installation); err != nil {
 			return err
 		}
-		if err := tenancy.SyncRequested(ctx, tx, installation.ID); err != nil {
-			return err
-		}
-		_, err = jobs.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: installation.ID}, nil)
+		_, _, err = tenancy.EnqueueSync(ctx, tx, jobs, queue.SyncInstallation{InstallationID: installation.ID})
 		return err
 	})
 	if errors.Is(err, errInstallationExists) {

@@ -142,7 +142,7 @@ func TestCompleteTeamScoresAndMembershipOnlyRescore(t *testing.T) {
 	}
 	// Republish only the directory: Bob leaves engineering. Contributor inputs and
 	// full-history coverage remain unchanged while the team generation advances.
-	directory, err := people.StartRun(ctx, h.pool, 10, end.Add(time.Hour))
+	directory, err := people.StartRun(ctx, h.pool, 10, end.Add(time.Hour), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

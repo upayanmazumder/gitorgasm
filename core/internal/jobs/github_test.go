@@ -26,6 +26,7 @@ type fakeGitHub struct {
 	key                *rsa.PrivateKey
 	rateLimitPage      int // when > 0, this repository page answers with a primary rate limit
 	gone               bool
+	missing            atomic.Bool // the installation endpoint answers 404 until cleared
 	installationStatus int
 	installationDown   atomic.Bool  // the installation endpoint answers 502
 	suspended          atomic.Bool  // the installation endpoint reports it suspended
@@ -36,7 +37,17 @@ type fakeGitHub struct {
 	mu                 sync.Mutex
 	repoStatus         map[string]int // per repository commits status override, for example 404 or 403
 	commitCalls        map[string]int
-	duringRead         func() // runs while the installation read is in flight
+	// listing, when set, answers listing number (from 1) and page with a JSON body; "" answers 502.
+	listing func(call int32, page int) (body string, hasNext bool)
+	// installedAt maps a full name to the installation GET /repos/{owner}/{repo}/installation reports; others are 404.
+	installedAt map[string]int64
+	// lookupStatus answers the lookup of a full name with this status; lookupRedirect redirects it there.
+	lookupStatus   map[string]int
+	lookupRedirect map[string]string
+	lookupHang     map[string]bool // the lookup of a full name answers only when the request is cancelled
+	lookups        atomic.Int32    // calls to GET /repos/{owner}/{repo}/installation
+	listings       atomic.Int32    // repository listings started (first-page requests)
+	duringRead     func()          // runs while the installation read is in flight
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -57,7 +68,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if f.gone {
+		if f.gone || f.missing.Load() {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
 			return
@@ -100,6 +111,23 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		if pageNo == 0 {
 			pageNo = 1
 		}
+		if pageNo == 1 {
+			f.listings.Add(1)
+		}
+		call := f.listings.Load()
+		if f.listing != nil {
+			body, hasNext := f.listing(call, pageNo)
+			if body == "" {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{"message":"private listing failure"}`))
+				return
+			}
+			if hasNext {
+				w.Header().Set("Link", `<http://`+r.Host+`/installation/repositories?per_page=100&page=`+strconv.Itoa(pageNo+1)+`>; rel="next"`)
+			}
+			_, _ = w.Write([]byte(body))
+			return
+		}
 		if pageNo == f.rateLimitPage {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(2*time.Minute).Unix(), 10))
@@ -121,6 +149,38 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			w.Header().Set("Link", `<`+next+`>; rel="next", <`+next+`>; rel="last"`)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 3, "repository_selection": "all", "repositories": repos})
+	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/installation", func(w http.ResponseWriter, r *http.Request) {
+		if !appAuth(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		f.lookups.Add(1)
+		fullName := r.PathValue("owner") + "/" + r.PathValue("repo")
+		f.mu.Lock()
+		installed, ok := f.installedAt[fullName]
+		status, redirect := f.lookupStatus[fullName], f.lookupRedirect[fullName]
+		hang := f.lookupHang[fullName]
+		f.mu.Unlock()
+		if hang {
+			<-r.Context().Done()
+			return
+		}
+		if redirect != "" {
+			http.Redirect(w, r, redirect, http.StatusMovedPermanently)
+			return
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"message":"lookup refused"}`))
+			return
+		}
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%d,"repository_selection":"selected","account":{"id":100,"login":"acme","type":"Organization"}}`, installed)
 	})
 	if f.contributions {
 		mux.HandleFunc("GET /repos/{owner}/{repo}/commits", func(w http.ResponseWriter, r *http.Request) {

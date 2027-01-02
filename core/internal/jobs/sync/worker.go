@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,16 @@ type Worker struct {
 		RevokeInstallation(context.Context, int64) error
 	}
 	Now func() time.Time
+	Log *slog.Logger
+	// LookupTimeout bounds one repository installation lookup; zero means removalLookupTimeout.
+	LookupTimeout time.Duration
+}
+
+func (w *Worker) log() *slog.Logger {
+	if w.Log == nil {
+		return slog.Default()
+	}
+	return w.Log
 }
 
 func (w *Worker) Timeout(*river.Job[queue.SyncInstallation]) time.Duration { return 15 * time.Minute }
@@ -43,8 +54,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.SyncInstallation
 			}
 		}
 		// Direct calls without a River row (tests, recovery paths) count as non-final attempts.
+		attempt := 1
+		if job.JobRow != nil {
+			attempt = job.Attempt
+		}
 		lastAttempt := job.JobRow != nil && job.Attempt >= job.MaxAttempts
-		return w.sync(ctx, conn, job.Args.InstallationID, lastAttempt)
+		return w.sync(ctx, conn, job.Args.InstallationID, attempt, lastAttempt)
 	})
 }
 
@@ -66,7 +81,7 @@ func (w *Worker) refreshCovered(ctx context.Context, conn *pgxpool.Conn, id int6
 
 // sync runs one pass. lastAttempt lets a transient failure notify members only when River will not
 // retry it.
-func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAttempt bool) (result error) {
+func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt int, lastAttempt bool) (result error) {
 	started := time.Now().UTC()
 	if w.Now != nil {
 		started = w.Now().UTC()
@@ -136,7 +151,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAtt
 			return err
 		}
 		// GitHub showed the installation live but a suspension recorded during the read was kept.
-		// A pass in the next unique period re-reads it, since a request made while this job runs is absorbed.
+		// Another pass re-reads it shortly, also if the request that recorded it queued none.
 		return w.recheckAfterRun(ctx, tx, id)
 	}); err != nil {
 		return err
@@ -155,19 +170,27 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAtt
 		return err
 	}
 	var delta tenancy.RepositorySyncDelta
-	err = w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
+	complete, err := w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
 		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, page)
 	})
+	var keep []int64
+	if err == nil {
+		if !complete {
+			// GitHub can count repositories it does not list; confirmRemovals keeps only those the lookup still reports.
+			w.log().WarnContext(ctx, "repository list shorter than its total", "installation_id", id, "listed", seen)
+		}
+		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta)
+	}
 	if err != nil {
 		code = execution.GitHubFailureCode(err)
 		return execution.RetryDecision(err)
 	}
-	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen)
+	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen, keep)
 	finished = result == nil
 	return result
 }
 
-// recheckAfterRun schedules another pass outside the running job's unique period.
+// recheckAfterRun schedules another pass a minute after this one.
 func (w *Worker) recheckAfterRun(ctx context.Context, tx pgx.Tx, id int64) error {
 	client, err := execution.InsertClient(ctx, w.Pool)
 	if err != nil {

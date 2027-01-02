@@ -62,6 +62,20 @@ Rules that `node scripts/changelog.mjs check` enforces:
   it could show the dates of newer activity that was not scored yet.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
+- A repository sync no longer marks a repository as removed when GitHub's repository list changes
+  or comes back incomplete during the sync. Gitorgasm first asks GitHub about each missing
+  repository and reads the list again, and it retries the sync when it cannot yet confirm a removal.
+  A repository that stays missing from an incomplete list is removed after a day. After a few
+  retries, a repository that GitHub keeps failing to answer for no longer holds back the removal of
+  the others.
+- A repository, member or team change that GitHub reports while a sync is running is no longer
+  missed. Gitorgasm syncs again after the running sync.
+- An unreadable teams or members list from GitHub no longer removes teams from member views and
+  scores. The people sync retries instead.
+- Score boards show a renamed repository's new name even when the sync that saw the rename failed
+  on a later page.
+- Your organization access stays in place when GitHub returns an incomplete list of your
+  installations. You see a "retry later" message instead of losing organizations.
 - One GitHub item that cannot be read no longer stops score updates for the rest of your
   organization. It is retried later, and everything else keeps updating. Its activity stays in your
   scores until GitHub confirms that it was deleted.
