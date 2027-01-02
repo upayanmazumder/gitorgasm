@@ -66,6 +66,8 @@ func OutcomeMessage(code string) string {
 		return "This account is not a GitHub user."
 	case "team_not_found":
 		return "The selected team could not be found."
+	case "team_or_user_not_found":
+		return "GitHub could not find the selected team or the user."
 	case "github_reauthentication_required":
 		return "Sign in with GitHub again before submitting another operation."
 	case "not_owner":
