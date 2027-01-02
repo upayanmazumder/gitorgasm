@@ -57,9 +57,9 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 			unresolved[c.ID] = false
 		}
 	}
-	if len(unresolved) == 0 {
-		return nil, nil
-	}
+	// A lookup by name can miss a renamed repository whose old name is reused, so the listing runs for every candidate.
+	// It runs with a fresh token, so a token minted before a repository change cannot shorten it.
+	w.GitHub.ForgetInstallation(id)
 	pending := make(map[int64]struct{}, len(candidates))
 	for _, c := range candidates {
 		pending[c.ID] = struct{}{}

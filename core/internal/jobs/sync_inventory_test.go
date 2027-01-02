@@ -145,6 +145,30 @@ func TestSyncConfirmsRemovalsBeforeTombstoning(t *testing.T) {
 	}
 }
 
+func TestSyncKeepsRenamedRepositoryWhoseOldNameIsReused(t *testing.T) {
+	api, web := listedRepo{100, "api"}, listedRepo{101, "web"}
+	// The first listing skipped it, and its old name now belongs to a repository the app cannot see.
+	f := &fakeGitHub{}
+	f.listing = func(call int32, _ int) (string, bool) {
+		if call == 1 {
+			return repoPage(t, 3, api, web), false
+		}
+		return repoPage(t, 3, api, listedRepo{200, "infra-new"}, web), false
+	}
+	pool, gh := setup(t, f)
+	seedLive(t, pool, api, web, listedRepo{200, "infra"})
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra-new,web" {
+		t.Fatalf("active repos = %v, want the renamed repository kept under its new name", got)
+	}
+	// The confirming listing uses a token minted for it.
+	if n := f.tokenMints.Load(); n != 2 {
+		t.Fatalf("token mints = %d, want a fresh token for the confirming listing", n)
+	}
+}
+
 func TestSyncConfirmsManyRemovalsWithOneListing(t *testing.T) {
 	stale := make([]listedRepo, 0, 31)
 	for i := range 31 {

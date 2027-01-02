@@ -57,6 +57,7 @@ func TestSyncMirrorsRepositoriesAndTombstonesRemoved(t *testing.T) {
 	}
 
 	// A second run is idempotent and reuses the cached installation token.
+	mints := f.tokenMints.Load()
 	if err := work(t, w); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
@@ -66,8 +67,8 @@ func TestSyncMirrorsRepositoriesAndTombstonesRemoved(t *testing.T) {
 	if got := notifyJobs(t, pool, "org_repositories_changed"); len(got) != 1 {
 		t.Fatalf("an unchanged pass notified again: %v", got)
 	}
-	if n := f.tokenMints.Load(); n != 1 {
-		t.Fatalf("token mints = %d, want 1", n)
+	if n := f.tokenMints.Load(); n != mints {
+		t.Fatalf("token mints = %d, want the cached %d", n, mints)
 	}
 }
 
