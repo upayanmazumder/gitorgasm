@@ -94,7 +94,7 @@ func recoverCollection(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.
 	if err != nil || !contributions.NeedsRebuild(last) {
 		return err
 	}
-	return execution.RequestFullPass(ctx, tx, client, id, time.Time{}, nil)
+	return execution.RequestFullPass(ctx, tx, client, id, time.Time{}, nil, false)
 }
 
 // recoverDrain queues an incremental drain for claimable sources that have no live job: River can discard

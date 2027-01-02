@@ -44,6 +44,19 @@ func LockPendingResumeJobs(ctx context.Context, tx pgx.Tx, installationID int64,
 	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
+// ForgetBlockedSince drops the block's start from every queued full pass of the installation, so a resume
+// coordinator counts its next block from then instead of backing off. Rows River is claiming are skipped.
+func ForgetBlockedSince(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string) error {
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	_, err := tx.Exec(ctx, `UPDATE river_job j SET args = j.args - 'blocked_since'
+		FROM (SELECT id FROM river_job WHERE kind = $2 AND queue = $3
+			AND args @> jsonb_build_object('installation_id', $1::bigint)
+			AND state IN ('available', 'scheduled', 'retryable') AND args ? 'blocked_since'
+			ORDER BY id FOR UPDATE SKIP LOCKED) w
+		WHERE j.id = w.id`, installationID, kind, queueName)
+	return err
+}
+
 // LockQueuedIngestionJobBy holds a queued job of kind for the installation until the requesting transaction
 // commits. It counts only jobs that become runnable no later than by and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
 // The lock lasts until commit, so call it last in a short transaction.

@@ -15,7 +15,9 @@ import (
 // one. A queued pass absorbs the request as LockQueuedFullPass says, including a coordinator snoozed between the
 // rounds of an open run. A resume coordinator queued hours ahead to retry a blocked run neither absorbs it nor
 // outlives it: the pass that covers the request resumes that run, so the resume coordinator is cancelled.
-func RequestFullPass(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, startAt time.Time, opts *river.InsertOpts) error {
+// cleared reports that the installation's access just worked, as after a successful sync: a coordinator that
+// absorbs the request then counts any later block from now, so it resumes within minutes.
+func RequestFullPass(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, startAt time.Time, opts *river.InsertOpts, cleared bool) error {
 	full := queue.IngestContributions{InstallationID: id}
 	queued, err := contributions.LockQueuedFullPass(ctx, tx, id, full.Kind(), queue.GitHub, startAt)
 	if err != nil {
@@ -35,5 +37,8 @@ func RequestFullPass(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx
 			return err
 		}
 	}
-	return nil
+	if !cleared {
+		return nil
+	}
+	return contributions.ForgetBlockedSince(ctx, tx, id, full.Kind(), queue.GitHub)
 }

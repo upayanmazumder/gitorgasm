@@ -1,6 +1,7 @@
 package jobs_test
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -196,5 +197,70 @@ func TestAHeldPassDoesNotDelayARebuild(t *testing.T) {
 	}
 	if due != 1 {
 		t.Fatalf("rebuild passes due now = %d; want 1", due)
+	}
+}
+
+// A sync that succeeds while a resume coordinator is snoozed between its rounds joins it, and the coordinator
+// then counts its block from the sync: it resumes within minutes instead of backing off for hours.
+func TestASyncResetsTheBackoffOfTheResumeItJoins(t *testing.T) {
+	pool, gh := setup(t, &fakeGitHub{})
+	seedStale(t, pool)
+	seedSync(t, pool, instID, time.Hour, nil)
+	coordinator := &ingest.Worker{Pool: testdb.Worker(t, pool), Now: time.Now}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	coordinate := func(id int64, args queue.IngestContributions) {
+		t.Helper()
+		err := coordinator.Work(t.Context(), &river.Job[queue.IngestContributions]{JobRow: &rivertype.JobRow{ID: id}, Args: args})
+		var snooze *river.JobSnoozeError
+		if err != nil && !errors.As(err, &snooze) {
+			t.Fatal(err)
+		}
+	}
+	// A first sync records the repositories, then the resume coordinator 501 dispatches them again, they fail
+	// for the installation, and River leaves the coordinator snoozed between rounds.
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatal(err)
+	}
+	exec(`DELETE FROM river_job WHERE kind IN ('ingest_repository', 'ingest_contributions')`)
+	since := time.Now().Add(-16 * time.Hour).UTC().Round(time.Second)
+	coordinate(501, queue.IngestContributions{InstallationID: instID, BlockedSince: &since})
+	exec(`UPDATE contribution_run_repositories SET dispatch_failed_at = now(), dispatch_not_before = now()
+		WHERE dispatch_coordinator_id = 501`)
+	exec(`DELETE FROM river_job WHERE kind IN ('ingest_repository', 'ingest_contributions')`)
+	exec(`INSERT INTO river_job (id, kind, queue, args, state, scheduled_at, attempted_at, max_attempts, attempt, priority)
+		VALUES (501, 'ingest_contributions', $1, jsonb_build_object('installation_id', $2::bigint, 'blocked_since', $3::timestamptz),
+		'scheduled', now() + interval '2 seconds', now(), 9, 1, 1)`, queue.GitHub, instID, since)
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatal(err)
+	}
+	// River runs the coordinator with the args stored now.
+	var encoded []byte
+	if err := pool.QueryRow(t.Context(), `SELECT args FROM river_job WHERE id = 501`).Scan(&encoded); err != nil {
+		t.Fatal(err)
+	}
+	var args queue.IngestContributions
+	if err := json.Unmarshal(encoded, &args); err != nil {
+		t.Fatal(err)
+	}
+	// It dispatches a repository the sync added; the repositories it dispatched have all failed again by its
+	// next round.
+	exec(`DELETE FROM river_job WHERE kind IN ('ingest_repository', 'ingest_contributions')`)
+	coordinate(501, args)
+	exec(`UPDATE contribution_run_repositories SET dispatch_coordinator_id = 501, dispatch_failed_at = now(), dispatch_not_before = now()
+		WHERE phase NOT IN ('done', 'skipped')`)
+	exec(`DELETE FROM river_job WHERE kind IN ('ingest_repository', 'ingest_contributions')`)
+	coordinate(501, args)
+	var due int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'ingest_contributions'
+		AND state IN ('available', 'scheduled', 'retryable') AND scheduled_at <= now() + interval '2 minutes'`).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if due != 1 {
+		t.Fatalf("passes due within minutes after the sync = %d; want 1", due)
 	}
 }

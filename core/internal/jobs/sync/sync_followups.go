@@ -65,7 +65,7 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 			startAt = last.WindowEnd.Add(store.SyncGap)
 			opts = &river.InsertOpts{ScheduledAt: startAt}
 		}
-		if err := execution.RequestFullPass(ctx, tx, client, id, startAt, opts); err != nil {
+		if err := execution.RequestFullPass(ctx, tx, client, id, startAt, opts, true); err != nil {
 			return err
 		}
 		if err := people.EnqueueSync(ctx, tx, client, id); err != nil {
