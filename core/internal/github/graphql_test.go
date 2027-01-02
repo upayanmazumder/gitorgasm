@@ -149,7 +149,7 @@ func TestQueryInstallationErrorsWithoutRateSignalsAreInvalid(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"data":{"repository":null},"errors":[{"type":"MAX_NODE_LIMIT_EXCEEDED","message":%q}]}`, upstream)
 	})
 	err := c.QueryInstallation(t.Context(), 42, "graphql/test", "query { viewer { login } }", nil, &struct{}{})
-	if apiErr := queryAPIError(t, err); apiErr.Kind != KindInvalid || apiErr.Status != http.StatusOK || strings.Contains(err.Error(), upstream) {
+	if apiErr := queryAPIError(t, err); apiErr.Kind != KindInvalid || apiErr.Status != http.StatusOK || apiErr.Malformed || strings.Contains(err.Error(), upstream) {
 		t.Fatalf("error = %v (%+v), want an invalid result without the upstream message", err, apiErr)
 	}
 }
@@ -222,6 +222,8 @@ func TestQueryInstallationRejectsMissingOrUndecodableData(t *testing.T) {
 		"no data":   `{}`,
 		"null data": `{"data":null}`,
 		"wrong":     `{"data":{"repository":"not an object"}}`,
+		"cut off":   `{"data":{"repo`,
+		"html":      `<html><body>proxy</body></html>`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _ := graphQLClient(t, time.Unix(1_700_000_000, 0), func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) })
@@ -229,8 +231,8 @@ func TestQueryInstallationRejectsMissingOrUndecodableData(t *testing.T) {
 				Repository struct{ Name string } `json:"repository"`
 			}
 			err := c.QueryInstallation(t.Context(), 42, "graphql/test", "query { viewer { login } }", nil, &data)
-			if apiErr := queryAPIError(t, err); apiErr.Kind != KindInvalid || apiErr.Status != http.StatusOK {
-				t.Fatalf("error = %v, want an invalid response", err)
+			if apiErr := queryAPIError(t, err); apiErr.Kind != KindInvalid || apiErr.Status != http.StatusOK || !IsMalformed(err) {
+				t.Fatalf("error = %v, want an undecodable response", err)
 			}
 		})
 	}

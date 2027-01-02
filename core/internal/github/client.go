@@ -41,10 +41,17 @@ func New(cfg *config.GitHub) *Client {
 			Timeout:   cfg.RequestTimeout,
 			Transport: otelhttp.NewTransport(http.DefaultTransport),
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if redirectsRefused(req.Context()) {
+					return http.ErrUseLastResponse
+				}
 				if len(via) >= 10 {
 					return fmt.Errorf("%w: stopped after %d redirects", ErrRedirectRefused, len(via))
 				}
 				if base == nil || req.URL.Scheme != base.Scheme || req.URL.Host != base.Host {
+					return fmt.Errorf("%w: outside %s", ErrRedirectRefused, cfg.APIBaseURL)
+				}
+				// A chain that started under the API base URL stays under its path; other endpoints keep the origin rule.
+				if underBase(base, via[0].URL) && !underBase(base, req.URL) {
 					return fmt.Errorf("%w: outside %s", ErrRedirectRefused, cfg.APIBaseURL)
 				}
 				return nil

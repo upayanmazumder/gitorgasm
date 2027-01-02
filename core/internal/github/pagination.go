@@ -7,8 +7,11 @@ import (
 	"strings"
 )
 
-// ErrInvalidLink reports a Link header that cannot be read as a whole; it is wrapped in a transient APIError.
+// ErrInvalidLink reports a next link that cannot be read as a whole, leaves the API host, or repeats a page.
 var ErrInvalidLink = errors.New("invalid Link header")
+
+// ErrNullPage reports a list page whose body is a JSON null instead of an array.
+var ErrNullPage = errors.New("null page")
 
 // nextLink returns the one rel=next target among every Link field (RFC 8288 section 3).
 // A malformed field, or two different next targets, is an error rather than a last page.

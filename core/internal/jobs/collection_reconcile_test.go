@@ -29,6 +29,13 @@ import (
 // issue that sent no webhook: both are read on their own. Only the issue GitHub reports as deleted (410) is
 // retired; an unlisted issue that answers 404 keeps its events, since a 404 does not prove a deletion.
 func TestFullPassConfirmsUnseenCommentsAndIssuesBeforeRetiringThem(t *testing.T) {
+	// The pass books the drain itself, and a drain already queued serves it with no second one.
+	t.Run("empty queue", func(t *testing.T) { fullPassConfirmsUnseenSources(t, false) })
+	t.Run("drain queued", func(t *testing.T) { fullPassConfirmsUnseenSources(t, true) })
+}
+
+func fullPassConfirmsUnseenSources(t *testing.T, queued bool) {
+	t.Helper()
 	var issue5Reads, issue6Reads, issue7Reads, comment22Reads atomic.Int32
 	f := &fakeGitHub{contributions: true}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -92,9 +99,9 @@ func TestFullPassConfirmsUnseenCommentsAndIssuesBeforeRetiringThem(t *testing.T)
 		args []any
 	}{
 		{`DELETE FROM river_job`, nil},
-		// A drain already queued serves the final publication, which books no second one.
 		{`INSERT INTO river_job (kind, queue, args, state, scheduled_at, max_attempts)
-			VALUES ('ingest_incremental', 'github', jsonb_build_object('installation_id', $1::bigint), 'available', now() - interval '1 minute', 8)`, []any{instID}},
+			SELECT 'ingest_incremental', 'github', jsonb_build_object('installation_id', $1::bigint), 'available', now() - interval '1 minute', 8
+			WHERE $2::boolean`, []any{instID, queued}},
 		{`INSERT INTO scoring_state (installation_id, generation, input_version, last_ingested_at, data_as_of) VALUES ($1, 3, $2, $3, $3)`,
 			[]any{instID, contributions.InputVersion, at.Add(-24 * time.Hour)}},
 		{`INSERT INTO repository_ingest_state (repository_id, ingested_until) SELECT github_id, $2 FROM repositories WHERE installation_id = $1`,
@@ -138,7 +145,12 @@ func TestFullPassConfirmsUnseenCommentsAndIssuesBeforeRetiringThem(t *testing.T)
 	}
 	var wakes int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1`, queue.IngestIncremental{}.Kind()).Scan(&wakes); err != nil || wakes != 1 {
-		t.Fatalf("incremental wakes = %d, %v; want the queued one to serve the final publication", wakes, err)
+		t.Fatalf("incremental wakes = %d, %v; want exactly one drain for the final publication", wakes, err)
+	}
+	var due int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'available' AND scheduled_at <= now()`,
+		queue.IngestIncremental{}.Kind()).Scan(&due); err != nil || due != 1 {
+		t.Fatalf("due drains = %d, %v; want one due now", due, err)
 	}
 	drain := &incremental.Worker{Pool: worker, GitHub: gh, Now: func() time.Time { return at.Add(time.Minute) }}
 	err = drain.Work(ctx, &river.Job[queue.IngestIncremental]{Args: queue.IngestIncremental{InstallationID: instID}})

@@ -12,7 +12,7 @@ import (
 // merge_commit_sha is nullable in the REST description and unused here, so a merged pull without one still collects.
 func TestCollectSourceMergedPullWithoutMergeCommitSHA(t *testing.T) {
 	const pull = `{"id":8,"number":3,"user":{"id":1,"login":"alice"},"created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-26T17:00:00Z",` +
-		`"closed_at":"2026-10-26T17:00:00Z","merged_at":"2026-10-26T17:00:00Z","merged_by":{"id":2,"login":"bob"},"merge_commit_sha":null,"state":"closed"}`
+		`"closed_at":"2026-10-26T17:00:00Z","merged_at":"2026-10-26T17:00:00Z","merged_by":{"id":2,"login":"bob"},"merge_commit_sha":null,"state":"closed","base":{"repo":{"id":99}}}`
 	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/repos/org/repo/pulls/3" {
 			_, _ = fmt.Fprint(w, pull)

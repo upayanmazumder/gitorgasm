@@ -15,6 +15,11 @@ func (c *countingAPI) GetPage(context.Context, string, string, any) (string, err
 	return "", nil
 }
 
+func (c *countingAPI) GetObject(context.Context, string, string, any) error {
+	c.calls++
+	return nil
+}
+
 func (c *countingAPI) QueryPartial(context.Context, string, string, map[string]any, any, func(string, []any) bool) error {
 	c.calls++
 	return nil
@@ -66,6 +71,11 @@ func (f *flakyAPI) GetPage(context.Context, string, string, any) (string, error)
 		return "", &github.APIError{Operation: "op", Status: 502, Kind: github.KindTransient}
 	}
 	return "next", nil
+}
+
+func (f *flakyAPI) GetObject(ctx context.Context, path, operation string, dst any) error {
+	_, err := f.GetPage(ctx, path, operation, dst)
+	return err
 }
 
 func (f *flakyAPI) QueryPartial(context.Context, string, string, map[string]any, any, func(string, []any) bool) error {

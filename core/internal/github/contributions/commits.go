@@ -2,15 +2,19 @@ package contributions
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
-// listCommits uses repos/list-commits on the default branch; in a full pass 409 means empty. A fork with an
+// listCommits uses repos/list-commits on the default branch; in a full pass a first-page 409 that says the
+// repository is empty ends the phase. A fork with an
 // accessible parent lists only commits ahead of the parent through repos/compare-commits-with-basehead.
 func (p *contributionPass) listCommits(ctx context.Context) error {
 	since := p.window.CommitsSince
@@ -20,6 +24,7 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 	compare := p.window.ForkCompare
 	operation := "repos/list-commits"
 	path := p.cursor.Next
+	fresh := path == ""
 	if path == "" {
 		if compare != nil {
 			path = p.comparePath(1)
@@ -42,6 +47,7 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 		pages = p.comparePages
 	}
 	err := pages(ctx, p.api, path, operation, saved, savedNext, func(commits []models.ContributionCommit, next string) (bool, error) {
+		fresh = false
 		p.cursor.Next = pagePath
 		p.state.Parent = &parentPage{Commits: commits, Next: next}
 		start, err := resumeIndex(commits, p.cursor, func(c models.ContributionCommit) string { return c.SHA })
@@ -70,12 +76,20 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 		return true, p.finishCommits()
 	})
 	// Only a full pass may read these answers as no commits; a source run returns them so its published commits stay.
-	if p.scope == "" && (hasStatus(err, http.StatusConflict, "repos/list-commits") ||
+	if p.scope == "" && ((fresh && emptyRepository(err)) ||
 		hasStatus(err, http.StatusNotFound, "repos/compare-commits-with-basehead") ||
 		hasStatus(err, http.StatusUnprocessableEntity, "repos/compare-commits-with-basehead")) {
 		return p.finishCommits()
 	}
 	return err
+}
+
+// emptyRepository reports GitHub's answer for a repository without commits. A 409 can also mean that the
+// repository is unavailable, so only the empty message counts; any other 409 fails like other refusals.
+func emptyRepository(err error) bool {
+	var apiErr *github.APIError
+	return hasStatus(err, http.StatusConflict, "repos/list-commits") && errors.As(err, &apiErr) &&
+		strings.Contains(strings.ToLower(apiErr.Message), "repository is empty")
 }
 
 const comparePageSize = 100
