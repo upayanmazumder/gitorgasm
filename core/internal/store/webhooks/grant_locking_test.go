@@ -37,6 +37,26 @@ func grantInstallation(id, accountID int64, login string) models.Installation {
 	return models.Installation{ID: id, RepositorySelection: "all", Account: &models.Account{ID: accountID, Login: login, Type: "Organization"}}
 }
 
+// waitForLockWaits returns once n backends of the test database wait on a lock.
+func waitForLockWaits(t *testing.T, owner *pgxpool.Pool, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting int
+		if err := owner.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d backends wait on a lock, want %d", waiting, n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestRefreshGrantsAfterRevocationWritesNoGrant(t *testing.T) {
 	owner := testdb.New(t)
 	ctx := t.Context()
@@ -61,5 +81,43 @@ func TestRefreshGrantsAfterRevocationWritesNoGrant(t *testing.T) {
 	}
 	if grants != 0 {
 		t.Fatalf("refresh for a revoked session wrote %d grants", grants)
+	}
+}
+
+func TestConcurrentGrantRefreshesLockInstallationsInOneOrder(t *testing.T) {
+	owner := testdb.New(t)
+	ctx := t.Context()
+	first := seedGrantUser(t, owner, 1, "session-a")
+	second := seedGrantUser(t, owner, 2, "session-b")
+	system := identity.NewSystem(testdb.System(t, owner))
+	acme, beta := grantInstallation(10, 100, "acme"), grantInstallation(20, 200, "beta")
+	if err := system.RefreshGrants(ctx, first, sessionHash("session-a"), []models.Installation{acme, beta}); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(t.Context()) }()
+	if _, err := held.Exec(ctx, `SELECT 1 FROM accounts WHERE github_id = 100 FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	go func() {
+		results <- system.RefreshGrants(ctx, first, sessionHash("session-a"), []models.Installation{acme, beta})
+	}()
+	waitForLockWaits(t, owner, 1)
+	go func() {
+		results <- system.RefreshGrants(ctx, second, sessionHash("session-b"), []models.Installation{beta, acme})
+	}()
+	waitForLockWaits(t, owner, 2)
+	if err := held.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatalf("concurrent grant refresh failed: %v", err)
+		}
 	}
 }

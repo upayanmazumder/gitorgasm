@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -94,6 +95,7 @@ func SuspendInstallation(ctx context.Context, q store.DBTX, installationID int64
 
 // ReplaceUserInstallations removes stale grants while setting GitHub's current access list.
 func ReplaceUserInstallations(ctx context.Context, q store.DBTX, userID int64, installationIDs []int64) error {
+	installationIDs = slices.Sorted(slices.Values(installationIDs))
 	if err := queries.DeleteStaleUserInstallations(ctx, q, tenancydb.DeleteStaleUserInstallationsParams{
 		UserID: userID, InstallationIds: installationIDs,
 	}); err != nil {
