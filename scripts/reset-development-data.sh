@@ -85,7 +85,7 @@ DECLARE
     'notifications_id_seq', 'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq',
     'users_id_seq'
   ];
-  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"6b1bd993fee4d748cb931adffaf4664c","app_transferred_repository_holders":"ebe13d29647fddc515efa738399c6984","app_release_confirmed_transfers":"7bda64f9ea9bf6736256e721156d636b","app_installation_actors":"5a743f3b19cf4b8114b8e702f04f1822"}';
+  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"6b1bd993fee4d748cb931adffaf4664c","app_transferred_repository_holders":"e20f0fbe3357d84517ff5c8cb5e44d75","app_release_confirmed_transfers":"7bda64f9ea9bf6736256e721156d636b","app_installation_actors":"5a743f3b19cf4b8114b8e702f04f1822"}';
   trigger_hashes constant jsonb := '{
     "staged_contributions.count_staged_checkpoint_events":"fa9c0d0a8a7f156449eedac9ca1fbe1e",
     "score_snapshots.require_provisional_snapshot":"0d54a577e59596576aa12878698750ad",
@@ -405,9 +405,9 @@ BEGIN
                 AND p.provolatile = 's' AND p.prosecdef AND NOT p.proleakproof
                 AND p.proretset AND NOT p.proisstrict AND p.prokind = 'f'
                 AND p.proparallel = 'u' AND p.prorettype = 'record'::regtype
-                AND p.proargmodes = ARRAY['i','i','t','t']::"char"[]
+                AND p.proargmodes = ARRAY['i','i','t','t','t']::"char"[]
                 AND p.pronargdefaults = 0 AND p.prosqlbody IS NULL
-                AND p.proargnames IS NOT DISTINCT FROM ARRAY['target_installation','repo_ids','repository_id','holder_installation']
+                AND p.proargnames IS NOT DISTINCT FROM ARRAY['target_installation','repo_ids','repository_id','holder_installation','same_account']
                 AND p.proconfig = ARRAY['search_path=pg_catalog, public, pg_temp']
                 AND (SELECT count(DISTINCT acl.grantee) FROM aclexplode(p.proacl) acl) = 2
                 AND NOT EXISTS (

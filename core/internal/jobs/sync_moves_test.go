@@ -362,6 +362,163 @@ func TestSyncWithoutHeldRepositoriesMakesNoLookup(t *testing.T) {
 	}
 }
 
+// seedEarlierInstallation stores installation inst of the given account, removed, as an uninstall leaves it.
+func seedEarlierInstallation(t *testing.T, pool *pgxpool.Pool, inst, account int64) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO installations (github_id, account_id, repository_selection, deleted_at)
+		VALUES ($1, $2, 'all', now())`, inst, account); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// After a reinstall the earlier installation of the same account holds every repository. One pass takes all of
+// them over without asking GitHub, also past the lookup limit, and members hear of no change.
+func TestSyncSameAccountHolderPassesRowsOnWithoutLookup(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedMoveTenants(t, pool)
+	seedEarlierInstallation(t, pool, 40, 100)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO repositories
+		(github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
+		SELECT g, 40, 100, 'r' || g, 'acme/r' || g, true, false, false, now() - interval '1 hour'
+		FROM generate_series(1000, 1100) g`); err != nil {
+		t.Fatal(err)
+	}
+	repos := make([]listedRepo, 0, 101)
+	for id := int64(1000); id <= 1100; id++ {
+		repos = append(repos, listedRepo{id, fmt.Sprintf("r%d", id)})
+	}
+	f.listing = func(_ int32, page int) (string, bool) {
+		if page == 1 {
+			return repoPage(t, len(repos), repos[:100]...), true
+		}
+		return repoPage(t, len(repos), repos[100:]...), false
+	}
+	if err := workAttempt(t, syncWorker(t, pool, gh), 1); err != nil {
+		t.Fatalf("pass: %v", err)
+	}
+	var stored, left int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE installation_id = $1 AND deleted_at IS NULL),
+		count(*) FILTER (WHERE installation_id = 40) FROM repositories`, instID).Scan(&stored, &left); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 101 || left != 0 {
+		t.Fatalf("stored %d repositories and left %d with the earlier installation, want 101 and 0", stored, left)
+	}
+	if n := f.repoGets.Load(); n != 0 {
+		t.Fatalf("repository lookups = %d, want none", n)
+	}
+	if got := notifyJobs(t, pool, "org_repositories_changed"); len(got) != 0 {
+		t.Fatalf("repository change notifications = %v, want none", got)
+	}
+}
+
+// A holder of another account is asked about, also when its installation was removed.
+func TestSyncOtherAccountRemovedHolderStillAsks(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedMoveTenants(t, pool)
+	seedEarlierInstallation(t, pool, 50, 200)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO repositories
+		(github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
+		VALUES (500, 50, 200, 'moved', 'target/moved', true, false, false, now())`); err != nil {
+		t.Fatal(err)
+	}
+	f.listing = func(int32, int) (string, bool) { return repoPage(t, 1, listedRepo{500, "moved"}), false }
+	f.repoAnswer = func(string) (int, string) { return notFound() }
+	if err := workAttempt(t, syncWorker(t, pool, gh), 1); err != nil {
+		t.Fatalf("pass: %v", err)
+	}
+	if n := f.repoGets.Load(); n != 1 {
+		t.Fatalf("repository lookups = %d, want 1", n)
+	}
+	if got := holderOf(t, pool, 500); got != 50 {
+		t.Fatalf("repository belongs to %d, want the removed holder 50", got)
+	}
+}
+
+// A same-account row is released only from its recorded holder: when another installation takes it over before
+// the write, the page rolls back and the retry asks GitHub about the new holder.
+func TestSyncSameAccountHolderChangeBeforeReleaseIsRetried(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	worker := testdb.Worker(t, pool)
+	seedMoveTenants(t, pool)
+	seedEarlierInstallation(t, pool, 40, 100)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO repositories
+		(github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
+		VALUES (500, 40, 100, 'moved', 'acme/moved', true, false, false, now())`); err != nil {
+		t.Fatal(err)
+	}
+	writeAs(t, worker, 20, otherPage(20, 501, "other"))
+	f.listing = func(int32, int) (string, bool) {
+		return repoPage(t, 2, listedRepo{500, "moved"}, listedRepo{501, "other"}), false
+	}
+	var movedGets atomic.Int32
+	var takenOver atomic.Bool
+	f.repoAnswer = func(fullName string) (int, string) {
+		if fullName == "acme/moved" {
+			movedGets.Add(1)
+			// GitHub does not show this installation the repository installation 30 took over.
+			return notFound()
+		}
+		if !takenOver.Swap(true) {
+			// Installation 30 takes 500 over between the holder read and the page's write.
+			writeAs(t, worker, 30, otherPage(30, 500, "moved"), tenancy.HeldRepository{RepositoryID: 500, Holder: 40})
+			addEvent(t, pool, 30, 500)
+		}
+		return repoBody(501, 100, "acme/other")
+	}
+	w := syncWorker(t, pool, gh)
+	err := workAttempt(t, w, 1)
+	if !errors.Is(err, tenancy.ErrRepositoryHeldElsewhere) || !retryable(err) {
+		t.Fatalf("first attempt: err = %v, want a retryable ErrRepositoryHeldElsewhere", err)
+	}
+	if n := movedGets.Load(); n != 0 {
+		t.Fatalf("first attempt asked about the same-account repository %d times, want none", n)
+	}
+	if got, n := holderOf(t, pool, 500), eventsOf(t, pool, 30, 500); got != 30 || n != 1 {
+		t.Fatalf("after the first attempt 500 = installation %d with %d contributions, want 30 with 1", got, n)
+	}
+	if got := holderOf(t, pool, 501); got != 20 {
+		t.Fatalf("the failed page released 501 to %d, want it rolled back to 20", got)
+	}
+	if err := workAttempt(t, w, 2); err != nil {
+		t.Fatalf("second attempt: %v", err)
+	}
+	if n := movedGets.Load(); n != 1 {
+		t.Fatalf("the retry asked about 500 %d times, want once", n)
+	}
+	if got, n := holderOf(t, pool, 500), eventsOf(t, pool, 30, 500); got != 30 || n != 1 {
+		t.Fatalf("after the retry 500 = installation %d with %d contributions, want 30 with 1", got, n)
+	}
+	if got := holderOf(t, pool, 501); got != instID {
+		t.Fatalf("after the retry 501 belongs to %d, want %d", got, instID)
+	}
+}
+
+// A first sync counts only the repositories it writes: one GitHub does not confirm is no change to report.
+func TestSyncFirstSyncWithUnconfirmedRepositoryDoesNotNotify(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	worker := testdb.Worker(t, pool)
+	seedMoveTenants(t, pool)
+	writeAs(t, worker, 20, otherPage(20, 500, "moved"))
+	f.listing = func(int32, int) (string, bool) {
+		return repoPage(t, 2, listedRepo{500, "moved"}, listedRepo{501, "fresh"}), false
+	}
+	f.repoAnswer = func(string) (int, string) { return notFound() }
+	if err := workAttempt(t, syncWorker(t, pool, gh), 1); err != nil {
+		t.Fatalf("pass: %v", err)
+	}
+	if got, fresh := holderOf(t, pool, 500), holderOf(t, pool, 501); got != 20 || fresh != instID {
+		t.Fatalf("500 in %d and 501 in %d, want 20 and %d", got, fresh, instID)
+	}
+	if got := notifyJobs(t, pool, "org_repositories_changed"); len(got) != 0 {
+		t.Fatalf("repository change notifications = %v, want none on a first sync", got)
+	}
+}
+
 // The release checks the holder under the row lock: a row whose holder changes while the release waits stays.
 func TestReleaseConfirmedTransfersRechecksHolderUnderLock(t *testing.T) {
 	pool, _ := setup(t, &fakeGitHub{})

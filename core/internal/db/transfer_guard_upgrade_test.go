@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -33,9 +32,12 @@ func TestTransferGuardMigration(t *testing.T) {
 					    (3, 'other', 'Organization') ON CONFLICT DO NOTHING;
 					INSERT INTO installations (github_id, account_id, repository_selection) VALUES (11, 1, 'all'), (12, 2, 'all'), (13, 3, 'all')
 					    ON CONFLICT DO NOTHING;
+					INSERT INTO installations (github_id, account_id, repository_selection, deleted_at) VALUES (14, 2, 'all', now())
+					    ON CONFLICT DO NOTHING;
 					INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
 					VALUES (101, 11, 1, 'moved', 'acme/moved', false, false, false, now()),
 					       (102, 13, 3, 'kept', 'other/kept', false, false, false, now()),
+					       (103, 14, 2, 'earlier', 'target/earlier', false, false, false, now()),
 					       (104, 12, 2, 'own', 'target/own', false, false, false, now())`); err != nil {
 					t.Fatal(err)
 				}
@@ -68,20 +70,24 @@ func TestTransferGuardMigration(t *testing.T) {
 				}
 			}
 
-			rows, err := pool.Query(ctx, `SELECT repository_id, holder_installation FROM public.app_transferred_repository_holders(12, ARRAY[101, 102, 103, 104]::bigint[])`)
-			if err != nil {
+			// 103's removed holder 14 shares the target's account; a removed target shares none.
+			holders := func() string {
+				t.Helper()
+				var got string
+				if err := pool.QueryRow(ctx, `SELECT string_agg(format('%s:%s:%s', repository_id, holder_installation, same_account), ' ')
+					FROM public.app_transferred_repository_holders(12, ARRAY[101, 102, 103, 104, 105]::bigint[])`).Scan(&got); err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			if got, want := holders(), "101:11:f 102:13:f 103:14:t"; got != want {
+				t.Fatalf("held = %q, want %q", got, want)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE installations SET deleted_at = now() WHERE github_id = 12`); err != nil {
 				t.Fatal(err)
 			}
-			held, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) ([2]int64, error) {
-				var h [2]int64
-				err := row.Scan(&h[0], &h[1])
-				return h, err
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(held) != 2 || held[0] != [2]int64{101, 11} || held[1] != [2]int64{102, 13} {
-				t.Fatalf("held = %v, want [[101 11] [102 13]]", held)
+			if got, want := holders(), "101:11:f 102:13:f 103:14:f"; got != want {
+				t.Fatalf("held for a removed target = %q, want %q", got, want)
 			}
 			// 102 is held by 13, not by the 11 the caller names, so only 101 goes.
 			var affected []int64
@@ -95,10 +101,10 @@ func TestTransferGuardMigration(t *testing.T) {
 			if err := pool.QueryRow(ctx, `SELECT array_agg(github_id ORDER BY github_id) FROM repositories`).Scan(&left); err != nil {
 				t.Fatal(err)
 			}
-			if len(left) != 2 || left[0] != 102 || left[1] != 104 {
-				t.Fatalf("repositories after the release = %v, want [102 104]", left)
+			if len(left) != 3 || left[0] != 102 || left[1] != 103 || left[2] != 104 {
+				t.Fatalf("repositories after the release = %v, want [102 103 104]", left)
 			}
-			_, err = pool.Exec(ctx, `SELECT public.app_release_confirmed_transfers(12, ARRAY[102]::bigint[], '{}'::bigint[])`)
+			_, err := pool.Exec(ctx, `SELECT public.app_release_confirmed_transfers(12, ARRAY[102]::bigint[], '{}'::bigint[])`)
 			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "22023" {
 				t.Fatalf("release without holders: err = %v, want SQLSTATE 22023", err)
 			}
