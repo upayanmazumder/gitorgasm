@@ -102,7 +102,11 @@ func sinceParam(at time.Time) string {
 	return at.UTC().Truncate(time.Second).Add(-time.Second).Format(time.RFC3339)
 }
 
+// hasStatus matches one answer of one operation; an answer whose budget could not be recorded stays a budget failure.
 func hasStatus(err error, status int, operation string) bool {
+	if _, ok := errors.AsType[*github.BudgetError](err); ok {
+		return false
+	}
 	var apiErr *github.APIError
 	return errors.As(err, &apiErr) && apiErr.Status == status && apiErr.Operation == operation
 }

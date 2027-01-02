@@ -37,6 +37,8 @@ func (f fixture) dirty(t *testing.T, now time.Time) *contributions.DirtySource {
 
 func (f fixture) publishDirty(t *testing.T, dirty *contributions.DirtySource) int64 {
 	t.Helper()
+	// Rollups that matched a full rebuild before a publication must still match one after it.
+	consistent := f.rollupsMatchRebuild(t)
 	var generation int64
 	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
 		var err error
@@ -44,6 +46,9 @@ func (f fixture) publishDirty(t *testing.T, dirty *contributions.DirtySource) in
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if consistent {
+		f.assertRollupsMatchRebuild(t)
 	}
 	return generation
 }
@@ -138,7 +143,8 @@ func TestDirtySourceCompleteReplacementDeletionAndPermissionLoss(t *testing.T) {
 	f.claim(t, d.Run, 101)
 	// Losing repository access cannot acknowledge a signed tombstone or erase history.
 	if err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
-		return contributions.FailDirtySource(ctx, tx, d, "github_forbidden", false)
+		_, err := contributions.FailDirtySource(ctx, tx, d, "github_forbidden", false)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

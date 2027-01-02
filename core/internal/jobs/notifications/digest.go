@@ -18,8 +18,10 @@ import (
 	storenotifications "github.com/upayanmazumder/gitorgasm/core/internal/store/notifications"
 )
 
-// DigestWorker queues last week's summary for every live installation. It runs daily and acts only on
-// Mondays (UTC); the ISO week in the dedupe key makes a second Monday run deliver nothing new.
+// DigestWorker queues the summary of the most recently ended ISO week for every live installation. It
+// runs daily and at startup: a run delayed past Monday, or a retry after a partial run, still serves
+// that week, and an installation whose digest is already in an inbox is skipped. The ISO week in the
+// dedupe key keeps every later run from delivering it twice.
 type DigestWorker struct {
 	river.WorkerDefaults[queue.WeeklyDigest]
 	Notifications *storenotifications.System
@@ -28,13 +30,16 @@ type DigestWorker struct {
 	Log           *slog.Logger
 }
 
+// dueWeek returns the most recently ended Monday-to-Monday UTC week before now.
+func dueWeek(now time.Time) (from, to time.Time) {
+	now = now.UTC()
+	to = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	to = to.AddDate(0, 0, -((int(to.Weekday()) + 6) % 7))
+	return to.AddDate(0, 0, -7), to
+}
+
 func (w *DigestWorker) Work(ctx context.Context, _ *river.Job[queue.WeeklyDigest]) error {
-	now := w.Now().UTC()
-	if now.Weekday() != time.Monday {
-		return nil
-	}
-	to := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	from := to.AddDate(0, 0, -7)
+	from, to := dueWeek(w.Now())
 	year, week := from.ISOWeek()
 	installations, err := w.Maintenance.LiveInstallations(ctx)
 	if err != nil {
@@ -55,6 +60,13 @@ func (w *DigestWorker) Work(ctx context.Context, _ *river.Job[queue.WeeklyDigest
 		}
 		args, ok := digestJob(inst.ID, d, year, week)
 		if !ok {
+			continue
+		}
+		done, err := w.Notifications.DigestDelivered(ctx, inst.ID, args.DedupeKey)
+		if err != nil {
+			return err
+		}
+		if done {
 			continue
 		}
 		if _, err := jobs.Insert(ctx, args, nil); err != nil {

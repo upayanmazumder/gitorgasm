@@ -231,13 +231,23 @@ func SkipRunRepository(ctx context.Context, tx pgx.Tx, runID, repositoryID int64
 	return queries.DeleteStagedRepository(ctx, tx, contributionsdb.DeleteStagedRepositoryParams{RunID: runID, RepositoryID: repositoryID})
 }
 
+// ResumeCutoff is the earliest start of an unfinished run the worker still resumes.
+func ResumeCutoff(now time.Time) time.Time {
+	return now.Add(-runResumeLimit)
+}
+
 // PendingRunKind prevents a newer scoped pass from overtaking a paused full pass, or vice versa.
 // Callers inspect this while holding the shared installation ingestion session lock.
 func PendingRunKind(ctx context.Context, q store.DBTX, installationID int64, now time.Time) (string, error) {
 	kind, err := queries.GetPendingRunKind(ctx, q, contributionsdb.GetPendingRunKindParams{
-		InstallationID: installationID, InputVersion: InputVersion, ResumeCutoff: now.Add(-runResumeLimit)})
+		InstallationID: installationID, InputVersion: InputVersion, ResumeCutoff: ResumeCutoff(now)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
 	return kind, err
+}
+
+// HasStagedRepositoryEvents reports whether the run staged any event of the repository.
+func HasStagedRepositoryEvents(ctx context.Context, q store.DBTX, runID, repositoryID int64) (bool, error) {
+	return queries.HasStagedRepositoryEvents(ctx, q, contributionsdb.HasStagedRepositoryEventsParams{RunID: runID, RepositoryID: repositoryID})
 }

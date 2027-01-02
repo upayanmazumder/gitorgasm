@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,7 +40,8 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ProcessWebhook])
 	}
 	var p webhookPayload
 	if err := json.Unmarshal(d.Payload, &p); err != nil {
-		return river.JobCancel(errors.Join(err, w.finishFailed(ctx, d.DeliveryID, "invalid payload: "+err.Error())))
+		reason := decodeFailure(err)
+		return river.JobCancel(errors.Join(errors.New(reason), w.finishFailed(ctx, d.DeliveryID, reason)))
 	}
 	if err := w.apply(ctx, d.Event, &p, d.ReceivedAt); err != nil {
 		return errors.Join(err, w.finishFailed(ctx, d.DeliveryID, err.Error()))
@@ -54,4 +57,32 @@ func (w *Worker) finishFailed(ctx context.Context, deliveryID, reason string) er
 		return fmt.Errorf("record webhook failure: %w", err)
 	}
 	return nil
+}
+
+// schemaField matches the dotted field paths of webhookPayload.
+var schemaField = regexp.MustCompile(`^[a-z_]{1,40}(\.[a-z_]{1,40})?$`)
+
+// decodeFailure names a payload decoding failure with a fixed reason and, where known, the schema field.
+func decodeFailure(err error) string {
+	var syntax *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	var parseErr *time.ParseError
+	switch {
+	case errors.As(err, &parseErr):
+		return "invalid payload: invalid timestamp"
+	case errors.As(err, &typeErr) && schemaField.MatchString(schemaPath(typeErr.Field)):
+		return "invalid payload: wrong type for " + schemaPath(typeErr.Field)
+	case errors.As(err, &typeErr):
+		return "invalid payload: wrong field type"
+	case errors.As(err, &syntax):
+		return "invalid payload: malformed JSON"
+	default:
+		return "invalid payload"
+	}
+}
+
+// schemaPath keeps the first two path segments, which are struct fields of webhookPayload.
+func schemaPath(field string) string {
+	parts := strings.SplitN(field, ".", 3)
+	return strings.Join(parts[:min(len(parts), 2)], ".")
 }

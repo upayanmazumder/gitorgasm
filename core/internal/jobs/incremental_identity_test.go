@@ -240,12 +240,13 @@ func TestIncrementalMoveRetirementChecksTheLiveRevision(t *testing.T) {
 }
 
 // After a rename is followed by the proven repository ID, the followed read decides as any issues/get does:
-// a 404 can mean a transfer or missing access and keeps the facts, a 410 is a documented deletion.
+// a 404 can mean a transfer or missing access and keeps the facts, a 410 is a deletion once a second read confirms it.
 func TestIncrementalFollowedRenameReadKeepsFactsUnlessGone(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		kept   bool
-	}{{http.StatusNotFound, true}, {http.StatusGone, false}} {
+		reads  int32
+	}{{http.StatusNotFound, true, 1}, {http.StatusGone, false, 2}} {
 		t.Run(http.StatusText(tc.status), func(t *testing.T) {
 			fx := newFailureFixture(t)
 			var followed atomic.Int32
@@ -261,7 +262,7 @@ func TestIncrementalFollowedRenameReadKeepsFactsUnlessGone(t *testing.T) {
 				t.Fatalf("drain: %v", err)
 			}
 			s := fx.state(t, "issue:5")
-			if followed.Load() != 1 || (fx.eventsOf(t, apiRepoID, "issue:5") == 1) != tc.kept || (s != nil) != tc.kept || !fx.published(t, "issue:8") {
+			if followed.Load() != tc.reads || (fx.eventsOf(t, apiRepoID, "issue:5") == 1) != tc.kept || (s != nil) != tc.kept || !fx.published(t, "issue:8") {
 				t.Fatalf("followed reads %d, events %d, state %+v; kept should be %v", followed.Load(), fx.eventsOf(t, apiRepoID, "issue:5"), s, tc.kept)
 			}
 			if tc.kept && (s.Quarantined || s.RetryAt == nil || s.Code == nil || *s.Code != "github_not_found") {

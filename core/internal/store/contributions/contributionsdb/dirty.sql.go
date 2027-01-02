@@ -8,9 +8,11 @@ package contributionsdb
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const acknowledgeDirtySource = `-- name: AcknowledgeDirtySource :exec
+const acknowledgeDirtySource = `-- name: AcknowledgeDirtySource :execrows
 DELETE FROM contribution_dirty_sources WHERE installation_id = $1 AND repository_id = $2::bigint
 AND source_scope = $3::text AND revision = $4::bigint
 `
@@ -22,8 +24,39 @@ type AcknowledgeDirtySourceParams struct {
 	Revision       int64
 }
 
-func (q *Queries) AcknowledgeDirtySource(ctx context.Context, db DBTX, arg AcknowledgeDirtySourceParams) error {
-	_, err := db.Exec(ctx, acknowledgeDirtySource,
+func (q *Queries) AcknowledgeDirtySource(ctx context.Context, db DBTX, arg AcknowledgeDirtySourceParams) (int64, error) {
+	result, err := db.Exec(ctx, acknowledgeDirtySource,
+		arg.InstallationID,
+		arg.RepositoryID,
+		arg.SourceScope,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const advanceDirtySourceFirstRequest = `-- name: AdvanceDirtySourceFirstRequest :exec
+UPDATE contribution_dirty_sources d SET first_requested_at = GREATEST(d.first_requested_at, cr.started_at)
+FROM contribution_runs cr
+WHERE cr.id = $1 AND cr.installation_id = d.installation_id AND cr.source_repository_id = d.repository_id
+AND cr.source_scope = d.source_scope AND d.installation_id = $2 AND d.repository_id = $3::bigint
+AND d.source_scope = $4::text AND d.revision > $5::bigint
+`
+
+type AdvanceDirtySourceFirstRequestParams struct {
+	RunID          int64
+	InstallationID int64
+	RepositoryID   int64
+	SourceScope    string
+	Revision       int64
+}
+
+// A newer revision waits only for deliveries after the published run was claimed, so its age starts there.
+func (q *Queries) AdvanceDirtySourceFirstRequest(ctx context.Context, db DBTX, arg AdvanceDirtySourceFirstRequestParams) error {
+	_, err := db.Exec(ctx, advanceDirtySourceFirstRequest,
+		arg.RunID,
 		arg.InstallationID,
 		arg.RepositoryID,
 		arg.SourceScope,
@@ -56,7 +89,7 @@ FROM contribution_dirty_sources d JOIN installations i ON i.github_id = d.instal
 JOIN repositories r ON r.github_id = d.repository_id AND r.installation_id = d.installation_id
 WHERE d.installation_id = $1 AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
 AND d.quarantined_at IS NULL AND (d.retry_at IS NULL OR d.retry_at <= now())
-ORDER BY d.requested_at, d.repository_id, d.source_scope LIMIT 1 FOR UPDATE OF d
+ORDER BY d.first_requested_at, d.repository_id, d.source_scope LIMIT 1 FOR UPDATE OF d
 `
 
 type ClaimNextDirtySourceRow struct {
@@ -67,6 +100,7 @@ type ClaimNextDirtySourceRow struct {
 	FullHistory  bool
 }
 
+// The first request orders the queue: a re-mark moves requested_at, so a busy source would otherwise never get its turn.
 func (q *Queries) ClaimNextDirtySource(ctx context.Context, db DBTX, installationID int64) (ClaimNextDirtySourceRow, error) {
 	row := db.QueryRow(ctx, claimNextDirtySource, installationID)
 	var i ClaimNextDirtySourceRow
@@ -122,11 +156,14 @@ func (q *Queries) DeleteDirtySourcesOfDeletedRepositories(ctx context.Context, d
 	return err
 }
 
-const deleteSourceEvents = `-- name: DeleteSourceEvents :exec
+const deleteSourceEvents = `-- name: DeleteSourceEvents :many
 DELETE FROM contribution_events WHERE installation_id = $1 AND repository_id = $2::bigint
 AND ((source_scope = $3::text AND $3::text <> 'commits') OR ($3::text = 'commits' AND kind = 'commit'
 AND ($4::boolean OR (occurred_at >= $5::timestamptz AND occurred_at < $6::timestamptz)))
 OR ($7::text <> '' AND source_scope = $7::text))
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = $8
+	AND s.repository_id = contribution_events.repository_id AND s.event_id = contribution_events.event_id)
+RETURNING repository_id, user_id, (occurred_at AT TIME ZONE 'UTC')::date AS day, kind, is_bot
 `
 
 type DeleteSourceEventsParams struct {
@@ -137,11 +174,22 @@ type DeleteSourceEventsParams struct {
 	Since          time.Time
 	Until          time.Time
 	RetiredScope   string
+	RunID          int64
 }
 
+type DeleteSourceEventsRow struct {
+	RepositoryID int64
+	UserID       int64
+	Day          pgtype.Date
+	Kind         string
+	IsBot        bool
+}
+
+// Deletes covered events the run did not stage and returns their rollup buckets; InsertStagedEvents updates the rest in place.
 // retired_scope is another scope of the same object that publication replaces with none, or ”.
-func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSourceEventsParams) error {
-	_, err := db.Exec(ctx, deleteSourceEvents,
+// The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
+func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSourceEventsParams) ([]DeleteSourceEventsRow, error) {
+	rows, err := db.Query(ctx, deleteSourceEvents,
 		arg.InstallationID,
 		arg.RepositoryID,
 		arg.SourceScope,
@@ -149,8 +197,30 @@ func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSou
 		arg.Since,
 		arg.Until,
 		arg.RetiredScope,
+		arg.RunID,
 	)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteSourceEventsRow{}
+	for rows.Next() {
+		var i DeleteSourceEventsRow
+		if err := rows.Scan(
+			&i.RepositoryID,
+			&i.UserID,
+			&i.Day,
+			&i.Kind,
+			&i.IsBot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteStaleDirtyRuns = `-- name: DeleteStaleDirtyRuns :exec
@@ -280,7 +350,7 @@ func (q *Queries) EnsureDirtySourcePending(ctx context.Context, db DBTX, arg Ens
 	return err
 }
 
-const failDirtySource = `-- name: FailDirtySource :execrows
+const failDirtySource = `-- name: FailDirtySource :one
 UPDATE contribution_dirty_sources SET attempts = CASE WHEN $1::boolean THEN 1 ELSE attempts + 1 END,
 last_attempt_at = now(), last_error_code = $2::text,
 retry_at = CASE WHEN $3::boolean THEN NULL
@@ -290,6 +360,7 @@ retry_at = CASE WHEN $3::boolean THEN NULL
 quarantined_at = CASE WHEN $3::boolean THEN now() END
 WHERE installation_id = $4 AND repository_id = $5::bigint
 AND source_scope = $6::text AND revision = $7::bigint
+RETURNING retry_at
 `
 
 type FailDirtySourceParams struct {
@@ -304,8 +375,8 @@ type FailDirtySourceParams struct {
 
 // Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
 // restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
-func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySourceParams) (int64, error) {
-	result, err := db.Exec(ctx, failDirtySource,
+func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySourceParams) (*time.Time, error) {
+	row := db.QueryRow(ctx, failDirtySource,
 		arg.Restart,
 		arg.Code,
 		arg.Quarantine,
@@ -314,10 +385,9 @@ func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySou
 		arg.SourceScope,
 		arg.Revision,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var retry_at *time.Time
+	err := row.Scan(&retry_at)
+	return retry_at, err
 }
 
 const getDirtyRepository = `-- name: GetDirtyRepository :one

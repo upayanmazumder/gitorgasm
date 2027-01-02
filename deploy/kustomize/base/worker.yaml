@@ -7,12 +7,10 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 5
-  # One worker at a time: a surge pod would double the River pool on a single node.
+  # One worker at a time: the new pod starts only after the old one has terminated. A rolling update does not
+  # count a terminating pod, so the old worker could still run jobs next to the new one for its grace period.
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 0
-      maxUnavailable: 1
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: worker
@@ -72,16 +70,91 @@ spec:
           envFrom:
             - configMapRef:
                 name: gitorgasm-core
-            - secretRef:
-                name: gitorgasm-core
           env:
             - name: GOMEMLIMIT
               value: 224MiB
+            # Only the Secret keys that core/internal/config reads for this role (see deploycheck).
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: WORKER_DATABASE_URL
+            - name: SYSTEM_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: SYSTEM_DATABASE_URL
+            - name: TOKEN_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: TOKEN_ENCRYPTION_KEY
+            - name: GITHUB_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: GITHUB_APP_ID
+            - name: GITHUB_APP_SLUG
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: GITHUB_APP_SLUG
+            - name: GITHUB_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: GITHUB_CLIENT_ID
+            - name: GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: GITHUB_CLIENT_SECRET
+            - name: GITHUB_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: GITHUB_PRIVATE_KEY
+            - name: GITHUB_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: GITHUB_WEBHOOK_SECRET
+            - name: GITHUB_PUBLIC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: GITHUB_PUBLIC_TOKEN
+            # Optional settings: set only when present in the Secret.
+            - name: TOKEN_ENCRYPTION_KEY_VERSION
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: TOKEN_ENCRYPTION_KEY_VERSION
+                  optional: true
+            - name: TOKEN_ENCRYPTION_KEY_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: TOKEN_ENCRYPTION_KEY_PREVIOUS
+                  optional: true
+            - name: VAPID_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: VAPID_PUBLIC_KEY
+                  optional: true
+            - name: VAPID_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: VAPID_PRIVATE_KEY
+                  optional: true
+            - name: ADMIN_GITHUB_IDS
+              valueFrom:
+                secretKeyRef:
+                  name: gitorgasm-core
+                  key: ADMIN_GITHUB_IDS
+                  optional: true
           volumeMounts:
             - name: scoring-input
               mountPath: /tmp

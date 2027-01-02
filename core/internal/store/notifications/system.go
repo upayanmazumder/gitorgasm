@@ -242,6 +242,25 @@ func (s *System) NewestReleaseKey(ctx context.Context) (string, time.Time, error
 	return row.Key, row.PublishedAt, err
 }
 
+// KnownAnnouncements reports which of keys are already stored.
+func (s *System) KnownAnnouncements(ctx context.Context, keys []string) (map[string]bool, error) {
+	rows, err := queries.KnownAnnouncementKeys(ctx, s.pool, keys)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(rows))
+	for _, k := range rows {
+		known[k] = true
+	}
+	return known, nil
+}
+
+// DigestDelivered reports whether a grant holder of the installation already holds the digest with dedupeKey.
+func (s *System) DigestDelivered(ctx context.Context, installationID int64, dedupeKey string) (bool, error) {
+	return queries.DigestDelivered(ctx, s.pool, notificationsdb.DigestDeliveredParams{
+		InstallationID: installationID, DedupeKey: dedupeKey})
+}
+
 // LiveInstallationDigest counts human activity of one live installation over the UTC days [from, to).
 // It returns store.ErrNotFound for a deleted or suspended installation.
 func (s *System) LiveInstallationDigest(ctx context.Context, installationID int64, from, to time.Time) (Digest, error) {

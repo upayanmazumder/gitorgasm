@@ -246,6 +246,22 @@ func (q *Queries) GetPendingRunKind(ctx context.Context, db DBTX, arg GetPending
 	return kind, err
 }
 
+const hasStagedRepositoryEvents = `-- name: HasStagedRepositoryEvents :one
+SELECT EXISTS (SELECT FROM staged_contributions WHERE run_id = $1 AND repository_id = $2)::boolean
+`
+
+type HasStagedRepositoryEventsParams struct {
+	RunID        int64
+	RepositoryID int64
+}
+
+func (q *Queries) HasStagedRepositoryEvents(ctx context.Context, db DBTX, arg HasStagedRepositoryEventsParams) (bool, error) {
+	row := db.QueryRow(ctx, hasStagedRepositoryEvents, arg.RunID, arg.RepositoryID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const lastFullCollection = `-- name: LastFullCollection :one
 SELECT window_end, input_version FROM contribution_runs
 WHERE installation_id = $1 AND source_scope IS NULL AND completed_at IS NOT NULL

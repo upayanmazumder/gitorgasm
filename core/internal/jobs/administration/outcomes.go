@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
@@ -40,7 +41,21 @@ func precheckFailure(err error, missingCode string) targetOutcome {
 	return unavailable()
 }
 
-func writeFailure(ctx context.Context, err error) targetOutcome {
+// notFoundCode names the resource a write changes, because a 404 says only that it is gone or hidden.
+func notFoundCode(kind string) string {
+	switch kind {
+	case administration.KindTeamUpdate, administration.KindTeamDelete:
+		return "team_not_found"
+	case administration.KindInvitationCancellation:
+		return "invitation_absent"
+	case administration.KindTeamCreate:
+		return "organization_not_found"
+	default:
+		return "user_not_found"
+	}
+}
+
+func writeFailure(ctx context.Context, kind string, err error) targetOutcome {
 	remainingCode := "github_unavailable"
 	if ctx.Err() != nil {
 		remainingCode = "interrupted"
@@ -57,7 +72,7 @@ func writeFailure(ctx context.Context, err error) targetOutcome {
 	case github.KindRateLimited:
 		return targetOutcome{status: "failed", code: "github_rate_limited", stop: true}
 	case github.KindNotFound:
-		return terminal("failed", "user_not_found")
+		return terminal("failed", notFoundCode(kind))
 	case github.KindInvalid:
 		return targetOutcome{status: "failed", code: "github_invalid", stop: apiErr.Status != 422}
 	default:

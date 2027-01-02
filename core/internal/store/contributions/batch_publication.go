@@ -6,7 +6,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions/contributionsdb"
 )
 
@@ -68,23 +67,29 @@ func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installatio
 	if err != nil || len(repositories) == 0 {
 		return 0, err
 	}
-	if err := queries.DeleteReplacedEvents(ctx, tx, contributionsdb.DeleteReplacedEventsParams{
+	deleted, err := queries.DeleteReplacedEvents(ctx, tx, contributionsdb.DeleteReplacedEventsParams{
 		RunID: runID, InstallationID: installationID, RepositoryIds: repositories,
-		FullHistory: window.fullHistory, Until: window.until}); err != nil {
+		FullHistory: window.fullHistory, Until: window.until})
+	if err != nil {
 		return 0, err
 	}
-	if err := insertStaged(ctx, tx, runID, installationID, repositories...); err != nil {
+	written, err := insertStaged(ctx, tx, runID, installationID, repositories...)
+	if err != nil {
 		return 0, err
 	}
 	if err := queries.AdvanceIngestState(ctx, tx, contributionsdb.AdvanceIngestStateParams{
 		IngestedUntil: window.until, RepositoryIds: repositories}); err != nil {
 		return 0, err
 	}
-	if err := analytics.RebuildRepositories(ctx, tx, installationID, repositories); err != nil {
+	if err := refreshRollups(ctx, tx, installationID, repositories, window.fullHistory, append(buckets(deleted), written...)); err != nil {
 		return 0, err
 	}
 	if err := queries.MarkRepositoriesPublished(ctx, tx, contributionsdb.MarkRepositoriesPublishedParams{
 		RunID: runID, RepositoryIds: repositories}); err != nil {
+		return 0, err
+	}
+	if err := queries.AcknowledgeCoveredQuarantinedSources(ctx, tx, contributionsdb.AcknowledgeCoveredQuarantinedSourcesParams{
+		RunID: runID, InstallationID: installationID, RepositoryIds: repositories}); err != nil {
 		return 0, err
 	}
 	err = queries.DeleteStagedRepositories(ctx, tx, contributionsdb.DeleteStagedRepositoriesParams{RunID: runID, RepositoryIds: repositories})

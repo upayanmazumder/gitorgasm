@@ -37,7 +37,7 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 	resp, err := c.http.Do(req)
 	if err != nil {
 		requestsTotal.WithLabelValues(op, "error").Inc()
-		return nil, &APIError{Operation: op, Kind: KindTransient, Message: err.Error(), Err: err}
+		return nil, &APIError{Operation: op, Kind: KindTransient, Message: transportReason(err), Err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	requestsTotal.WithLabelValues(op, strconv.Itoa(resp.StatusCode/100)+"xx").Inc()
@@ -51,7 +51,8 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 				return resp.Header, failure
 			}
 		}
-		return resp.Header, &APIError{Operation: op, Kind: KindTransient, Message: err.Error(), Err: err}
+		// Keep the status: a success whose body broke off may already have taken effect at GitHub.
+		return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindTransient, Message: transportReason(err), Err: err}
 	}
 	if isRedirect(resp.StatusCode) && redirectsRefused(req.Context()) {
 		return resp.Header, c.redirectError(op, resp, body)
@@ -80,7 +81,7 @@ func (c *Client) do(ctx context.Context, op, credential string, req *http.Reques
 			if credential == "oauth" {
 				return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindTransient, Message: "invalid oauth response"}
 			}
-			return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindInvalid, Message: "decode: " + err.Error()}
+			return resp.Header, &APIError{Operation: op, Status: resp.StatusCode, Kind: KindInvalid, Message: "invalid response body", Err: err}
 		}
 	}
 	return resp.Header, nil

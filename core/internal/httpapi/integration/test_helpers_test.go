@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -127,7 +128,14 @@ func (h *harness) do(method, path, session string, body []byte, hdr map[string]s
 	if session != "" {
 		req.AddCookie(&http.Cookie{Name: "__Host-gitorgasm_session", Value: session})
 	}
+	// A score body is JSON unless the caller names a Content-Type; an empty value sends none.
+	if _, named := hdr["Content-Type"]; body != nil && !named && strings.Contains(path, "/scores/") {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for k, v := range hdr {
+		if k == "Content-Type" && v == "" {
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	rec := httptest.NewRecorder()
@@ -136,6 +144,13 @@ func (h *harness) do(method, path, session string, body []byte, hdr map[string]s
 	route, params, err := h.router.FindRoute(req)
 	if err != nil {
 		h.t.Fatalf("%s %s is not in the contract: %v", method, path, err)
+	}
+	// default would accept any status, so each returned status must be listed for the operation.
+	if route.Operation.Responses.Value(strconv.Itoa(rec.Code)) == nil {
+		h.t.Fatalf("%s %s returned %d, which its operation does not document\nbody: %s", method, path, rec.Code, rec.Body.String())
+	}
+	if rec.Code == http.StatusNotModified && rec.Body.Len() != 0 {
+		h.t.Fatalf("%s %s returned 304 with a body", method, path)
 	}
 	in := &openapi3filter.RequestValidationInput{
 		Request: req, PathParams: params, Route: route,
