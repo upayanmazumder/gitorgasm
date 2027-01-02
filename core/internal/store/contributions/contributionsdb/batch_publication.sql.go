@@ -205,8 +205,9 @@ func (q *Queries) LockFullRun(ctx context.Context, db DBTX, arg LockFullRunParam
 }
 
 const markRepositoriesPublished = `-- name: MarkRepositoriesPublished :exec
-UPDATE contribution_run_repositories SET published_at = clock_timestamp()
-WHERE run_id = $1 AND repository_id = ANY($2::bigint[])
+UPDATE contribution_run_repositories rr SET published_at = clock_timestamp()
+FROM (SELECT set_config('gitorgasm.kept_scopes', 'honoured', true) AS kept_scopes) honoured
+WHERE rr.run_id = $1 AND rr.repository_id = ANY($2::bigint[]) AND honoured.kept_scopes = 'honoured'
 `
 
 type MarkRepositoriesPublishedParams struct {
@@ -214,6 +215,7 @@ type MarkRepositoriesPublishedParams struct {
 	RepositoryIds []int64
 }
 
+// The joined row sets gitorgasm.kept_scopes before any row is updated; keep_kept_scopes lets only such a publication through.
 func (q *Queries) MarkRepositoriesPublished(ctx context.Context, db DBTX, arg MarkRepositoriesPublishedParams) error {
 	_, err := db.Exec(ctx, markRepositoriesPublished, arg.RunID, arg.RepositoryIds)
 	return err

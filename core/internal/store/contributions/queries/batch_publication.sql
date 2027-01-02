@@ -38,8 +38,10 @@ SELECT repository_id, sqlc.arg(ingested_until)::timestamptz FROM unnest(sqlc.arg
 ON CONFLICT (repository_id) DO UPDATE SET ingested_until = GREATEST(repository_ingest_state.ingested_until, EXCLUDED.ingested_until);
 
 -- name: MarkRepositoriesPublished :exec
-UPDATE contribution_run_repositories SET published_at = clock_timestamp()
-WHERE run_id = sqlc.arg(run_id) AND repository_id = ANY(sqlc.arg(repository_ids)::bigint[]);
+-- The joined row sets gitorgasm.kept_scopes before any row is updated; keep_kept_scopes lets only such a publication through.
+UPDATE contribution_run_repositories rr SET published_at = clock_timestamp()
+FROM (SELECT set_config('gitorgasm.kept_scopes', 'honoured', true) AS kept_scopes) honoured
+WHERE rr.run_id = sqlc.arg(run_id) AND rr.repository_id = ANY(sqlc.arg(repository_ids)::bigint[]) AND honoured.kept_scopes = 'honoured';
 
 -- name: DeleteStagedRepositories :exec
 DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = ANY(sqlc.arg(repository_ids)::bigint[]);
