@@ -62,7 +62,7 @@ func (c *Client) apiPath(request *url.URL, target string) string {
 		return ""
 	}
 	u, err := request.Parse(target)
-	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != base.Scheme || !strings.EqualFold(u.Host, base.Host) {
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !underBase(base, u) {
 		return ""
 	}
 	path, ok := strings.CutPrefix(u.EscapedPath(), strings.TrimSuffix(base.EscapedPath(), "/"))
