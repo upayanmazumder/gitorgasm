@@ -175,6 +175,41 @@ func TestScoresNotificationOnlyWhenBoardsChange(t *testing.T) {
 	}
 }
 
+func TestOversizedDatabaseInputCancelsScoringJobs(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	asOf := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	bucket := queue.ProvisionalScoreBucketEnd(asOf)
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_state
+		(installation_id, generation, data_as_of, input_version, input_provisional, provisional_bucket)
+		VALUES (11, 1, $1, $2, true, $3)`, asOf, contributions.InputVersion, bucket); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO contribution_events
+		(installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, metadata, source_scope)
+		SELECT 11, 101, i::text, 500, 'actor', 'commit', $1, false, jsonb_build_object('extra', repeat('x', 1 << 20)), 'commits'
+		FROM generate_series(1, 25) AS i`, asOf.AddDate(0, 0, -1)); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := scorer.NewWorker(os.Getenv("SCORING_BIN"), 320<<20, 64<<20, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireCancelled := func(err error) {
+		t.Helper()
+		if _, ok := errors.AsType[*river.JobCancelError](err); !ok || !strings.Contains(err.Error(), "input exceeds 25165824 bytes") {
+			t.Fatalf("oversized scoring job = %v, want cancellation with the size limit", err)
+		}
+	}
+	provisional := scoring.ProvisionalWorker{Pool: worker, Scorer: runner}
+	requireCancelled(provisional.Work(ctx, &river.Job[queue.ScoreProvisional]{Args: queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}}))
+	if _, err := owner.Exec(ctx, `UPDATE scoring_state SET input_provisional = false WHERE installation_id = 11`); err != nil {
+		t.Fatal(err)
+	}
+	final := scoring.Worker{Pool: worker, Scorer: runner}
+	requireCancelled(final.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: installationID, Generation: 1}}))
+}
+
 func TestUnscorableActiveRulesCancelScoringJobs(t *testing.T) {
 	owner, worker := newProvisionalFixture(t)
 	ctx := t.Context()

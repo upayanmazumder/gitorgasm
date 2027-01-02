@@ -61,6 +61,10 @@ coverage timestamps, input version, pending work, generations and freshness.
 Malformed/repeated/unknown parameters, invalid IDs and zero/reversed bounds return
 `400 invalid_query`.
 
+Score queries publish half-open UTC bounds. An explicit leap-second bound is
+shown as the start of the next whole second so the displayed interval matches
+the ordinary timestamps included in the score.
+
 CSV uses the same validated calculation, active rules, readiness, timeout and
 generation guard as JSON queries. `view` is contributors (default), repositories
 or teams. Identity is stable user ID, qualified repository name or team slug;

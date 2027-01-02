@@ -58,11 +58,11 @@ func (s *Handler) Export(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "only one view parameter is accepted")
 		return
 	}
-	view := "contributors"
+	view := scores.ViewContributors
 	if params.Has("view") {
 		view = params.Get("view")
 	}
-	if view != "contributors" && view != "repositories" && view != "teams" {
+	if view != scores.ViewContributors && view != scores.ViewRepositories && view != scores.ViewTeams {
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "view must be contributors, repositories or teams")
 		return
 	}
@@ -75,7 +75,7 @@ func (s *Handler) Export(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	var data json.RawMessage
 	err = s.ensureSnapshot(ctx, id, u.UserID, query, func(tx pgx.Tx, ref snapshotRef) error {
 		var err error
-		data, err = scores.LoadSnapshot(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key)
+		data, err = scores.LoadSnapshotBoard(ctx, tx, id, ref.Generation, u.UserID, u.GitHubID, ref.Key, view)
 		if err == nil && data == nil {
 			err = scores.ErrStaleGeneration
 		}
@@ -85,8 +85,8 @@ func (s *Handler) Export(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		s.scoreError(w, r, err)
 		return
 	}
-	rows, err := selectedExportRows(data, view)
-	if err != nil {
+	var rows []exportRow
+	if err := json.Unmarshal(data, &rows); err != nil {
 		response.InternalError(s.Log, w, r, err)
 		return
 	}
@@ -101,30 +101,6 @@ func (s *Handler) Export(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	writer.Flush()
 	if err := writer.Error(); err != nil {
 		s.Log.WarnContext(r.Context(), "score export interrupted", "error", err)
-	}
-}
-
-// Decode only the requested view; the other boards need no extra row allocations.
-func selectedExportRows(data json.RawMessage, view string) ([]exportRow, error) {
-	switch view {
-	case "contributors":
-		var board struct {
-			Rows []exportRow `json:"contributors"`
-		}
-		err := json.Unmarshal(data, &board)
-		return board.Rows, err
-	case "repositories":
-		var board struct {
-			Rows []exportRow `json:"repositories"`
-		}
-		err := json.Unmarshal(data, &board)
-		return board.Rows, err
-	default:
-		var board struct {
-			Rows []exportRow `json:"teams"`
-		}
-		err := json.Unmarshal(data, &board)
-		return board.Rows, err
 	}
 }
 
@@ -143,15 +119,15 @@ func writeExport(writer *csv.Writer, rows []exportRow, view string) error {
 	for _, row := range rows {
 		record[0] = strconv.FormatUint(uint64(row.Rank), 10)
 		switch view {
-		case "contributors":
+		case scores.ViewContributors:
 			record[1] = strconv.FormatInt(row.UserID, 10)
 			record[2] = csvText(row.UserLogin)
 			record[3] = ""
-		case "repositories":
+		case scores.ViewRepositories:
 			record[1] = csvText(row.RepoName)
 			record[2] = csvText(row.RepoName)
 			record[3] = ""
-		case "teams":
+		case scores.ViewTeams:
 			record[1] = csvText(row.TeamSlug)
 			record[2] = csvText(row.TeamName)
 			record[3] = strconv.FormatUint(uint64(row.MemberCount), 10)
