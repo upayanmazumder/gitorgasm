@@ -116,9 +116,9 @@ func TestCollectResumesEachNestedPage(t *testing.T) {
 				before = requireCommitMetricDelta(t, before, map[string]float64{
 					"repos/list-commits": 1, "graphql/commit-facts": 1, "repos/list-pull-requests-associated-with-commit": 2, "miss": 1,
 				})
-				retryOptions.CommitDetail = func(context.Context, string) (models.ContributionCommitDetail, bool, error) {
+				retryOptions.CommitDetails = func(context.Context, []string) (map[string]models.ContributionCommitDetail, error) {
 					t.Error("looked up immutable statistics already present in the checkpoint")
-					return models.ContributionCommitDetail{SHA: "a", Additions: 0, Deletions: 2}, true, nil
+					return map[string]models.ContributionCommitDetail{"a": {SHA: "a", Additions: 0, Deletions: 2}}, nil
 				}
 			} else if _, ok := events["99:pr_close_no_merge:9"]; ok {
 				t.Fatal("partial timeline emitted PR flags")
