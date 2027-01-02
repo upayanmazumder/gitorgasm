@@ -35,7 +35,7 @@ func (w *Worker) Timeout(*river.Job[queue.IngestIncremental]) time.Duration {
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncremental]) error {
 	id := job.Args.InstallationID
 	last := job.JobRow != nil && job.Attempt >= job.MaxAttempts
-	yield := func(by time.Time) (bool, error) { return execution.IncrementalWaiting(ctx, w.Pool, id, by) }
+	yield := func(conn *pgxpool.Conn, by time.Time) (bool, error) { return execution.IncrementalWaiting(ctx, conn, id, by) }
 	return execution.WithSessionLockOrYield(ctx, w.Pool, ingest.LockKey, id, yield, func(conn *pgxpool.Conn) error {
 		err := w.ingest(ctx, conn, id, last)
 		if err == nil {

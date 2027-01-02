@@ -9,7 +9,6 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
@@ -35,10 +34,10 @@ func EnsureIncrementalWake(ctx context.Context, tx pgx.Tx, client *river.Client[
 
 // IncrementalWaiting reports, under the same lock as EnsureIncrementalWake, a queued drain of the installation that
 // starts by the given time, so a job that cannot take the installation lock can leave the work to it.
-func IncrementalWaiting(ctx context.Context, pool *pgxpool.Pool, installationID int64, by time.Time) (bool, error) {
+func IncrementalWaiting(ctx context.Context, conn *pgxpool.Conn, installationID int64, by time.Time) (bool, error) {
 	job := queue.IngestIncremental{InstallationID: installationID}
 	var waiting bool
-	err := store.WithWorker(ctx, pool, installationID, func(tx pgx.Tx) error {
+	err := WithWorkerConn(ctx, conn, installationID, func(tx pgx.Tx) error {
 		if err := contributions.LockIngestionWakes(ctx, tx, installationID, job.Kind()); err != nil {
 			return err
 		}

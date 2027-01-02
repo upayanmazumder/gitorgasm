@@ -29,9 +29,10 @@ func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int
 
 // WithSessionLockOrYield is WithSessionLock, but a job that finds the lock held ends without error when yield
 // reports another queued job that starts within the retry interval, so contention does not pile up snoozed jobs.
-func WithSessionLockOrYield(ctx context.Context, pool *pgxpool.Pool, key string, id int64, yield func(by time.Time) (bool, error), fn func(*pgxpool.Conn) error) error {
-	busy := func() error {
-		covered, err := yield(time.Now().Add(sessionLockRetry))
+// yield runs on the connection that tried the lock, so a contender never waits for a second one.
+func WithSessionLockOrYield(ctx context.Context, pool *pgxpool.Pool, key string, id int64, yield func(conn *pgxpool.Conn, by time.Time) (bool, error), fn func(*pgxpool.Conn) error) error {
+	busy := func(conn *pgxpool.Conn) error {
+		covered, err := yield(conn, time.Now().Add(sessionLockRetry))
 		if err != nil || covered {
 			return err
 		}
@@ -53,8 +54,8 @@ func WithRepositorySessionLock(ctx context.Context, pool *pgxpool.Pool, installa
 		sessionLock{key: repositoryKey, id: repositoryID})
 }
 
-// busy, if set, decides the result when a lock is held elsewhere; otherwise the job snoozes for retry.
-func withSessionLocks(ctx context.Context, pool *pgxpool.Pool, fn func(*pgxpool.Conn) error, retry time.Duration, busy func() error, locks ...sessionLock) (result error) {
+// busy, if set, decides the result when the first lock is held elsewhere; otherwise the job snoozes for retry.
+func withSessionLocks(ctx context.Context, pool *pgxpool.Pool, fn func(*pgxpool.Conn) error, retry time.Duration, busy func(*pgxpool.Conn) error, locks ...sessionLock) (result error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -102,7 +103,7 @@ func withSessionLocks(ctx context.Context, pool *pgxpool.Pool, fn func(*pgxpool.
 		}
 		if !locked {
 			if busy != nil && acquired == 0 {
-				return busy()
+				return busy(conn)
 			}
 			return river.JobSnooze(retry)
 		}
