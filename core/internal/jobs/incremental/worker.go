@@ -35,12 +35,16 @@ func (w *Worker) Timeout(*river.Job[queue.IngestIncremental]) time.Duration {
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncremental]) error {
 	id := job.Args.InstallationID
 	last := job.JobRow != nil && job.Attempt >= job.MaxAttempts
+	var self int64
+	if job.JobRow != nil {
+		self = job.ID
+	}
 	handOff := func(conn *pgxpool.Conn, by time.Time) error {
 		client, err := execution.InsertClient(ctx, w.Pool)
 		if err != nil {
 			return err
 		}
-		return execution.IncrementalRetry(ctx, conn, client, id, by)
+		return execution.IncrementalRetry(ctx, conn, client, id, self, by)
 	}
 	return execution.WithSessionLockOrHandOff(ctx, w.Pool, ingest.LockKey, id, handOff, func(conn *pgxpool.Conn) error {
 		err := w.ingest(ctx, conn, id, last)

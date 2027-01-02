@@ -49,6 +49,17 @@ func LockQueuedIngestionJobBetween(ctx context.Context, tx pgx.Tx, installationI
 	return queued, err
 }
 
+// OtherRunningIngestionJob reports a running job of the kind for the installation other than self.
+func OtherRunningIngestionJob(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, self int64) (bool, error) {
+	var running bool
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT FROM river_job WHERE kind = $2 AND queue = $3 AND state = 'running' AND id <> $4
+		AND args @> jsonb_build_object('installation_id', $1::bigint)
+	)`, installationID, kind, queueName, self).Scan(&running)
+	return running, err
+}
+
 // wakeIdleTimeout ends a producer that stalls before commit, so the job row it locked is not held for long.
 const wakeIdleTimeout = "2s"
 

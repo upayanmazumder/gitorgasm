@@ -45,10 +45,31 @@ func ensureIncrementalWake(ctx context.Context, tx pgx.Tx, client *river.Client[
 	return err
 }
 
-// IncrementalRetry queues, under the same lock as EnsureIncrementalWake, one drain of the installation that starts
-// by the given time, or reuses a queued one that does, so a job that cannot take the installation lock can end.
-func IncrementalRetry(ctx context.Context, conn *pgxpool.Conn, client *river.Client[pgx.Tx], installationID int64, by time.Time) error {
-	return WithWorkerConn(ctx, conn, installationID, func(tx pgx.Tx) error {
+// IncrementalRetry leaves, under the same lock as EnsureIncrementalWake, one drain of the installation that starts
+// by the given time, so a job that cannot take the installation lock can end: a queued one that does, else this job
+// snoozed when no other job of the installation runs, else one new job, so contenders that start together leave one.
+func IncrementalRetry(ctx context.Context, conn *pgxpool.Conn, client *river.Client[pgx.Tx], installationID, self int64, by time.Time) error {
+	job := queue.IngestIncremental{InstallationID: installationID}
+	snooze := false
+	err := WithWorkerConn(ctx, conn, installationID, func(tx pgx.Tx) error {
+		if err := contributions.LockIngestionWakes(ctx, tx, installationID, job.Kind()); err != nil {
+			return err
+		}
+		// A contender that starts with this one is running too, so it never reads this one as the only job left.
+		other, err := contributions.OtherRunningIngestionJob(ctx, tx, installationID, job.Kind(), queue.GitHub, self)
+		if err != nil {
+			return err
+		}
+		if !other {
+			queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, installationID, job.Kind(), queue.GitHub, by)
+			snooze = err == nil && !queued
+			return err
+		}
 		return EnsureIncrementalWake(ctx, tx, client, installationID, by)
 	})
+	if err != nil || !snooze {
+		return err
+	}
+	// Snoozing the only contender keeps one waiting row instead of finishing one job per retry interval.
+	return river.JobSnooze(max(time.Until(by), time.Second))
 }
