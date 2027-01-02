@@ -71,7 +71,10 @@ schemas:
         type: object
         additionalProperties: false
         required: [start, end]
-        description: Resolved half-open UTC bounds of the scored period; null bounds mean all time.
+        description: |
+          Resolved half-open UTC bounds of the scored period; null bounds mean all time.
+          A bound inside a leap second is returned as the start of the next whole second,
+          so the interval describes the ordinary timestamps included in the score.
         properties:
           start: { type: string, format: date-time, nullable: true }
           end: { type: string, format: date-time, nullable: true }

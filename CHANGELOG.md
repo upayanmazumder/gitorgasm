@@ -60,6 +60,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
   marked as not current, instead of saying that no scores are ready.
 - The period shown with an organization's score board now matches the activity it counts. Before,
   it could show the dates of newer activity that was not scored yet.
+- Score periods with a leap-second bound show the next whole second, matching the activity counted.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
 - A repository sync no longer marks a repository as removed when GitHub's repository list changes
