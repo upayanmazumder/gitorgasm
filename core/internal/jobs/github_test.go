@@ -24,7 +24,8 @@ const privateContributionError = "private contribution outage details"
 // fakeGitHub serves the endpoints used by a sync. It checks App JWTs and installation tokens.
 type fakeGitHub struct {
 	key                *rsa.PrivateKey
-	rateLimitPage      int // when > 0, this repository page answers with a primary rate limit
+	rateLimitPage      int          // when > 0, this repository page answers with a primary rate limit
+	limitPage          atomic.Int32 // rateLimitPage that a test may change while the server runs
 	gone               bool
 	missing            atomic.Bool // the installation endpoint answers 404 until cleared
 	installationStatus int
@@ -130,7 +131,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			_, _ = w.Write([]byte(body))
 			return
 		}
-		if pageNo == f.rateLimitPage {
+		if pageNo == f.rateLimitPage || int32(pageNo) == f.limitPage.Load() {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(2*time.Minute).Unix(), 10))
 			w.WriteHeader(http.StatusForbidden)
