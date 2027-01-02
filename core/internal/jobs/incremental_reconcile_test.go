@@ -1,6 +1,7 @@
 package jobs_test
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -112,5 +113,48 @@ func TestReconcileQueuesADueDrainBehindAFarOffWake(t *testing.T) {
 	reconcile()
 	if got := due(); got != 1 {
 		t.Fatalf("claimable source behind a wake a day away: %d due drains, want 1", got)
+	}
+}
+
+// A drain that snoozes behind a pending full pass stays live, so each reconcile pass does not add another.
+func TestReconcileCountsADrainSnoozedBehindAFullPass(t *testing.T) {
+	fx := newFailureFixture(t)
+	tw := rivertest.NewWorker(t, riverpgxv5.New(fx.worker), &river.Config{},
+		&maintenance.ReconcileWorker{Pool: fx.worker, Maintenance: storemaintenance.NewSystem(testdb.System(t, fx.pool))})
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := fx.pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile := func() {
+		t.Helper()
+		tx, err := fx.worker.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(t.Context()) }()
+		if _, err := tw.Work(t.Context(), t, tx, queue.Reconcile{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.markQueued(t)
+	exec(`INSERT INTO contribution_runs (installation_id, window_end, started_at, input_version) VALUES ($1, now(), now(), $2)`,
+		instID, contributions.InputVersion)
+	for i := 1; i <= 4; i++ {
+		reconcile()
+		var n int
+		if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'ingest_incremental'
+			AND state IN ('available', 'scheduled', 'retryable', 'running')`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Fatalf("reconcile %d while a full pass is pending: %d drains, want 1", i, n)
+		}
+		if _, ok := errors.AsType[*river.JobSnoozeError](fx.work(t)); !ok {
+			t.Fatal("the drain did not snooze behind the pending full pass")
+		}
+		// River records the snooze as a scheduled job a minute ahead.
+		exec(`UPDATE river_job SET state = 'scheduled', scheduled_at = now() + interval '1 minute' WHERE kind = 'ingest_incremental' AND state = 'available'`)
 	}
 }
