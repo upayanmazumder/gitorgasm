@@ -28,6 +28,9 @@ const IngestionTimeout = 50 * time.Minute
 
 type IngestContributions struct {
 	InstallationID int64 `json:"installation_id"`
+	// BlockedSince is set on a coordinator queued to resume a run whose repositories wait for another
+	// coordinator: it is when they first did, so a block that lasts is resumed less often.
+	BlockedSince *time.Time `json:"blocked_since,omitempty"`
 }
 
 func (IngestContributions) Kind() string { return "ingest_contributions" }

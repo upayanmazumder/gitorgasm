@@ -33,7 +33,7 @@ const LockKey = `hashtextextended('gitorgasm:ingest_contributions:' || $1::bigin
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestContributions]) error {
 	id := job.Args.InstallationID
 	return execution.WithDispatchSessionLock(ctx, w.Pool, LockKey, id, func(conn *pgxpool.Conn) error {
-		err := w.ingest(ctx, conn, id, job.ID)
+		err := w.ingest(ctx, conn, id, job.ID, job.Args.BlockedSince)
 		var snooze *river.JobSnoozeError
 		if err == nil || errors.As(err, &snooze) || ctx.Err() != nil {
 			return err

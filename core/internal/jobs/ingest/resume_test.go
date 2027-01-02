@@ -66,20 +66,36 @@ func TestBlockedRepositoriesResumeWithTheNextCoordinator(t *testing.T) {
 	if len(queued) != 1 || queued[0].Before(before) || queued[0].After(time.Now().Add(2*time.Minute)) {
 		t.Fatalf("queued coordinators = %v; want one within minutes", queued)
 	}
-	// A failure that lasts, such as a refused token, holds the repository without its failure clock. The
-	// wait grows with the run's age, so such a run queues a few coordinators a day, not one a minute.
+	// A block found late in a long run still resumes within minutes. One that lasts, such as a refused
+	// token, holds the repository without its failure clock: each resume then waits as long as the block
+	// has lasted, up to six hours, so it queues a few coordinators a day, not one a minute.
+	f.exec(t, `UPDATE contribution_runs SET window_end = now() - interval '16 hours' WHERE id = $1`, f.run.ID)
 	for _, c := range []struct {
-		age, wait time.Duration
-	}{{16 * time.Hour, 2 * time.Hour}, {5 * 24 * time.Hour, 6 * time.Hour}} {
+		blocked, wait time.Duration
+	}{{0, time.Minute}, {10 * time.Minute, 10 * time.Minute}, {16 * time.Hour, 6 * time.Hour}} {
 		f.exec(t, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'ingest_contributions'`)
-		f.exec(t, `UPDATE contribution_runs SET window_end = now() - make_interval(secs => $2) WHERE id = $1`, f.run.ID, c.age.Seconds())
+		args := queue.IngestContributions{InstallationID: 11}
+		var since time.Time
+		if c.blocked > 0 {
+			since = time.Now().Add(-c.blocked).UTC().Round(time.Second)
+			args.BlockedSince = &since
+		}
 		before := time.Now()
-		if err := f.coordinate(t, 500); err != nil {
+		if err := (&Worker{Pool: f.worker, Now: time.Now}).Work(t.Context(), &river.Job[queue.IngestContributions]{
+			JobRow: &rivertype.JobRow{ID: 500}, Args: args}); err != nil {
 			t.Fatal(err)
 		}
 		queued := f.queuedCoordinators(t)
-		if len(queued) != 1 || queued[0].Before(before.Add(c.wait-time.Minute)) || queued[0].After(time.Now().Add(c.wait+time.Minute)) {
-			t.Fatalf("run aged %s: queued coordinators = %v; want one in %s", c.age, queued, c.wait)
+		if len(queued) != 1 || queued[0].Before(before.Add(c.wait-time.Minute/2)) || queued[0].After(time.Now().Add(c.wait+time.Minute/2)) {
+			t.Fatalf("blocked for %s: queued coordinators = %v; want one in %s", c.blocked, queued, c.wait)
+		}
+		var carried time.Time
+		if err := f.owner.QueryRow(t.Context(), `SELECT (args->>'blocked_since')::timestamptz FROM river_job
+			WHERE kind = 'ingest_contributions' AND state = 'scheduled'`).Scan(&carried); err != nil {
+			t.Fatal(err)
+		}
+		if c.blocked > 0 && !carried.Equal(since) {
+			t.Fatalf("blocked for %s: the next coordinator carries %v; want %v", c.blocked, carried, since)
 		}
 	}
 	// The next coordinator dispatches the repository again once its cooldown ends.

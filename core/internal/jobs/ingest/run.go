@@ -30,7 +30,7 @@ func PublishReady(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], 
 	return count, err
 }
 
-func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinatorID int64) error {
+func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinatorID int64, blockedSince *time.Time) error {
 	started := w.Now().UTC()
 	var run *contributions.ContributionRun
 	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
@@ -107,7 +107,7 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 			return err
 		}
 		if blocked {
-			return w.resumeLater(ctx, tx, client, run)
+			return w.resumeLater(ctx, tx, client, id, blockedSince)
 		}
 		if incomplete {
 			return nil
@@ -140,14 +140,18 @@ const resumeWaitLimit = 6 * time.Hour
 
 // resumeLater queues the coordinator that resumes repositories this one may no longer retry, unless one is
 // already queued to start by then. A failure of one repository is skipped after its failure window, but an
-// installation failure, such as a refused token, holds every repository until it clears. So the wait starts
-// at the repositories' cooldown and grows with the run's age, up to resumeWaitLimit: a short outage resumes
-// within minutes, and a lasting one queues a few coordinators a day until the run's resume limit.
-func (w *Worker) resumeLater(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], run *contributions.ContributionRun) error {
-	id := run.InstallationID
+// installation failure, such as a refused token, holds every repository until it clears. So the first resume
+// waits for the repositories' cooldown, and each later one as long as the block has lasted, up to
+// resumeWaitLimit: a short block resumes within minutes, and a lasting one a few times a day until the run's
+// resume limit. blockedSince is when the coordinator that queued this one found the block, or nil.
+func (w *Worker) resumeLater(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, blockedSince *time.Time) error {
 	now := w.Now()
-	at := now.Add(min(max(contributions.RepositoryFailureCooldown, now.Sub(run.WindowEnd)/8), resumeWaitLimit))
-	full := queue.IngestContributions{InstallationID: id}
+	since := now
+	if blockedSince != nil && blockedSince.Before(now) {
+		since = *blockedSince
+	}
+	at := now.Add(min(max(contributions.RepositoryFailureCooldown, now.Sub(since)), resumeWaitLimit))
+	full := queue.IngestContributions{InstallationID: id, BlockedSince: &since}
 	queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, full.Kind(), queue.GitHub, at)
 	if err != nil || queued {
 		return err

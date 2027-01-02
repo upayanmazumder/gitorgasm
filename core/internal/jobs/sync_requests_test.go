@@ -219,7 +219,9 @@ func TestPeopleEventDuringRunningPassIsNotAbsorbed(t *testing.T) {
 	if err := json.Unmarshal(encoded, &args); err != nil {
 		t.Fatal(err)
 	}
-	// The successor reads the directory again instead of resuming pages staged before the event.
+	// Once the running pass ends, the successor reads the directory again instead of resuming pages
+	// staged before the event.
+	setJobState(t, pool, running.Job.ID, "completed")
 	before := f.count("/orgs/acme/teams::1")
 	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: args}); err != nil {
 		t.Fatalf("successor: %v", err)
@@ -286,6 +288,12 @@ func TestPeopleEventsJoinWaitingPassAndKeepItsPages(t *testing.T) {
 	var snooze *river.JobSnoozeError
 	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: jobArgs(got[1])}); !errors.As(err, &snooze) {
 		t.Fatalf("second pass before the first = %v; want it to wait", err)
+	}
+	// It also waits while the first pass's row still reads running, as it does between the end of an
+	// attempt and River recording its snooze or failure.
+	setJobState(t, pool, got[0], "running")
+	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: jobArgs(got[1])}); !errors.As(err, &snooze) {
+		t.Fatalf("second pass while the first reads running = %v; want it to wait", err)
 	}
 	if reads := f.count("/orgs/acme/teams::1"); reads != before {
 		t.Fatalf("teams page reads = %d, want %d: the second pass started before the first", reads, before)
