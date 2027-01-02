@@ -100,7 +100,7 @@ Fit (**Verified** inputs, arithmetic here):
 
 - Free requests before Gitorgasm: 1120m CPU, 1508Mi memory.
 - After Gitorgasm: 910m CPU and 852Mi memory free (about 89% memory requested).
-- During an api rollout, the surge pod adds 192Mi for a short time. The worker does not surge (`maxSurge: 0`, `maxUnavailable: 1`).
+- During an api rollout, the surge pod adds 192Mi for a short time. The worker does not surge (`Recreate`).
 - If all five KEDA scale-to-zero apps wake, free memory requests fall to about 212Mi (**Assumption** from `cluster-audit.md` §2: 128Mi each).
 
 **Decision**: memory is the binding constraint. Do not add replicas, Redis, or NATS. Reclaim memory from other apps first if requests stay above 85% (`cluster-audit.md` §8 Proposal).
@@ -193,12 +193,12 @@ applied to a live cluster.
 
 **Alternative considered**: an Argo CD `PreSync` hook Job. Rejected for now. The hook runs on every sync, also when only the worker changes, and failed hook Jobs need manual cleanup. Revisit if migrations become long-running.
 
-**Worker ordering**: a new worker pod starts only after its own `migrate` initContainer succeeds, so it never runs ahead of the schema it needs. The worker rollout uses `maxUnavailable: 1` and `maxSurge: 0`, so while the new worker pod waits for the migration lock or stays in `Init:Error` after a failed migration, no worker runs and jobs wait in the queue. Rule for all schema changes: expand → deploy → contract. A migration must stay compatible with the previous binary for one release, because the previous worker and api keep running against the new schema until they are replaced.
+**Worker ordering**: a new worker pod starts only after its own `migrate` initContainer succeeds, so it never runs ahead of the schema it needs. The worker rollout uses `Recreate`, so the new worker pod is created only after the old pod has terminated, and while it waits for the migration lock or stays in `Init:Error` after a failed migration, no worker runs and jobs wait in the queue. Rule for all schema changes: expand → deploy → contract. A migration must stay compatible with the previous binary for one release, because the previous worker and api keep running against the new schema until they are replaced.
 
 ## 9. Rollout and rollback
 
 - `api` (**Verified**): `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`, `revisionHistoryLimit: 5`. The startup and readiness probes gate traffic. `terminationGracePeriodSeconds: 40`: a 5 s `preStop` drain, `SHUTDOWN_TIMEOUT` (25 s), a separate 5 s trace flush and 5 s margin.
-- `worker` (**Verified**): `RollingUpdate`, `maxSurge: 0`, `maxUnavailable: 1`, so the old pod stops before the new one starts and two workers never run at once. `terminationGracePeriodSeconds: 40`.
+- `worker` (**Verified**): `Recreate`, so the new pod is created only after the old one has terminated and two workers never run at once. A rolling update with `maxSurge: 0` would not ensure this, because Kubernetes does not count a terminating pod, which can still run jobs for its grace period. `terminationGracePeriodSeconds: 40`, so a rollout pauses jobs for up to that long plus the new pod's start.
 - `postgres` (**Verified**): `terminationGracePeriodSeconds: 60` for a clean shutdown.
 - Graceful shutdown (**Verified** `main.go` `serve`): on SIGTERM the process stops HTTP servers, then stops River (`client.Stop`) within `SHUTDOWN_TIMEOUT` (`25s` in the ConfigMap). The api then flushes traces in its own 5 s after that deadline. Both grace periods are longer than 25 s.
 - Rollback: revert the commit on `main`. For an image, revert the code commit so that CI pushes a new `latest`. Because of expand/contract, the previous binary must work on the new schema. Never roll back with a down migration in production.

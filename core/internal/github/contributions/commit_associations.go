@@ -2,7 +2,6 @@ package contributions
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
@@ -12,7 +11,7 @@ func (p *contributionPass) collectCommitAssociations(ctx context.Context, commit
 	return contributionPages(ctx, p.api, p.cursor.NestedURL, "repos/list-pull-requests-associated-with-commit", func(pulls []models.ContributionPull, next string) (bool, error) {
 		for _, pull := range pulls {
 			if pull.ID <= 0 || pull.Number <= 0 {
-				return false, fmt.Errorf("github commit associations: missing pull identity")
+				return false, invalidf("github commit associations: missing pull identity")
 			}
 			if pull.MergedAt != nil && pull.MergedAt.Before(p.window.Until) {
 				p.state.Merged = true

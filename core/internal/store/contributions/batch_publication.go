@@ -88,6 +88,10 @@ func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installatio
 		RunID: runID, RepositoryIds: repositories}); err != nil {
 		return 0, err
 	}
+	if err := queries.AcknowledgeCoveredQuarantinedSources(ctx, tx, contributionsdb.AcknowledgeCoveredQuarantinedSourcesParams{
+		RunID: runID, InstallationID: installationID, RepositoryIds: repositories}); err != nil {
+		return 0, err
+	}
 	err = queries.DeleteStagedRepositories(ctx, tx, contributionsdb.DeleteStagedRepositoriesParams{RunID: runID, RepositoryIds: repositories})
 	return len(repositories), err
 }

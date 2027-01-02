@@ -62,6 +62,16 @@ Rules that `node scripts/changelog.mjs check` enforces:
   it could show the dates of newer activity that was not scored yet.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
+- One GitHub item that cannot be read no longer stops score updates for the rest of your
+  organization. It is retried later, and everything else keeps updating. Its activity stays in your
+  scores until GitHub confirms that it was deleted.
+- Scores and analytics no longer stay "updating" for ever when a GitHub item keeps failing. An
+  item that cannot be read marks the update as failed, and an item that waits for a retry shows
+  that collecting hit a problem and when it tries again.
+- An update of your organization's activity that failed for a moment and then succeeded no longer
+  shows as failed. A failed full collection still shows until the next one completes.
+- Many GitHub changes in a row now queue one score update run for your organization instead of
+  one per change, so a busy organization no longer builds up a backlog of repeated runs.
 - An organization's sync status shows a waiting activity collection as queued. Before, an old,
   abandoned collection could make it show failed or finished, with that collection's progress.
 - Asking for a sync of an organization you lost access to a moment ago says the organization was

@@ -10,7 +10,6 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
-	githubcontributions "github.com/upayanmazumder/gitorgasm/core/internal/github/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/ingest"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
@@ -35,16 +34,26 @@ func (w *Worker) Timeout(*river.Job[queue.IngestIncremental]) time.Duration {
 
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncremental]) error {
 	id := job.Args.InstallationID
-	return execution.WithSessionLock(ctx, w.Pool, ingest.LockKey, id, func(conn *pgxpool.Conn) error {
-		err := w.ingest(ctx, conn, id)
+	last := job.JobRow != nil && job.Attempt >= job.MaxAttempts
+	yield := func(conn *pgxpool.Conn, by time.Time) (bool, error) {
+		return execution.IncrementalWaiting(ctx, conn, id, by)
+	}
+	return execution.WithSessionLockOrYield(ctx, w.Pool, ingest.LockKey, id, yield, func(conn *pgxpool.Conn) error {
+		err := w.ingest(ctx, conn, id, last)
+		if err == nil {
+			// The drain finished, so a failure that an earlier drain recorded no longer holds.
+			return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+				return contributions.ClearIncrementalFailure(ctx, tx, id)
+			})
+		}
 		var snooze *river.JobSnoozeError
-		if err == nil || errors.As(err, &snooze) || ctx.Err() != nil {
+		if errors.As(err, &snooze) || ctx.Err() != nil {
 			return err
 		}
 		failureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if ferr := execution.WithWorkerConn(failureCtx, conn, id, func(tx pgx.Tx) error {
-			return contributions.RecordIngestionFailure(failureCtx, tx, id, execution.GitHubFailureCode(err))
+			return contributions.RecordIncrementalFailure(failureCtx, tx, id, execution.GitHubFailureCode(err))
 		}); ferr != nil {
 			return errors.Join(err, ferr)
 		}
@@ -52,8 +61,13 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncrementa
 	})
 }
 
-func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error {
-	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+// ingest drains due sources; last is River's final attempt, after which an error discards the job.
+func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last bool) error {
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
+	err = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		if _, err := tenancy.WorkerInstallationLogin(ctx, tx, id); err != nil {
 			return err
 		}
@@ -64,7 +78,15 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 		if kind == "full" {
 			return river.JobSnooze(time.Minute)
 		}
-		return nil
+		if !last {
+			return nil
+		}
+		// If this attempt fails or dies, the run it keeps resumes in a job queued after its timeout; with no work left none is booked.
+		pending, err := contributions.HasDirtySources(ctx, tx, id)
+		if err != nil || !pending {
+			return err
+		}
+		return w.wakeBy(ctx, client, tx, id, w.Now().UTC().Add(queue.IngestionTimeout))
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -86,33 +108,35 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64) error
 			return err
 		}
 		if source == nil {
-			return nil
+			return w.wakeForRetry(ctx, conn, id)
 		}
-		if err := w.collectSource(ctx, conn, source, deadline); err != nil {
-			wrongKind, ok := errors.AsType[*githubcontributions.WrongKindError](err)
-			if !ok {
-				return err
-			}
-			// This running job drains the queued pull source, so no new wake is inserted.
-			if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-				return contributions.ReclassifyDirtySource(ctx, tx, source, wrongKind.Equivalent)
-			}); err != nil {
+		retire, err := w.collectSource(ctx, conn, source, deadline)
+		if err != nil {
+			if err := w.dispose(ctx, conn, source, err, last); err != nil {
 				return err
 			}
 			continue
 		}
-		client, err := execution.InsertClient(ctx, w.Pool)
-		if err != nil {
-			return err
-		}
 		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-			generation, err := contributions.PublishDirtySource(ctx, tx, source)
-			if err != nil {
+			var generation int64
+			var err error
+			published := true
+			if retire {
+				generation, published, err = contributions.RetireDirtySource(ctx, tx, source)
+			} else {
+				generation, err = contributions.PublishDirtySource(ctx, tx, source)
+			}
+			if err != nil || !published {
 				return err
 			}
 			_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)
 			return err
-		}); err != nil {
+		}); errors.Is(err, pgx.ErrNoRows) {
+			// The run no longer matches a finished checkpoint of its source; start that source over later.
+			if err := w.fail(ctx, conn, source, "publish_conflict", false); err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
 		}
 		// A newer revision is left dirty by publication and gets its own fixed-window claim.

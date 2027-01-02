@@ -12,6 +12,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearIncrementalFailure = `-- name: ClearIncrementalFailure :exec
+UPDATE scoring_state SET last_failed_at = NULL, last_error = NULL
+WHERE installation_id = $1 AND starts_with(last_error, $2::text)
+`
+
+type ClearIncrementalFailureParams struct {
+	InstallationID int64
+	Prefix         string
+}
+
+// Only a failure that an incremental drain recorded; a full pass clears its own when it completes.
+func (q *Queries) ClearIncrementalFailure(ctx context.Context, db DBTX, arg ClearIncrementalFailureParams) error {
+	_, err := db.Exec(ctx, clearIncrementalFailure, arg.InstallationID, arg.Prefix)
+	return err
+}
+
 const completeRun = `-- name: CompleteRun :exec
 UPDATE contribution_runs SET completed_at = now() WHERE id = $1 AND installation_id = $2
 `
@@ -157,6 +173,31 @@ func (q *Queries) IsRunCoverageComplete(ctx context.Context, db DBTX, arg IsRunC
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const recordIncrementalFailure = `-- name: RecordIncrementalFailure :exec
+INSERT INTO scoring_state (installation_id, last_failed_at, last_error)
+VALUES ($1, now(), left($2::text, $3::integer))
+ON CONFLICT (installation_id) DO UPDATE SET last_failed_at = EXCLUDED.last_failed_at, last_error = EXCLUDED.last_error
+WHERE scoring_state.last_error IS NULL OR starts_with(scoring_state.last_error, $4::text)
+`
+
+type RecordIncrementalFailureParams struct {
+	InstallationID int64
+	Code           string
+	MaxLength      int32
+	Prefix         string
+}
+
+// A full pass failure stays, with its time, until a full pass completes; a drain replaces only its own.
+func (q *Queries) RecordIncrementalFailure(ctx context.Context, db DBTX, arg RecordIncrementalFailureParams) error {
+	_, err := db.Exec(ctx, recordIncrementalFailure,
+		arg.InstallationID,
+		arg.Code,
+		arg.MaxLength,
+		arg.Prefix,
+	)
+	return err
 }
 
 const recordIngestionFailure = `-- name: RecordIngestionFailure :exec

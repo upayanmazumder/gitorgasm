@@ -7,12 +7,10 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 5
-  # One worker at a time: a surge pod would double the River pool on a single node.
+  # One worker at a time: the new pod starts only after the old one has terminated. A rolling update does not
+  # count a terminating pod, so the old worker could still run jobs next to the new one for its grace period.
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 0
-      maxUnavailable: 1
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: worker

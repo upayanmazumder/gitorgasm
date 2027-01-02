@@ -2,7 +2,6 @@ package contributions
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
@@ -55,7 +54,7 @@ func (p *contributionPass) getComment(ctx context.Context, id int64, review bool
 		return err
 	}
 	if comment.ID != id {
-		return fmt.Errorf("github comments: mismatched identity")
+		return invalidf("github comments: mismatched identity")
 	}
 	var events []models.Contribution
 	if err := p.commentEvent(&events, comment, kind); err != nil {
@@ -68,7 +67,7 @@ func (p *contributionPass) getComment(ctx context.Context, id int64, review bool
 
 func (p *contributionPass) commentEvent(events *[]models.Contribution, comment models.ContributionComment, kind string) error {
 	if comment.ID <= 0 || comment.CreatedAt.IsZero() {
-		return fmt.Errorf("github comments: missing identity or timestamp")
+		return invalidf("github comments: missing identity or timestamp")
 	}
 	return p.add(events, p.floor, kind, number(comment.ID), kind+":"+number(comment.ID), comment.User, comment.CreatedAt, models.ContributionMetadata{})
 }

@@ -40,3 +40,13 @@ WHERE run_id = sqlc.arg(run_id) AND repository_id = ANY(sqlc.arg(repository_ids)
 
 -- name: DeleteStagedRepositories :exec
 DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = ANY(sqlc.arg(repository_ids)::bigint[]);
+
+-- name: AcknowledgeCoveredQuarantinedSources :exec
+-- A published repository of a full pass read each completed scope after its collection began, so a quarantined
+-- revision requested before then is covered; a revision requested later stays.
+DELETE FROM contribution_dirty_sources d USING contribution_run_repositories rr, contribution_runs cr
+WHERE rr.run_id = sqlc.arg(run_id) AND cr.id = rr.run_id AND cr.installation_id = sqlc.arg(installation_id) AND cr.source_scope IS NULL
+AND rr.repository_id = ANY(sqlc.arg(repository_ids)::bigint[]) AND rr.phase = 'done'
+AND d.installation_id = sqlc.arg(installation_id) AND d.repository_id = rr.repository_id
+AND d.quarantined_at IS NOT NULL AND d.source_scope = ANY(rr.completed_scopes)
+AND d.requested_at < COALESCE(rr.collection_started_at, cr.started_at);

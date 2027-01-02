@@ -97,6 +97,22 @@ func RecordIngestionFailure(ctx context.Context, q store.DBTX, installationID in
 		InstallationID: installationID, Code: code, MaxLength: store.MaxErrorText})
 }
 
+// incrementalFailure marks a failure code as an incremental drain's; full pass codes never contain a colon.
+const incrementalFailure = "incremental:"
+
+// RecordIncrementalFailure records an incremental drain's failure so that its next successful drain can clear it;
+// a full pass failure already recorded is kept.
+func RecordIncrementalFailure(ctx context.Context, q store.DBTX, installationID int64, code string) error {
+	return queries.RecordIncrementalFailure(ctx, q, contributionsdb.RecordIncrementalFailureParams{
+		InstallationID: installationID, Code: incrementalFailure + code, MaxLength: store.MaxErrorText, Prefix: incrementalFailure})
+}
+
+// ClearIncrementalFailure clears the installation's failure if an incremental drain recorded it.
+func ClearIncrementalFailure(ctx context.Context, q store.DBTX, installationID int64) error {
+	return queries.ClearIncrementalFailure(ctx, q, contributionsdb.ClearIncrementalFailureParams{
+		InstallationID: installationID, Prefix: incrementalFailure})
+}
+
 // ContributionRows is an API-authorized deterministic stream; workers use WorkerContributionRows.
 func ContributionRows(ctx context.Context, q store.DBTX, installationID, userID int64) (pgx.Rows, error) {
 	// sqlc cannot express: the scorer streams pgx.Rows, while generated :many methods buffer a slice.

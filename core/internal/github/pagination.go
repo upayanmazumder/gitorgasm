@@ -28,7 +28,7 @@ func (c *Client) GetInstallationPage(ctx context.Context, installationID int64, 
 	for attempt := 0; ; attempt++ {
 		token, err := c.installationToken(ctx, installationID)
 		if err != nil {
-			return "", err
+			return "", credentialFailure(ctx, err)
 		}
 		req, err := c.newRequest(ctx, http.MethodGet, path, nil)
 		if err != nil {

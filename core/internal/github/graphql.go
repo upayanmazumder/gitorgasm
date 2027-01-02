@@ -42,7 +42,7 @@ func (c *Client) QueryInstallationPartial(ctx context.Context, installationID in
 	for attempt := 0; ; attempt++ {
 		token, err := c.installationToken(ctx, installationID)
 		if err != nil {
-			return err
+			return credentialFailure(ctx, err)
 		}
 		req, err := c.newRequest(ctx, http.MethodPost, "/graphql", bytes.NewReader(body))
 		if err != nil {

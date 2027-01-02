@@ -12,6 +12,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acknowledgeCoveredQuarantinedSources = `-- name: AcknowledgeCoveredQuarantinedSources :exec
+DELETE FROM contribution_dirty_sources d USING contribution_run_repositories rr, contribution_runs cr
+WHERE rr.run_id = $1 AND cr.id = rr.run_id AND cr.installation_id = $2 AND cr.source_scope IS NULL
+AND rr.repository_id = ANY($3::bigint[]) AND rr.phase = 'done'
+AND d.installation_id = $2 AND d.repository_id = rr.repository_id
+AND d.quarantined_at IS NOT NULL AND d.source_scope = ANY(rr.completed_scopes)
+AND d.requested_at < COALESCE(rr.collection_started_at, cr.started_at)
+`
+
+type AcknowledgeCoveredQuarantinedSourcesParams struct {
+	RunID          int64
+	InstallationID int64
+	RepositoryIds  []int64
+}
+
+// A published repository of a full pass read each completed scope after its collection began, so a quarantined
+// revision requested before then is covered; a revision requested later stays.
+func (q *Queries) AcknowledgeCoveredQuarantinedSources(ctx context.Context, db DBTX, arg AcknowledgeCoveredQuarantinedSourcesParams) error {
+	_, err := db.Exec(ctx, acknowledgeCoveredQuarantinedSources, arg.RunID, arg.InstallationID, arg.RepositoryIds)
+	return err
+}
+
 const advanceIngestState = `-- name: AdvanceIngestState :exec
 INSERT INTO repository_ingest_state (repository_id, ingested_until)
 SELECT repository_id, $1::timestamptz FROM unnest($2::bigint[]) AS repo(repository_id)

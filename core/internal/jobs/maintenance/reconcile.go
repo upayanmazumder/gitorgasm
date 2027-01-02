@@ -2,11 +2,13 @@ package maintenance
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
@@ -15,8 +17,8 @@ import (
 )
 
 // ReconcileWorker enqueues a refresh sync for every active installation whose store.SyncGap is over,
-// and a status check for every suspended one. Each installation is judged on its own sync and
-// collection history, inside its own transaction.
+// a drain for claimable dirty sources without a job, and a status check for every suspended one.
+// Each installation is judged on its own sync and collection history, inside its own transactions.
 type ReconcileWorker struct {
 	river.WorkerDefaults[queue.Reconcile]
 	Pool        *pgxpool.Pool
@@ -31,13 +33,23 @@ func (w *ReconcileWorker) Work(ctx context.Context, _ *river.Job[queue.Reconcile
 	client := river.ClientFromContext[pgx.Tx](ctx)
 	for _, inst := range installations {
 		id := inst.ID
-		if err := store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
-			if inst.Suspended {
+		if inst.Suspended {
+			if err := store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
 				return recheckSuspension(ctx, tx, client, id)
+			}); err != nil {
+				return err
 			}
+			continue
+		}
+		if err := store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
 			if err := recoverCollection(ctx, tx, client, id); err != nil {
 				return err
 			}
+			return recoverDrain(ctx, tx, client, id)
+		}); err != nil {
+			return err
+		}
+		if err := store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
 			// A pass that is queued or running covers this one. River's own uniqueness lasts one minute.
 			if _, live, err := tenancy.LiveSyncJobID(ctx, tx, id); err != nil || live {
 				return err
@@ -95,4 +107,19 @@ func recoverCollection(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.
 	}
 	_, err = client.InsertTx(ctx, tx, full, nil)
 	return err
+}
+
+// recoverDrain queues an incremental drain for claimable sources that have no live job: River can discard
+// a job on its last attempt before the continuation that the attempt would book commits. It must be the
+// transaction's last step, since the wake it books stays locked until commit.
+func recoverDrain(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64) error {
+	claimable, err := contributions.HasClaimableDirtySource(ctx, tx, id)
+	if err != nil || !claimable {
+		return err
+	}
+	job := queue.IngestIncremental{InstallationID: id}
+	if live, err := contributions.LiveIngestionJob(ctx, tx, id, job.Kind(), queue.GitHub); err != nil || live {
+		return err
+	}
+	return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 }
