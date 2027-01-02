@@ -101,16 +101,20 @@ func TestPublicInstalledOrganizationShowsOnlyPublicData(t *testing.T) {
 		}](t, rec).Page.TotalItems != 0 {
 		t.Fatalf("kind=fork = %d %s", rec.Code, rec.Body)
 	}
-	for path, code := range map[string]string{
-		"/repositories?sort=bogus":           "invalid_sort",
-		"/repositories?kind=bogus":           "invalid_filter",
-		"/repositories?visibility=private":   "invalid_query",
-		"/scores?view=teams":                 "invalid_view",
-		"/scores?sort=bogus":                 "invalid_sort",
-		"/scores?page=0":                     "invalid_page",
-		"/scores?view=contributors&view=all": "invalid_query",
+	for path, tc := range map[string]struct {
+		code       string
+		byContract bool
+	}{
+		"/repositories?sort=bogus":           {"invalid_sort", true},
+		"/repositories?kind=bogus":           {"invalid_filter", true},
+		"/repositories?visibility=private":   {"invalid_query", false},
+		"/scores?view=teams":                 {"invalid_view", true},
+		"/scores?sort=bogus":                 {"invalid_sort", true},
+		"/scores?page=0":                     {"invalid_page", true},
+		"/scores?view=contributors&view=all": {"invalid_query", false},
 	} {
-		if rec := h.do("GET", "/v1/public/organizations/acme"+path, "", nil, nil); rec.Code != http.StatusBadRequest || decode[publicError](t, rec).Error.Code != code {
+		code := tc.code
+		if rec := h.sendInvalid(tc.byContract)("GET", "/v1/public/organizations/acme"+path, "", nil, nil); rec.Code != http.StatusBadRequest || decode[publicError](t, rec).Error.Code != code {
 			t.Fatalf("%s = %d %s, want 400 %s", path, rec.Code, rec.Body, code)
 		}
 	}
@@ -172,7 +176,7 @@ func TestPublicReportRequests(t *testing.T) {
 		t.Fatalf("invalid login = %d %s", rec.Code, rec.Body)
 	}
 
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 	if rec := h.do("GET", "/v1/public/organizations/GhostOrg", "", nil, nil); rec.Code != http.StatusOK ||
 		decode[struct {
@@ -216,7 +220,7 @@ func TestPublicReportRequests(t *testing.T) {
 
 func TestPublicReportDataIsServedAndFresh(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 	now := time.Now().UTC().Truncate(time.Second)
 	h.exec(`INSERT INTO public_reports(login_key,login,account_id,status,requested_at,finished_at,data_as_of,period_start,period_end,overview,repositories,scoreboards)
@@ -254,7 +258,7 @@ func TestPublicReportDataIsServedAndFresh(t *testing.T) {
 
 func TestPublicReportOlderThanRetentionReadsAsAbsent(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 	stale := time.Now().UTC().AddDate(0, 0, -31)
 	h.exec(`INSERT INTO public_reports(login_key,login,account_id,status,requested_at,finished_at,data_as_of,period_start,period_end,overview,repositories,scoreboards)
@@ -279,7 +283,7 @@ func TestPublicReportOlderThanRetentionReadsAsAbsent(t *testing.T) {
 
 func TestPublicReportRequestDoesNotReviveExpiredData(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 	now := time.Now().UTC()
 	seed := func(key string, requested, collected time.Time, status string) {

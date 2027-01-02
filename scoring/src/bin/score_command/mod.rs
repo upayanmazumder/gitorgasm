@@ -8,12 +8,8 @@ mod protocol;
 
 use protocol::{Capped, Failure, Request};
 
-/// Largest accepted stdin request.
-const MAX_INPUT_BYTES: u64 = 512 << 20;
-
-fn read_json<T: DeserializeOwned>(input: impl Read) -> Result<T, Failure> {
-    read_json_capped(input, MAX_INPUT_BYTES)
-}
+/// Stdin limit for standalone invocations that do not pass a worker budget.
+const DEFAULT_MAX_INPUT_BYTES: u64 = 512 << 20;
 
 fn read_json_capped<T: DeserializeOwned>(input: impl Read, cap: u64) -> Result<T, Failure> {
     let mut de = serde_json::Deserializer::from_reader(BufReader::new(Capped::new(input, cap)));
@@ -31,16 +27,22 @@ fn write(scores: &impl serde::Serialize) -> io::Result<()> {
 
 fn execute() -> Result<(), Failure> {
     let mut args = std::env::args_os().skip(1);
-    match (args.next(), args.next()) {
+    let cap = match (args.next(), args.next()) {
         (Some(flag), None) if flag == "--validate-query" => {
-            let query: ScoreQuery = read_json(io::stdin().lock())?;
+            let query: ScoreQuery = read_json_capped(io::stdin().lock(), DEFAULT_MAX_INPUT_BYTES)?;
             query.validate()?;
             return Ok(());
         }
-        (None, None) => {}
+        (None, None) => DEFAULT_MAX_INPUT_BYTES,
+        (Some(flag), None) => flag
+            .to_str()
+            .and_then(|flag| flag.strip_prefix("--max-input-bytes="))
+            .and_then(|cap| cap.parse::<u64>().ok())
+            .filter(|cap| *cap > 0)
+            .ok_or(Failure::Usage)?,
         _ => return Err(Failure::Usage),
-    }
-    let request: Request = read_json(io::stdin().lock())?;
+    };
+    let request: Request = read_json_capped(io::stdin().lock(), cap)?;
     if request.organization.trim().is_empty() {
         return Err(Failure::Input("organization name must not be empty".into()));
     }
@@ -55,12 +57,19 @@ pub(super) fn run() -> ExitCode {
     match execute() {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Usage) => {
-            let _ = writeln!(io::stderr(), "score: usage: score [--validate-query]");
+            let _ = writeln!(
+                io::stderr(),
+                "score: usage: score [--validate-query | --max-input-bytes=BYTES]"
+            );
             ExitCode::from(2)
         }
         Err(Failure::Input(message)) => {
             let _ = writeln!(io::stderr(), "score: invalid input: {message}");
             ExitCode::from(2)
+        }
+        Err(Failure::TooLarge(message)) => {
+            let _ = writeln!(io::stderr(), "score: {message}");
+            ExitCode::from(3)
         }
         Err(Failure::Internal(message)) => {
             let _ = writeln!(io::stderr(), "score: {message}");

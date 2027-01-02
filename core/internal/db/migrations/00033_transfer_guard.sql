@@ -1,8 +1,9 @@
 -- +goose Up
 -- Lists which of the given repositories another installation holds, so a sync can ask GitHub before it releases one.
+-- same_account marks a holder of the live target's own account, such as an earlier installation of it, which needs no question.
 -- +goose StatementBegin
 CREATE FUNCTION public.app_transferred_repository_holders(target_installation bigint, repo_ids bigint[])
-RETURNS TABLE (repository_id bigint, holder_installation bigint)
+RETURNS TABLE (repository_id bigint, holder_installation bigint, same_account boolean)
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $function$
@@ -17,9 +18,12 @@ BEGIN
     ) IS NOT TRUE THEN
         RAISE EXCEPTION 'permission denied for repository transfer' USING ERRCODE = '42501';
     END IF;
+    -- A deleted holder keeps its account_id; a missing holder row or a deleted target counts as another account.
     RETURN QUERY
-        SELECT r.github_id, r.installation_id
+        SELECT r.github_id, r.installation_id, COALESCE(h.account_id = t.account_id AND t.deleted_at IS NULL, false)
         FROM public.repositories r
+        LEFT JOIN public.installations h ON h.github_id = r.installation_id
+        LEFT JOIN public.installations t ON t.github_id = target_installation
         WHERE r.github_id = ANY(repo_ids) AND r.installation_id <> target_installation
         ORDER BY r.github_id;
 END;

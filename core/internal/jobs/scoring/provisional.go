@@ -84,14 +84,11 @@ func (w *ProvisionalWorker) Work(ctx context.Context, job *river.Job[queue.Score
 		return river.JobCancel(err)
 	}
 	if err != nil {
-		return fmt.Errorf("provisional score: prepare input: %w", err)
+		return scoreFailure(ctx, w.Log, id, fmt.Errorf("provisional score: prepare input: %w", err))
 	}
 	result, err := w.Scorer.Calculate(ctx, input)
-	if errors.Is(err, scorer.ErrInvalidQuery) {
-		return cancelUnscorable(ctx, w.Log, id)
-	}
 	if err != nil {
-		return fmt.Errorf("provisional score: calculate: %w", err)
+		return scoreFailure(ctx, w.Log, id, fmt.Errorf("provisional score: calculate: %w", err))
 	}
 	err = store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
 		return scores.StoreWorkerProvisionalSnapshot(ctx, tx, id, generation, asOf, result)

@@ -144,6 +144,7 @@ func TestFullHistoryKeepsTheEventsOfAnIssueWhoseMoveIsUnproven(t *testing.T) {
 	fx.redirect5("/somewhere/else", &followed)
 	fx.seedEvent(t, apiRepoID, "old-open", "issue_open", "issue:5")
 	fx.seedEvent(t, apiRepoID, "gone-open", "issue_open", "issue:6")
+	fx.seedEvent(t, apiRepoID, "gone-pull", "pr_open", "pull:6")
 	fx.markQueued(t)
 	if err := fx.work(t); err != nil {
 		t.Fatalf("drain: %v", err)
@@ -162,7 +163,7 @@ func TestFullHistoryKeepsTheEventsOfAnIssueWhoseMoveIsUnproven(t *testing.T) {
 		if _, err := contributions.ClaimRunRepository(ctx, tx, run, apiRepoID); err != nil {
 			return err
 		}
-		// The pass lists neither issue: one moved to an unknown place, the other has no source at all.
+		// The pass lists neither issue nor the pull: issue:5 moved to an unknown place, issue:6 and pull:6 have no source.
 		if err := contributions.StageContributionPage(ctx, tx, run.ID, apiRepoID, models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}}); err != nil {
 			return err
 		}
@@ -178,7 +179,11 @@ func TestFullHistoryKeepsTheEventsOfAnIssueWhoseMoveIsUnproven(t *testing.T) {
 	if fx.eventsOf(t, apiRepoID, "issue:5") != 1 {
 		t.Fatal("a full-history pass deleted the events of an issue whose move is not proven")
 	}
-	if fx.eventsOf(t, apiRepoID, "issue:6") != 0 {
+	// An unlisted issue may only have moved between pages, so its events stay until its own read settles it.
+	if fx.eventsOf(t, apiRepoID, "issue:6") != 1 || fx.state(t, "issue:6") == nil {
+		t.Fatal("a full-history pass must keep the events of an issue it did not list and queue its own read")
+	}
+	if fx.eventsOf(t, apiRepoID, "pull:6") != 0 {
 		t.Fatal("a scope with no open source must still be replaced by a full-history pass")
 	}
 }
@@ -501,5 +506,40 @@ func TestIncrementalKeepsFactsWhenTheStoredNameNowNamesAnotherRepository(t *test
 	s := fx.state(t, "issue:5")
 	if s == nil || s.Quarantined || s.RetryAt == nil || s.OpenRun || s.Code == nil || *s.Code != "repository_reassigned" {
 		t.Fatalf("source state = %+v, want a backoff with its reason", s)
+	}
+}
+
+// Publication retires an unlisted issue only after its own issues/get answered 404. An issue that answers but whose
+// stored name repos/get no longer finds is recorded with another parked reason, so that 404 can never retire it.
+func TestIncrementalRecordsARepository404OfAnIssueApartFromItsOwn404(t *testing.T) {
+	for _, tc := range []struct{ name, code string }{{"issue 404", "github_not_found"}, {"repository 404", "issue_repository_unverified"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+				if tc.code == "github_not_found" {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+					return
+				}
+				_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+			}
+			if tc.code != "github_not_found" {
+				fx.routes["/repos/acme/api"] = func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+				}
+			}
+			fx.seedEvent(t, apiRepoID, "old-open", "issue_open", "issue:5")
+			if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, "issue:5", time.Now().UTC(), false, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain: %v", err)
+			}
+			s := fx.state(t, "issue:5")
+			if s == nil || s.Quarantined || s.Code == nil || *s.Code != tc.code || fx.eventsOf(t, apiRepoID, "issue:5") != 1 {
+				t.Fatalf("source state = %+v, want the events kept with %s", s, tc.code)
+			}
+		})
 	}
 }

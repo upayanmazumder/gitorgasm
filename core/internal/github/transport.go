@@ -116,8 +116,24 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body io.Re
 		return nil, fmt.Errorf("refusing invalid API path %q: %w", path, ErrInvalidLink)
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme != base.Scheme || parsed.Host != base.Host {
+	if err != nil || !underBase(base, parsed) {
 		return nil, fmt.Errorf("refusing to follow link outside %s: %w", c.cfg.APIBaseURL, ErrInvalidLink)
 	}
 	return http.NewRequestWithContext(ctx, method, raw, body)
+}
+
+// underBase reports whether u has the scheme and host of base and a path of whole segments under the base path.
+// A "." or ".." segment, plain or percent-encoded, is refused, since a server can resolve it outside the base path.
+func underBase(base, u *url.URL) bool {
+	if u.Scheme != base.Scheme || !strings.EqualFold(u.Host, base.Host) {
+		return false
+	}
+	for segment := range strings.SplitSeq(u.Path, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	prefix := strings.TrimSuffix(base.EscapedPath(), "/")
+	path := u.EscapedPath()
+	return prefix == "" || path == prefix || strings.HasPrefix(path, prefix+"/")
 }

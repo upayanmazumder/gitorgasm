@@ -14,6 +14,7 @@ import (
 )
 
 // maxMoveChecks bounds one pass's ownership lookups; a repository past it stays with its holder until a later pass.
+// A holder of this installation's own account needs no lookup and does not count.
 const maxMoveChecks = 100
 
 // moveChecks counts the ownership lookups of one pass.
@@ -27,9 +28,10 @@ type moveChecks struct {
 // newMoveChecks starts the lookup budget of a pass that River runs as the given attempt.
 func newMoveChecks(attempt int) *moveChecks { return &moveChecks{attempt: attempt} }
 
-// confirmMoves drops from page every repository another installation holds unless GitHub confirms that it now
-// belongs to this installation's account, and returns the rest with the confirmed rows and their holders.
-// The lookups run outside any transaction; the write releases only those rows, and only from that holder.
+// confirmMoves drops from page every repository another installation holds unless its holder belongs to this
+// installation's account or GitHub confirms that it now belongs to that account, and returns the rest with the
+// confirmed rows and their holders. The lookups run outside any transaction; the write releases only those rows,
+// and only from that holder.
 func (w *Worker) confirmMoves(ctx context.Context, conn *pgxpool.Conn, id int64, page []models.Repository, checks *moveChecks) ([]models.Repository, []tenancy.HeldRepository, error) {
 	ids := make([]int64, len(page))
 	for i, r := range page {
@@ -55,6 +57,11 @@ func (w *Worker) confirmMoves(ctx context.Context, conn *pgxpool.Conn, id int64,
 	confirmed := make([]tenancy.HeldRepository, 0, len(held))
 	drop := make(map[int64]struct{}, len(held))
 	for _, h := range held {
+		if h.SameAccount {
+			// An earlier installation of the same account, for example before a reinstall, passes its rows on.
+			confirmed = append(confirmed, h)
+			continue
+		}
 		ok, err := w.confirmMove(ctx, id, account, listed[h.RepositoryID], checks)
 		if err != nil {
 			return nil, nil, err

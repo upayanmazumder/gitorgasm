@@ -49,6 +49,8 @@ func resolvePeriod(q scoreQuery) (periodBounds, error) {
 		if err != nil || !instantBefore(start, startLeap, end, endLeap) {
 			return periodBounds{}, errInvalidPeriod
 		}
+		start = ordinaryBound(start, startLeap)
+		end = ordinaryBound(end, endLeap)
 		return periodBounds{Start: &start, End: &end}, nil
 	case "preset":
 		end, leap, err := periodInstant(period["as_of"])
@@ -60,6 +62,7 @@ func resolvePeriod(q scoreQuery) (periodBounds, error) {
 		if err != nil || !instantBefore(start, false, end, leap) {
 			return periodBounds{}, errInvalidPeriod
 		}
+		end = ordinaryBound(end, leap)
 		return periodBounds{Start: &start, End: &end}, nil
 	default:
 		return periodBounds{}, errInvalidPeriod
@@ -114,6 +117,14 @@ func periodInstant(value any) (time.Time, bool, error) {
 		parsed = parsed.Add(time.Second)
 	}
 	return parsed, leap, nil
+}
+
+// A leap bound separates ordinary timestamps at the start of the following second.
+func ordinaryBound(t time.Time, leap bool) time.Time {
+	if leap {
+		return t.Truncate(time.Second)
+	}
+	return t
 }
 
 // instantBefore mirrors scoring's PeriodInstant ordering: (unix_second, leap_second, nanosecond).

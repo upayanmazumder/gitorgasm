@@ -198,7 +198,16 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 			return err
 		}
 	}
+	for _, scope := range page.UnlistedIssues {
+		if !keptScope(scope) {
+			return fmt.Errorf("contributions: cannot list scope %q as an unlisted issue", scope)
+		}
+	}
 	if len(page.RevalidateScopes) > 0 {
+		if err := queries.ReopenUnlistedQuarantinedSources(ctx, tx, contributionsdb.ReopenUnlistedQuarantinedSourcesParams{
+			RunID: runID, RepositoryID: repositoryID, Scopes: page.RevalidateScopes}); err != nil {
+			return err
+		}
 		if err := queries.MarkRevalidatedSources(ctx, tx, contributionsdb.MarkRevalidatedSourcesParams{
 			RunID: runID, RepositoryID: repositoryID, Scopes: page.RevalidateScopes}); err != nil {
 			return err
@@ -211,7 +220,8 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 	return queries.SaveRunRepositoryProgress(ctx, tx, contributionsdb.SaveRunRepositoryProgressParams{
 		RunID: runID, RepositoryID: repositoryID, Phase: page.Next.Phase, NextUrl: page.Next.Next,
 		ItemID: page.Next.ItemID, NestedStep: page.Next.NestedStep, NestedUrl: page.Next.NestedURL, NestedState: state,
-		CompletedScopes: page.CompletedScopes, CompletedKinds: page.CompletedKinds, KeptScopes: page.KeptScopes})
+		CompletedScopes: page.CompletedScopes, CompletedKinds: page.CompletedKinds, KeptScopes: page.KeptScopes,
+		UnlistedIssues: page.UnlistedIssues})
 }
 
 // keptScope accepts only an issue source, the one kind a pass keeps.

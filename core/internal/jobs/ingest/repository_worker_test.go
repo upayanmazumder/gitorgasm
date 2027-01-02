@@ -408,8 +408,21 @@ func repositoryTestGitHub(t *testing.T, handler http.HandlerFunc) *github.Client
 	return repositoryTestGitHubTokens(t, nil, handler)
 }
 
-// repositoryTestGitHubTokens serves installation tokens with token, or a valid token when token is nil.
+// repositoryTestGitHubTokens serves installation tokens with token, or a valid token when token is nil. repos/get
+// of the fixtures' org/repo answers its ID, 30, as every slice reads it first.
 func repositoryTestGitHubTokens(t *testing.T, token, handler http.HandlerFunc) *github.Client {
+	t.Helper()
+	return repositoryTestGitHubServer(t, token, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/org/repo" {
+			_, _ = io.WriteString(w, `{"id":30,"name":"repo","full_name":"org/repo"}`)
+			return
+		}
+		handler(w, r)
+	})
+}
+
+// repositoryTestGitHubServer serves every request but the installation token with handler, repos/get included.
+func repositoryTestGitHubServer(t *testing.T, token, handler http.HandlerFunc) *github.Client {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

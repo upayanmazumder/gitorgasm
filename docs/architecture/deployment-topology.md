@@ -89,9 +89,9 @@ Source for capacity: `docs/architecture/cluster-audit.md` §2 and §8 (**Verifie
 
 | Workload       | Replicas          | CPU req  | CPU limit | Mem req   | Mem limit | Notes                                                                                                         |
 | -------------- | ----------------- | -------- | --------- | --------- | --------- | ------------------------------------------------------------------------------------------------------------- |
-| api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=256MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                          |
+| api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=64MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                           |
 | migrate (init) | per pod start     | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` or `worker` starts; lower than app requests, adds nothing to the pod sum      |
-| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=224MiB`, config default pool 15, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi            |
+| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=64MiB`, config default pool 15, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi             |
 | pgbouncer      | 1                 | 10m      | 250m      | 16Mi      | 64Mi      | transaction pooling for the api pool only (ADR 0015), `default_pool_size=20`                                  |
 | postgres       | 1                 | 100m     | 1000m     | 256Mi     | 512Mi     | `shared_buffers=64MB`, `max_connections=80`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `updateStrategy: OnDelete` |
 | **Total**      |                   | **210m** | 2250m     | **656Mi** | 1280Mi    |                                                                                                               |
@@ -181,9 +181,41 @@ prerequisite, not a claim of live provisioning. Follow the reviewed
 only SOPS-encrypted values. Startup rejects owner/bypass/superuser runtime roles;
 never work around missing credentials by reusing the migration DSN.
 The API/worker source manifests add a UID/GID-65532 private `/tmp` emptyDir
-(1 GiB) for mode-0600 coherent scoring input, removed after execution. Root filesystems
+(1 GiB) for mode-0600 coherent scoring input. The worker and API unlink each input
+as soon as it is created and pass its open descriptor to the scorer. Root filesystems
 remain read-only. These manifest changes require a pull request and were not
 applied to a live cluster.
+
+One budget function in `core/internal/scorer/budget.go` sizes the scorer of the
+worker and the API. It leaves a tenth of the container limit (at least 12 MiB)
+unassigned and gives the Go soft target its `GOMEMLIMIT`. Per scorer slot it
+reserves 4 MiB plus nine times the input for the Rust child, one input size for
+the file cache, and one input size for the output that Go reads, which is also
+the output limit. Go reads the output in fixed 1 MiB chunks and joins them once,
+after the child has exited, so a growing output is never copied while the child
+runs. Go passes the input cap to Rust.
+
+The 320 MiB worker runs one calculation at a time with `GOMEMLIMIT=64MiB`. It
+keeps the default board while it calculates the public board, so its budget holds
+one more output: the input and output caps are about 18 MiB. The API runs two
+calculations at once from `API_MEMORY_LIMIT_BYTES` (384 MiB by default). Each
+slot keeps at least 12 MiB of input.
+
+A `GOMEMLIMIT` that leaves less than the 12 MiB minimum, such as an older setting
+that reaches a new image first, does not stop either process: it lowers its own
+Go target until the minimum fits and logs one warning with both values. An API
+that still has `GOMEMLIMIT=256MiB` lowers it to about 74 MiB this way. Only a
+container limit that cannot fit the minimum above a 32 MiB Go target stops the process.
+
+An input or output above its cap is not retried: scoring jobs and public reports
+are canceled, and a score query or export gets 422 `period_too_large`.
+
+Measured in a memory cgroup without swap, with the largest allowed input, a Go
+process that holds 18 MiB (worker) or 30 MiB (API) of other live memory, and
+two queries at once in the API: the worker peaked at 102 MiB (realistic
+activity), 167 MiB (one contributor and repository per event, output limit
+reached) and 248 MiB (team definitions only) of 320 MiB; the API peaked at
+137 MiB, 227 MiB and 316 MiB of 384 MiB. No run reached the limit.
 
 ## 8. Migration coordination
 

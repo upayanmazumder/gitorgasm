@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -113,25 +115,71 @@ func ClearIncrementalFailure(ctx context.Context, q store.DBTX, installationID i
 		InstallationID: installationID, Prefix: incrementalFailure})
 }
 
-// ContributionRows is an API-authorized deterministic stream; workers use WorkerContributionRows.
-func ContributionRows(ctx context.Context, q store.DBTX, installationID, userID int64) (pgx.Rows, error) {
+// ContributionRows is an API-authorized deterministic stream within window; workers use WorkerContributionRows.
+func ContributionRows(ctx context.Context, q store.DBTX, installationID, userID int64, window ScoreInputWindow) (pgx.Rows, error) {
 	// sqlc cannot express: the scorer streams pgx.Rows, while generated :many methods buffer a slice.
-	return q.Query(ctx, contributionColumns+` JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $2
-		WHERE e.installation_id = $1 AND r.deleted_at IS NULL ORDER BY e.occurred_at, e.repository_id, e.event_id`, installationID, userID)
+	return windowedContributionRows(ctx, q, contributionColumns+` JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $2
+		WHERE e.installation_id = $1 AND r.deleted_at IS NULL`, window, installationID, userID)
+}
+
+// ScoreInputWindow is a padded, half-open prefilter; its zero value is unbounded.
+type ScoreInputWindow struct {
+	start, end *time.Time
+}
+
+// NewScoreInputWindow widens each supplied score bound by one day without changing the scorer's period.
+func NewScoreInputWindow(start, end *time.Time) ScoreInputWindow {
+	var window ScoreInputWindow
+	if start != nil {
+		at := scoreInputMicrosecond(start.UTC().AddDate(0, 0, -1))
+		window.start = &at
+	}
+	if end != nil {
+		at := scoreInputMicrosecond(end.UTC().AddDate(0, 0, 1))
+		window.end = &at
+	}
+	return window
+}
+
+func scoreInputMicrosecond(at time.Time) time.Time {
+	// For a microsecond row timestamp, both >= start and < end are unchanged by ceiling the bound.
+	floor := at.Truncate(time.Microsecond)
+	if floor.Before(at) {
+		return floor.Add(time.Microsecond)
+	}
+	return floor
 }
 
 // WorkerContributionRows is explicitly tenant-bound and never accepts a user-ID bypass.
-func WorkerContributionRows(ctx context.Context, q store.DBTX, installationID int64) (pgx.Rows, error) {
-	// sqlc cannot express: the scorer streams pgx.Rows, while generated :many methods buffer a slice.
-	return q.Query(ctx, contributionColumns+` WHERE e.installation_id = $1 AND r.deleted_at IS NULL
-		ORDER BY e.occurred_at, e.repository_id, e.event_id`, installationID)
+func WorkerContributionRows(ctx context.Context, q store.DBTX, installationID int64, window ScoreInputWindow) (pgx.Rows, error) {
+	return workerContributionRows(ctx, q, installationID, window, false)
 }
 
 // WorkerPublicContributionRows is WorkerContributionRows limited to public repositories.
-func WorkerPublicContributionRows(ctx context.Context, q store.DBTX, installationID int64) (pgx.Rows, error) {
+func WorkerPublicContributionRows(ctx context.Context, q store.DBTX, installationID int64, window ScoreInputWindow) (pgx.Rows, error) {
+	return workerContributionRows(ctx, q, installationID, window, true)
+}
+
+func workerContributionRows(ctx context.Context, q store.DBTX, installationID int64, window ScoreInputWindow, public bool) (pgx.Rows, error) {
 	// sqlc cannot express: the scorer streams pgx.Rows, while generated :many methods buffer a slice.
-	return q.Query(ctx, contributionColumns+` WHERE e.installation_id = $1 AND r.deleted_at IS NULL AND NOT r.private
-		ORDER BY e.occurred_at, e.repository_id, e.event_id`, installationID)
+	query := contributionColumns + ` WHERE e.installation_id = $1 AND r.deleted_at IS NULL`
+	if public {
+		query += ` AND NOT r.private`
+	}
+	return windowedContributionRows(ctx, q, query, window, installationID)
+}
+
+// windowedContributionRows adds window's bounds after args and the stream's deterministic order.
+func windowedContributionRows(ctx context.Context, q store.DBTX, query string, window ScoreInputWindow, args ...any) (pgx.Rows, error) {
+	if window.start != nil {
+		args = append(args, window.start)
+		query += ` AND e.occurred_at >= $` + strconv.Itoa(len(args))
+	}
+	if window.end != nil {
+		args = append(args, window.end)
+		query += ` AND e.occurred_at < $` + strconv.Itoa(len(args))
+	}
+	return q.Query(ctx, query+` ORDER BY e.occurred_at, e.repository_id, e.event_id`, args...)
 }
 
 const contributionColumns = `SELECT e.user_id, e.user_login, e.kind, r.full_name, e.occurred_at,

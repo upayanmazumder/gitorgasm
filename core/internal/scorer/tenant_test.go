@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
 // fakeBinary blocks every invocation whose stdin contains "hold" until the returned release func runs.
@@ -167,33 +169,17 @@ func TestCalculateReleasesInputAfterEveryOutcome(t *testing.T) {
 				t.Fatal(err)
 			}
 			runner := New(bin, 1, time.Second)
-			release, err := runner.acquire(t.Context(), 10, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			file, err := os.CreateTemp(t.TempDir(), "input-*")
-			if err != nil {
-				release()
-				t.Fatal(err)
-			}
-			input := &Input{file: file, release: release}
-			defer func() {
-				if err := input.Close(); err != nil {
-					t.Error(err)
-				}
-			}()
+			input := newTestInput(t, runner)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.cancelled {
 				cancel()
 			}
-			_, err = runner.Calculate(ctx, input)
+			_, err := runner.Calculate(ctx, input)
 			if (err != nil) != tc.wantError {
 				t.Fatalf("calculate error = %v, wantError = %v", err, tc.wantError)
 			}
-			if _, err := os.Stat(file.Name()); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("input remains after calculation: %v", err)
-			}
+			assertInputReleased(t, runner, input)
 			if len(runner.slots) != 0 || len(runner.users.held) != 0 || len(runner.installations.held) != 0 {
 				t.Fatal("calculation retained scorer or tenant reservations")
 			}
@@ -237,7 +223,7 @@ func TestTryReserveNeverWaits(t *testing.T) {
 
 func TestPrepareUserInputRequiresReservation(t *testing.T) {
 	r := New("unused", 1, time.Second)
-	if _, err := r.PrepareUserInput(t.Context(), nil, nil, 10, 1, "acme", fast); err == nil {
+	if _, err := r.PrepareUserInput(t.Context(), nil, nil, 10, 1, "acme", fast, contributions.ScoreInputWindow{}); err == nil {
 		t.Fatal("input prepared without a reservation")
 	}
 }

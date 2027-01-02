@@ -88,4 +88,7 @@ type ContributionPage struct {
 	KeptScopes []string
 	// RevalidateScopes are stored sources the pass could not find; each is confirmed by its own read.
 	RevalidateScopes []string
+	// UnlistedIssues are the stored issues a complete issue inventory did not list; with an earlier 404 of their own
+	// read, publication retires them.
+	UnlistedIssues []string
 }

@@ -40,21 +40,24 @@ var ErrRepositoryHeldElsewhere = errors.New("a repository of the page is held by
 type HeldRepository struct {
 	RepositoryID int64
 	Holder       int64
+	// SameAccount means the holder belongs to this installation's account, such as an earlier installation of it.
+	SameAccount bool
 }
 
-// RepositoriesHeldElsewhere returns which of ids another installation holds, with that installation.
+// RepositoriesHeldElsewhere returns which of ids another installation holds, with that installation and
+// whether it belongs to this installation's own account.
 func RepositoriesHeldElsewhere(ctx context.Context, q store.DBTX, installationID int64, ids []int64) ([]HeldRepository, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	// sqlc cannot express: a call to a SECURITY DEFINER set-returning function with named output columns
-	rows, err := q.Query(ctx, `SELECT repository_id, holder_installation FROM public.app_transferred_repository_holders($1, $2)`, installationID, ids)
+	rows, err := q.Query(ctx, `SELECT repository_id, holder_installation, same_account FROM public.app_transferred_repository_holders($1, $2)`, installationID, ids)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (HeldRepository, error) {
 		var h HeldRepository
-		err := row.Scan(&h.RepositoryID, &h.Holder)
+		err := row.Scan(&h.RepositoryID, &h.Holder, &h.SameAccount)
 		return h, err
 	})
 }

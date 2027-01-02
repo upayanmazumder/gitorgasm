@@ -60,10 +60,15 @@ WHERE cr.id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AN
 
 -- name: SaveRunRepositoryProgress :exec
 -- kept_scopes lives beside the pass's own nested state and accumulates until the repository's run is reset.
+-- unlisted_issues, the issues the run's complete inventory did not list, is kept the same way until publication reads it.
 UPDATE contribution_run_repositories SET phase = sqlc.arg(phase)::text, next_url = sqlc.arg(next_url)::text,
 item_id = sqlc.arg(item_id)::text, nested_step = sqlc.arg(nested_step)::text, nested_url = sqlc.arg(nested_url)::text,
-nested_state = (sqlc.arg(nested_state)::jsonb - 'kept_scopes') || CASE WHEN nested_state->'kept_scopes' IS NULL AND COALESCE(cardinality(sqlc.arg(kept_scopes)::text[]), 0) = 0 THEN '{}'::jsonb
-	ELSE jsonb_build_object('kept_scopes', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(ARRAY(SELECT jsonb_array_elements_text(nested_state->'kept_scopes')) || sqlc.arg(kept_scopes)::text[]) scope ORDER BY scope))) END,
+nested_state = (sqlc.arg(nested_state)::jsonb - 'kept_scopes' - 'unlisted_issues') || CASE WHEN nested_state->'kept_scopes' IS NULL AND COALESCE(cardinality(sqlc.arg(kept_scopes)::text[]), 0) = 0 THEN '{}'::jsonb
+	ELSE jsonb_build_object('kept_scopes', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(ARRAY(SELECT jsonb_array_elements_text(nested_state->'kept_scopes')) || sqlc.arg(kept_scopes)::text[]) scope ORDER BY scope))) END
+	|| CASE WHEN COALESCE(cardinality(sqlc.arg(unlisted_issues)::text[]), 0) > 0
+		THEN jsonb_build_object('unlisted_issues', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(sqlc.arg(unlisted_issues)::text[]) scope ORDER BY scope)))
+	WHEN jsonb_typeof(nested_state->'unlisted_issues') = 'array' THEN jsonb_build_object('unlisted_issues', nested_state->'unlisted_issues')
+	ELSE '{}'::jsonb END,
 completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || sqlc.arg(completed_scopes)::text[]) scope ORDER BY scope),
 completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || sqlc.arg(completed_kinds)::text[]) kind ORDER BY kind)
 WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
@@ -93,6 +98,16 @@ WHERE cr.installation_id = sqlc.arg(installation_id) AND cr.input_version = sqlc
       SELECT 1 FROM contribution_runs f
       WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id))
 ORDER BY cr.id LIMIT 1;
+
+-- name: ReopenUnlistedQuarantinedSources :exec
+-- A quarantined source that a complete listing did not find waits for a delivery that may never come, so a new revision
+-- reads it once more; a row quarantined after this repository's collection began is not reopened by the same listing.
+UPDATE contribution_dirty_sources d SET revision = d.revision + 1, requested_at = now()
+FROM contribution_runs cr
+JOIN contribution_run_repositories rr ON rr.run_id = cr.id AND rr.repository_id = sqlc.arg(repository_id)::bigint
+WHERE cr.id = sqlc.arg(run_id) AND cr.completed_at IS NULL AND d.installation_id = cr.installation_id
+AND d.repository_id = rr.repository_id AND d.source_scope = ANY(sqlc.arg(scopes)::text[])
+AND d.quarantined_at IS NOT NULL AND d.quarantined_at < COALESCE(rr.collection_started_at, cr.started_at);
 
 -- name: MarkRevalidatedSources :exec
 -- Stored sources a full pass could not find are read on their own before anything is retired.

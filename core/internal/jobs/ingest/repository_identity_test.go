@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
@@ -31,8 +32,14 @@ func (f repositoryFixture) eventsOf(t *testing.T, scope string) int {
 // collectAndPublish runs repository 30's job of the fixture's run to its publication.
 func (f repositoryFixture) collectAndPublish(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
+	f.collectAndPublishWith(t, repositoryTestGitHub(t, handler))
+}
+
+// collectAndPublishWith runs the job against gh.
+func (f repositoryFixture) collectAndPublishWith(t *testing.T, gh *github.Client) {
+	t.Helper()
 	f.dispatch(t, 500)
-	worker := &RepositoryWorker{Pool: f.worker, GitHub: repositoryTestGitHub(t, handler), Now: time.Now}
+	worker := &RepositoryWorker{Pool: f.worker, GitHub: gh, Now: time.Now}
 	if err := worker.Work(t.Context(), f.job(t, 30)); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +62,7 @@ func TestFullHistoryPassKeepsAnIssueItCannotLocate(t *testing.T) {
 			}
 			f.seedEvent(t, "30:issue_open:7007", "issue_open", "issue:7")
 			f.seedEvent(t, "30:issue_close:1", "issue_close", "issue:7")
-			f.seedEvent(t, "30:issue_open:6006", "issue_open", "issue:6")
+			f.seedEvent(t, "30:pr_open:6006", "pr_open", "pull:6")
 			at := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 			f.collectAndPublish(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -73,8 +80,8 @@ func TestFullHistoryPassKeepsAnIssueItCannotLocate(t *testing.T) {
 			if got := f.eventsOf(t, "issue:7"); got != 2 {
 				t.Fatalf("issue:7 events = %d, want both kept", got)
 			}
-			if got := f.eventsOf(t, "issue:6"); got != 0 {
-				t.Fatalf("issue:6 events = %d; the rest of the repository must still be replaced", got)
+			if got := f.eventsOf(t, "pull:6"); got != 0 {
+				t.Fatalf("pull:6 events = %d; the rest of the repository must still be replaced", got)
 			}
 			var dirty, wakes int
 			if err := f.owner.QueryRow(t.Context(), `SELECT

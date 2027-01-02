@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -173,6 +174,75 @@ func TestScoresNotificationOnlyWhenBoardsChange(t *testing.T) {
 	if got := score(4); got != 2 {
 		t.Fatalf("final scores matching the provisional board queued %d notifications in total, want 2", got)
 	}
+}
+
+func TestOversizedDatabaseInputCancelsScoringJobs(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	asOf := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	bucket := queue.ProvisionalScoreBucketEnd(asOf)
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_state
+		(installation_id, generation, data_as_of, input_version, input_provisional, provisional_bucket)
+		VALUES (11, 1, $1, $2, true, $3)`, asOf, contributions.InputVersion, bucket); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO contribution_events
+		(installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, metadata, source_scope)
+		SELECT 11, 101, i::text, 500, 'actor', 'commit', $1, false, jsonb_build_object('extra', repeat('x', 1 << 20)), 'commits'
+		FROM generate_series(1, 25) AS i`, asOf.AddDate(0, 0, -1)); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := scorer.WorkerPlan(320<<20, 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := scorer.NewPlanned(os.Getenv("SCORING_BIN"), plan, time.Second)
+	requireCancelled := func(err error) {
+		t.Helper()
+		if _, ok := errors.AsType[*river.JobCancelError](err); !ok || !strings.Contains(err.Error(), fmt.Sprintf("input exceeds %d bytes", plan.InputBytes)) {
+			t.Fatalf("oversized scoring job = %v, want cancellation with the size limit", err)
+		}
+	}
+	provisional := scoring.ProvisionalWorker{Pool: worker, Scorer: runner}
+	requireCancelled(provisional.Work(ctx, &river.Job[queue.ScoreProvisional]{Args: queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}}))
+	if _, err := owner.Exec(ctx, `UPDATE scoring_state SET input_provisional = false WHERE installation_id = 11`); err != nil {
+		t.Fatal(err)
+	}
+	final := scoring.Worker{Pool: worker, Scorer: runner}
+	requireCancelled(final.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: installationID, Generation: 1}}))
+}
+
+func TestOversizedOutputCancelsScoringJobs(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	asOf := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	bucket := queue.ProvisionalScoreBucketEnd(asOf)
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_state
+		(installation_id, generation, data_as_of, input_version, input_provisional, provisional_bucket)
+		VALUES (11, 1, $1, $2, true, $3)`, asOf, contributions.InputVersion, bucket); err != nil {
+		t.Fatal(err)
+	}
+	// Each event has its own contributor, so the boards are larger than their input.
+	if _, err := owner.Exec(ctx, `INSERT INTO contribution_events
+		(installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, source_scope)
+		SELECT 11, 101, i::text, 1000 + i, 'actor' || i, 'commit', $1, false, 'commits'
+		FROM generate_series(1, 20) AS i`, asOf.AddDate(0, 0, -1)); err != nil {
+		t.Fatal(err)
+	}
+	runner := scorer.NewPlanned(os.Getenv("SCORING_BIN"), scorer.MemoryPlan{Slots: 1, InputBytes: 1 << 20, OutputBytes: 1 << 10}, time.Second)
+	requireCancelled := func(err error) {
+		t.Helper()
+		if _, ok := errors.AsType[*river.JobCancelError](err); !ok || !strings.Contains(err.Error(), "output exceeds 1024 bytes") {
+			t.Fatalf("scoring job with an oversized result = %v, want cancellation with the output limit", err)
+		}
+	}
+	provisional := scoring.ProvisionalWorker{Pool: worker, Scorer: runner}
+	requireCancelled(provisional.Work(ctx, &river.Job[queue.ScoreProvisional]{Args: queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}}))
+	if _, err := owner.Exec(ctx, `UPDATE scoring_state SET input_provisional = false WHERE installation_id = 11`); err != nil {
+		t.Fatal(err)
+	}
+	final := scoring.Worker{Pool: worker, Scorer: runner}
+	requireCancelled(final.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: installationID, Generation: 1}}))
 }
 
 func TestUnscorableActiveRulesCancelScoringJobs(t *testing.T) {
