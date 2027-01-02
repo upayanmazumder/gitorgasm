@@ -25,5 +25,8 @@ SELECT u.id, u.github_id, u.login, u.name, u.avatar_url,
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE id_hash = sqlc.arg(id_hash);
 
+-- name: DeleteUserSession :exec
+DELETE FROM sessions WHERE id_hash = sqlc.arg(id_hash) AND user_id = sqlc.arg(user_id);
+
 -- name: MarkGrantsVerified :exec
 UPDATE sessions SET grants_verified_at = now() WHERE id_hash = sqlc.arg(id_hash);

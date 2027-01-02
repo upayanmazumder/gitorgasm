@@ -52,10 +52,15 @@ WHERE cr.id = sqlc.arg(run_id) AND cr.installation_id = sqlc.arg(installation_id
 AND cr.dirty_revision = sqlc.arg(revision)::bigint AND cr.completed_at IS NULL AND cr.input_version = sqlc.arg(input_version)::smallint AND rr.phase = 'done'
 AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL FOR UPDATE OF cr;
 
--- name: DeleteSourceEvents :exec
+-- name: DeleteSourceEvents :many
+-- Deletes covered events the run did not stage and returns their rollup buckets; InsertStagedEvents updates the rest in place.
 DELETE FROM contribution_events WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
 AND ((source_scope = sqlc.arg(source_scope)::text AND sqlc.arg(source_scope)::text <> 'commits') OR (sqlc.arg(source_scope)::text = 'commits' AND kind = 'commit'
-AND (sqlc.arg(full_history)::boolean OR (occurred_at >= sqlc.arg(since)::timestamptz AND occurred_at < sqlc.arg(until)::timestamptz))));
+AND (sqlc.arg(full_history)::boolean OR (occurred_at >= sqlc.arg(since)::timestamptz AND occurred_at < sqlc.arg(until)::timestamptz))))
+-- The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = sqlc.arg(run_id)
+	AND s.repository_id = contribution_events.repository_id AND s.event_id = contribution_events.event_id)
+RETURNING repository_id, user_id, (occurred_at AT TIME ZONE 'UTC')::date AS day, kind, is_bot;
 
 -- name: AdvanceScoringGeneration :one
 INSERT INTO scoring_state (installation_id, generation, data_as_of) VALUES (sqlc.arg(installation_id), 1, sqlc.arg(data_as_of)::timestamptz)

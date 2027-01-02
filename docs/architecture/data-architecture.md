@@ -175,7 +175,7 @@ Pool connections have a one-hour maximum lifetime, five-minute jitter, five-minu
 The API manifest sets `DB_MAX_CONNS=8`. The worker uses the config default of 15 at concurrency four.
 The worker requires at least `2 * WORKER_CONCURRENCY + 7` connections.
 Administration reserves a lock connection and a separate connection for fresh authorization. Sync jobs use their advisory-lock connection for SQL.
-PostgreSQL sets `max_connections=80`, `log_lock_waits=on`, and a five-minute `idle_in_transaction_session_timeout`. PgBouncer pools the api connections in transaction mode (ADR 0015).
+PostgreSQL sets `max_connections=80`, `log_lock_waits=on`, `log_parameter_max_length=0`, `log_parameter_max_length_on_error=0`, and a five-minute `idle_in_transaction_session_timeout`. Logged statements carry no parameter values. PgBouncer pools the api connections in transaction mode (ADR 0015).
 See `deployment-topology.md` §3 for the connection budget. These values describe repository configuration, not a live deployment check.
 
 ## 9. Job argument schema evolution

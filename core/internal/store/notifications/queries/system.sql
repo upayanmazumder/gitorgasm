@@ -118,12 +118,24 @@ RETURNING id;
 -- A separate statement: its snapshot includes a concurrent insert that won the key.
 SELECT id FROM announcements WHERE key = sqlc.arg(key)::text;
 
+-- name: KnownAnnouncementKeys :many
+SELECT key FROM announcements WHERE key = ANY(sqlc.arg(keys)::text[]);
+
+-- name: DigestDelivered :one
+-- A digest counts as delivered once a current grant holder's inbox holds it; the lookup per holder uses
+-- the inbox's unique key.
+SELECT EXISTS (SELECT FROM user_installations ui
+	JOIN notifications n ON n.user_id = ui.user_id AND n.dedupe_key = sqlc.arg(dedupe_key)::text
+	WHERE ui.installation_id = sqlc.arg(installation_id)::bigint AND n.installation_id = ui.installation_id)::boolean;
+
 -- name: NewestRelease :one
 SELECT key, published_at FROM announcements WHERE kind = 'release_note'
 ORDER BY published_at DESC, id DESC LIMIT 1;
 
 -- name: InstallationDigest :one
 -- Bot activity is left out. Days are UTC calendar days, from inclusive, to exclusive.
+-- Only the three counted kinds and repositories still in the installation take part, so the
+-- repository count names where the counted activity happened.
 SELECT a.login,
 	coalesce(sum(r.event_count) FILTER (WHERE r.kind = 'commit'), 0)::bigint AS commits,
 	coalesce(sum(r.event_count) FILTER (WHERE r.kind = 'pr_merge'), 0)::bigint AS merged,
@@ -131,7 +143,10 @@ SELECT a.login,
 	count(DISTINCT r.repository_id)::bigint AS repositories
 FROM installations i
 JOIN accounts a ON a.github_id = i.account_id
-LEFT JOIN contribution_daily_rollups r ON r.installation_id = i.github_id AND NOT r.is_bot
+LEFT JOIN (contribution_daily_rollups r
+	JOIN repositories rp ON rp.github_id = r.repository_id AND rp.installation_id = r.installation_id
+		AND rp.deleted_at IS NULL)
+	ON r.installation_id = i.github_id AND NOT r.is_bot AND r.kind IN ('commit', 'pr_merge', 'review')
 	AND r.day >= sqlc.arg(from_day)::date AND r.day < sqlc.arg(to_day)::date
 WHERE i.github_id = sqlc.arg(installation_id)::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL
 GROUP BY a.login;
@@ -144,10 +159,12 @@ DELETE FROM notifications WHERE id IN (
 	 LIMIT sqlc.arg(batch)::bigint);
 
 -- name: PurgePushSubscriptions :execrows
-DELETE FROM push_subscriptions WHERE endpoint IN (
+-- The outer condition repeats the test, so a registration refreshed while the purge waited on its row stays.
+DELETE FROM push_subscriptions s WHERE s.endpoint IN (
 	SELECT endpoint FROM push_subscriptions
 	 WHERE last_seen_at < sqlc.arg(idle_before)::timestamptz OR failures >= sqlc.arg(max_failures)::integer
-	 LIMIT sqlc.arg(batch)::bigint);
+	 LIMIT sqlc.arg(batch)::bigint)
+	AND (s.last_seen_at < sqlc.arg(idle_before)::timestamptz OR s.failures >= sqlc.arg(max_failures)::integer);
 
 -- name: GetAnnouncement :one
 SELECT id, kind, key, title, body, url, published_at FROM announcements WHERE id = sqlc.arg(id)::bigint;
