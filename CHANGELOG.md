@@ -145,7 +145,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - When a repository is renamed and a new repository takes its old name, an update that arrives before
   Gitorgasm sees the rename no longer replaces the renamed repository's issues or pull requests with
   the new repository's. They are read again once the rename is recorded. The daily update of such a
-  repository also reads nothing by the old name and keeps the earlier counts until then.
+  repository also collects nothing by the old name and keeps the earlier counts until then.
 - Scores no longer stay marked as updating because of an issue or comment that GitHub does not show
   right now, whose new place GitHub does not show, or whose deletion GitHub has not yet confirmed. It
   keeps counting and is checked again later.
