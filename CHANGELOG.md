@@ -126,6 +126,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 ### Security
 
 - Public data policies in the database now allow reading only, never writing.
+- Signing in again now ends the previous session in that browser, the scoring process no longer
+  receives the server's environment, and the page after sign-in is checked in its final form.
 - Job errors, logs and traces now record fixed reasons and the host of a URL only.
 - Each server process now receives only the configuration values it reads.
 - Updated semver, minimatch and Vite in the build and test tools to versions without known
