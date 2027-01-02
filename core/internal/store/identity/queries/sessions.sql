@@ -76,3 +76,10 @@ UPDATE sessions SET grants_verified_at = now(), session_grants_verified_at = now
 
 -- name: DatabaseNow :one
 SELECT clock_timestamp()::timestamptz AS now;
+
+-- name: SessionAwaitsOwnGrants :one
+-- A live session that has not published grants of its own yet, as a session of the previous
+-- release: it verifies them on its next request.
+SELECT EXISTS (SELECT FROM sessions
+	WHERE id_hash = sqlc.arg(id_hash) AND user_id = sqlc.arg(user_id) AND expires_at > now()
+		AND session_grants_verified_at IS NULL);

@@ -926,3 +926,39 @@ func TestAdministrationKeepsWriteOutcomeWhenJobEndsRightAfter(t *testing.T) {
 		t.Fatalf("writes = %v, want only the first invitation", writes)
 	}
 }
+
+// An operation queued by a session signed in before per-session grants waits, unclaimed, until
+// that session verifies its grants on its next request, then runs. An expired session is not
+// waited for.
+func TestAdministrationWaitsForSessionToVerifyItsGrants(t *testing.T) {
+	f := newOrgGitHub()
+	f.user("first", 20, "User")
+	a := newAdminFixture(t, f)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
+	// The upgrade leaves every existing session without grants of its own.
+	if _, err := a.pool.Exec(t.Context(), `DELETE FROM session_installations;
+		UPDATE sessions SET session_grants_verified_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	err := a.worker.Work(t.Context(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id, InstallationID: instID}})
+	if _, ok := errors.AsType[*river.JobSnoozeError](err); !ok {
+		t.Fatalf("operation of an unverified session = %v; want snooze", err)
+	}
+	if status, results := a.results(t, id); status != "queued" || results != "first=queued:" {
+		t.Fatalf("snoozed operation = %s %s; want it queued and unclaimed", status, results)
+	}
+	if writes, _ := f.recorded(); len(writes) != 0 {
+		t.Fatalf("snoozed operation wrote: %v", writes)
+	}
+	grantActorSession(t, a.pool, instID)
+	a.run(t.Context(), t, id)
+	assertAdminResults(t, a, id, "completed", "first=invited:invitation_sent")
+
+	expired := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
+	if _, err := a.pool.Exec(t.Context(), `DELETE FROM session_installations;
+		UPDATE sessions SET session_grants_verified_at = NULL, expires_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	a.run(t.Context(), t, expired)
+	assertAdminResults(t, a, expired, "interrupted", "first=not_attempted:session_expired")
+}

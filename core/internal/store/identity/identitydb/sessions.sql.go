@@ -228,6 +228,26 @@ func (q *Queries) ReplaceSessionInstallations(ctx context.Context, db DBTX, arg 
 	return err
 }
 
+const sessionAwaitsOwnGrants = `-- name: SessionAwaitsOwnGrants :one
+SELECT EXISTS (SELECT FROM sessions
+	WHERE id_hash = $1 AND user_id = $2 AND expires_at > now()
+		AND session_grants_verified_at IS NULL)
+`
+
+type SessionAwaitsOwnGrantsParams struct {
+	IDHash []byte
+	UserID int64
+}
+
+// A live session that has not published grants of its own yet, as a session of the previous
+// release: it verifies them on its next request.
+func (q *Queries) SessionAwaitsOwnGrants(ctx context.Context, db DBTX, arg SessionAwaitsOwnGrantsParams) (bool, error) {
+	row := db.QueryRow(ctx, sessionAwaitsOwnGrants, arg.IDHash, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const upsertUser = `-- name: UpsertUser :one
 INSERT INTO users (github_id, login, name, avatar_url)
 VALUES ($1, $2, $3, $4)

@@ -129,3 +129,9 @@ func publishSessionGrants(ctx context.Context, q store.DBTX, userID int64, idHas
 func deleteUserSession(ctx context.Context, q store.DBTX, idHash []byte, userID int64) error {
 	return queries.DeleteUserSession(ctx, q, identitydb.DeleteUserSessionParams{IDHash: idHash, UserID: userID})
 }
+
+// SessionAwaitsOwnGrants reports whether a live session still has to verify its grants with
+// GitHub, as a session signed in before per-session grants did until its next request.
+func SessionAwaitsOwnGrants(ctx context.Context, q store.DBTX, userID int64, sessionHash []byte) (bool, error) {
+	return queries.SessionAwaitsOwnGrants(ctx, q, identitydb.SessionAwaitsOwnGrantsParams{IDHash: sessionHash, UserID: userID})
+}
