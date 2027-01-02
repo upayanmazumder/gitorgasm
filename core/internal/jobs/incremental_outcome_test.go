@@ -468,3 +468,25 @@ func TestIncrementalGoneIssueNeedsIssuesOnAroundItsAnswer(t *testing.T) {
 		})
 	}
 }
+
+// A queued job that starts before a written retry time may snooze past it, so the retry time keeps a wake of its own.
+func TestIncrementalBackoffBesideAnEarlierQueuedJobKeepsAWakeAtItsDeadline(t *testing.T) {
+	fx := newFailureFixture(t)
+	fx.issue5 = answer(http.StatusForbidden, `{"message":"Resource not accessible by integration"}`)
+	fx.markQueued(t)
+	if _, err := fx.pool.Exec(t.Context(), `INSERT INTO river_job (kind, queue, args, state, scheduled_at, max_attempts)
+		VALUES ('ingest_incremental', 'github', jsonb_build_object('installation_id', $1::bigint), 'scheduled', now() + interval '10 seconds', 8)`, instID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatalf("drain = %v", err)
+	}
+	s := fx.state(t, "issue:5")
+	if s == nil || s.RetryAt == nil || !s.RetryAt.After(time.Now().Add(10*time.Second)) {
+		t.Fatalf("inaccessible source state = %+v", s)
+	}
+	wakes := fx.queuedWakes(t)
+	if len(wakes) != 2 || wakes[1].Sub(*s.RetryAt).Abs() > time.Second {
+		t.Fatalf("wakes = %v, want the earlier job and one at %v", wakes, *s.RetryAt)
+	}
+}

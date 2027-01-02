@@ -27,6 +27,11 @@ func LockQueuedIngestionJob(ctx context.Context, tx pgx.Tx, installationID int64
 // and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
 // The lock lasts until commit, so call it last in a short transaction.
 func LockQueuedIngestionJobBy(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) (bool, error) {
+	return LockQueuedIngestionJobBetween(ctx, tx, installationID, kind, queueName, time.Time{}, by)
+}
+
+// LockQueuedIngestionJobBetween is LockQueuedIngestionJobBy limited to jobs that become runnable no earlier than from.
+func LockQueuedIngestionJobBetween(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, from, by time.Time) (bool, error) {
 	var queued bool
 	// sqlc cannot express: river_job tables are not in the migrations schema.
 	// River stamps an immediate job with its inserting transaction's now(), which precedes this statement.
@@ -36,11 +41,11 @@ func LockQueuedIngestionJobBy(ctx context.Context, tx pgx.Tx, installationID int
 		SELECT FROM river_job WHERE kind = $2 AND queue = $3
 		AND args @> jsonb_build_object('installation_id', $1::bigint)
 		AND state IN ('available', 'scheduled', 'retryable')
-		AND scheduled_at <= greatest($4::timestamptz, statement_timestamp())
+		AND scheduled_at <= greatest($4::timestamptz, statement_timestamp()) AND scheduled_at >= $5::timestamptz
 		AND attempt < max_attempts - 1
 		ORDER BY CASE WHEN state = 'available' THEN 0 WHEN scheduled_at > statement_timestamp() THEN 1 ELSE 2 END
 		LIMIT 1 FOR UPDATE SKIP LOCKED
-	)`, installationID, kind, queueName, by).Scan(&queued)
+	)`, installationID, kind, queueName, by, from).Scan(&queued)
 	return queued, err
 }
 
