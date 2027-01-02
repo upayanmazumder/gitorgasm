@@ -141,11 +141,11 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 		return n
 	}
 
-	if rec := h.do("POST", path, alice, body, map[string]string{"Origin": "https://evil.example", "Idempotency-Key": key}); rec.Code != http.StatusForbidden {
+	if rec := h.doInvalid("POST", path, alice, body, map[string]string{"Origin": "https://evil.example", "Idempotency-Key": key}); rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin submit = %d", rec.Code)
 	}
-	for _, k := range []string{"", "not-a-uuid"} {
-		if rec := h.do("POST", path, alice, body, adminHeaders(k)); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_idempotency_key" {
+	for k, byContract := range map[string]bool{"": true, "not-a-uuid": true} {
+		if rec := h.sendInvalid(byContract)("POST", path, alice, body, adminHeaders(k)); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_idempotency_key" {
 			t.Fatalf("key %q = %d %s", k, rec.Code, rec.Body)
 		}
 	}
@@ -155,23 +155,27 @@ func TestAdministrationOperationRequestsAreStrictAndIdempotent(t *testing.T) {
 	}
 	manyJSON, _ := json.Marshal(many) //nolint:errchkjson // Plain test values always encode.
 	invalid := []struct {
-		body   string
-		status int
-		code   string
+		body       string
+		status     int
+		code       string
+		byContract bool
 	}{
-		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}],"extra":true}`, http.StatusBadRequest, "invalid_request"},
-		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}],"role":"admin"}`, http.StatusBadRequest, "invalid_request"},
-		{`{"kind":"organization_role","mode":"execute","targets":[{"kind":"login","login":"octo"}]}`, http.StatusBadRequest, "invalid_request"},
-		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"../orgs/acme"}]}`, http.StatusBadRequest, "invalid_login"},
-		{`{"kind":"invite","mode":"execute","targets":` + string(manyJSON) + `}`, http.StatusBadRequest, "too_many_targets"},
-		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"` + strings.Repeat("a", 20<<10) + `"}]}`, http.StatusRequestEntityTooLarge, "request_too_large"},
-		{`{"kind":"team_membership","mode":"execute","team_slug":"missing","targets":[{"kind":"login","login":"octo"}]}`, http.StatusUnprocessableEntity, "team_not_found"},
+		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}],"extra":true}`, http.StatusBadRequest, "invalid_request", true},
+		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}],"role":"admin"}`, http.StatusBadRequest, "invalid_request", true},
+		{`{"kind":"organization_role","mode":"execute","targets":[{"kind":"login","login":"octo"}]}`, http.StatusBadRequest, "invalid_request", true},
+		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"../orgs/acme"}]}`, http.StatusBadRequest, "invalid_login", false},
+		{`{"kind":"invite","mode":"execute","targets":` + string(manyJSON) + `}`, http.StatusBadRequest, "too_many_targets", false},
+		{`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"` + strings.Repeat("a", 20<<10) + `"}]}`, http.StatusRequestEntityTooLarge, "request_too_large", false},
 	}
 	for _, tc := range invalid {
-		rec := h.do("POST", path, alice, []byte(tc.body), adminHeaders(key))
+		rec := h.sendInvalid(tc.byContract)("POST", path, alice, []byte(tc.body), adminHeaders(key))
 		if rec.Code != tc.status || decode[adminError](t, rec).Error.Code != tc.code {
 			t.Fatalf("body %.60s = %d %s, want %d %s", tc.body, rec.Code, rec.Body, tc.status, tc.code)
 		}
+	}
+	missingTeam := []byte(`{"kind":"team_membership","mode":"execute","team_slug":"missing","targets":[{"kind":"login","login":"octo"}]}`)
+	if rec := h.do("POST", path, alice, missingTeam, adminHeaders(key)); rec.Code != http.StatusUnprocessableEntity || decode[adminError](t, rec).Error.Code != "team_not_found" {
+		t.Fatalf("missing team = %d %s, want 422 team_not_found", rec.Code, rec.Body)
 	}
 	if n := count(`SELECT count(*) FROM administration_operations`); n != 0 {
 		t.Fatalf("rejected requests stored %d operations", n)
@@ -384,8 +388,8 @@ func TestAdministrationDirectoriesArePagedAndScoped(t *testing.T) {
 		t.Fatalf("second search page = %+v", users)
 	}
 	before, _, _, _ := gh.snapshot()
-	for _, q := range []string{"", "octo%20type%3Aorg", "a%22b", strings.Repeat("a", 65), "octo&cursor=x"} {
-		if rec := h.do("GET", base+"users?q="+q, alice, nil, nil); rec.Code != http.StatusBadRequest {
+	for q, byContract := range map[string]bool{"": true, "octo%20type%3Aorg": true, "a%22b": true, strings.Repeat("a", 65): true, "octo&cursor=x": false} {
+		if rec := h.sendInvalid(byContract)("GET", base+"users?q="+q, alice, nil, nil); rec.Code != http.StatusBadRequest {
 			t.Fatalf("query %q = %d", q, rec.Code)
 		}
 	}
@@ -431,7 +435,7 @@ func TestAdministrationDirectoriesArePagedAndScoped(t *testing.T) {
 	}
 	assertInvalidPages(h, base+"members", alice)
 	assertInvalidPages(h, base+"invitations", alice)
-	if rec := h.do("GET", base+"members?role=owner", alice, nil, nil); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_role" {
+	if rec := h.doInvalid("GET", base+"members?role=owner", alice, nil, nil); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_role" {
 		t.Fatalf("invalid role = %d %s", rec.Code, rec.Body)
 	}
 	if rec := h.do("GET", base+"members?cursor=x", alice, nil, nil); rec.Code != http.StatusBadRequest {
@@ -456,24 +460,28 @@ func TestAdministrationInvalidInputsNeverReachGitHub(t *testing.T) {
 	alice := h.seedActor(1, "alice", "token-alice")
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"] = "admin" })
 	const base = "/v1/organizations/acme/administration"
-	for _, suffix := range []string{
-		"/teams?cursor=x", "/teams?cursor=", "/teams?cursor=x&cursor=y",
-		"/members?role=", "/members?role=owner", "/members?role=admin&role=member",
-		"/audit?action=", "/audit?action=bad",
-		"/operations?cursor=e30", "/operations?limit=500",
-		"/users?q=octo&q=hubot", "/users?q=%C3%A9cto", "/users?q=octo&cursor=",
+	for suffix, byContract := range map[string]bool{
+		"/teams?cursor=x": false, "/teams?cursor=": true, "/teams?cursor=x&cursor=y": false,
+		"/members?role=": true, "/members?role=owner": true, "/members?role=admin&role=member": false,
+		"/audit?action=": true, "/audit?action=bad": true,
+		"/operations?cursor=e30": false, "/operations?limit=500": false,
+		"/users?q=octo&q=hubot": false, "/users?q=%C3%A9cto": true, "/users?q=octo&cursor=": true,
 	} {
 		version := base
 		if strings.HasPrefix(suffix, "/operations") {
 			version = strings.Replace(base, "/v1/", "/v2/", 1)
 		}
-		rec := h.do("GET", version+suffix, alice, nil, nil)
+		rec := h.sendInvalid(byContract)("GET", version+suffix, alice, nil, nil)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s = %d %s", suffix, rec.Code, rec.Body)
 		}
 	}
+	// The contract decoder ignores data after the first JSON value; the server refuses it.
+	if rec := h.doRefused("POST", strings.Replace(base, "/v1/", "/v2/", 1)+"/operations", alice,
+		[]byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}]} {}`), adminHeaders("00000000-0000-4000-8000-000000000001")); rec.Code != http.StatusBadRequest {
+		t.Fatalf("trailing submit data = %d %s", rec.Code, rec.Body)
+	}
 	for _, body := range []string{
-		`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}]} {}`,
 		`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"octo"}],"team_slug":"core"}`,
 		`{"kind":"invite","targets":[{"kind":"login","login":"octo"}]}`,
 		`{"kind":"invite","mode":null,"targets":[{"kind":"login","login":"octo"}]}`,
@@ -486,7 +494,7 @@ func TestAdministrationInvalidInputsNeverReachGitHub(t *testing.T) {
 		`{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"description":"","description":"other"}}`,
 		`{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"Platform Team","privacy":"closed","extra":true}}`,
 	} {
-		rec := h.do("POST", strings.Replace(base, "/v1/", "/v2/", 1)+"/operations", alice, []byte(body), adminHeaders("00000000-0000-4000-8000-000000000001"))
+		rec := h.doInvalid("POST", strings.Replace(base, "/v1/", "/v2/", 1)+"/operations", alice, []byte(body), adminHeaders("00000000-0000-4000-8000-000000000001"))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid submit = %d %s", rec.Code, rec.Body)
 		}

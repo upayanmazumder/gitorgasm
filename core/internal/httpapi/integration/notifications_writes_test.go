@@ -70,7 +70,7 @@ func TestNotificationPreferencesRejectIncompleteReplacements(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := h.with(t)
-			rec := h.do("PUT", "/v1/notifications/preferences", alice, []byte(body), jsonHeaders())
+			rec := h.doInvalid("PUT", "/v1/notifications/preferences", alice, []byte(body), jsonHeaders())
 			if rec.Code != http.StatusBadRequest || decode[apiError](t, rec).Error.Code != "invalid_request" {
 				t.Fatalf("incomplete replacement = %d %s, want 400 invalid_request", rec.Code, rec.Body)
 			}

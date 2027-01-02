@@ -2,6 +2,8 @@ package integration_test
 
 import (
 	"net/http"
+	"net/url"
+	"slices"
 	"testing"
 
 	analyticsapi "github.com/upayanmazumder/gitorgasm/core/internal/httpapi/analytics"
@@ -34,8 +36,12 @@ func TestContributorSearchFindsLoginsInAccessibleOrganizations(t *testing.T) {
 	if got := search("old"); len(got.Data) != 1 || got.Data[0].UserLogin != "alice" {
 		t.Fatalf("an earlier login should still find the contributor: %+v", got)
 	}
-	if got := search(""); len(got.Data) != 2 || got.Data[0].UserID != 11 {
-		t.Fatalf("empty search lists the most active contributors: %+v", got)
+	unfiltered := search("")
+	if len(unfiltered.Data) != 2 || unfiltered.Data[0].UserID != 11 {
+		t.Fatalf("empty search lists the most active contributors: %+v", unfiltered)
+	}
+	if got := search(url.QueryEscape(" \u2003 ")); !slices.Equal(got.Data, unfiltered.Data) {
+		t.Fatalf("whitespace search = %+v, want unfiltered %+v", got, unfiltered)
 	}
 	if got := search("%25"); len(got.Data) != 0 {
 		t.Fatalf("wildcards must be literal: %+v", got)
@@ -43,8 +49,8 @@ func TestContributorSearchFindsLoginsInAccessibleOrganizations(t *testing.T) {
 	if rec := h.do("GET", "/v1/organizations/acme/contributors", other, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant search = %d %s", rec.Code, rec.Body)
 	}
-	for _, bad := range []string{"?q=a&q=b", "?q=", "?login=a"} {
-		if rec := h.do("GET", "/v1/organizations/acme/contributors"+bad, session, nil, nil); rec.Code != http.StatusBadRequest {
+	for bad, byContract := range map[string]bool{"?q=a&q=b": false, "?q=": true, "?q=%09": false, "?login=a": false} {
+		if rec := h.sendInvalid(byContract)("GET", "/v1/organizations/acme/contributors"+bad, session, nil, nil); rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid query %q = %d %s", bad, rec.Code, rec.Body)
 		}
 	}

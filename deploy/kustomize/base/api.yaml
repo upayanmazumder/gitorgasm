@@ -88,7 +88,11 @@ spec:
                 name: gitorgasm-core
           env:
             - name: GOMEMLIMIT
-              value: 256MiB
+              value: 64MiB
+            - name: API_MEMORY_LIMIT_BYTES
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
             # The worker uses the config default; it needs at least 16 connections.
             - name: DB_MAX_CONNS
               value: "8"

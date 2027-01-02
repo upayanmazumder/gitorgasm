@@ -76,7 +76,7 @@ func TestSavingUnchangedPresetSkipsValidation(t *testing.T) {
 	if n := save(`{"filter":{"search":"bob"}}`); n != 2 {
 		t.Fatalf("changed save validated %d times in total, want 2", n)
 	}
-	if rec := h.do("PUT", "/v1/organizations/acme/scores/presets/mine", alice, []byte(`{"filter":{"preset":"nope"}}`), map[string]string{"Origin": appOrigin}); rec.Code != 400 {
+	if rec := h.doInvalid("PUT", "/v1/organizations/acme/scores/presets/mine", alice, []byte(`{"filter":{"preset":"nope"}}`), map[string]string{"Origin": appOrigin}); rec.Code != 400 {
 		t.Fatalf("invalid changed body = %d %s", rec.Code, rec.Body)
 	}
 	for _, rules := range []string{
@@ -84,7 +84,7 @@ func TestSavingUnchangedPresetSkipsValidation(t *testing.T) {
 		`{"basePoints":[{"type":"commit","points":4}]}`,
 		strings.TrimSuffix(presetRules(4), "}") + `,"unknown":true}`,
 	} {
-		rec := h.do("PUT", "/v1/organizations/acme/scores/presets/invalid-rules", alice, []byte(`{"rules":`+rules+`}`), map[string]string{"Origin": appOrigin})
+		rec := h.doRefused("PUT", "/v1/organizations/acme/scores/presets/invalid-rules", alice, []byte(`{"rules":`+rules+`}`), map[string]string{"Origin": appOrigin})
 		if rec.Code != 400 {
 			t.Fatalf("invalid/incomplete rules %s = %d %s", rules, rec.Code, rec.Body)
 		}

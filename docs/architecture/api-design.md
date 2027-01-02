@@ -10,7 +10,7 @@ Labels: **Verified** (file path or command), **Assumption**, **Decision**, **Alt
 
 1. Public API = REST + JSON over HTTPS. No public GraphQL API.
 2. The OpenAPI file is the contract. Code follows the contract. A contract change and a code change ship in the same pull request.
-3. Tests validate real responses against the contract. **Verified**: `core/internal/httpapi/integration/test_helpers_test.go` imports `kin-openapi/openapi3filter`.
+3. Integration tests validate each request before dispatch and each real response against the contract. A negative test names why its request fails: `doInvalid` for a request that the contract rejects, which the harness checks, or `doRefused` for one that only a server rule refuses, such as a repeated query parameter. **Verified**: `core/internal/httpapi/integration/test_helpers_test.go`.
 4. Resources are nouns under `/v1`. Organizations are addressed by GitHub login (`/v1/organizations/{login}`). Login match is case-insensitive (`lower(a.login) = lower($2)` in `tenancy.AccessibleInstallation`).
 5. Inaccessible and unknown organizations both return 404 `organization_not_found`. This prevents tenant enumeration. **Verified**: `httpapi/internal/access/organization.go` `ResolveOrganization`.
 6. Long work is asynchronous. The API enqueues a job and returns `202`. **Verified**: `POST /v1/organizations/{login}/sync`.
@@ -145,7 +145,7 @@ Codes in use. **Verified** in HTTP handlers and `httpapi/response`:
 
 Known contract gaps (**Verified** by comparing the contract with code):
 
-- Closed: every operation lists each status it can return, including 500 `internal`, session-layer 503 and 403 `origin_rejected` on browser writes. The shared `default` response stays, but the integration harness fails any response whose status the operation does not list, and checks that a 304 has no body (**Verified** `core/internal/httpapi/integration/test_helpers_test.go`).
+- The shared `default` describes the generic error shape. The integration harness requires an explicit response for each status it sees and checks that a 304 has no body and includes its required headers (`ETag`, `Cache-Control`, and `Vary`).
 - `GET /v1/auth/callback` returns JSON errors to the browser. **Planned** (Stage 2): redirect to a frontend error page with the `code` as a query parameter.
 
 ## 4. Pagination

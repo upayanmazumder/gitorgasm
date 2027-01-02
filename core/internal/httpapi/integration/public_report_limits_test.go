@@ -9,7 +9,7 @@ import (
 func newReportHarness(t *testing.T, trustForwarded bool) func(login, forwardedFor string) (int, string) {
 	t.Helper()
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.server.Cfg.TrustForwardedClientIP = trustForwarded
 	h.srv = h.server.Handler()
 	return func(login, forwardedFor string) (int, string) {
@@ -50,7 +50,7 @@ func TestPublicReportLimitIsGlobalWhenVisitorIsUnknown(t *testing.T) {
 
 func TestPublicReportFailedCooldownReturns429WithRetryAfter(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 
 	h.exec(`INSERT INTO public_reports (login_key, login, status, requested_at, finished_at, error_code)

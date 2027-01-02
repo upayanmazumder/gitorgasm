@@ -12,7 +12,10 @@
       - { name: return_to, in: query, required: false, schema: { type: string, maxLength: 512 } }
     security: []
     responses:
-      '302': { description: Redirect to GitHub }
+      '302':
+        description: Redirect to GitHub
+        headers:
+          Location: { $ref: '../components/common.yaml#/headers/Location' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/auth/callback:
   get:
@@ -31,11 +34,14 @@
       - { name: error, in: query, schema: { type: string }, description: GitHub authorization denial; always rejected even if a code is present }
     responses:
       default: { $ref: '../components/common.yaml#/responses/Error' }
-      '302': { description: Session created and grants refreshed; redirect to APP_ORIGIN return target }
+      '302':
+        description: Session created and grants refreshed; redirect to APP_ORIGIN return target
+        headers:
+          Location: { $ref: '../components/common.yaml#/headers/Location' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/auth/install:
   get:
     summary: Redirect to the GitHub App installation page
@@ -46,7 +52,10 @@
       disable Request user authorization (OAuth) during installation so Gitorgasm
       initiates its own state- and PKCE-protected OAuth flow on return.
     responses:
-      '302': { description: Redirect to GitHub }
+      '302':
+        description: Redirect to GitHub
+        headers:
+          Location: { $ref: '../components/common.yaml#/headers/Location' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/auth/logout:
   post:
@@ -72,4 +81,4 @@
             schema: { $ref: '../components/auth.yaml#/schemas/User' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
