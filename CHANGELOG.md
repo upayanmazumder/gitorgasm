@@ -63,6 +63,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
   marked as not current, instead of saying that no scores are ready.
 - The period shown with an organization's score board now matches the activity it counts. Before,
   it could show the dates of newer activity that was not scored yet.
+- Score periods with a leap-second bound show the next whole second, matching the activity counted.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
 - A repository sync no longer marks a repository as removed when GitHub's repository list changes
@@ -72,6 +73,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
   GitHub last listed it and a sync succeeds. The repository comes back when GitHub lists it again.
   After a few retries, a repository that GitHub keeps failing to answer for no longer holds back the
   removal of the others.
+- Requests with a JSON body for notification settings, push subscriptions or announcements now
+  reject stray closing brackets and braces.
 - A repository, member or team change that GitHub reports while a sync is running is no longer
   missed. Gitorgasm syncs again after the running sync.
 - An unreadable teams or members list from GitHub no longer removes teams from member views and
