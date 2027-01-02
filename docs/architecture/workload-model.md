@@ -80,7 +80,7 @@ Logins cost the **user** budget (5,000 req/h per user, shared with other apps th
 | --------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
 | 10 concurrent admins browsing           | 0 req (reads), 2 req per login | Each request: 1 session lookup + 1–2 queries.                                                                               |
 | 100 concurrent admins                   | Same per user                  | ≤ `DB_MAX_CONNS` pool connections per api replica (8 in production). **Estimate**: pool queueing appears before CPU limits. |
-| 100 admins press "sync" on the same org | 1 sync after dedupe            | 100 job insert attempts, 1 kept, plus 100 audit rows.                                                                       |
+| 100 admins press "sync" on the same org | 1 sync after dedupe            | 1 job row; the other 99 requests join it. 100 audit rows. Within 24 h of a successful sync: 429, no rows.                   |
 
 ### 2.3 Webhook bursts
 

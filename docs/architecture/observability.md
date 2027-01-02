@@ -175,18 +175,16 @@ These rules belong in the cluster repository's existing Grafana alert group and 
 
 | Rule | Expression | For | Severity |
 | ---- | ---------- | --- | -------- |
-| Incremental attempts repeatedly fail | `sum(increase(gitorgasm_jobs_total{namespace="gitorgasm",container="worker",kind="ingest_incremental",outcome=~"retryable\|discarded"}[30m])) >= 3` | 5m | warning |
 | Unresolved incremental work | `(max(gitorgasm_contribution_dirty_oldest_age_seconds{namespace="gitorgasm",container="worker",state=~"pending\|backoff"}) > 21600) or (sum(gitorgasm_contribution_dirty_sources{namespace="gitorgasm",container="worker",state="quarantined"}) > 0)` | 15m | page |
 | Queue metrics are blind | `(time() - max(gitorgasm_job_metrics_last_success_timestamp_seconds{namespace="gitorgasm",container="worker"}) > 300) or absent(gitorgasm_job_metrics_last_success_timestamp_seconds{namespace="gitorgasm",container="worker"})` | 5m | warning, same route |
 | A job used all its attempts | `sum by (kind) (increase(gitorgasm_jobs_total{namespace="gitorgasm",container="worker",outcome="discarded"}[1h])) > 0` | 5m | warning |
 | Collection run idle | `max(gitorgasm_ingestion_idle_runs{namespace="gitorgasm",container="worker"}) > 0` | 15m | warning |
 
-`\|` escapes the table separator: the regular expressions are `retryable|discarded` and `pending|backoff`.
+`\|` escapes the table separator: the regular expression is `pending|backoff`.
 
-- The first rule catches repeated executor failures early. It is not the only page: rescuer discards are not worker events.
-- The second rule is the page. A source that stays unresolved pages after about 6 hours 15 minutes, even when no job is runnable. A quarantine pages after 15 minutes even if all other work drains.
-- The third rule keeps an unavailable sampler from turning the second rule silently green. `/metrics` still answers while a query fails, with the last values.
-- The last two rules add detail. An idle full collection run has no dirty source, so the second rule does not see it.
+- The first rule is the page. A source that stays unresolved pages after about 6 hours 15 minutes, even when no job is runnable. A quarantine pages after 15 minutes even if all other work drains.
+- The second rule keeps an unavailable sampler from turning the first rule silently green. `/metrics` still answers while a query fails, with the last values.
+- The last two rules add detail. An idle full collection run has no dirty source, so the first rule does not see it.
 - `gitorgasm_ingestions_stalled` counts running attempts without checkpoint progress for fifteen minutes; no rule here alerts on it, and the worker logs a warning at most every 30 minutes while it is above zero.
 
 For a stalled contribution backlog, compare `gitorgasm_contribution_dirty_sources` by state with `gitorgasm_contribution_dirty_quarantined_sources`. Do not acknowledge or delete dirty sources to clear the age. For a stalled queue, check `gitorgasm_job_oldest_due_age_seconds` and the `retryable`, `discarded`, and `interrupted` outcomes in `gitorgasm_jobs_total`. A growing age with few completions warrants inspection of worker health and upstream errors. Do not reset the queue to clear the metric. For metadata freshness, use `gitorgasm_installation_sync_oldest_age_seconds` and the configured reconcile interval.
