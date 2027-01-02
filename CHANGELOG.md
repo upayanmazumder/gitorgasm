@@ -65,7 +65,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - A repository sync no longer marks a repository as removed when GitHub's repository list changes
   or comes back incomplete during the sync. Gitorgasm first asks GitHub about each missing
   repository and reads the list again, and it retries the sync when it cannot yet confirm a removal.
-  A repository that stays missing from an incomplete list is removed after a day.
+  A repository that stays missing from an incomplete list is removed after a day. After a few
+  retries, a repository that GitHub keeps failing to answer for no longer holds back the removal of
+  the others.
 - A repository, member or team change that GitHub reports while a sync is running is no longer
   missed. Gitorgasm syncs again after the running sync.
 - An unreadable teams or members list from GitHub no longer removes teams from member views and
