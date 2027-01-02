@@ -26,6 +26,7 @@ type fakeGitHub struct {
 	key                *rsa.PrivateKey
 	rateLimitPage      int // when > 0, this repository page answers with a primary rate limit
 	gone               bool
+	missing            atomic.Bool // the installation endpoint answers 404 until cleared
 	installationStatus int
 	installationDown   atomic.Bool  // the installation endpoint answers 502
 	suspended          atomic.Bool  // the installation endpoint reports it suspended
@@ -65,7 +66,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if f.gone {
+		if f.gone || f.missing.Load() {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
 			return

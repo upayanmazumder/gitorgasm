@@ -344,3 +344,122 @@ func TestSyncFollowUpDuringRunningPeoplePassQueuesSuccessor(t *testing.T) {
 		t.Fatalf("people jobs = %v, want the request to join the waiting pass", got)
 	}
 }
+
+// installationState reports whether the stored installation is suspended and whether it is removed.
+func installationState(t *testing.T, pool *pgxpool.Pool) (suspended, deleted bool) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), `SELECT suspended_at IS NOT NULL, deleted_at IS NOT NULL FROM installations WHERE github_id = $1`, instID).Scan(&suspended, &deleted); err != nil {
+		t.Fatal(err)
+	}
+	return suspended, deleted
+}
+
+// waitingSuccessor fails unless the job is ready to run now.
+func waitingSuccessor(t *testing.T, pool *pgxpool.Pool, id int64) {
+	t.Helper()
+	var ready bool
+	if err := pool.QueryRow(t.Context(), `SELECT state = 'available' AND scheduled_at <= now() FROM river_job WHERE id = $1`, id).Scan(&ready); err != nil {
+		t.Fatal(err)
+	}
+	if !ready {
+		t.Fatal("the successor pass does not run right away")
+	}
+}
+
+// An unsuspend that arrives after a running pass read the installation as suspended gets its own pass.
+func TestUnsuspendDuringPassThatReadSuspensionIsNotAbsorbed(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	deliver := webhookDeliverer(t, pool, gh)
+	w := syncWorker(t, pool, gh)
+
+	deliver("d-suspend", "installation", `{"action":"suspend",`+acmeInstallation+`,"suspended_at":"2026-01-02T00:00:00Z"}}`)
+	first := jobIDs(t, pool, "sync_installation")
+	if len(first) != 1 {
+		t.Fatalf("sync jobs = %v, want one", first)
+	}
+	setJobState(t, pool, first[0], "running")
+	f.suspended.Store(true)
+	if err := work(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if suspended, _ := installationState(t, pool); !suspended {
+		t.Fatal("the pass did not store the suspension it read")
+	}
+	// GitHub lifts the suspension while the pass's job is still running.
+	f.suspended.Store(false)
+	deliver("d-unsuspend", "installation", `{"action":"unsuspend",`+acmeInstallation+`}}`)
+	setJobState(t, pool, first[0], "completed")
+	queued := jobIDs(t, pool, "sync_installation")
+	if len(queued) != 2 {
+		t.Fatalf("sync jobs = %v, want the unsuspend to queue its own pass", queued)
+	}
+	waitingSuccessor(t, pool, queued[1])
+	setJobState(t, pool, queued[1], "running")
+	if err := work(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if suspended, _ := installationState(t, pool); suspended {
+		t.Fatal("the installation stayed suspended after GitHub lifted the suspension")
+	}
+	if code := lastSyncError(t, pool); code != "" {
+		t.Fatalf("last_error_code = %q, want none", code)
+	}
+}
+
+// A sign-in right after a running pass recorded the installation as gone gets a pass that reads it again.
+func TestSignInAfterPassRecordedNotFoundQueuesSync(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	ctx := t.Context()
+	client, err := queue.NewInsertClient(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := identity.NewSystem(testdb.System(t, pool))
+	inst := models.Installation{ID: instID, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme", Type: "Organization"}}
+	signIn := func(n int) {
+		t.Helper()
+		seal := func(int64) identity.NewSession {
+			return identity.NewSession{IDHash: secure.Hash("session-" + strconv.Itoa(n)), KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}
+		}
+		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, nil, "request", client, seal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := syncWorker(t, pool, gh)
+
+	signIn(1)
+	first := jobIDs(t, pool, "sync_installation")
+	if len(first) != 1 {
+		t.Fatalf("sync jobs = %v, want one", first)
+	}
+	setJobState(t, pool, first[0], "running")
+	f.missing.Store(true)
+	if err := work(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if _, deleted := installationState(t, pool); !deleted {
+		t.Fatal("the pass did not record the 404")
+	}
+	// The installation is back on GitHub and its user signs in before the pass's job finishes.
+	f.missing.Store(false)
+	signIn(2)
+	setJobState(t, pool, first[0], "completed")
+	queued := jobIDs(t, pool, "sync_installation")
+	if len(queued) != 2 {
+		t.Fatalf("sync jobs = %v, want the sign-in to queue its own pass", queued)
+	}
+	waitingSuccessor(t, pool, queued[1])
+	setJobState(t, pool, queued[1], "running")
+	if err := work(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if suspended, deleted := installationState(t, pool); suspended || deleted {
+		t.Fatalf("installation suspended=%v deleted=%v after a live read, want live", suspended, deleted)
+	}
+	if code := lastSyncError(t, pool); code != "" {
+		t.Fatalf("last_error_code = %q, want none", code)
+	}
+}
