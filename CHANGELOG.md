@@ -70,6 +70,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
   GitHub last listed it and a sync succeeds. The repository comes back when GitHub lists it again.
   After a few retries, a repository that GitHub keeps failing to answer for no longer holds back the
   removal of the others.
+- Requests with a JSON body for notification settings, push subscriptions or announcements now
+  reject stray closing brackets and braces.
 - A repository, member or team change that GitHub reports while a sync is running is no longer
   missed. Gitorgasm syncs again after the running sync.
 - An unreadable teams or members list from GitHub no longer removes teams from member views and
