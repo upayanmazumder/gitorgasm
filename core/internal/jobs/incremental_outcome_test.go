@@ -490,3 +490,46 @@ func TestIncrementalBackoffBesideAnEarlierQueuedJobKeepsAWakeAtItsDeadline(t *te
 		t.Fatalf("wakes = %v, want the earlier job and one at %v", wakes, *s.RetryAt)
 	}
 }
+
+// flaggedBudget admits every request and fails to settle the one answered while fail is set.
+type flaggedBudget struct{ fail atomic.Bool }
+
+func (*flaggedBudget) Reserve(context.Context, int64, github.RateResource) (int64, time.Duration, error) {
+	return 1, 0, nil
+}
+
+func (b *flaggedBudget) Observe(context.Context, int64, github.RateResource, int64, github.BudgetObservation) error {
+	if b.fail.Swap(false) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A second 410 whose budget could not be recorded is the job's failure: it neither confirms the deletion nor backs the source off.
+func TestIncrementalGoneIssueWithAFailedBudgetWriteKeepsItsEvents(t *testing.T) {
+	fx := newFailureFixture(t)
+	budget := &flaggedBudget{}
+	var reads atomic.Int32
+	gone := answer(http.StatusGone, `{"message":"This issue was deleted"}`)
+	fx.issue5 = func(w http.ResponseWriter, r *http.Request) {
+		if reads.Add(1) == 2 {
+			budget.fail.Store(true)
+		}
+		gone(w, r)
+	}
+	fx.markQueued(t)
+	fx.publishedEvent(t, "kept", "issue:5")
+	fx.gh.SetInstallationRequestBudget(budget)
+	if err := fx.work(t); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("drain = %v, want the budget failure for River to retry", err)
+	}
+	if reads.Load() != 2 {
+		t.Fatalf("issues/get read %d times, want 2", reads.Load())
+	}
+	if !fx.hasEvent(t, "kept") {
+		t.Fatal("the issue's events were removed on an answer whose budget was not recorded")
+	}
+	if s := fx.state(t, "issue:5"); s == nil || s.RetryAt != nil || s.Attempts != 0 {
+		t.Fatalf("source state = %+v, want no failure recorded", s)
+	}
+}

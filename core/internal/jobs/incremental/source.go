@@ -166,6 +166,10 @@ func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, sourc
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
 		return false, river.JobSnooze(time.Second)
 	}
+	// A 410 joined with a budget or credential failure is the job's failure, not a confirmation.
+	if jobFailure(err) {
+		return false, err
+	}
 	if apiErr, ok := errors.AsType[*github.APIError](err); !ok || apiErr.Operation != directSourceOperation(source.SourceScope) || apiErr.Status != http.StatusGone {
 		if err == nil || (ok && missingStatus(apiErr.Status)) {
 			// The second answer differs from the first, so the events stay and the source is read again later.
