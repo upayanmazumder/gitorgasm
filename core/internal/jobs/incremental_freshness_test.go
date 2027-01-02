@@ -160,3 +160,44 @@ func TestIncrementalFailingSourceKeepsBacklogAgeAndReportsIncompleteData(t *test
 		t.Fatalf("after publication: age %s, backlog %+v, state %+v", v.age(), v.backlog, v.state)
 	}
 }
+
+// A drain that succeeds after its own transient failure clears that failure, but never one that a full pass recorded.
+func TestIncrementalSuccessfulRetryClearsOnlyItsOwnFailure(t *testing.T) {
+	fx := newFailureFixture(t)
+	ctx := t.Context()
+	var userID int64
+	if err := fx.pool.QueryRow(ctx, `WITH added AS (INSERT INTO users (github_id, login) VALUES (7, 'alice') RETURNING id)
+		INSERT INTO user_installations (user_id, installation_id) SELECT id, $1 FROM added RETURNING user_id`, instID).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	fx.markQueued(t)
+	fx.issue5 = answer(http.StatusBadGateway, `{"message":"Server Error"}`)
+	if err := fx.work(t); err == nil {
+		t.Fatal("drain succeeded while GitHub failed")
+	}
+	if v := fx.freshness(t, userID); !v.state.IngestionFailed {
+		t.Fatalf("after the failed attempt: %+v", v.state)
+	}
+	fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatal(err)
+	}
+	if v := fx.freshness(t, userID); v.state.IngestionFailed || v.processing.Ingestion.State == "failed" {
+		t.Fatalf("after the successful retry: state %+v, ingestion %+v", v.state, v.processing.Ingestion)
+	}
+	// A full pass failed; a later successful drain leaves that failure for the next full pass to clear.
+	if err := contributions.RecordIngestionFailure(ctx, fx.pool, instID, "incomplete_repository_coverage"); err != nil {
+		t.Fatal(err)
+	}
+	if err := contributions.MarkDirtySource(ctx, fx.pool, instID, webRepoID, "issue:8", time.Now().UTC(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatal(err)
+	}
+	if v := fx.freshness(t, userID); !v.state.IngestionFailed || v.processing.Ingestion.State != "failed" {
+		t.Fatalf("a drain cleared a full pass failure: state %+v, ingestion %+v", v.state, v.processing.Ingestion)
+	}
+}

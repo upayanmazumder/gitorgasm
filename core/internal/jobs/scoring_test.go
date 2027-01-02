@@ -48,8 +48,8 @@ func assertTransientIngestionFailure(t *testing.T, pool *pgxpool.Pool, err error
 	if err := pool.QueryRow(t.Context(), `SELECT last_error FROM scoring_state WHERE installation_id = $1`, instID).Scan(&code); err != nil {
 		t.Fatal(err)
 	}
-	if code != "github_unavailable" {
-		t.Errorf("stored failure = %q, want github_unavailable without upstream text", code)
+	if code != "incremental:github_unavailable" {
+		t.Errorf("stored failure = %q, want the drain's github_unavailable without upstream text", code)
 	}
 }
 

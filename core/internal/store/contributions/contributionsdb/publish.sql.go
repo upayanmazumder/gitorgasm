@@ -12,6 +12,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearIncrementalFailure = `-- name: ClearIncrementalFailure :exec
+UPDATE scoring_state SET last_failed_at = NULL, last_error = NULL
+WHERE installation_id = $1 AND starts_with(last_error, $2::text)
+`
+
+type ClearIncrementalFailureParams struct {
+	InstallationID int64
+	Prefix         string
+}
+
+// Only a failure that an incremental drain recorded; a full pass clears its own when it completes.
+func (q *Queries) ClearIncrementalFailure(ctx context.Context, db DBTX, arg ClearIncrementalFailureParams) error {
+	_, err := db.Exec(ctx, clearIncrementalFailure, arg.InstallationID, arg.Prefix)
+	return err
+}
+
 const completeRun = `-- name: CompleteRun :exec
 UPDATE contribution_runs SET completed_at = now() WHERE id = $1 AND installation_id = $2
 `

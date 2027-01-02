@@ -72,3 +72,8 @@ DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id);
 INSERT INTO scoring_state (installation_id, last_failed_at, last_error)
 VALUES (sqlc.arg(installation_id), now(), left(sqlc.arg(code)::text, sqlc.arg(max_length)::integer))
 ON CONFLICT (installation_id) DO UPDATE SET last_failed_at = EXCLUDED.last_failed_at, last_error = EXCLUDED.last_error;
+
+-- name: ClearIncrementalFailure :exec
+-- Only a failure that an incremental drain recorded; a full pass clears its own when it completes.
+UPDATE scoring_state SET last_failed_at = NULL, last_error = NULL
+WHERE installation_id = sqlc.arg(installation_id) AND starts_with(last_error, sqlc.arg(prefix)::text);
