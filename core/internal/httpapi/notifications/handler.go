@@ -69,7 +69,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil || dec.More() {
+	if !response.DecodeSingleJSON(dec, v) {
 		response.Error(w, r, http.StatusBadRequest, "invalid_request", "the request body is not valid JSON for this operation")
 		return false
 	}

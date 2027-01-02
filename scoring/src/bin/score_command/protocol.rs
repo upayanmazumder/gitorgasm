@@ -17,6 +17,7 @@ pub(super) struct Request {
 pub(super) enum Failure {
     Usage,
     Input(String),
+    TooLarge(String),
     Internal(String),
 }
 
@@ -61,20 +62,20 @@ impl<R: Read> Read for Capped<R> {
 
 impl From<serde_path_to_error::Error<serde_json::Error>> for Failure {
     fn from(error: serde_path_to_error::Error<serde_json::Error>) -> Self {
-        if error.inner().is_io() {
-            Self::Internal(error.to_string())
-        } else {
-            Self::Input(error.to_string())
+        match error.inner().io_error_kind() {
+            Some(io::ErrorKind::FileTooLarge) => Self::TooLarge(error.inner().to_string()),
+            Some(_) => Self::Internal(error.to_string()),
+            None => Self::Input(error.to_string()),
         }
     }
 }
 
 impl From<serde_json::Error> for Failure {
     fn from(error: serde_json::Error) -> Self {
-        if error.is_io() {
-            Self::Internal(error.to_string())
-        } else {
-            Self::Input(error.to_string())
+        match error.io_error_kind() {
+            Some(io::ErrorKind::FileTooLarge) => Self::TooLarge(error.to_string()),
+            Some(_) => Self::Internal(error.to_string()),
+            None => Self::Input(error.to_string()),
         }
     }
 }
@@ -119,8 +120,8 @@ mod tests {
     }
 
     #[test]
-    fn oversized_json_is_an_internal_failure() {
+    fn oversized_json_is_a_size_failure() {
         let result: Result<serde_json::Value, _> = super::super::read_json_capped(&b"[1,2,3]"[..], 4);
-        assert!(matches!(result, Err(super::Failure::Internal(message)) if message.contains("input exceeds 4 bytes")));
+        assert!(matches!(result, Err(super::Failure::TooLarge(message)) if message.contains("input exceeds 4 bytes")));
     }
 }

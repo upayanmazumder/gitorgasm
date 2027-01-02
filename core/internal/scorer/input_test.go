@@ -69,7 +69,7 @@ func TestReadOnlyRetainsOneGenerationAcrossDirectoryAndEventReads(t *testing.T) 
 			if name != "Old name" {
 				t.Errorf("directory mixed generations: %q", name)
 			}
-			events, err := contributions.WorkerContributionRows(ctx, tx, 10)
+			events, err := contributions.WorkerContributionRows(ctx, tx, 10, contributions.ScoreInputWindow{})
 			if err != nil {
 				return err
 			}
@@ -130,6 +130,8 @@ func TestReadOnlyRejectsMissingUserAndNonworkerLogins(t *testing.T) {
 }
 
 func TestPreparedInputSurvivesTransactionAndRetainsItsGeneration(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
 	owner := testdb.New(t)
 	worker := testdb.Worker(t, owner)
 	ctx := t.Context()
@@ -148,7 +150,7 @@ func TestPreparedInputSurvivesTransactionAndRetainsItsGeneration(t *testing.T) {
 	var input *scorer.Input
 	err := scorer.ReadOnlyWorker(ctx, worker, 10, time.Second, func(tx pgx.Tx) error {
 		var err error
-		input, err = runner.PrepareWorkerInput(ctx, tx, 10, "acme", json.RawMessage(`{}`))
+		input, err = runner.PrepareWorkerInput(ctx, tx, 10, "acme", json.RawMessage(`{}`), contributions.ScoreInputWindow{})
 		return err
 	})
 	if input != nil {
@@ -161,6 +163,7 @@ func TestPreparedInputSurvivesTransactionAndRetainsItsGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireAnonymousInput(t, temp)
 	if _, err := owner.Exec(ctx, `UPDATE scoring_state SET generation = 2 WHERE installation_id = 10;
 		UPDATE contribution_events SET user_login = 'bob' WHERE installation_id = 10`); err != nil {
 		t.Fatal(err)
@@ -177,5 +180,39 @@ func TestPreparedInputSurvivesTransactionAndRetainsItsGeneration(t *testing.T) {
 	})
 	if !errors.Is(err, scores.ErrStaleGeneration) {
 		t.Fatalf("publication of old input = %v, want stale generation", err)
+	}
+}
+
+func TestPreparedSignalsInputIsAnonymousAndReadable(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	bin := filepath.Join(t.TempDir(), "score")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner := scorer.New(bin, 1, time.Second)
+	input, err := runner.PrepareSignalsInput(t.Context(), "acme", json.RawMessage(`{}`), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := input.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	requireAnonymousInput(t, temp)
+	if result, err := runner.Calculate(t.Context(), input); err != nil || !strings.Contains(string(result), `"organization":"acme"`) {
+		t.Fatalf("prepared signals could not be read: %s, %v", result, err)
+	}
+}
+
+func requireAnonymousInput(t *testing.T, temp string) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(temp, "gitorgasm-score-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 0 {
+		t.Fatalf("open scorer input has a name in the temp directory: %v", names)
 	}
 }

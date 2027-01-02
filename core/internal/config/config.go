@@ -70,9 +70,12 @@ func Load(mode Mode) (*Config, error) {
 		return c, errors.Join(errs...)
 	}
 	c.SystemDatabaseURL = req("SYSTEM_DATABASE_URL")
-	if mode == ModeWorker && workers > 0 && int(c.DBMaxConns) < minWorkerConns(workers) {
-		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be at least %d for WORKER_CONCURRENCY=%d (default and GitHub queues, 1 scoring job, 1 public report job, 2 administration connections, and %d for River)",
-			minWorkerConns(workers), workers, riverConns))
+	if mode == ModeWorker {
+		c.WorkerMemoryLimit = int64(integer("WORKER_MEMORY_LIMIT_BYTES", 320<<20))
+		if workers > 0 && int(c.DBMaxConns) < minWorkerConns(workers) {
+			errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be at least %d for WORKER_CONCURRENCY=%d (default and GitHub queues, 1 scoring job, 1 public report job, 2 administration connections, and %d for River)",
+				minWorkerConns(workers), workers, riverConns))
+		}
 	}
 	c.ScoringBin = get("SCORING_BIN", "/gitorgasm-score")
 	if info, err := os.Stat(c.ScoringBin); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {

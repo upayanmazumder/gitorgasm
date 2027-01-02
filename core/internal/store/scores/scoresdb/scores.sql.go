@@ -607,6 +607,48 @@ func (q *Queries) LoadSnapshot(ctx context.Context, db DBTX, arg LoadSnapshotPar
 	return result, err
 }
 
+const loadSnapshotBoard = `-- name: LoadSnapshotBoard :one
+SELECT CASE WHEN $1::text = 'teams' THEN COALESCE((
+	SELECT jsonb_agg(v.value - 'teamId' ORDER BY v.ord)
+	FROM jsonb_array_elements(COALESCE(ss.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
+	WHERE v.value->'teamId' IN (
+		SELECT to_jsonb(t.github_id) FROM teams t
+		WHERE t.installation_id = ss.installation_id AND (t.privacy <> 'secret'
+			OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+				AND m.team_id = t.github_id AND m.github_user_id = $2)
+			OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+				AND o.github_user_id = $2 AND o.role = 'admin'))
+	)), '[]'::jsonb)
+	ELSE COALESCE(ss.result -> $1::text, '[]'::jsonb)
+END::jsonb AS board_rows
+FROM score_snapshots ss
+JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
+WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
+`
+
+type LoadSnapshotBoardParams struct {
+	View           string
+	ViewerGithubID int64
+	UserID         int64
+	InstallationID int64
+	Generation     int64
+	QueryKey       string
+}
+
+func (q *Queries) LoadSnapshotBoard(ctx context.Context, db DBTX, arg LoadSnapshotBoardParams) (json.RawMessage, error) {
+	row := db.QueryRow(ctx, loadSnapshotBoard,
+		arg.View,
+		arg.ViewerGithubID,
+		arg.UserID,
+		arg.InstallationID,
+		arg.Generation,
+		arg.QueryKey,
+	)
+	var board_rows json.RawMessage
+	err := row.Scan(&board_rows)
+	return board_rows, err
+}
+
 const loadSnapshotPage = `-- name: LoadSnapshotPage :one
 WITH snap AS (
 	-- Older final boards stored no watermark of their own; the public board of their generation has it.

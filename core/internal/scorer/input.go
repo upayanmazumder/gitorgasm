@@ -18,14 +18,14 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
-func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, userID int64, worker, public bool, organization string, query json.RawMessage) error {
+func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, userID int64, worker, public bool, organization string, query json.RawMessage, window contributions.ScoreInputWindow) error {
 	var rows pgx.Rows
 	var err error
 	switch {
 	case public:
-		rows, err = contributions.WorkerPublicContributionRows(ctx, q, installationID)
+		rows, err = contributions.WorkerPublicContributionRows(ctx, q, installationID, window)
 	case worker:
-		rows, err = contributions.WorkerContributionRows(ctx, q, installationID)
+		rows, err = contributions.WorkerContributionRows(ctx, q, installationID, window)
 	default:
 		rows, err = contributions.ContributionRows(ctx, q, installationID, userID)
 	}
@@ -88,7 +88,20 @@ func (in *Input) Close() error {
 	release := in.release
 	in.release = nil
 	defer release()
-	return errors.Join(in.file.Close(), os.Remove(in.file.Name()))
+	return in.file.Close()
+}
+
+func newInput(release func()) (*Input, error) {
+	file, err := os.CreateTemp("", "gitorgasm-score-*")
+	if err != nil {
+		release()
+		return nil, err
+	}
+	input := &Input{file: file, release: release}
+	if err := os.Remove(file.Name()); err != nil {
+		return nil, errors.Join(err, input.Close())
+	}
+	return input, nil
 }
 
 // PrepareUserInput captures a granted user's inputs within the caller's snapshot. The input takes
@@ -100,36 +113,33 @@ func (r *Runner) PrepareUserInput(ctx context.Context, tx pgx.Tx, res *Reservati
 	if res == nil || res.release == nil {
 		return nil, errors.New("scoring input requires a scorer reservation")
 	}
-	return r.writeInputFile(ctx, tx, res.take(), installationID, userID, false, false, organization, query)
+	return r.writeInputFile(ctx, tx, res.take(), installationID, userID, false, false, organization, query, contributions.ScoreInputWindow{})
 }
 
 // PrepareWorkerInput captures the bound worker installation's inputs.
-func (r *Runner) PrepareWorkerInput(ctx context.Context, tx pgx.Tx, installationID int64, organization string, query json.RawMessage) (*Input, error) {
+func (r *Runner) PrepareWorkerInput(ctx context.Context, tx pgx.Tx, installationID int64, organization string, query json.RawMessage, window contributions.ScoreInputWindow) (*Input, error) {
 	if err := store.BindWorker(ctx, tx, installationID); err != nil {
 		return nil, err
 	}
-	return r.prepareInput(ctx, tx, installationID, 0, true, false, organization, query)
+	return r.prepareWorkerInput(ctx, tx, installationID, false, organization, query, window)
 }
 
 // PrepareWorkerPublicInput captures the bound worker installation's inputs limited
 // to public repositories, with no teams or memberships.
-func (r *Runner) PrepareWorkerPublicInput(ctx context.Context, tx pgx.Tx, installationID int64, organization string, query json.RawMessage) (*Input, error) {
+func (r *Runner) PrepareWorkerPublicInput(ctx context.Context, tx pgx.Tx, installationID int64, organization string, query json.RawMessage, window contributions.ScoreInputWindow) (*Input, error) {
 	if err := store.BindWorker(ctx, tx, installationID); err != nil {
 		return nil, err
 	}
-	return r.prepareInput(ctx, tx, installationID, 0, true, true, organization, query)
+	return r.prepareWorkerInput(ctx, tx, installationID, true, organization, query, window)
 }
 
-func (r *Runner) prepareInput(ctx context.Context, tx pgx.Tx, installationID, userID int64, worker, public bool, organization string, query json.RawMessage) (*Input, error) {
-	release, err := r.acquire(ctx, installationID, userID)
+func (r *Runner) prepareWorkerInput(ctx context.Context, tx pgx.Tx, installationID int64, public bool, organization string, query json.RawMessage, window contributions.ScoreInputWindow) (*Input, error) {
+	release, err := r.acquire(ctx, installationID, 0)
 	if err != nil {
 		return nil, err
 	}
-	return r.writeInputFile(ctx, tx, release, installationID, userID, worker, public, organization, query)
+	return r.writeInputFile(ctx, tx, release, installationID, 0, true, public, organization, query, window)
 }
-
-// maxInputBytes matches the Rust score binary's MAX_INPUT_BYTES cap (512 MiB).
-const maxInputBytes = 512 << 20
 
 type limitedWriter struct {
 	w       io.Writer
@@ -139,28 +149,32 @@ type limitedWriter struct {
 
 func (l *limitedWriter) Write(p []byte) (int, error) {
 	if l.written+int64(len(p)) > l.limit {
-		return 0, fmt.Errorf("score input exceeds %d bytes", l.limit)
+		return 0, fmt.Errorf("%w: input exceeds %d bytes", ErrInputTooLarge, l.limit)
 	}
 	n, err := l.w.Write(p)
 	l.written += int64(n)
 	return n, err
 }
 
-func (r *Runner) writeInputFile(ctx context.Context, tx pgx.Tx, release func(), installationID, userID int64, worker, public bool, organization string, query json.RawMessage) (*Input, error) {
-	file, err := os.CreateTemp("", "gitorgasm-score-*")
+func (r *Runner) writeInputFile(ctx context.Context, tx pgx.Tx, release func(), installationID, userID int64, worker, public bool, organization string, query json.RawMessage, window contributions.ScoreInputWindow) (*Input, error) {
+	return r.prepareFile(release, func(w io.Writer) error {
+		return writeInput(ctx, w, tx, installationID, userID, worker, public, organization, query, window)
+	})
+}
+
+func (r *Runner) prepareFile(release func(), write func(io.Writer) error) (*Input, error) {
+	input, err := newInput(release)
 	if err != nil {
-		release()
 		return nil, err
 	}
-	input := &Input{file: file, release: release}
-	buffered := bufio.NewWriterSize(&limitedWriter{w: file, limit: maxInputBytes}, 64<<10)
-	if err := writeInput(ctx, buffered, tx, installationID, userID, worker, public, organization, query); err != nil {
+	buffered := bufio.NewWriterSize(&limitedWriter{w: input.file, limit: r.maxInputBytes}, 64<<10)
+	if err := write(buffered); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
 	if err := buffered.Flush(); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	if _, err := input.file.Seek(0, io.SeekStart); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
 	return input, nil

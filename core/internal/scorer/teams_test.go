@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
@@ -42,7 +43,7 @@ func TestTeamsSendTheirIDEveryRepositoryAndAnEmptyListForNone(t *testing.T) {
 	var input *scorer.Input
 	err := scorer.ReadOnlyWorker(ctx, worker, 10, time.Second, func(tx pgx.Tx) error {
 		var err error
-		input, err = runner.PrepareWorkerInput(ctx, tx, 10, "acme", json.RawMessage(`{}`))
+		input, err = runner.PrepareWorkerInput(ctx, tx, 10, "acme", json.RawMessage(`{}`), contributions.ScoreInputWindow{})
 		return err
 	})
 	if input != nil {
