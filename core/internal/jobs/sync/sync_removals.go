@@ -30,6 +30,9 @@ const removalSettleAttempt = 4
 // and ten seconds keeps a settling pass whose lookups all hang within a few minutes of its 15-minute limit.
 const removalLookupTimeout = 10 * time.Second
 
+// settleLookupTime bounds a settling pass's lookups together, well inside the job's 15-minute limit.
+const settleLookupTime = 5 * time.Minute
+
 // maxLookupFailures stops a settling pass's lookups after this many retryable failures in a row.
 const maxLookupFailures = 5
 
@@ -150,11 +153,12 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 // lookUpCandidates looks up at most limit candidates by name and records each result in unresolved:
 // gone (404 or another installation) removes the entry, and this installation marks it reported.
 // A retryable failure fails the call unless tolerate is set; then the listing decides that candidate,
-// and maxLookupFailures failures in a row, or a rate limit, stop the lookups. It returns how many ran.
+// and maxLookupFailures failures in a row, a rate limit or settleLookupTime stop the lookups. It returns how many ran.
 func (w *Worker) lookUpCandidates(ctx context.Context, id int64, candidates []tenancy.UnseenRepository, limit int, tolerate bool, unresolved map[int64]bool) (int, error) {
 	checked, failures := 0, 0
+	deadline := time.Now().Add(settleLookupTime)
 	for _, c := range candidates {
-		if checked >= limit || failures >= maxLookupFailures {
+		if checked >= limit || failures >= maxLookupFailures || (tolerate && time.Now().After(deadline)) {
 			break
 		}
 		owner, name, ok := strings.Cut(c.FullName, "/")
