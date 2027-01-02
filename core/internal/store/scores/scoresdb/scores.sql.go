@@ -581,50 +581,6 @@ func (q *Queries) LoadPublicSnapshotPage(ctx context.Context, db DBTX, arg LoadP
 	return i, err
 }
 
-const loadSnapshot = `-- name: LoadSnapshot :one
-WITH snap AS (
-	SELECT ss.result FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $1
-	WHERE ss.installation_id = $2 AND ss.generation = $3 AND ss.query_key = $4
-), visible_teams AS (
-	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
-	SELECT to_jsonb(t.github_id) AS team_id FROM teams t
-	WHERE t.installation_id = $2 AND (t.privacy <> 'secret'
-		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
-			AND m.team_id = t.github_id AND m.github_user_id = $5)
-		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
-			AND o.github_user_id = $5 AND o.role = 'admin'))
-)
-SELECT jsonb_set(snap.result, '{teams}', COALESCE((
-	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).
-	SELECT jsonb_agg(jsonb_set(v.value - 'teamId', '{rank}', to_jsonb(v.visible_rank)) ORDER BY v.ord) FROM (
-		SELECT t.value, t.ord, rank() OVER (ORDER BY (t.value->>'rank')::numeric) AS visible_rank
-		FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS t(value, ord)
-		WHERE t.value->'teamId' IN (SELECT team_id FROM visible_teams)) v), '[]'::jsonb))::jsonb AS result
-FROM snap
-`
-
-type LoadSnapshotParams struct {
-	UserID         int64
-	InstallationID int64
-	Generation     int64
-	QueryKey       string
-	ViewerGithubID int64
-}
-
-func (q *Queries) LoadSnapshot(ctx context.Context, db DBTX, arg LoadSnapshotParams) (json.RawMessage, error) {
-	row := db.QueryRow(ctx, loadSnapshot,
-		arg.UserID,
-		arg.InstallationID,
-		arg.Generation,
-		arg.QueryKey,
-		arg.ViewerGithubID,
-	)
-	var result json.RawMessage
-	err := row.Scan(&result)
-	return result, err
-}
-
 const loadSnapshotBoard = `-- name: LoadSnapshotBoard :one
 SELECT CASE WHEN $1::text = 'teams' THEN COALESCE((
 	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).

@@ -67,7 +67,7 @@ The worker exports queue metrics without installation labels.
 
 `gitorgasm_jobs_total` has a zero `retryable` and `discarded` series for every job kind on its default queue from worker start, so the first failure after a restart is an increase.
 
-Each failed job attempt is logged once by the worker: `job attempt failed` at warning level, or `job attempt failed; no attempts left` at error level on the last attempt, with `job_kind`, `job_id`, `attempt`, `max_attempts` and a fixed `error_code` (for example `github_unavailable`, `github_not_found`, `database_error`, `timeout`, `internal_error`). GitHub failures add `github_operation` and `github_status`; database failures add `sqlstate`. The error text is not logged; it stays in the job's stored errors. A River rescuer pass that discarded jobs is logged at warning level.
+Each failed job attempt is logged once by the worker: `job attempt failed` at warning level, or `job attempt failed; no attempts left` at error level on the last attempt, with `job_kind`, `job_id`, `attempt`, `max_attempts` and a fixed `error_code` (for example `github_unavailable`, `github_not_found`, `database_error`, `timeout`, `internal_error`). GitHub failures add `github_operation` and `github_status`; database failures add `sqlstate`. A canceled job is logged once as `job canceled` at warning level with `job_kind`, `job_id` and the same fixed `error_code`; a worker that already logged why it stopped writes no second line. The error text is not logged; it stays in the job's stored errors. A River rescuer pass that discarded jobs is logged at warning level.
 
 The worker logs a warning when it detects a stall. Check GitHub errors and queue age before intervening. Do not reset saved collection state.
 

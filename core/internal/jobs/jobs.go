@@ -85,15 +85,15 @@ func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) 
 	river.AddWorker(workers, &notifyjobs.DigestWorker{Notifications: opts.Notifications, Maintenance: opts.Maintenance, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &notifyjobs.PurgeWorker{Notifications: opts.Notifications, Now: time.Now, Log: opts.Logger})
 	var riverLog *slog.Logger
-	var errs river.ErrorHandler
 	if opts.Logger != nil {
 		riverLog = slog.New(obs.QuietRiverHandler(opts.Logger.Handler()))
-		errs = errorHandler{log: opts.Logger}
 	}
+	errs, middleware := jobLogging(opts.Logger)
 	repositoryWorkers := min(2, max(1, opts.Concurrency-1))
 	return river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:          riverLog,
 		ErrorHandler:    errs,
+		Middleware:      middleware,
 		Workers:         workers,
 		SoftStopTimeout: opts.SoftStopTimeout,
 		Queues: map[string]river.QueueConfig{

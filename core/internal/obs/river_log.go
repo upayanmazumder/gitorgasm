@@ -7,8 +7,8 @@ import (
 )
 
 // QuietRiverHandler drops River's routine producer and maintenance chatter below warning level, and River's
-// own failed-attempt records, which carry the raw error text: the worker's error handler logs those attempts with
-// fixed codes. A rescuer pass that discarded jobs is raised to a warning.
+// own failed-attempt and cancel records, which carry the raw error text: the worker's error handler and cancel
+// middleware log those jobs with fixed codes. A rescuer pass that discarded jobs is raised to a warning.
 func QuietRiverHandler(h slog.Handler) slog.Handler { return quietRiver{h} }
 
 type quietRiver struct{ slog.Handler }
@@ -26,7 +26,7 @@ func (q quietRiver) Handle(ctx context.Context, r slog.Record) error {
 			r.Level = slog.LevelWarn
 		case strings.HasPrefix(r.Message, "producer:") || strings.HasPrefix(r.Message, "maintenance."),
 			strings.HasSuffix(r.Message, ": Job errored"), strings.HasSuffix(r.Message, ": Job errored; retrying"),
-			strings.HasSuffix(r.Message, ": Job panicked"):
+			strings.HasSuffix(r.Message, ": Job panicked"), strings.HasSuffix(r.Message, ": Job cancelled explicitly"):
 			return nil
 		}
 	}

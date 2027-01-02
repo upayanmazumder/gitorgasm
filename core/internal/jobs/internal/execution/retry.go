@@ -23,3 +23,16 @@ func RetryDecision(err error) error {
 		return err
 	}
 }
+
+type loggedCancel struct{ error }
+
+func (e loggedCancel) Unwrap() error { return e.error }
+
+// LoggedCancel cancels the job like river.JobCancel for a worker that already logged why, so no second line is written.
+func LoggedCancel(err error) error { return river.JobCancel(loggedCancel{err}) }
+
+// CancelLogged reports whether err is a cancel from LoggedCancel.
+func CancelLogged(err error) bool {
+	_, ok := errors.AsType[loggedCancel](err)
+	return ok
+}
