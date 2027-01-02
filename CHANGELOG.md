@@ -104,9 +104,13 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
 - A comment that still exists on GitHub no longer loses its points when the daily update misses it.
-  Before, a comment deleted by someone else during the update could hide the next one.
-- Deleted issues stop counting within about a week, even when GitHub never told Gitorgasm about the
-  deletion.
+  Before, a comment deleted by someone else during the update could hide the next one. A comment
+  that the daily update misses stops counting only after GitHub no longer shows it on its own and a
+  later daily update misses it again, also when its issue was deleted. If it shows up again, it
+  counts again.
+- Gitorgasm now looks for deleted issues once a week, even when GitHub never reported the deletion.
+  An issue stops counting only after GitHub confirms that it is deleted. A repository with more
+  than 5,000 counted issues is checked in parts over several weeks.
 - Changing a repository's default branch now recounts its commits from the new branch's full
   history. Before, older commits from the old branch kept counting and older commits of the new
   branch were missed.

@@ -182,8 +182,14 @@ markers remove obsolete reopened-PR/dismissed-review signals. Fully paginated
 repository comment passes replace the comments they returned. List pages are
 numbered, so a deletion between two reads can hide a surviving comment: every
 stored comment a complete pass did not return becomes a `comment:<id>` or
-`review_comment:<id>` source and is read on its own. A 404 does not prove a
-deletion, so that source keeps its events and backs off. Once a week per
+`review_comment:<id>` source and is read on its own. A 404 alone does not prove a
+deletion, so that source keeps its events and backs off. The comment is retired
+with its rollups only when a later complete pass of its kind, whose collection of
+the repository began after that 404 and after the source's last request, does not
+return it either; that pass deletes the event and the locked dirty row in one
+transaction. This is how the comments of a deleted issue stop counting, since
+GitHub sends no event for them, and a wrong retirement is undone by the next pass
+that lists the comment. Once a week per
 repository, a daily pass also lists every issue by creation date; a stored issue
 it does not list becomes an `issue:<number>` source, retired only when
 `issues/get` answers 410 (deleted) after the repository check on two attempts at
