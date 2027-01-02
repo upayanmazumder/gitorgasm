@@ -14,7 +14,8 @@ import (
 
 // Options supplies successful immutable commit facts from durable storage and collection mode flags.
 type Options struct {
-	CommitDetail     func(context.Context, string) (models.ContributionCommitDetail, bool, error)
+	// CommitDetails returns the stored statistics of the given SHAs in one read; a SHA without a record is absent.
+	CommitDetails    func(context.Context, []string) (map[string]models.ContributionCommitDetail, error)
 	WindowedComments bool
 	// StoredIssues, when set, lists the stored issue numbers for a complete issue inventory after the issue phase.
 	StoredIssues func(context.Context) ([]int64, error)

@@ -57,6 +57,9 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 		if err := p.loadCommitFacts(ctx, commits[start:], since); err != nil {
 			return false, err
 		}
+		if err := p.loadStoredDetails(ctx, commits[start:], since); err != nil {
+			return false, err
+		}
 		for _, commit := range commits[start:] {
 			if p.cursor.ItemID != commit.SHA || p.cursor.NestedStep == "" {
 				p.resetItem()
