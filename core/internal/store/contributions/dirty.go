@@ -163,12 +163,13 @@ func RetireDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (generati
 
 // FailDirtySource deletes the claimed unpublished run and backs off or quarantines only the claimed revision.
 // A newer revision that arrived meanwhile keeps its own clean failure state and stays eligible.
-func FailDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine bool) error {
+// It returns the retry time it wrote, nil for a quarantine or when the run was already gone.
+func FailDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine bool) (*time.Time, error) {
 	return failDirtySource(ctx, tx, d, code, quarantine, false)
 }
 
-// BackOffDirtySource starts a source's backoff after failed attempts that kept its run for resumption.
-func BackOffDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string) error {
+// BackOffDirtySource starts a source's backoff after failed attempts that kept its run for resumption, returning the retry time it wrote.
+func BackOffDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string) (*time.Time, error) {
 	return failDirtySource(ctx, tx, d, code, false, true)
 }
 
@@ -185,15 +186,18 @@ func dropDirtyRun(ctx context.Context, tx pgx.Tx, d *DirtySource) (bool, error) 
 }
 
 // failDirtySource penalizes the row only if its exact run was open; a row recreated after a transfer can reuse the revision.
-func failDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine, restart bool) error {
+func failDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine, restart bool) (*time.Time, error) {
 	dropped, err := dropDirtyRun(ctx, tx, d)
 	if err != nil || !dropped {
-		return err
+		return nil, err
 	}
-	_, err = queries.FailDirtySource(ctx, tx, contributionsdb.FailDirtySourceParams{
+	retryAt, err := queries.FailDirtySource(ctx, tx, contributionsdb.FailDirtySourceParams{
 		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision,
 		Code: code, Quarantine: quarantine, Restart: restart})
-	return err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return retryAt, err
 }
 
 // NoteDirtySourceAttempt counts a failed attempt that keeps its run; 0 means a newer revision landed or the run is gone.

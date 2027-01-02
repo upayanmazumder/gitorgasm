@@ -347,10 +347,10 @@ func TestIncrementalGoneIssueWithIssuesOffKeepsItsEvents(t *testing.T) {
 // Settling sources while a due retry waits for this drain books no wake for it, even after River picked up an earlier one.
 func TestIncrementalDueRetryDuringADrainQueuesNoDuplicates(t *testing.T) {
 	fx := newFailureFixture(t)
-	// A queued wake that River fetches waits on the installation lock, so it no longer counts as queued.
+	// A due wake that River fetches waits on the installation lock, so it no longer counts as queued.
 	fetch := func() {
 		if _, err := fx.pool.Exec(t.Context(), `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now()
-			WHERE kind = 'ingest_incremental' AND state IN ('available', 'scheduled')`); err != nil {
+			WHERE kind = 'ingest_incremental' AND state IN ('available', 'scheduled') AND scheduled_at <= now()`); err != nil {
 			t.Error(err)
 		}
 	}
@@ -385,6 +385,9 @@ func TestIncrementalDueRetryDuringADrainQueuesNoDuplicates(t *testing.T) {
 	if jobs > 1 {
 		t.Fatalf("the drain queued %d wakes, want at most one", jobs)
 	}
+	if wakes := fx.queuedWakes(t); len(wakes) != 1 || !wakes[0].After(time.Now()) {
+		t.Fatalf("wakes = %v, want only the one for the new backoffs", wakes)
+	}
 }
 
 // A final attempt books its continuation only while runnable sources remain.
@@ -407,5 +410,33 @@ func TestIncrementalLastAttemptWithNoWorkBooksNoContinuation(t *testing.T) {
 				t.Fatalf("wakes = %v, want none without work", wakes)
 			}
 		})
+	}
+}
+
+// A source that fails while another retry is already due still gets a wake at its own retry time.
+func TestIncrementalBackoffBehindADueRetryBooksItsOwnWake(t *testing.T) {
+	fx := newFailureFixture(t)
+	fx.issue5 = answer(http.StatusForbidden, `{"message":"Resource not accessible by integration"}`)
+	fx.routes["/repos/acme/web/issues/8"] = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
+	}
+	fx.markQueued(t)
+	// issue:8 failed before and is due again when issue:5 fails; its read then snoozes the job for an hour.
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET attempts = 1, last_error_code = 'github_forbidden',
+		retry_at = now() - interval '1 second' WHERE source_scope = 'issue:8'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := errors.AsType[*river.JobSnoozeError](fx.work(t)); !ok {
+		t.Fatal("the rate-limited source did not snooze the job")
+	}
+	s := fx.state(t, "issue:5")
+	if s == nil || s.RetryAt == nil || !s.RetryAt.After(time.Now()) {
+		t.Fatalf("inaccessible source state = %+v", s)
+	}
+	wakes := fx.queuedWakes(t)
+	if len(wakes) != 1 || wakes[0].Sub(*s.RetryAt).Abs() > time.Second {
+		t.Fatalf("wakes = %v, want one at %v", wakes, *s.RetryAt)
 	}
 }

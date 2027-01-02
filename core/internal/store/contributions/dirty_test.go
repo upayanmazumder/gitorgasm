@@ -143,7 +143,8 @@ func TestDirtySourceCompleteReplacementDeletionAndPermissionLoss(t *testing.T) {
 	f.claim(t, d.Run, 101)
 	// Losing repository access cannot acknowledge a signed tombstone or erase history.
 	if err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
-		return contributions.FailDirtySource(ctx, tx, d, "github_forbidden", false)
+		_, err := contributions.FailDirtySource(ctx, tx, d, "github_forbidden", false)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

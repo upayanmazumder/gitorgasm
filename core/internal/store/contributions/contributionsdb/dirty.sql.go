@@ -325,7 +325,7 @@ func (q *Queries) EnsureDirtySourceCovers(ctx context.Context, db DBTX, arg Ensu
 	return err
 }
 
-const failDirtySource = `-- name: FailDirtySource :execrows
+const failDirtySource = `-- name: FailDirtySource :one
 UPDATE contribution_dirty_sources SET attempts = CASE WHEN $1::boolean THEN 1 ELSE attempts + 1 END,
 last_attempt_at = now(), last_error_code = $2::text,
 retry_at = CASE WHEN $3::boolean THEN NULL
@@ -335,6 +335,7 @@ retry_at = CASE WHEN $3::boolean THEN NULL
 quarantined_at = CASE WHEN $3::boolean THEN now() END
 WHERE installation_id = $4 AND repository_id = $5::bigint
 AND source_scope = $6::text AND revision = $7::bigint
+RETURNING retry_at
 `
 
 type FailDirtySourceParams struct {
@@ -349,8 +350,8 @@ type FailDirtySourceParams struct {
 
 // Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
 // restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
-func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySourceParams) (int64, error) {
-	result, err := db.Exec(ctx, failDirtySource,
+func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySourceParams) (*time.Time, error) {
+	row := db.QueryRow(ctx, failDirtySource,
 		arg.Restart,
 		arg.Code,
 		arg.Quarantine,
@@ -359,10 +360,9 @@ func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySou
 		arg.SourceScope,
 		arg.Revision,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var retry_at *time.Time
+	err := row.Scan(&retry_at)
+	return retry_at, err
 }
 
 const getDirtyRepository = `-- name: GetDirtyRepository :one

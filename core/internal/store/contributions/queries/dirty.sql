@@ -110,7 +110,7 @@ SELECT EXISTS (SELECT 1 FROM contribution_dirty_sources WHERE installation_id = 
 AND repository_id = sqlc.arg(repository_id)::bigint AND source_scope = sqlc.arg(source_scope)::text
 AND event_time >= sqlc.arg(event_time)::timestamptz AND quarantined_at IS NULL)::boolean;
 
--- name: FailDirtySource :execrows
+-- name: FailDirtySource :one
 -- Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
 -- restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
 UPDATE contribution_dirty_sources SET attempts = CASE WHEN sqlc.arg(restart)::boolean THEN 1 ELSE attempts + 1 END,
@@ -121,7 +121,8 @@ retry_at = CASE WHEN sqlc.arg(quarantine)::boolean THEN NULL
 	ELSE now() + LEAST(interval '1 minute' * power(2, LEAST(attempts, 16)), interval '6 hours') END,
 quarantined_at = CASE WHEN sqlc.arg(quarantine)::boolean THEN now() END
 WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
-AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint;
+AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint
+RETURNING retry_at;
 
 -- name: NoteDirtySourceAttempt :one
 -- Only the claimed revision whose exact unpublished run still exists is counted.

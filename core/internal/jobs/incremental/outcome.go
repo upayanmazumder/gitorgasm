@@ -26,8 +26,8 @@ const transientAttempts = 8
 func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, err error, last bool) error {
 	if wrongKind, ok := errors.AsType[*githubcontributions.WrongKindError](err); ok {
 		// This running job drains the queued pull source.
-		return w.settle(ctx, conn, source, func(tx pgx.Tx) error {
-			return contributions.ReclassifyDirtySource(ctx, tx, source, wrongKind.Equivalent)
+		return w.settle(ctx, conn, source, func(tx pgx.Tx) (*time.Time, error) {
+			return nil, contributions.ReclassifyDirtySource(ctx, tx, source, wrongKind.Equivalent)
 		})
 	}
 	if errors.Is(err, errSourceDeferred) {
@@ -76,17 +76,17 @@ func jobFailure(err error) bool {
 // for resumption until the source has failed transientAttempts times or River has no attempt left.
 func (w *Worker) retryJob(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, err error, code string, last bool) error {
 	keep := false
-	if serr := w.settle(ctx, conn, source, func(tx pgx.Tx) error {
+	if serr := w.settle(ctx, conn, source, func(tx pgx.Tx) (*time.Time, error) {
 		attempts, nerr := contributions.NoteDirtySourceAttempt(ctx, tx, source, code)
 		switch {
 		case nerr != nil:
-			return nerr
+			return nil, nerr
 		case attempts == 0:
 			// A newer revision replaced the claimed one, or the run is gone; a newer run starts clean.
-			return contributions.DropDirtyRun(ctx, tx, source)
+			return nil, contributions.DropDirtyRun(ctx, tx, source)
 		case attempts < transientAttempts && !last:
 			keep = true
-			return nil
+			return nil, nil
 		default:
 			return contributions.BackOffDirtySource(ctx, tx, source, code)
 		}
@@ -113,22 +113,27 @@ func infrastructureError(err error) bool {
 }
 
 func (w *Worker) fail(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, code string, quarantine bool) error {
-	return w.settle(ctx, conn, source, func(tx pgx.Tx) error {
+	return w.settle(ctx, conn, source, func(tx pgx.Tx) (*time.Time, error) {
 		return contributions.FailDirtySource(ctx, tx, source, code, quarantine)
 	})
 }
 
-// settle applies one disposition and, in the same transaction, makes sure a job wakes for the earliest retry.
-func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fn func(pgx.Tx) error) error {
+// settle applies one disposition and, in the same transaction, makes sure a job wakes for the retry time it wrote
+// and for the earliest retry; a due retry cannot stand in for it, since the running job may then snooze for long.
+func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fn func(pgx.Tx) (*time.Time, error)) error {
 	client, err := execution.InsertClient(ctx, w.Pool)
 	if err != nil {
 		return err
 	}
 	return execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
-		if err := fn(tx); err != nil {
+		written, err := fn(tx)
+		if err != nil {
 			return err
 		}
-		return w.wakeForRetryTx(ctx, client, tx, source.InstallationID, false)
+		if err := w.wakeForRetryTx(ctx, client, tx, source.InstallationID, false); err != nil || written == nil {
+			return err
+		}
+		return w.wakeBy(ctx, client, tx, source.InstallationID, *written)
 	})
 }
 

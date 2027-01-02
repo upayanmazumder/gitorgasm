@@ -13,7 +13,8 @@ import (
 func (f fixture) fail(t *testing.T, d *contributions.DirtySource, quarantine bool) {
 	t.Helper()
 	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
-		return contributions.FailDirtySource(t.Context(), tx, d, "internal_error", quarantine)
+		_, err := contributions.FailDirtySource(t.Context(), tx, d, "internal_error", quarantine)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +137,11 @@ func TestFailureOfAVanishedRunLeavesARecreatedRowClean(t *testing.T) {
 		if attempts, err := contributions.NoteDirtySourceAttempt(t.Context(), tx, claimed, "github_unavailable"); err != nil || attempts != 0 {
 			t.Errorf("attempt of a vanished run counted: %d, %v", attempts, err)
 		}
-		if err := contributions.FailDirtySource(t.Context(), tx, claimed, "github_not_found", false); err != nil {
+		if _, err := contributions.FailDirtySource(t.Context(), tx, claimed, "github_not_found", false); err != nil {
 			return err
 		}
-		return contributions.FailDirtySource(t.Context(), tx, claimed, "invalid_object", true)
+		_, err := contributions.FailDirtySource(t.Context(), tx, claimed, "invalid_object", true)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
