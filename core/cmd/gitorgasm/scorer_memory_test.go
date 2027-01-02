@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log/slog"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestScorerMemoryPlanLowersTheGoTargetAndContinues(t *testing.T) {
 	}
 	line := strings.TrimSpace(logs.String())
 	if strings.Count(line, "\n") != 0 || !strings.Contains(line, "level=WARN") ||
-		!strings.Contains(line, "requested_go_memory_limit_bytes=234881024") || !strings.Contains(line, "go_memory_limit_bytes=67108864") {
+		!strings.Contains(line, "requested_go_memory_limit_bytes=234881024") || !strings.Contains(line, " go_memory_limit_bytes="+strconv.FormatInt(plan.GoLimit, 10)) {
 		t.Fatalf("log = %q, want one warning with both values", line)
 	}
 }

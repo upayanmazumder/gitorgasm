@@ -37,8 +37,8 @@ func (s *Handler) scoreError(w http.ResponseWriter, r *http.Request, err error) 
 		response.Error(w, r, http.StatusServiceUnavailable, "scores_pending", "the current scores are not ready")
 	case errors.Is(err, store.ErrNotFound):
 		response.Error(w, r, http.StatusNotFound, "organization_not_found", "organization not found")
-	case errors.Is(err, scorer.ErrInputTooLarge):
-		response.Error(w, r, http.StatusUnprocessableEntity, "period_too_large", "the selected period holds more activity than one calculation can read; choose a shorter period")
+	case errors.Is(err, scorer.ErrInputTooLarge), errors.Is(err, scorer.ErrOutputTooLarge):
+		response.Error(w, r, http.StatusUnprocessableEntity, "period_too_large", "the selected period holds more activity than one calculation can read or return; choose a shorter period")
 	case errors.Is(err, scorer.ErrInvalidQuery):
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "score query is invalid")
 	case errors.Is(err, scorer.ErrBusy), errors.Is(err, context.DeadlineExceeded):

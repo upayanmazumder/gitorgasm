@@ -660,8 +660,8 @@ export interface paths {
          *     a cached result is never charged. The body must be one `application/json` object
          *     (415 otherwise) of at most 16 KiB (413 `request_too_large` otherwise); the same holds
          *     for scores/export and saving a preset. 422 `period_too_large` means the period holds more
-         *     activity than one calculation can read; the same request fails the same way, so choose a
-         *     shorter period instead of retrying.
+         *     activity than one calculation can read or return; the same request fails the same way, so
+         *     choose a shorter period instead of retrying.
          */
         post: {
             parameters: {

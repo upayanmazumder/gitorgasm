@@ -22,6 +22,9 @@ var (
 	ErrInvalidQuery = errors.New("score query is invalid")
 	// ErrInputTooLarge means the scoring snapshot exceeds the runner's input budget.
 	ErrInputTooLarge = errors.New("score input too large")
+	// ErrOutputTooLarge means the scorer's result exceeds the runner's output budget. Like a too
+	// large input, the same calculation fails the same way again.
+	ErrOutputTooLarge = errors.New("score output too large")
 )
 
 const (
@@ -43,7 +46,7 @@ type Runner struct {
 	bin           string
 	slots         chan struct{}
 	wait          time.Duration
-	maxOutput     int
+	maxOutput     int64
 	maxInputBytes int64
 	users         *tenantLimiter
 	installations *tenantLimiter
@@ -58,7 +61,9 @@ func New(bin string, concurrency int, wait time.Duration) *Runner {
 // NewPlanned returns a runner with plan's slots and input limit: in the worker, the runner shared
 // by scoring jobs and public reports; in the API, the runner for score queries.
 func NewPlanned(bin string, plan MemoryPlan, wait time.Duration) *Runner {
-	return newRunner(bin, plan.Slots, wait, plan.InputBytes)
+	r := newRunner(bin, plan.Slots, wait, plan.InputBytes)
+	r.maxOutput = plan.OutputBytes
+	return r
 }
 
 func newRunner(bin string, concurrency int, wait time.Duration, maxInputBytes int64) *Runner {
@@ -216,12 +221,12 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	cmd.Env = childEnv()
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = input.file
-	stdout := &limitedBuffer{limit: r.maxOutput, onExceed: cancel}
+	stdout := &outputBuffer{limit: r.maxOutput, onExceed: cancel}
 	stderr := &truncWriter{max: maxStderrBytes}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	waitErr := cmd.Run()
 	if stdout.exceeded {
-		return nil, fmt.Errorf("score calculation: output exceeds %d bytes", r.maxOutput)
+		return nil, fmt.Errorf("score calculation: %w: output exceeds %d bytes", ErrOutputTooLarge, r.maxOutput)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -229,7 +234,7 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	if err := exitError("score calculation", waitErr, stderr); err != nil {
 		return nil, err
 	}
-	output := stdout.buffer.Bytes()
+	output := stdout.bytes()
 	if !json.Valid(output) {
 		return nil, errors.New("score calculation: invalid JSON output")
 	}
@@ -263,27 +268,53 @@ func exitError(op string, err error, stderr *truncWriter) error {
 	return fmt.Errorf("%s: %w: %s", op, err, detail)
 }
 
-type limitedBuffer struct {
-	// Do not expose bytes.Buffer.ReadFrom: io.Copy could bypass Write and its limit.
-	buffer   bytes.Buffer
-	limit    int
+// outputChunk is the unit in which outputBuffer stores the child's output.
+const outputChunk = 1 << 20
+
+// outputBuffer keeps at most limit bytes in fixed chunks, so a growing output is never copied
+// while the child runs. bytes copies the chunks once, after the child exits and frees its memory.
+type outputBuffer struct {
+	chunks   [][]byte
+	size     int64
+	limit    int64
 	exceeded bool
 	onExceed func()
 }
 
-func (b *limitedBuffer) Write(p []byte) (int, error) {
+func (b *outputBuffer) Write(p []byte) (int, error) {
 	if b.exceeded {
 		return len(p), nil
 	}
-	if b.buffer.Len()+len(p) > b.limit {
+	if b.size+int64(len(p)) > b.limit {
 		b.exceeded = true
+		b.chunks = nil
 		if b.onExceed != nil {
 			b.onExceed()
 		}
 		// Discard excess bytes so the child cannot block on a full pipe before termination.
 		return len(p), nil
 	}
-	return b.buffer.Write(p)
+	b.size += int64(len(p))
+	for rest := p; len(rest) > 0; {
+		if len(b.chunks) == 0 || len(b.chunks[len(b.chunks)-1]) == outputChunk {
+			b.chunks = append(b.chunks, make([]byte, 0, min(outputChunk, b.limit)))
+		}
+		last := &b.chunks[len(b.chunks)-1]
+		n := min(len(rest), cap(*last)-len(*last))
+		*last = append(*last, rest[:n]...)
+		rest = rest[n:]
+	}
+	return len(p), nil
+}
+
+// bytes returns the whole output in one slice and releases the chunks.
+func (b *outputBuffer) bytes() []byte {
+	out := make([]byte, 0, b.size)
+	for _, chunk := range b.chunks {
+		out = append(out, chunk...)
+	}
+	b.chunks = nil
+	return out
 }
 
 // maxStderrBytes keeps the start of stderr, where the scorer writes its one-line diagnostic.

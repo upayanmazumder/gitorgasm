@@ -137,18 +137,25 @@ func TestScoreRequestWaitsForScorerWithoutHoldingConnection(t *testing.T) {
 	}
 }
 
-func TestScoreQueryAboveTheScorerInputLimitIsRefusedAsTooLarge(t *testing.T) {
+func TestScoreQueryAboveTheScorerLimitsIsRefusedAsTooLarge(t *testing.T) {
 	bin := os.Getenv("SCORING_BIN")
 	if bin == "" {
 		t.Fatal("SCORING_BIN required")
 	}
-	h, session := newScoreProcessHarness(t, scorer.NewPlanned(bin, scorer.MemoryPlan{Slots: 2, InputBytes: 1024}, time.Second))
-	h.exec(`INSERT INTO contribution_events(installation_id,repository_id,event_id,user_id,user_login,kind,occurred_at,is_bot,source_scope)
-		SELECT 10,10000,'e'||i,11,'alice','commit',now()-interval '1 day',false,'commits' FROM generate_series(1,40) AS i`)
-	for _, endpoint := range []string{"query", "export?view=contributors", "query"} {
-		rec := h.do(http.MethodPost, "/v1/organizations/acme/scores/"+endpoint, session, []byte(`{"filter":{"search":"alice"}}`), map[string]string{"Origin": appOrigin})
-		if rec.Code != http.StatusUnprocessableEntity || decode[adminError](t, rec).Error.Code != "period_too_large" || rec.Header().Get("Retry-After") != "" {
-			t.Fatalf("%s returned %d %s, want 422 period_too_large without Retry-After", endpoint, rec.Code, rec.Body)
-		}
+	for name, plan := range map[string]scorer.MemoryPlan{
+		"input":  {Slots: 2, InputBytes: 1024, OutputBytes: 1 << 20},
+		"output": {Slots: 2, InputBytes: 1 << 20, OutputBytes: 1024},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, session := newScoreProcessHarness(t, scorer.NewPlanned(bin, plan, time.Second))
+			h.exec(`INSERT INTO contribution_events(installation_id,repository_id,event_id,user_id,user_login,kind,occurred_at,is_bot,source_scope)
+				SELECT 10,10000,'e'||i,10+i,'user'||i,'commit',now()-interval '1 day',false,'commits' FROM generate_series(1,40) AS i`)
+			for _, endpoint := range []string{"query", "export?view=contributors", "query"} {
+				rec := h.do(http.MethodPost, "/v1/organizations/acme/scores/"+endpoint, session, []byte(`{"filter":{"search":"user"}}`), map[string]string{"Origin": appOrigin})
+				if rec.Code != http.StatusUnprocessableEntity || decode[adminError](t, rec).Error.Code != "period_too_large" || rec.Header().Get("Retry-After") != "" {
+					t.Fatalf("%s returned %d %s, want 422 period_too_large without Retry-After", endpoint, rec.Code, rec.Body)
+				}
+			}
+		})
 	}
 }
