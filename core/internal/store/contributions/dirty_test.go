@@ -128,7 +128,7 @@ func TestDirtySourceCompleteReplacementDeletionAndPermissionLoss(t *testing.T) {
 		(11, 101, 'comment', 1001, 'alice', 'comment', $1, false, 'comment:9'),
 		(11, 101, 'commit', 1001, 'alice', 'commit', $1, false, 'commits')`, sourceTime.AddDate(-1, 0, 0))
 	f.mark(t, "pull:8", false, false)
-	d := f.dirty(t, sourceTime)
+	d := f.dirty(t, sourceTime.Add(time.Second))
 	progress := f.claim(t, d.Run, 101)
 	if progress.Window.ActivitySince.Year() != 2008 {
 		t.Fatalf("delayed source refresh truncated history: %+v", progress.Window)
@@ -197,7 +197,7 @@ func TestDirtyRejectsForeignInactiveRepositoriesAndPrunesSoftDeletes(t *testing.
 	}
 	f.exec(t, `UPDATE installations SET suspended_at = NULL WHERE github_id = 11`)
 	f.mark(t, "commits", false, false)
-	d := f.dirty(t, sourceTime)
+	d := f.dirty(t, sourceTime.Add(time.Second))
 	f.claim(t, d.Run, 101)
 	f.exec(t, `UPDATE repositories SET deleted_at = now() WHERE github_id = 101`)
 	if pending := f.dirty(t, sourceTime.Add(time.Hour)); pending != nil {

@@ -17,7 +17,10 @@ DELETE FROM contribution_dirty_sources d USING contribution_run_repositories rr,
 WHERE rr.run_id = $1 AND cr.id = rr.run_id AND cr.installation_id = $2 AND cr.source_scope IS NULL
 AND rr.repository_id = ANY($3::bigint[]) AND rr.phase = 'done'
 AND d.installation_id = $2 AND d.repository_id = rr.repository_id
-AND d.quarantined_at IS NOT NULL AND d.source_scope = ANY(rr.completed_scopes)
+AND d.quarantined_at IS NOT NULL
+AND (d.source_scope = ANY(rr.completed_scopes) OR split_part(d.source_scope, ':', 1) = ANY(rr.completed_kinds)
+     OR EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = d.repository_id
+                AND s.source_scope = d.source_scope))
 AND d.requested_at < COALESCE(rr.collection_started_at, cr.started_at)
 `
 
@@ -27,8 +30,8 @@ type AcknowledgeCoveredQuarantinedSourcesParams struct {
 	RepositoryIds  []int64
 }
 
-// A published repository of a full pass read each completed scope after its collection began, so a quarantined
-// revision requested before then is covered; a revision requested later stays.
+// A published repository of a full pass read each completed scope, each object of a completed kind and each object it
+// staged after its collection began, so a quarantined revision requested before then is covered; a later revision stays.
 func (q *Queries) AcknowledgeCoveredQuarantinedSources(ctx context.Context, db DBTX, arg AcknowledgeCoveredQuarantinedSourcesParams) error {
 	_, err := db.Exec(ctx, acknowledgeCoveredQuarantinedSources, arg.RunID, arg.InstallationID, arg.RepositoryIds)
 	return err
@@ -72,18 +75,25 @@ const deleteReplacedEvents = `-- name: DeleteReplacedEvents :many
 DELETE FROM contribution_events e USING contribution_run_repositories rr
 WHERE rr.run_id = $1 AND e.installation_id = $2 AND e.repository_id = rr.repository_id
 AND rr.repository_id = ANY($3::bigint[])
-AND ($4::boolean OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $5::timestamptz)
-     OR e.source_scope = ANY(rr.completed_scopes) OR e.kind = ANY(rr.completed_kinds))
+AND ((($4::boolean OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $5::timestamptz)
+     OR e.source_scope = ANY(rr.completed_scopes))
+  AND NOT COALESCE(e.kind = ANY(rr.completed_kinds) AND e.source_scope ~ '^(comment|review_comment):[1-9][0-9]*$'
+	AND e.source_scope <> ALL(rr.completed_scopes), false))
+  -- A retired comment is the one unseen comment of a completed kind that this pass deletes.
+  OR (e.kind = ANY(rr.completed_kinds) AND (e.repository_id, e.source_scope) IN (
+	SELECT unnest($6::bigint[]), unnest($7::text[]))))
 AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = e.repository_id AND s.event_id = e.event_id)
 RETURNING e.repository_id, e.user_id, (e.occurred_at AT TIME ZONE 'UTC')::date AS day, e.kind, e.is_bot
 `
 
 type DeleteReplacedEventsParams struct {
-	RunID          int64
-	InstallationID int64
-	RepositoryIds  []int64
-	FullHistory    bool
-	Until          time.Time
+	RunID                int64
+	InstallationID       int64
+	RepositoryIds        []int64
+	FullHistory          bool
+	Until                time.Time
+	RetiredRepositoryIds []int64
+	RetiredScopes        []string
 }
 
 type DeleteReplacedEventsRow struct {
@@ -95,6 +105,8 @@ type DeleteReplacedEventsRow struct {
 }
 
 // Deletes covered events the pass did not return and returns their rollup buckets; InsertStagedEvents updates the rest in place.
+// A completed comment kind replaces only the comments the pass returned, in a full-history rebuild too; MarkUnseenCommentSources covers
+// the rest, apart from the comments LockRetiredCommentSources retired.
 // The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
 func (q *Queries) DeleteReplacedEvents(ctx context.Context, db DBTX, arg DeleteReplacedEventsParams) ([]DeleteReplacedEventsRow, error) {
 	rows, err := db.Query(ctx, deleteReplacedEvents,
@@ -103,6 +115,8 @@ func (q *Queries) DeleteReplacedEvents(ctx context.Context, db DBTX, arg DeleteR
 		arg.RepositoryIds,
 		arg.FullHistory,
 		arg.Until,
+		arg.RetiredRepositoryIds,
+		arg.RetiredScopes,
 	)
 	if err != nil {
 		return nil, err
@@ -126,6 +140,22 @@ func (q *Queries) DeleteReplacedEvents(ctx context.Context, db DBTX, arg DeleteR
 		return nil, err
 	}
 	return items, nil
+}
+
+const deleteRetiredCommentSources = `-- name: DeleteRetiredCommentSources :exec
+DELETE FROM contribution_dirty_sources d WHERE d.installation_id = $1
+AND (d.repository_id, d.source_scope) IN (SELECT unnest($2::bigint[]), unnest($3::text[]))
+`
+
+type DeleteRetiredCommentSourcesParams struct {
+	InstallationID int64
+	RepositoryIds  []int64
+	Scopes         []string
+}
+
+func (q *Queries) DeleteRetiredCommentSources(ctx context.Context, db DBTX, arg DeleteRetiredCommentSourcesParams) error {
+	_, err := db.Exec(ctx, deleteRetiredCommentSources, arg.InstallationID, arg.RepositoryIds, arg.Scopes)
+	return err
 }
 
 const deleteStagedRepositories = `-- name: DeleteStagedRepositories :exec
@@ -198,6 +228,53 @@ func (q *Queries) LockFullRun(ctx context.Context, db DBTX, arg LockFullRunParam
 	return i, err
 }
 
+const lockRetiredCommentSources = `-- name: LockRetiredCommentSources :many
+SELECT d.repository_id, d.source_scope FROM contribution_dirty_sources d
+JOIN contribution_run_repositories rr ON rr.run_id = $1 AND rr.repository_id = d.repository_id AND rr.phase = 'done'
+JOIN contribution_runs cr ON cr.id = rr.run_id AND cr.installation_id = $2 AND cr.source_scope IS NULL
+WHERE d.installation_id = $2 AND d.repository_id = ANY($3::bigint[])
+AND d.source_scope ~ '^(comment|review_comment):[1-9][0-9]*$' AND split_part(d.source_scope, ':', 1) = ANY(rr.completed_kinds)
+AND d.quarantined_at IS NULL AND d.last_error_code = 'github_not_found'
+AND d.last_attempt_at < COALESCE(rr.collection_started_at, cr.started_at)
+AND d.requested_at < COALESCE(rr.collection_started_at, cr.started_at)
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = d.repository_id
+	AND s.source_scope = d.source_scope)
+ORDER BY d.repository_id, d.source_scope FOR UPDATE OF d
+`
+
+type LockRetiredCommentSourcesParams struct {
+	RunID          int64
+	InstallationID int64
+	RepositoryIds  []int64
+}
+
+type LockRetiredCommentSourcesRow struct {
+	RepositoryID int64
+	SourceScope  string
+}
+
+// A comment whose own read answered 404 before this repository's collection began, and that this complete scan of its
+// kind did not return either, is retired; a later request or read keeps it. The lock holds the rows for both deletes.
+func (q *Queries) LockRetiredCommentSources(ctx context.Context, db DBTX, arg LockRetiredCommentSourcesParams) ([]LockRetiredCommentSourcesRow, error) {
+	rows, err := db.Query(ctx, lockRetiredCommentSources, arg.RunID, arg.InstallationID, arg.RepositoryIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockRetiredCommentSourcesRow{}
+	for rows.Next() {
+		var i LockRetiredCommentSourcesRow
+		if err := rows.Scan(&i.RepositoryID, &i.SourceScope); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markRepositoriesPublished = `-- name: MarkRepositoriesPublished :exec
 UPDATE contribution_run_repositories SET published_at = clock_timestamp()
 WHERE run_id = $1 AND repository_id = ANY($2::bigint[])
@@ -210,6 +287,32 @@ type MarkRepositoriesPublishedParams struct {
 
 func (q *Queries) MarkRepositoriesPublished(ctx context.Context, db DBTX, arg MarkRepositoriesPublishedParams) error {
 	_, err := db.Exec(ctx, markRepositoriesPublished, arg.RunID, arg.RepositoryIds)
+	return err
+}
+
+const markUnseenCommentSources = `-- name: MarkUnseenCommentSources :exec
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT e.installation_id, e.repository_id, e.source_scope, e.occurred_at
+FROM contribution_events e
+JOIN contribution_run_repositories rr ON rr.run_id = $1 AND rr.repository_id = e.repository_id
+JOIN repositories r ON r.github_id = e.repository_id AND r.installation_id = e.installation_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+WHERE e.installation_id = $2 AND e.repository_id = ANY($3::bigint[])
+AND e.kind = ANY(rr.completed_kinds) AND e.source_scope ~ '^(comment|review_comment):[1-9][0-9]*$'
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = e.repository_id AND s.event_id = e.event_id)
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING
+`
+
+type MarkUnseenCommentSourcesParams struct {
+	RunID          int64
+	InstallationID int64
+	RepositoryIds  []int64
+}
+
+// A complete comment scan pages by number, so a deletion between pages can hide a surviving comment.
+// Each stored comment of a completed kind that the pass did not return is confirmed by its own read.
+func (q *Queries) MarkUnseenCommentSources(ctx context.Context, db DBTX, arg MarkUnseenCommentSourcesParams) error {
+	_, err := db.Exec(ctx, markUnseenCommentSources, arg.RunID, arg.InstallationID, arg.RepositoryIds)
 	return err
 }
 

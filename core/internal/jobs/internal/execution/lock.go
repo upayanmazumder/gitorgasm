@@ -27,16 +27,12 @@ func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int
 	return withSessionLocks(ctx, pool, fn, sessionLockRetry, nil, sessionLock{key: key, id: id})
 }
 
-// WithSessionLockOrYield is WithSessionLock, but a job that finds the lock held ends without error when yield
-// reports another queued job that starts within the retry interval, so contention does not pile up snoozed jobs.
-// yield runs on the connection that tried the lock, so a contender never waits for a second one.
-func WithSessionLockOrYield(ctx context.Context, pool *pgxpool.Pool, key string, id int64, yield func(conn *pgxpool.Conn, by time.Time) (bool, error), fn func(*pgxpool.Conn) error) error {
+// WithSessionLockOrHandOff is WithSessionLock, but a job that finds the lock held calls handOff, which must leave
+// one queued job that starts within the retry interval, and then ends without error, so contenders that start
+// together leave one retry instead of snoozing each. handOff runs on the connection that tried the lock.
+func WithSessionLockOrHandOff(ctx context.Context, pool *pgxpool.Pool, key string, id int64, handOff func(conn *pgxpool.Conn, by time.Time) error, fn func(*pgxpool.Conn) error) error {
 	busy := func(conn *pgxpool.Conn) error {
-		covered, err := yield(conn, time.Now().Add(sessionLockRetry))
-		if err != nil || covered {
-			return err
-		}
-		return river.JobSnooze(sessionLockRetry)
+		return handOff(conn, time.Now().Add(sessionLockRetry))
 	}
 	return withSessionLocks(ctx, pool, fn, sessionLockRetry, busy, sessionLock{key: key, id: id})
 }

@@ -114,6 +114,21 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	if execution.InstallationFailure(err) {
 		return false, err
 	}
+	if parent, ok := errors.AsType[*githubcontributions.ParentRepositoryError](err); ok {
+		if !parent.Moved {
+			// Ownership is unknown, so the source's events stay until a later read settles it.
+			code := "comment_parent_unverified"
+			if strings.HasPrefix(source.SourceScope, "issue:") {
+				code = "issue_repository_unverified"
+			}
+			return false, w.preserveSource(ctx, conn, source, code)
+		}
+		// The source now belongs to another repository, verified by ID; this repository no longer has it.
+		if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
+			return false, w.accessFailure(ctx, conn, source, fetchCtx, err)
+		}
+		return true, nil
+	}
 	apiErr, ok := errors.AsType[*github.APIError](err)
 	if ok && missingStatus(apiErr.Status) && apiErr.Operation != directSourceOperation(source.SourceScope) {
 		if !childOperation(source.SourceScope, apiErr.Operation) {
@@ -146,9 +161,22 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	return false, err
 }
 
-// confirmIssueGone accepts an issue's 410 as a deletion only if a second 410 falls between two repository reads
-// that both report issues on: issues/get also answers 410 while the owner has issues turned off, which can be undone.
+// goneHold marks a confirmed 410 that waits for a repeat an hour later; gone_unconfirmed, a differing second answer, never counts as one.
+const goneHold = "gone_pending"
+
+// confirmIssueGone accepts an issue's 410 as a deletion only if two attempts at least an hour apart each read a second
+// 410 between two repository reads that report issues on: issues/get also answers 410 while issues are off, and a
+// daily pass reads only recent activity, so events removed by mistake would not come back.
 func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fetchCtx context.Context, owner, name string) (bool, error) {
+	// Read before this attempt's answers, so the earlier 410 precedes each of them by at least the hour.
+	var held bool
+	if err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
+		var err error
+		held, err = contributions.DirtySourceHeldAnHour(ctx, tx, source, goneHold)
+		return err
+	}); err != nil {
+		return false, err
+	}
 	issuesOn := func() (bool, error) {
 		issues, err := w.repositoryAccess(fetchCtx, source, owner, name)
 		if err != nil {
@@ -166,6 +194,10 @@ func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, sourc
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
 		return false, river.JobSnooze(time.Second)
 	}
+	// A 410 joined with a budget or credential failure is the job's failure, not a confirmation.
+	if execution.InstallationFailure(err) {
+		return false, err
+	}
 	if apiErr, ok := errors.AsType[*github.APIError](err); !ok || apiErr.Operation != directSourceOperation(source.SourceScope) || apiErr.Status != http.StatusGone {
 		if err == nil || (ok && missingStatus(apiErr.Status)) {
 			// The second answer differs from the first, so the events stay and the source is read again later.
@@ -176,7 +208,16 @@ func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, sourc
 	if on, err := issuesOn(); !on {
 		return false, err
 	}
-	return true, nil
+	if held {
+		return true, nil
+	}
+	// The first confirmed 410 keeps the events and asks again in an hour.
+	if err := w.settle(ctx, conn, source, func(tx pgx.Tx) (*time.Time, error) {
+		return contributions.HoldDirtySource(ctx, tx, source, goneHold)
+	}); err != nil {
+		return false, err
+	}
+	return false, errSourceDeferred
 }
 
 func missingStatus(status int) bool {

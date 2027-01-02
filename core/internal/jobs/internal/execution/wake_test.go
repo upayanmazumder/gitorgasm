@@ -2,6 +2,8 @@ package execution_test
 
 import (
 	"context"
+	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -315,5 +317,46 @@ func TestEnsureIncrementalWakeBoundsIdleTransaction(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A burst of sources that fail within seconds writes retry times seconds apart; they share a few wakes, and each
+// retry time keeps one that starts no earlier than a second before it and no later than a minute after it.
+func TestEnsureIncrementalWakeAtSharesWakesForABurstOfRetries(t *testing.T) {
+	owner := testdb.New(t)
+	pool := testdb.Worker(t, owner)
+	client := wakeClient(t, pool)
+	ctx := t.Context()
+	base := time.Now().Add(2 * time.Minute)
+	retries := make([]time.Time, 100)
+	for i := range retries {
+		retries[i] = base.Add(time.Duration(i) * 50 * time.Millisecond)
+	}
+	rand.New(rand.NewPCG(1, 2)).Shuffle(len(retries), func(i, j int) { retries[i], retries[j] = retries[j], retries[i] })
+	for _, at := range retries {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			return execution.EnsureIncrementalWakeAt(ctx, tx, client, 42, at)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := pool.Query(ctx, `SELECT scheduled_at FROM river_job WHERE kind = 'ingest_incremental'
+		AND args @> jsonb_build_object('installation_id', 42::bigint) ORDER BY scheduled_at`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wakes, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wakes) > 2 {
+		t.Fatalf("%d queued drains for 100 retry times within 5 seconds, want at most 2: %v", len(wakes), wakes)
+	}
+	for _, at := range retries {
+		if !slices.ContainsFunc(wakes, func(w time.Time) bool {
+			return !w.Before(at.Add(-time.Second)) && !w.After(at.Add(time.Minute))
+		}) {
+			t.Fatalf("retry at %v has no wake within a minute after it: %v", at, wakes)
+		}
 	}
 }

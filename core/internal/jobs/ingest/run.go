@@ -113,7 +113,12 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		if _, err := client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil); err != nil {
 			return err
 		}
-		return wakeIncremental(ctx, tx, client, id, w.Now())
+		// Sources the pass asked to confirm one by one, and any that waited behind it, drain now.
+		dirty, err := contributions.HasDirtySources(ctx, tx, id)
+		if err != nil || !dirty {
+			return err
+		}
+		return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 	})
 	if err != nil {
 		return fmt.Errorf("ingest: dispatch repositories: %w", err)
@@ -122,20 +127,4 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		return river.JobSnooze(wait)
 	}
 	return nil
-}
-
-// wakeIncremental queues the drain of sources that waited behind this pass, in its finalizing transaction.
-// A job snoozed behind the pass is not counted, since it may wake only after a retry backoff.
-func wakeIncremental(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, now time.Time) error {
-	dirty, err := contributions.HasDirtySources(ctx, tx, id)
-	if err != nil || !dirty {
-		return err
-	}
-	job := queue.IngestIncremental{InstallationID: id}
-	queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, job.Kind(), queue.GitHub, now)
-	if err != nil || queued {
-		return err
-	}
-	_, err = client.InsertTx(ctx, tx, job, nil)
-	return err
 }

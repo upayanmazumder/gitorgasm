@@ -62,6 +62,21 @@ Rules that `node scripts/changelog.mjs check` enforces:
   it could show the dates of newer activity that was not scored yet.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
+- A repository sync no longer marks a repository as removed when GitHub's repository list changes
+  or comes back incomplete during the sync. Gitorgasm first asks GitHub about each missing
+  repository and reads the list again, and it retries the sync when it cannot yet confirm a removal.
+  An incomplete list can still hide a repository that it leaves out, once 24 hours have passed since
+  GitHub last listed it and a sync succeeds. The repository comes back when GitHub lists it again.
+  After a few retries, a repository that GitHub keeps failing to answer for no longer holds back the
+  removal of the others.
+- A repository, member or team change that GitHub reports while a sync is running is no longer
+  missed. Gitorgasm syncs again after the running sync.
+- An unreadable teams or members list from GitHub no longer removes teams from member views and
+  scores. The people sync retries instead.
+- Score boards show a renamed repository's new name even when the sync that saw the rename failed
+  on a later page.
+- Your organization access stays in place when GitHub returns an incomplete list of your
+  installations. You see a "retry later" message instead of losing organizations.
 - One GitHub item that cannot be read no longer stops score updates for the rest of your
   organization. It is retried later, and everything else keeps updating. Its activity stays in your
   scores until GitHub confirms that it was deleted.
@@ -92,6 +107,31 @@ Rules that `node scripts/changelog.mjs check` enforces:
   or activate them. Before, they could be activated and then stop every new score.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
+- A comment that still exists on GitHub no longer loses its points when the daily update misses it.
+  Before, a comment deleted by someone else during the update could hide the next one. A comment
+  that the daily update misses stops counting only after GitHub no longer shows it on its own and a
+  later daily update misses it again, also when its issue was deleted. If it shows up again, it
+  counts again.
+- Gitorgasm now looks for deleted issues once a week, even when GitHub never reported the deletion.
+  An issue stops counting only after GitHub confirms that it is deleted. A repository with more
+  than 5,000 counted issues is checked in parts over several weeks.
+- Changing a repository's default branch now recounts its commits from the new branch's full
+  history. Before, older commits from the old branch kept counting and older commits of the new
+  branch were missed.
+- An issue or comment created moments before an update started is no longer skipped when the
+  server clock runs a little behind GitHub.
+- Organizations with more than one page of repositories keep all of them when GitHub splits its
+  page links in an unusual but valid way.
+- An issue or comment whose update time is wrongly set far in the future is now counted within
+  minutes. Before, it could wait until that date.
+- A repository whose GitHub page links cannot be read now shows as failed and is retried by the
+  next update, instead of being retried every minute without a visible error.
+- An issue moved to another repository, and its comments, no longer count for the old repository,
+  also when the new repository is not shared with Gitorgasm. An issue or comment whose new place
+  cannot be confirmed keeps counting until it can.
+- Scores no longer stay marked as updating because of an issue or comment that GitHub does not show
+  right now, or whose deletion GitHub has not yet confirmed. It keeps counting and is checked again
+  later.
 - A score request must be one JSON object. An oversized score request now says it is too large
   instead of calling the filters invalid.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"
@@ -140,7 +180,12 @@ Rules that `node scripts/changelog.mjs check` enforces:
 ### Security
 
 - Public data policies in the database now allow reading only, never writing.
+- Signing in again now ends the previous session in that browser, the scoring process no longer
+  receives the server's environment, and the page after sign-in is checked in its final form.
 - Job errors, logs and traces now record fixed reasons and the host of a URL only.
+- Installation removals, suspensions and app authorization revocations are now recorded and reported consistently.
+- Gitorgasm now deletes the contents of processed GitHub events 3 days after they arrive, instead
+  of keeping them for 14 days.
 - Each server process now receives only the configuration values it reads.
 - Updated semver, minimatch and Vite in the build and test tools to versions without known
   vulnerabilities.

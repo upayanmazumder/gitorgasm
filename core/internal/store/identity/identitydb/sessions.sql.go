@@ -53,6 +53,30 @@ func (q *Queries) DeleteSession(ctx context.Context, db DBTX, idHash []byte) err
 	return err
 }
 
+const deleteUserSession = `-- name: DeleteUserSession :exec
+DELETE FROM sessions WHERE id_hash = $1 AND user_id = $2
+`
+
+type DeleteUserSessionParams struct {
+	IDHash []byte
+	UserID int64
+}
+
+func (q *Queries) DeleteUserSession(ctx context.Context, db DBTX, arg DeleteUserSessionParams) error {
+	_, err := db.Exec(ctx, deleteUserSession, arg.IDHash, arg.UserID)
+	return err
+}
+
+const lockUser = `-- name: LockUser :exec
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Every writer of a user's sessions and grants takes this row lock first; it still admits foreign key checks.
+func (q *Queries) LockUser(ctx context.Context, db DBTX, id int64) error {
+	_, err := db.Exec(ctx, lockUser, id)
+	return err
+}
+
 const lookupSession = `-- name: LookupSession :one
 WITH s AS (
   UPDATE sessions SET last_seen_at = now()
@@ -93,13 +117,16 @@ func (q *Queries) LookupSession(ctx context.Context, db DBTX, arg LookupSessionP
 	return i, err
 }
 
-const markGrantsVerified = `-- name: MarkGrantsVerified :exec
-UPDATE sessions SET grants_verified_at = now() WHERE id_hash = $1
+const markGrantsVerified = `-- name: MarkGrantsVerified :execrows
+UPDATE sessions SET grants_verified_at = now() WHERE id_hash = $1 AND expires_at > now()
 `
 
-func (q *Queries) MarkGrantsVerified(ctx context.Context, db DBTX, idHash []byte) error {
-	_, err := db.Exec(ctx, markGrantsVerified, idHash)
-	return err
+func (q *Queries) MarkGrantsVerified(ctx context.Context, db DBTX, idHash []byte) (int64, error) {
+	result, err := db.Exec(ctx, markGrantsVerified, idHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertUser = `-- name: UpsertUser :one

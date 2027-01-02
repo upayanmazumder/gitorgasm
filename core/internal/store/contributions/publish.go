@@ -100,9 +100,11 @@ func RecordIngestionFailure(ctx context.Context, q store.DBTX, installationID in
 // incrementalFailure marks a failure code as an incremental drain's; full pass codes never contain a colon.
 const incrementalFailure = "incremental:"
 
-// RecordIncrementalFailure records an incremental drain's failure so that its next successful drain can clear it.
+// RecordIncrementalFailure records an incremental drain's failure so that its next successful drain can clear it;
+// a full pass failure already recorded is kept.
 func RecordIncrementalFailure(ctx context.Context, q store.DBTX, installationID int64, code string) error {
-	return RecordIngestionFailure(ctx, q, installationID, incrementalFailure+code)
+	return queries.RecordIncrementalFailure(ctx, q, contributionsdb.RecordIncrementalFailureParams{
+		InstallationID: installationID, Code: incrementalFailure + code, MaxLength: store.MaxErrorText, Prefix: incrementalFailure})
 }
 
 // ClearIncrementalFailure clears the installation's failure if an incremental drain recorded it.

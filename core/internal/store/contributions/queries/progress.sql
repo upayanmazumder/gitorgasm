@@ -91,6 +91,22 @@ WHERE cr.installation_id = sqlc.arg(installation_id) AND cr.input_version = sqlc
       WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id))
 ORDER BY cr.id LIMIT 1;
 
+-- name: MarkRevalidatedSources :exec
+-- Stored sources a full pass could not find are read on their own before anything is retired.
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT cr.installation_id, r.github_id, scope, cr.window_end
+FROM contribution_runs cr
+JOIN installations i ON i.github_id = cr.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+JOIN repositories r ON r.installation_id = cr.installation_id AND r.github_id = sqlc.arg(repository_id)::bigint AND r.deleted_at IS NULL
+CROSS JOIN unnest(sqlc.arg(scopes)::text[]) AS scope
+WHERE cr.id = sqlc.arg(run_id) AND cr.completed_at IS NULL AND scope ~ '^(pull|issue|comment|review_comment):[1-9][0-9]*$'
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING;
+
+-- name: ListStoredIssueNumbers :many
+SELECT DISTINCT substr(source_scope, 7)::bigint AS number FROM contribution_events
+WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
+AND kind IN ('issue_open', 'issue_close') AND source_scope ~ '^issue:[1-9][0-9]*$' ORDER BY number;
+
 -- name: AbandonScopedRuns :exec
 -- Unpublished scoped attempts only; their dirty revisions stay pending.
 DELETE FROM contribution_runs WHERE installation_id = sqlc.arg(installation_id) AND source_scope IS NOT NULL AND completed_at IS NULL;

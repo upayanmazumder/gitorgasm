@@ -67,5 +67,9 @@ func (c *Client) SearchUsersPage(ctx context.Context, q string, page int) ([]mod
 	if out.Items == nil {
 		out.Items = []models.DirectoryUser{}
 	}
-	return out.Items, nextLink(hdr.Get("Link")) != "", out.IncompleteResults, nil
+	next, err := pageLink(op, hdr)
+	if err != nil {
+		return nil, false, false, err
+	}
+	return out.Items, next != "", out.IncompleteResults, nil
 }

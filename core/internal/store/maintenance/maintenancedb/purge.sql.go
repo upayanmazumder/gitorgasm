@@ -10,6 +10,28 @@ import (
 	"time"
 )
 
+const clearProcessedWebhookPayloads = `-- name: ClearProcessedWebhookPayloads :execrows
+UPDATE webhook_deliveries SET payload = ''::bytea
+ WHERE processed_at IS NOT NULL AND octet_length(payload) > 0 AND delivery_id IN (
+  SELECT delivery_id FROM webhook_deliveries
+   WHERE received_at < $1::timestamptz AND processed_at IS NOT NULL AND octet_length(payload) > 0
+   LIMIT $2::bigint)
+`
+
+type ClearProcessedWebhookPayloadsParams struct {
+	Before time.Time
+	Batch  int64
+}
+
+// Keeps the row, so its delivery GUID still deduplicates redeliveries; only processed bodies are emptied.
+func (q *Queries) ClearProcessedWebhookPayloads(ctx context.Context, db DBTX, arg ClearProcessedWebhookPayloadsParams) (int64, error) {
+	result, err := db.Exec(ctx, clearProcessedWebhookPayloads, arg.Before, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const installationSyncFreshness = `-- name: InstallationSyncFreshness :one
 SELECT min(s.last_succeeded_at) AS oldest_success,
        min(coalesce(s.last_succeeded_at, i.created_at)) AS oldest_anchor,

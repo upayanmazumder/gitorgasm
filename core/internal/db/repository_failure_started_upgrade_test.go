@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Upgrading a populated version 28 database through migrations 29 and 30 adds an empty failure clock to each
+// Upgrading a populated version 28 database through migrations 29, 30 and 34 adds an empty failure clock to each
 // run repository, and the previous release's cursor writes, which never name it, still clear it.
 func TestUpgradeAddsRepositoryFailureClockToAPopulatedDatabase(t *testing.T) {
 	ctx := t.Context()

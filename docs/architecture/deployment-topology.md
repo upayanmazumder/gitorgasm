@@ -121,7 +121,7 @@ The worst case leaves at least 37 PostgreSQL slots for backups and operators; do
 
 ## 4. Argo CD and change path
 
-The Argo CD Application `gitorgasm` is registered in `upayanmazumder/cluster` (`k8s/argocd/applications/apps/gitorgasm.yaml`). Its source is this repository, `targetRevision: main`, path `deploy/argocd`. Sync is automatic with prune and selfHeal. `deploy/argocd/kustomization.yaml` uses `../kustomize/overlays/production` and a ksops generator for `secrets.sops.yaml`.
+The Argo CD Application `gitorgasm` is registered in `upayanmazumder/cluster` (`k8s/argocd/applications/apps/gitorgasm.yaml`). Its source is this repository, `targetRevision: main`, path `deploy/argocd`. Sync is automatic with prune and selfHeal. The hashed ConfigMaps from `configMapGenerator` carry the annotation `argocd.argoproj.io/sync-options: PruneLast=true`, so a replaced ConfigMap is pruned only after the new pods are healthy. `deploy/argocd/kustomization.yaml` uses `../kustomize/overlays/production` and a ksops generator for `secrets.sops.yaml`.
 
 The AppProject `gitorgasm` allows only this repository as a source and only namespace `gitorgasm` as a destination. Cluster-scoped kinds are limited to Namespace and PersistentVolume.
 
@@ -197,10 +197,10 @@ applied to a live cluster.
 
 ## 9. Rollout and rollback
 
-- `api` (**Verified**): `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`, `revisionHistoryLimit: 5`. The startup and readiness probes gate traffic. `terminationGracePeriodSeconds: 35`, including a 5 s `preStop` drain.
+- `api` (**Verified**): `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`, `revisionHistoryLimit: 5`. The startup and readiness probes gate traffic. `terminationGracePeriodSeconds: 40`: a 5 s `preStop` drain, `SHUTDOWN_TIMEOUT` (25 s), a separate 5 s trace flush and 5 s margin.
 - `worker` (**Verified**): `Recreate`, so the new pod is created only after the old one has terminated and two workers never run at once. A rolling update with `maxSurge: 0` would not ensure this, because Kubernetes does not count a terminating pod, which can still run jobs for its grace period. `terminationGracePeriodSeconds: 40`, so a rollout pauses jobs for up to that long plus the new pod's start.
 - `postgres` (**Verified**): `terminationGracePeriodSeconds: 60` for a clean shutdown.
-- Graceful shutdown (**Verified** `main.go` `serve`): on SIGTERM the process stops HTTP servers, then stops River (`client.Stop`) and flushes traces within `SHUTDOWN_TIMEOUT` (`25s` in the ConfigMap). Both grace periods are longer than 25 s.
+- Graceful shutdown (**Verified** `main.go` `serve`): on SIGTERM the process stops HTTP servers, then stops River (`client.Stop`) within `SHUTDOWN_TIMEOUT` (`25s` in the ConfigMap). The api then flushes traces in its own 5 s after that deadline. Both grace periods are longer than 25 s.
 - Rollback: revert the commit on `main`. For an image, revert the code commit so that CI pushes a new `latest`. Because of expand/contract, the previous binary must work on the new schema. Never roll back with a down migration in production.
 
 ## 10. Autoscaling

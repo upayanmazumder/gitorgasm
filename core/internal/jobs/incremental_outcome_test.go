@@ -226,7 +226,8 @@ func TestIncrementalCommentIsNotProbedAsAnIssue(t *testing.T) {
 	}
 	fx.routes["/repos/acme/api/issues/123"] = answer(http.StatusNotFound, `{"message":"Not Found"}`)
 	fx.routes["/repos/acme/api/issues/comments/123"] = func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"id":123,"user":{"id":7,"login":"alice","type":"User"},"created_at":%q}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
+		_, _ = fmt.Fprintf(w, `{"id":123,"user":{"id":7,"login":"alice","type":"User"},"created_at":%q,"issue_url":"https://api.github.com/repos/acme/api/issues/5"}`,
+			time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
 	}
 	_ = fx.work(t)
 	if !fx.hasEvent(t, "comment-123") {
@@ -458,12 +459,172 @@ func TestIncrementalGoneIssueNeedsIssuesOnAroundItsAnswer(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api","has_issues":%v}`, apiRepoID, on)
 			}
 			fx.markQueued(t)
+			fx.holdGone(t, "issue:5", "61 minutes")
 			fx.publishedEvent(t, "kept", "issue:5")
 			if err := fx.work(t); err != nil {
 				t.Fatalf("drain = %v", err)
 			}
 			if fx.hasEvent(t, "kept") == tc.retired {
 				t.Fatalf("events kept = %v after has_issues %v, want retired %v", fx.hasEvent(t, "kept"), tc.answers, tc.retired)
+			}
+		})
+	}
+}
+
+// A queued job that starts before a written retry time may snooze past it, so the retry time keeps a wake of its own,
+// at most a minute late.
+func TestIncrementalBackoffBesideAnEarlierQueuedJobKeepsAWakeAtItsDeadline(t *testing.T) {
+	fx := newFailureFixture(t)
+	fx.issue5 = answer(http.StatusForbidden, `{"message":"Resource not accessible by integration"}`)
+	fx.markQueued(t)
+	if _, err := fx.pool.Exec(t.Context(), `INSERT INTO river_job (kind, queue, args, state, scheduled_at, max_attempts)
+		VALUES ('ingest_incremental', 'github', jsonb_build_object('installation_id', $1::bigint), 'scheduled', now() + interval '10 seconds', 8)`, instID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatalf("drain = %v", err)
+	}
+	s := fx.state(t, "issue:5")
+	if s == nil || s.RetryAt == nil || !s.RetryAt.After(time.Now().Add(10*time.Second)) {
+		t.Fatalf("inaccessible source state = %+v", s)
+	}
+	// The earlier job is within a minute before, so the new one starts a minute after it, still within a minute of the deadline.
+	wakes := fx.queuedWakes(t)
+	if len(wakes) != 2 || wakes[1].Before(s.RetryAt.Add(-time.Second)) || wakes[1].After(s.RetryAt.Add(time.Minute)) {
+		t.Fatalf("wakes = %v, want the earlier job and one within a minute after %v", wakes, *s.RetryAt)
+	}
+}
+
+// flaggedBudget admits every request and fails to settle the one answered while fail is set.
+type flaggedBudget struct{ fail atomic.Bool }
+
+func (*flaggedBudget) Reserve(context.Context, int64, github.RateResource) (int64, time.Duration, error) {
+	return 1, 0, nil
+}
+
+func (b *flaggedBudget) Observe(context.Context, int64, github.RateResource, int64, github.BudgetObservation) error {
+	if b.fail.Swap(false) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A second 410 whose budget could not be recorded is the job's failure: it neither confirms the deletion nor backs the source off.
+func TestIncrementalGoneIssueWithAFailedBudgetWriteKeepsItsEvents(t *testing.T) {
+	fx := newFailureFixture(t)
+	budget := &flaggedBudget{}
+	var reads atomic.Int32
+	gone := answer(http.StatusGone, `{"message":"This issue was deleted"}`)
+	fx.issue5 = func(w http.ResponseWriter, r *http.Request) {
+		if reads.Add(1) == 2 {
+			budget.fail.Store(true)
+		}
+		gone(w, r)
+	}
+	fx.markQueued(t)
+	fx.holdGone(t, "issue:5", "61 minutes")
+	fx.publishedEvent(t, "kept", "issue:5")
+	fx.gh.SetInstallationRequestBudget(budget)
+	if err := fx.work(t); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("drain = %v, want the budget failure for River to retry", err)
+	}
+	if reads.Load() != 2 {
+		t.Fatalf("issues/get read %d times, want 2", reads.Load())
+	}
+	if !fx.hasEvent(t, "kept") {
+		t.Fatal("the issue's events were removed on an answer whose budget was not recorded")
+	}
+	if s := fx.state(t, "issue:5"); s == nil || s.Attempts != 1 || s.Code == nil || *s.Code != "gone_pending" {
+		t.Fatalf("source state = %+v, want the earlier 410 kept and no failure recorded", s)
+	}
+}
+
+// holdGone records that the source's current revision got a confirmed 410 ago, and makes it due again.
+func (fx *failureFixture) holdGone(t *testing.T, scope, ago string) {
+	t.Helper()
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET attempts = 1, last_error_code = 'gone_pending',
+		last_attempt_at = now() - $1::interval, retry_at = now() - interval '1 second' WHERE source_scope = $2`, ago, scope); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// differedGone records what the previous release writes when a 410 was followed by a differing answer: its usual
+// 2-minute backoff, long since due.
+func (fx *failureFixture) differedGone(t *testing.T, scope, ago string) {
+	t.Helper()
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET attempts = 1, last_error_code = 'gone_unconfirmed',
+		last_attempt_at = now() - $1::interval, retry_at = now() - $1::interval + interval '2 minutes' WHERE source_scope = $2`, ago, scope); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A daily pass reads only recent activity, so an issue is retired only when two attempts at least an hour apart each
+// read a 410 while the repository reports issues on; any other answer keeps its events.
+func TestIncrementalGoneIssueRetiresOnlyAfterTwoAttemptsAnHourApart(t *testing.T) {
+	gone := answer(http.StatusGone, `{"message":"This issue was deleted"}`)
+	for _, tc := range []struct {
+		name    string
+		held    string // age of an earlier confirmed 410, empty for none
+		legacy  bool   // the earlier attempt is the previous release's differing answer, not a confirmed 410
+		issues  bool   // has_issues of every repos/get
+		second  http.HandlerFunc
+		retired bool
+		code    string
+	}{
+		{"first 410", "", false, true, gone, false, "gone_pending"},
+		{"second 410 an hour later", "61 minutes", false, true, gone, true, ""},
+		{"second 410 within the hour", "30 minutes", false, true, gone, false, "gone_pending"},
+		{"second 410 with issues off", "61 minutes", false, false, gone, false, "issues_disabled"},
+		{"second attempt finds the issue", "61 minutes", false, true, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+		}, false, "gone_unconfirmed"},
+		{"410 an hour after the previous release's differing answer", "61 minutes", true, true, gone, false, "gone_pending"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			var reads atomic.Int32
+			fx.issue5 = func(w http.ResponseWriter, r *http.Request) {
+				if reads.Add(1) == 1 {
+					gone(w, r)
+					return
+				}
+				tc.second(w, r)
+			}
+			fx.routes["/repos/acme/api"] = func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api","has_issues":%v}`, apiRepoID, tc.issues)
+			}
+			fx.markQueued(t)
+			switch {
+			case tc.legacy:
+				fx.differedGone(t, "issue:5", tc.held)
+			case tc.held != "":
+				fx.holdGone(t, "issue:5", tc.held)
+			}
+			fx.publishedEvent(t, "kept", "issue:5")
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain = %v", err)
+			}
+			if fx.hasEvent(t, "kept") == tc.retired || !fx.published(t, "issue:8") {
+				t.Fatalf("events kept = %v, want retired %v; healthy published %v", fx.hasEvent(t, "kept"), tc.retired, fx.published(t, "issue:8"))
+			}
+			s := fx.state(t, "issue:5")
+			if tc.retired {
+				if s != nil {
+					t.Fatalf("source state = %+v, want it acknowledged", s)
+				}
+				return
+			}
+			if s == nil || s.Quarantined || s.RetryAt == nil || s.Code == nil || *s.Code != tc.code {
+				t.Fatalf("source state = %+v, want a backoff with %s", s, tc.code)
+			}
+			if tc.code == "gone_pending" {
+				// The repeat read must come an hour later, not after the daily backoff of a source that failed often.
+				if wait := time.Until(*s.RetryAt); wait < 59*time.Minute || wait > 61*time.Minute {
+					t.Fatalf("retry in %v, want one hour", wait)
+				}
+				if wakes := fx.queuedWakes(t); len(wakes) != 1 || wakes[0].Sub(*s.RetryAt).Abs() > time.Second {
+					t.Fatalf("wakes = %v, want one at %v", wakes, *s.RetryAt)
+				}
 			}
 		})
 	}
