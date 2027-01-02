@@ -209,8 +209,8 @@ func TestNestedCheckpointEventsAndCommitFactsAreAtomic(t *testing.T) {
 	if !errors.Is(err, rollback) {
 		t.Fatal(err)
 	}
-	if _, found, err := contributions.CommitDetail(ctx, f.pool, 11, 101, "abc"); err != nil || found {
-		t.Fatalf("rolled-back commit facts survived: found=%t err=%v", found, err)
+	if details, err := contributions.CommitDetails(ctx, f.pool, 11, 101, []string{"abc"}); err != nil || len(details) != 0 {
+		t.Fatalf("rolled-back commit facts survived: %v err=%v", details, err)
 	}
 	f.stage(t, run.ID, 101, page)
 	f.stage(t, run.ID, 101, page)
@@ -226,16 +226,16 @@ func TestNestedCheckpointEventsAndCommitFactsAreAtomic(t *testing.T) {
 	if err := json.Unmarshal(got.Cursor.NestedState, &state); err != nil || !state["hasLinkedIssue"] {
 		t.Fatalf("accumulator lost: %s err=%v", got.Cursor.NestedState, err)
 	}
-	detail, found, err := contributions.CommitDetail(ctx, f.pool, 11, 101, "abc")
-	if err != nil || !found || detail.Additions != 8 || detail.Deletions != 3 {
-		t.Fatalf("successful immutable facts missing: %+v %t %v", detail, found, err)
+	details, err := contributions.CommitDetails(ctx, f.pool, 11, 101, []string{"abc", "def"})
+	if detail, found := details["abc"]; err != nil || !found || len(details) != 1 || detail.Additions != 8 || detail.Deletions != 3 {
+		t.Fatalf("successful immutable facts missing: %+v %v", details, err)
 	}
 	var count int
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM staged_contributions WHERE run_id = $1`, run.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("page replay duplicated events: count=%d err=%v", count, err)
 	}
-	if _, found, err := contributions.CommitDetail(ctx, f.pool, 22, 101, "abc"); err != nil || found {
-		t.Fatalf("foreign cache visible: %t %v", found, err)
+	if details, err := contributions.CommitDetails(ctx, f.pool, 22, 101, []string{"abc"}); err != nil || len(details) != 0 {
+		t.Fatalf("foreign cache visible: %v %v", details, err)
 	}
 }
 

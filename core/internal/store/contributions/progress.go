@@ -280,13 +280,17 @@ func InventoryBatch(numbers []int64, w models.ContributionWindow) []int64 {
 	return append(batch, numbers[:MaxInventoryIssues-len(batch)]...)
 }
 
-// CommitDetail returns only successfully fetched immutable statistics, not PR associations.
-func CommitDetail(ctx context.Context, q store.DBTX, installationID, repositoryID int64, sha string) (models.ContributionCommitDetail, bool, error) {
-	row, err := queries.GetCommitDetail(ctx, q, contributionsdb.GetCommitDetailParams{InstallationID: installationID, RepositoryID: repositoryID, Sha: sha})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return models.ContributionCommitDetail{}, false, nil
+// CommitDetails returns the stored immutable statistics of shas, not PR associations; a SHA without a record is absent.
+func CommitDetails(ctx context.Context, q store.DBTX, installationID, repositoryID int64, shas []string) (map[string]models.ContributionCommitDetail, error) {
+	rows, err := queries.GetCommitDetails(ctx, q, contributionsdb.GetCommitDetailsParams{InstallationID: installationID, RepositoryID: repositoryID, Shas: shas})
+	if err != nil {
+		return nil, err
 	}
-	return models.ContributionCommitDetail{SHA: row.Sha, Additions: row.Additions, Deletions: row.Deletions}, err == nil, err
+	details := make(map[string]models.ContributionCommitDetail, len(rows))
+	for _, row := range rows {
+		details[row.Sha] = models.ContributionCommitDetail{SHA: row.Sha, Additions: row.Additions, Deletions: row.Deletions}
+	}
+	return details, nil
 }
 
 // SkipRunRepository drops unpublished staging only; existing events and watermarks survive.

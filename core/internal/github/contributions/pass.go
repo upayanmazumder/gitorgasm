@@ -52,6 +52,8 @@ type contributionPass struct {
 	cache       map[string]models.ContributionCommitDetail
 	facts       map[string]commitFacts // GraphQL answers for the current commit page, in memory only.
 	floor       time.Time              // earliest kept activity: HistoryStart or a fork's creation
+	// The page's stored statistics by SHA, read at once; nil marks a SHA without a record.
+	stored map[string]*models.ContributionCommitDetail
 }
 
 func (p *contributionPass) add(batch *[]models.Contribution, since time.Time, kind, source, scope string, user *models.ContributionUser, at time.Time, metadata models.ContributionMetadata) error {

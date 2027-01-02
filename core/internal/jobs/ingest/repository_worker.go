@@ -74,15 +74,14 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 	options := githubcontributions.Options{
 		// Every slice reads by the stored name, which another repository may have taken since the last one.
 		VerifyRepository: true,
-		CommitDetail: func(ctx context.Context, sha string) (models.ContributionCommitDetail, bool, error) {
-			var detail models.ContributionCommitDetail
-			var found bool
+		CommitDetails: func(ctx context.Context, shas []string) (map[string]models.ContributionCommitDetail, error) {
+			var details map[string]models.ContributionCommitDetail
 			err := withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
 				var err error
-				detail, found, err = contributions.CommitDetail(ctx, tx, key.InstallationID, key.RepositoryID, sha)
+				details, err = contributions.CommitDetails(ctx, tx, key.InstallationID, key.RepositoryID, shas)
 				return err
 			})
-			return detail, found, err
+			return details, err
 		},
 	}
 	if contributions.IssueInventoryDue(progress.Window, key.RepositoryID) {

@@ -189,28 +189,41 @@ func (q *Queries) DeleteStaleRuns(ctx context.Context, db DBTX, arg DeleteStaleR
 	return err
 }
 
-const getCommitDetail = `-- name: GetCommitDetail :one
+const getCommitDetails = `-- name: GetCommitDetails :many
 SELECT sha, additions, deletions FROM contribution_commit_details
-WHERE installation_id = $1 AND repository_id = $2 AND sha = $3
+WHERE installation_id = $1 AND repository_id = $2 AND sha = ANY($3::text[])
 `
 
-type GetCommitDetailParams struct {
+type GetCommitDetailsParams struct {
 	InstallationID int64
 	RepositoryID   int64
-	Sha            string
+	Shas           []string
 }
 
-type GetCommitDetailRow struct {
+type GetCommitDetailsRow struct {
 	Sha       string
 	Additions int64
 	Deletions int64
 }
 
-func (q *Queries) GetCommitDetail(ctx context.Context, db DBTX, arg GetCommitDetailParams) (GetCommitDetailRow, error) {
-	row := db.QueryRow(ctx, getCommitDetail, arg.InstallationID, arg.RepositoryID, arg.Sha)
-	var i GetCommitDetailRow
-	err := row.Scan(&i.Sha, &i.Additions, &i.Deletions)
-	return i, err
+func (q *Queries) GetCommitDetails(ctx context.Context, db DBTX, arg GetCommitDetailsParams) ([]GetCommitDetailsRow, error) {
+	rows, err := db.Query(ctx, getCommitDetails, arg.InstallationID, arg.RepositoryID, arg.Shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetCommitDetailsRow{}
+	for rows.Next() {
+		var i GetCommitDetailsRow
+		if err := rows.Scan(&i.Sha, &i.Additions, &i.Deletions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getIngestionInputVersion = `-- name: GetIngestionInputVersion :one

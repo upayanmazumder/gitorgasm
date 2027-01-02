@@ -113,9 +113,14 @@ func TestCollectSeparatesImmutableStatsFromMutableAssociations(t *testing.T) {
 		}
 	})
 	cache := map[string]models.ContributionCommitDetail{}
-	options := Options{CommitDetail: func(_ context.Context, sha string) (models.ContributionCommitDetail, bool, error) {
-		detail, ok := cache[sha]
-		return detail, ok, nil
+	options := Options{CommitDetails: func(_ context.Context, shas []string) (map[string]models.ContributionCommitDetail, error) {
+		details := map[string]models.ContributionCommitDetail{}
+		for _, sha := range shas {
+			if detail, ok := cache[sha]; ok {
+				details[sha] = detail
+			}
+		}
+		return details, nil
 	}}
 	for _, pass := range []struct {
 		name   string

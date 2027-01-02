@@ -176,3 +176,25 @@ func TestWorkerKeepsThePublicTokenAndIgnoresAPIOnlySettings(t *testing.T) {
 		t.Fatalf("api accepted invalid admin ids: %v", err)
 	}
 }
+
+func TestVAPIDSubjectAloneTurnsPushOff(t *testing.T) {
+	setRoleTestEnv(t)
+	t.Setenv("VAPID_SUBJECT", "https://app.example.test")
+	for _, mode := range []Mode{ModeAPI, ModeWorker} {
+		cfg, err := Load(mode)
+		if err != nil || cfg.VAPID != nil {
+			t.Fatalf("mode %v with only VAPID_SUBJECT: VAPID = %+v, err = %v; want push off", mode, cfg.VAPID, err)
+		}
+	}
+	// One key with the subject is still a partial configuration in the worker.
+	setVAPIDEnv(t)
+	t.Setenv("VAPID_PUBLIC_KEY", "")
+	if _, err := Load(ModeWorker); err == nil || !strings.Contains(err.Error(), "missing VAPID_PUBLIC_KEY") {
+		t.Fatalf("worker with only the private key: %v, want a partial configuration error", err)
+	}
+	setVAPIDEnv(t)
+	t.Setenv("VAPID_SUBJECT", "")
+	if _, err := Load(ModeWorker); err == nil || !strings.Contains(err.Error(), "missing VAPID_SUBJECT") {
+		t.Fatalf("worker with both keys and no subject: %v, want a partial configuration error", err)
+	}
+}

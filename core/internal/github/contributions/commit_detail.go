@@ -13,9 +13,9 @@ func (p *contributionPass) collectCommitDetail(ctx context.Context, commit model
 	detail, known := p.cache[commit.SHA]
 	if known {
 		commitDetailMemoryHit.Inc()
-	} else if p.options.CommitDetail != nil {
+	} else {
 		var err error
-		detail, known, err = p.options.CommitDetail(ctx, commit.SHA)
+		detail, known, err = p.storedDetail(ctx, commit.SHA)
 		if err != nil {
 			return false, err
 		}
