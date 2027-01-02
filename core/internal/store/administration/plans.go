@@ -119,6 +119,7 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 
 // CancelOperation serializes with StartTarget. A cancellation that wins the row
 // lock prevents the next write; a write already marked running remains unknown-safe.
+// It returns the same projected receipt as GetOperation.
 func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int64, id, requestID string) (Operation, error) {
 	status, err := queries.LockOperationForCancel(ctx, tx, administrationdb.LockOperationForCancelParams{
 		ID: id, ActorUserID: userID, InstallationID: installationID,
@@ -129,8 +130,13 @@ func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int6
 	if err != nil {
 		return Operation{}, err
 	}
-	if status == "completed" || status == "interrupted" {
-		return readOperation(ctx, tx, id, userID, installationID)
+	// Under the lock, a receipt that reads as finished or interrupted has no worker left to cancel.
+	current, err := GetOperation(ctx, tx, userID, installationID, id)
+	if err != nil {
+		return Operation{}, err
+	}
+	if current.Status == "completed" || current.Status == "interrupted" {
+		return current, nil
 	}
 	if err := queries.RequestCancellation(ctx, tx, administrationdb.RequestCancellationParams{ID: id, RequestID: requestID}); err != nil {
 		return Operation{}, err
@@ -140,5 +146,5 @@ func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int6
 			return Operation{}, err
 		}
 	}
-	return readOperation(ctx, tx, id, userID, installationID)
+	return GetOperation(ctx, tx, userID, installationID, id)
 }

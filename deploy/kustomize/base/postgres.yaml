@@ -53,6 +53,7 @@ spec:
           # Match the digest-normalized admission result to prevent Argo CD reconciliation drift.
           image: index.docker.io/library/postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
           args:
+            # Memory settings fit the 512Mi limit below; deploycheck pins them.
             - -c
             - shared_buffers=64MB
             - -c
@@ -72,6 +73,11 @@ spec:
             - log_min_duration_statement=500ms
             - -c
             - log_lock_waits=on
+            # Logged statements omit their parameter values.
+            - -c
+            - log_parameter_max_length=0
+            - -c
+            - log_parameter_max_length_on_error=0
             # Backstop sessions without the application's 30-second idle transaction limit.
             - -c
             - idle_in_transaction_session_timeout=5min

@@ -33,12 +33,19 @@ type Payload struct {
 // ErrGone reports that the push service no longer knows the subscription; delete it.
 var ErrGone = errors.New("push subscription is gone")
 
+// ErrRedirected reports that the push service answered with a redirect, which is never followed.
+var ErrRedirected = errors.New("push: push service answered with a redirect")
+
+// ErrEndpoint reports that the endpoint is not on a known push service, so nothing was sent.
+var ErrEndpoint = errors.New("push: endpoint is not a known push service")
+
 // Sender delivers encrypted Web Push messages.
 type Sender struct {
 	keys    Keys
 	subject string
 	http    *http.Client
 	now     func() time.Time
+	allowed func(string) bool
 }
 
 // NewSender parses the VAPID configuration.
@@ -54,13 +61,27 @@ func NewSender(cfg *config.VAPID, timeout time.Duration) (*Sender, error) {
 	return &Sender{
 		keys:    Keys{Public: pub, Signing: signing},
 		subject: cfg.Subject,
-		http:    &http.Client{Timeout: timeout, Transport: otelhttp.NewTransport(http.DefaultTransport)},
+		http:    newClient(timeout),
 		now:     time.Now,
+		allowed: ServiceEndpoint,
 	}, nil
 }
 
-// Send encrypts p for sub and posts it to the push service. 404 and 410 return ErrGone.
+// newClient never follows a redirect, so every request goes to the checked endpoint.
+func newClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     otelhttp.NewTransport(http.DefaultTransport),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// Send encrypts p for sub and posts it to the push service. 404 and 410 return ErrGone, a redirect
+// returns ErrRedirected and an endpoint outside the known push services returns ErrEndpoint.
 func (s *Sender) Send(ctx context.Context, sub Subscription, p Payload) error {
+	if !s.allowed(sub.Endpoint) {
+		return ErrEndpoint
+	}
 	body, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -97,13 +118,15 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, p Payload) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	switch resp.StatusCode {
-	case http.StatusCreated, http.StatusOK:
+	switch code := resp.StatusCode; {
+	case code == http.StatusCreated, code == http.StatusOK:
 		return nil
-	case http.StatusNotFound, http.StatusGone:
+	case code == http.StatusNotFound, code == http.StatusGone:
 		return ErrGone
+	case code >= 300 && code < 400:
+		return ErrRedirected
 	default:
-		return fmt.Errorf("push: push service answered %d", resp.StatusCode)
+		return fmt.Errorf("push: push service answered %d", code)
 	}
 }
 

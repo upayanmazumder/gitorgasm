@@ -3,10 +3,12 @@ package contributions
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions/contributionsdb"
 )
 
@@ -54,9 +56,33 @@ func PublishContributionRun(ctx context.Context, tx pgx.Tx, runID, installationI
 	return generation, err
 }
 
-func insertStaged(ctx context.Context, tx pgx.Tx, runID, installationID int64, repositoryIDs ...int64) error {
-	return queries.InsertStagedEvents(ctx, tx, contributionsdb.InsertStagedEventsParams{
+// insertStaged returns the rollup buckets of the events it inserted or changed, before and after the change.
+func insertStaged(ctx context.Context, tx pgx.Tx, runID, installationID int64, repositoryIDs ...int64) ([]analytics.Bucket, error) {
+	rows, err := queries.InsertStagedEvents(ctx, tx, contributionsdb.InsertStagedEventsParams{
 		InstallationID: installationID, RunID: runID, RepositoryIds: repositoryIDs})
+	return buckets(rows), err
+}
+
+// buckets converts the rollup keys a publication statement returned.
+func buckets[T contributionsdb.DeleteReplacedEventsRow | contributionsdb.DeleteSourceEventsRow | contributionsdb.InsertStagedEventsRow](rows []T) []analytics.Bucket {
+	out := make([]analytics.Bucket, len(rows))
+	for i, row := range rows {
+		out[i] = analytics.Bucket(row)
+	}
+	return out
+}
+
+// refreshRollups checks every bucket of the repositories after a full-history pass, which replaced all their events, and
+// otherwise only the changed ones; changed buckets of other repositories are recomputed either way.
+func refreshRollups(ctx context.Context, tx pgx.Tx, installationID int64, repositoryIDs []int64, fullHistory bool, changed []analytics.Bucket) error {
+	if !fullHistory {
+		return analytics.RecomputeBuckets(ctx, tx, installationID, changed)
+	}
+	if err := analytics.ReconcileRepositories(ctx, tx, installationID, repositoryIDs); err != nil {
+		return err
+	}
+	outside := slices.DeleteFunc(changed, func(b analytics.Bucket) bool { return slices.Contains(repositoryIDs, b.RepositoryID) })
+	return analytics.RecomputeBuckets(ctx, tx, installationID, outside)
 }
 
 func finishRun(ctx context.Context, tx pgx.Tx, runID, installationID int64) error {

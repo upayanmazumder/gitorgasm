@@ -35,7 +35,7 @@ func TestScoreQueryShowsLastResultWhileScoresUpdate(t *testing.T) {
 	if rec := h.do("POST", "/v1/organizations/globex/scores/query", bob, []byte(query), headers); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("another tenant must not reuse acme's result: %d %s", rec.Code, rec.Body)
 	}
-	if rec := h.do("POST", "/v1/organizations/acme/scores/export", alice, []byte(query), headers); rec.Code != http.StatusServiceUnavailable {
+	if rec := h.do("POST", "/v1/organizations/acme/scores/export", alice, []byte(query), headers); rec.Code != http.StatusServiceUnavailable || decode[adminError](t, rec).Error.Code != "scores_pending" {
 		t.Fatalf("export must not fall back to old scores: %d %s", rec.Code, rec.Body)
 	}
 	h.exec(`DELETE FROM user_installations WHERE installation_id=10`)
