@@ -98,11 +98,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: GITHUB_APP_ID
-            - name: GITHUB_APP_SLUG
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: GITHUB_APP_SLUG
             - name: GITHUB_CLIENT_ID
               valueFrom:
                 secretKeyRef:
@@ -118,11 +113,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: GITHUB_PRIVATE_KEY
-            - name: GITHUB_WEBHOOK_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: GITHUB_WEBHOOK_SECRET
             - name: GITHUB_PUBLIC_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -152,12 +142,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: VAPID_PRIVATE_KEY
-                  optional: true
-            - name: ADMIN_GITHUB_IDS
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: ADMIN_GITHUB_IDS
                   optional: true
           volumeMounts:
             - name: scoring-input

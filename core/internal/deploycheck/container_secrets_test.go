@@ -39,25 +39,42 @@ type secretContainer struct {
 	} `yaml:"envFrom"`
 }
 
-// runtimeSecretEnv lists the Secret keys core/internal/config Load reads for api and worker, by variable name.
-func runtimeSecretEnv(dsnKey string) map[string]string {
-	env := map[string]string{"DATABASE_URL": dsnKey}
-	for _, key := range []string{
+// apiSecretKeys and workerSecretKeys list the Secret keys core/internal/config Load reads for each role, by variable name.
+var (
+	apiSecretKeys = []string{
 		"SYSTEM_DATABASE_URL", "TOKEN_ENCRYPTION_KEY", "TOKEN_ENCRYPTION_KEY_VERSION", "TOKEN_ENCRYPTION_KEY_PREVIOUS",
 		"GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_PRIVATE_KEY",
-		"GITHUB_WEBHOOK_SECRET", "GITHUB_PUBLIC_TOKEN", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "ADMIN_GITHUB_IDS",
-	} {
+		"GITHUB_WEBHOOK_SECRET", "VAPID_PUBLIC_KEY", "ADMIN_GITHUB_IDS",
+	}
+	workerSecretKeys = []string{
+		"SYSTEM_DATABASE_URL", "TOKEN_ENCRYPTION_KEY", "TOKEN_ENCRYPTION_KEY_VERSION", "TOKEN_ENCRYPTION_KEY_PREVIOUS",
+		"GITHUB_APP_ID", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_PRIVATE_KEY",
+		"GITHUB_PUBLIC_TOKEN", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY",
+	}
+)
+
+// roleSecretEnv maps each variable of keys to the Secret key of the same name, and DATABASE_URL to dsnKey.
+func roleSecretEnv(dsnKey string, keys []string) map[string]string {
+	env := map[string]string{"DATABASE_URL": dsnKey}
+	for _, key := range keys {
 		env[key] = key
 	}
+	return env
+}
+
+// runtimeSecretEnv lists every Secret variable that the api or the worker reads.
+func runtimeSecretEnv() map[string]string {
+	env := roleSecretEnv("", apiSecretKeys)
+	maps.Copy(env, roleSecretEnv("", workerSecretKeys))
 	return env
 }
 
 // containerSecretEnv maps workload/container to the variable name and Secret key it must receive, and nothing more.
 var containerSecretEnv = map[string]map[string]string{
 	"api/migrate":         {"DATABASE_URL": "DATABASE_URL"},
-	"api/api":             runtimeSecretEnv("API_DATABASE_URL"),
+	"api/api":             roleSecretEnv("API_DATABASE_URL", apiSecretKeys),
 	"worker/migrate":      {"DATABASE_URL": "DATABASE_URL"},
-	"worker/worker":       runtimeSecretEnv("WORKER_DATABASE_URL"),
+	"worker/worker":       roleSecretEnv("WORKER_DATABASE_URL", workerSecretKeys),
 	"pgbouncer/userlist":  {"API_DATABASE_URL": "API_DATABASE_URL"},
 	"pgbouncer/pgbouncer": {},
 	"postgres/postgres":   {},
@@ -175,7 +192,7 @@ func TestRuntimeSecretEnvMatchesConfigLoader(t *testing.T) {
 		text.Write(body)
 	}
 	read := func(key string) bool { return strings.Contains(text.String(), `"`+key+`"`) }
-	for name := range runtimeSecretEnv("") {
+	for name := range runtimeSecretEnv() {
 		if !read(name) {
 			t.Errorf("config no longer reads %s; remove it from the api and worker manifests", name)
 		}
@@ -189,7 +206,7 @@ func TestRuntimeSecretEnvMatchesConfigLoader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := runtimeSecretEnv("")
+	runtime := runtimeSecretEnv()
 	for _, doc := range docs {
 		if doc.Kind != "Secret" || doc.Metadata.Name != coreSecret {
 			continue

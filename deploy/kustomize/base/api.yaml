@@ -142,11 +142,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: GITHUB_WEBHOOK_SECRET
-            - name: GITHUB_PUBLIC_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: GITHUB_PUBLIC_TOKEN
             # Optional settings: set only when present in the Secret.
             - name: TOKEN_ENCRYPTION_KEY_VERSION
               valueFrom:
@@ -165,12 +160,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: VAPID_PUBLIC_KEY
-                  optional: true
-            - name: VAPID_PRIVATE_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: VAPID_PRIVATE_KEY
                   optional: true
             - name: ADMIN_GITHUB_IDS
               valueFrom:
