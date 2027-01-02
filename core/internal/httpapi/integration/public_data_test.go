@@ -176,7 +176,7 @@ func TestPublicReportRequests(t *testing.T) {
 		t.Fatalf("invalid login = %d %s", rec.Code, rec.Body)
 	}
 
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 	if rec := h.do("GET", "/v1/public/organizations/GhostOrg", "", nil, nil); rec.Code != http.StatusOK ||
 		decode[struct {
@@ -220,7 +220,7 @@ func TestPublicReportRequests(t *testing.T) {
 
 func TestPublicReportDataIsServedAndFresh(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 	now := time.Now().UTC().Truncate(time.Second)
 	h.exec(`INSERT INTO public_reports(login_key,login,account_id,status,requested_at,finished_at,data_as_of,period_start,period_end,overview,repositories,scoreboards)
@@ -258,7 +258,7 @@ func TestPublicReportDataIsServedAndFresh(t *testing.T) {
 
 func TestPublicReportOlderThanRetentionReadsAsAbsent(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 	stale := time.Now().UTC().AddDate(0, 0, -31)
 	h.exec(`INSERT INTO public_reports(login_key,login,account_id,status,requested_at,finished_at,data_as_of,period_start,period_end,overview,repositories,scoreboards)
@@ -283,7 +283,7 @@ func TestPublicReportOlderThanRetentionReadsAsAbsent(t *testing.T) {
 
 func TestPublicReportRequestDoesNotReviveExpiredData(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.srv = h.server.Handler()
 	now := time.Now().UTC()
 	seed := func(key string, requested, collected time.Time, status string) {
