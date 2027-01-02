@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -46,13 +47,14 @@ func TestMirroredInvitationsRetainUnresolvedIdentitiesAndTenantScope(t *testing.
 	for _, tc := range []struct {
 		path, session string
 		status        int
+		send          func(method, path, session string, body []byte, hdr map[string]string) *httptest.ResponseRecorder
 	}{
-		{path, bob, http.StatusForbidden},
-		{"/v1/organizations/unknown/administration/invitations", alice, http.StatusNotFound},
-		{"/v1/organizations/acme/administration/members?cursor=x", alice, http.StatusBadRequest},
-		{path + "?per_page=101", alice, http.StatusBadRequest},
+		{path, bob, http.StatusForbidden, h.do},
+		{"/v1/organizations/unknown/administration/invitations", alice, http.StatusNotFound, h.do},
+		{"/v1/organizations/acme/administration/members?cursor=x", alice, http.StatusBadRequest, h.doRefused},
+		{path + "?per_page=101", alice, http.StatusBadRequest, h.doInvalid},
 	} {
-		if rec := h.do("GET", tc.path, tc.session, nil, nil); rec.Code != tc.status {
+		if rec := tc.send("GET", tc.path, tc.session, nil, nil); rec.Code != tc.status {
 			t.Fatalf("%s = %d %s", tc.path, rec.Code, rec.Body)
 		}
 	}

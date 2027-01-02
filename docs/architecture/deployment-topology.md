@@ -89,7 +89,7 @@ Source for capacity: `docs/architecture/cluster-audit.md` §2 and §8 (**Verifie
 
 | Workload       | Replicas          | CPU req  | CPU limit | Mem req   | Mem limit | Notes                                                                                                         |
 | -------------- | ----------------- | -------- | --------- | --------- | --------- | ------------------------------------------------------------------------------------------------------------- |
-| api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=256MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                          |
+| api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=64MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                           |
 | migrate (init) | per pod start     | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` or `worker` starts; lower than app requests, adds nothing to the pod sum      |
 | worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=64MiB`, config default pool 15, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi             |
 | pgbouncer      | 1                 | 10m      | 250m      | 16Mi      | 64Mi      | transaction pooling for the api pool only (ADR 0015), `default_pool_size=20`                                  |
@@ -203,9 +203,9 @@ slot keeps at least 12 MiB of input.
 
 A `GOMEMLIMIT` that leaves less than the 12 MiB minimum, such as an older setting
 that reaches a new image first, does not stop either process: it lowers its own
-Go target until the minimum fits and logs one warning with both values. The API's
-current `GOMEMLIMIT=256MiB` is lowered to about 74 MiB this way. Only a container
-limit that cannot fit the minimum above a 32 MiB Go target stops the process.
+Go target until the minimum fits and logs one warning with both values. An API
+that still has `GOMEMLIMIT=256MiB` lowers it to about 74 MiB this way. Only a
+container limit that cannot fit the minimum above a 32 MiB Go target stops the process.
 
 An input or output above its cap is not retried: scoring jobs and public reports
 are canceled, and a score query or export gets 422 `period_too_large`.

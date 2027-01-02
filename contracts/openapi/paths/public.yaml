@@ -14,10 +14,12 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '200':
         description: Source and report progress
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/public.yaml#/schemas/PublicOrganization' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
@@ -54,7 +56,7 @@
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
-      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/TooManyRequests' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/overview:
@@ -72,10 +74,12 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '200':
         description: Public overview
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/public.yaml#/schemas/PublicOverview' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
@@ -102,10 +106,12 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '200':
         description: Public scores
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/public.yaml#/schemas/PublicScores' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
@@ -132,6 +138,8 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '200':
         description: One page of public repositories
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema:
@@ -143,7 +151,7 @@
                   type: array
                   items: { $ref: '../components/public.yaml#/schemas/PublicRepository' }
                 page: { $ref: '../components/common.yaml#/schemas/PageInfo' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }

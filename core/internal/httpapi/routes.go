@@ -34,7 +34,7 @@ func (s *Server) routes() *http.ServeMux {
 	}
 
 	public := &publicdata.Handler{
-		Pool: s.Pool, SystemPool: s.SystemPool, Jobs: s.Jobs, ReportsEnabled: s.Cfg.GitHubPublicToken != "",
+		Pool: s.Pool, SystemPool: s.SystemPool, Jobs: s.Jobs, ReportsEnabled: s.Cfg.PublicReportsEnabled,
 		Limiter:          admission.NewWindowLimiter(publicdata.ReportLimit, publicdata.ReportWindow, s.Now),
 		Sources:          admission.NewWindowLimiter(publicdata.ReportSourceLimit, publicdata.ReportWindow, s.Now),
 		TrustForwardedIP: s.Cfg.TrustForwardedClientIP,

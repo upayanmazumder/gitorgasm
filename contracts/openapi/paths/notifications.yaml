@@ -17,14 +17,16 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '200':
         description: One page of notifications and the unread total
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/notifications.yaml#/schemas/NotificationPage' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/notifications/{id}/read:
   post:
     summary: Mark one notification read. Marking a read notification again changes nothing.
@@ -39,7 +41,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/notifications/read-all:
   post:
     summary: Mark every notification of the caller read.
@@ -50,7 +52,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/notifications/preferences:
   get:
     summary: Read the caller's notification preferences with built-in defaults filled in.
@@ -59,13 +61,15 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '200':
         description: Preferences
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/notifications.yaml#/schemas/NotificationPreferences' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
   put:
     summary: Replace the caller's notification preferences.
     description: |
@@ -93,7 +97,7 @@
       '413': { $ref: '../components/common.yaml#/responses/Error' }
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/notifications/push-key:
   get:
     summary: Read the VAPID public key a browser needs to subscribe to Web Push.
@@ -107,7 +111,7 @@
             schema: { $ref: '../components/notifications.yaml#/schemas/PushKey' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/notifications/subscriptions:
   post:
     summary: Save this browser's push subscription for the caller.
@@ -131,7 +135,7 @@
       '413': { $ref: '../components/common.yaml#/responses/Error' }
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/notifications/subscriptions/remove:
   post:
     summary: Remove one of the caller's push subscriptions. An unknown endpoint changes nothing.
@@ -151,7 +155,7 @@
       '413': { $ref: '../components/common.yaml#/responses/Error' }
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/notifications/test:
   post:
     summary: Queue a test notification to the caller's inbox and push subscriptions.
@@ -171,9 +175,9 @@
                 queued: { type: boolean }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
-      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/TooManyRequests' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/announcements:
   post:
     summary: Publish a product announcement to every user. Operators only; everyone else gets 404.
@@ -204,4 +208,4 @@
       '413': { $ref: '../components/common.yaml#/responses/Error' }
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }

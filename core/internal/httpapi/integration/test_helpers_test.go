@@ -95,6 +95,8 @@ func newHarnessWithScorer(t *testing.T, gh *config.GitHub, runner *scorer.Runner
 
 // contractRouter parses and validates the contract once per test binary; the router is read-only.
 var contractRouter = sync.OnceValues(func() (routers.Router, error) {
+	// kin-openapi does not check the uuid format by default; check the shape the server accepts.
+	openapi3.DefineStringFormatValidator("uuid", openapi3.NewRegexpFormatValidator(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`))
 	// v1.yaml indexes the per-domain files under paths/ and components/.
 	loader := openapi3.NewLoader()
 	loader.IsExternalRefsAllowed = true
@@ -121,10 +123,36 @@ func (h *harness) with(t *testing.T) *harness {
 	return &c
 }
 
-// do sends a request and validates the response against the OpenAPI contract.
+// do sends a request that the contract accepts and validates the response.
 func (h *harness) do(method, path, session string, body []byte, hdr map[string]string) *httptest.ResponseRecorder {
 	h.t.Helper()
-	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	return h.request(method, path, session, body, hdr, true)
+}
+
+// doInvalid sends a request that the contract rejects and still validates the response.
+func (h *harness) doInvalid(method, path, session string, body []byte, hdr map[string]string) *httptest.ResponseRecorder {
+	h.t.Helper()
+	return h.request(method, path, session, body, hdr, false)
+}
+
+// doRefused sends a request that the contract accepts but a server rule refuses, such as a
+// repeated or unknown query parameter, which OpenAPI 3.0 cannot express.
+func (h *harness) doRefused(method, path, session string, body []byte, hdr map[string]string) *httptest.ResponseRecorder {
+	h.t.Helper()
+	return h.request(method, path, session, body, hdr, true)
+}
+
+// sendInvalid sends a negative request: byContract says whether the contract itself rejects it.
+func (h *harness) sendInvalid(byContract bool) func(method, path, session string, body []byte, hdr map[string]string) *httptest.ResponseRecorder {
+	if byContract {
+		return h.doInvalid
+	}
+	return h.doRefused
+}
+
+func (h *harness) request(method, path, session string, body []byte, hdr map[string]string, validateRequest bool) *httptest.ResponseRecorder {
+	h.t.Helper()
+	req := httptest.NewRequestWithContext(h.t.Context(), method, path, bytes.NewReader(body))
 	if session != "" {
 		req.AddCookie(&http.Cookie{Name: "__Host-gitorgasm_session", Value: session})
 	}
@@ -138,30 +166,52 @@ func (h *harness) do(method, path, session string, body []byte, hdr map[string]s
 		}
 		req.Header.Set(k, v)
 	}
-	rec := httptest.NewRecorder()
-	h.srv.ServeHTTP(rec, req)
-
 	route, params, err := h.router.FindRoute(req)
 	if err != nil {
 		h.t.Fatalf("%s %s is not in the contract: %v", method, path, err)
 	}
-	// default would accept any status, so each returned status must be listed for the operation.
-	if route.Operation.Responses.Value(strconv.Itoa(rec.Code)) == nil {
-		h.t.Fatalf("%s %s returned %d, which its operation does not document\nbody: %s", method, path, rec.Code, rec.Body.String())
-	}
-	if rec.Code == http.StatusNotModified && rec.Body.Len() != 0 {
-		h.t.Fatalf("%s %s returned 304 with a body", method, path)
-	}
 	in := &openapi3filter.RequestValidationInput{
 		Request: req, PathParams: params, Route: route,
-		Options: &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
+		Options: &openapi3filter.Options{
+			AuthenticationFunc:                openapi3filter.NoopAuthenticationFunc,
+			SkipSettingDefaults:               true,
+			RejectWhenRequestBodyNotSpecified: true,
+		},
+	}
+	// An invalid request must fail the contract, so a test cannot label a valid one as invalid.
+	switch err := openapi3filter.ValidateRequest(req.Context(), in); {
+	case validateRequest && err != nil:
+		h.t.Fatalf("%s %s request violates the contract: %v", method, path, err)
+	case !validateRequest && err == nil:
+		h.t.Fatalf("%s %s is sent as invalid, but the contract accepts the request", method, path)
+	}
+
+	rec := httptest.NewRecorder()
+	h.srv.ServeHTTP(rec, req)
+
+	// default would accept any status, so each returned status must be listed for the operation.
+	response := route.Operation.Responses.Value(strconv.Itoa(rec.Code))
+	if response == nil {
+		h.t.Fatalf("%s %s returned %d, which its operation does not document\nbody: %s", method, path, rec.Code, rec.Body.String())
+	}
+	// kin-openapi skips 304 entirely.
+	if rec.Code == http.StatusNotModified {
+		if rec.Body.Len() != 0 {
+			h.t.Fatalf("%s %s returned 304 with a body", method, path)
+		}
+		for name, header := range response.Value.Headers {
+			if header.Value.Required && rec.Header().Get(name) == "" {
+				h.t.Fatalf("%s %s returned 304 without required header %s", method, path, name)
+			}
+		}
+		return rec
 	}
 	out := &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: in, Status: rec.Code, Header: rec.Header(),
 		Body:    io.NopCloser(bytes.NewReader(rec.Body.Bytes())),
 		Options: &openapi3filter.Options{IncludeResponseStatus: true},
 	}
-	if err := openapi3filter.ValidateResponse(context.Background(), out); err != nil {
+	if err := openapi3filter.ValidateResponse(req.Context(), out); err != nil {
 		h.t.Fatalf("%s %s response violates the contract: %v\nbody: %s", method, path, err, rec.Body.String())
 	}
 	return rec

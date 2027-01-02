@@ -54,8 +54,8 @@ func TestScoreBoardPagesViewsSearchAndPeriod(t *testing.T) {
 		t.Fatalf("past the end = %+v", past)
 	}
 	assertInvalidPages(h, base, alice)
-	for _, query := range []string{"view=people", "view=", "q=%00"} {
-		if rec := h.do("GET", base+"?"+query, alice, nil, nil); rec.Code != http.StatusBadRequest {
+	for query, byContract := range map[string]bool{"view=people": true, "view=": true, "q=%00": false} {
+		if rec := h.sendInvalid(byContract)("GET", base+"?"+query, alice, nil, nil); rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid %s = %d %s", query, rec.Code, rec.Body)
 		}
 	}
@@ -69,11 +69,14 @@ func TestScoreBoardPagesViewsSearchAndPeriod(t *testing.T) {
 	if rec.Code != http.StatusOK || len(custom.Data) != 1 || custom.Page.PerPage != 10 || custom.Period.Start == nil || !custom.Period.Start.Equal(start) {
 		t.Fatalf("custom query = %d %s", rec.Code, rec.Body)
 	}
-	if rec := h.do("POST", base+"/query?per_page=7", alice, body, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusBadRequest {
+	if rec := h.doInvalid("POST", base+"/query?per_page=7", alice, body, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid per_page on query = %d %s", rec.Code, rec.Body)
 	}
-	all := decode[pagedScores](t, h.do("POST", base+"/query", alice, []byte(`{"period":{"kind":"all"}}`), map[string]string{"Origin": appOrigin}))
-	if all.Period.Start != nil || all.Period.End != nil {
-		t.Fatalf("all-time period = %+v", all.Period)
+	for _, query := range []string{`{"period":{"kind":"all"}}`, `{"period":{"kind":"all","start":"2026-01-01T00:00:00Z"}}`} {
+		rec := h.do("POST", base+"/query", alice, []byte(query), map[string]string{"Origin": appOrigin})
+		all := decode[pagedScores](t, rec)
+		if rec.Code != http.StatusOK || all.Period.Start != nil || all.Period.End != nil {
+			t.Fatalf("all-time query %s = %d %s", query, rec.Code, rec.Body)
+		}
 	}
 }

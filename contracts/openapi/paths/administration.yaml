@@ -26,7 +26,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/users:
   parameters:
@@ -59,10 +59,10 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
-      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/TooManyRequests' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/teams:
   parameters:
@@ -85,7 +85,7 @@
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/members:
   parameters:
@@ -115,7 +115,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/invitations:
   parameters:
@@ -141,7 +141,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations:
   parameters:
@@ -167,7 +167,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
   post:
     operationId: submitAdministrationOperation
@@ -201,18 +201,14 @@
       '202':
         description: Queued/running receipt, including an idempotent active replay
         headers:
-          Location:
-            description: Relative URL of this actor's operation receipt
-            schema: { type: string }
+          Location: { $ref: '../components/common.yaml#/headers/Location' }
         content:
           application/json:
             schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
       '200':
         description: Idempotent replay of a completed or interrupted receipt
         headers:
-          Location:
-            description: Relative URL of this actor's operation receipt
-            schema: { type: string }
+          Location: { $ref: '../components/common.yaml#/headers/Location' }
         content:
           application/json:
             schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
@@ -224,10 +220,10 @@
       '413': { $ref: '../components/common.yaml#/responses/Error' }
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '422': { $ref: '../components/common.yaml#/responses/Error' }
-      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/TooManyRequests' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}:
   parameters:
@@ -255,7 +251,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/execute:
   parameters:
@@ -278,14 +274,14 @@
       '202':
         description: New or existing active execution
         headers:
-          Location: { schema: { type: string }, description: Relative v2 execution receipt URL. }
+          Location: { $ref: '../components/common.yaml#/headers/Location' }
         content:
           application/json:
             schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
       '200':
         description: Existing terminal execution
         headers:
-          Location: { schema: { type: string }, description: Relative v2 execution receipt URL. }
+          Location: { $ref: '../components/common.yaml#/headers/Location' }
         content:
           application/json:
             schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
@@ -294,9 +290,9 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
-      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/TooManyRequests' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/cancel:
   parameters:
@@ -323,7 +319,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/events:
   parameters:
@@ -351,7 +347,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/audit:
   parameters:
@@ -360,8 +356,9 @@
     operationId: listAdministrationAudit
     summary: Read owner-only tenant audit history with exact-action filtering
     description: |
-      Pages are ordered newest first and cover every actor's events of this installation,
-      optionally narrowed to one exact action. The caller's own receipts are the operations route.
+      Requires live organization Owner membership, but not App Members write. Pages cover
+      every actor's events in this installation, optionally narrowed to one exact action.
+      The default order is newest first. For the caller's own receipts, use the operations route.
       Historical null-tenant rows are not guessed into an organization. Metadata
       contains safe outcome facts, never administration usernames, payloads or tokens.
     parameters:
@@ -381,4 +378,4 @@
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }

@@ -22,16 +22,18 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '200':
         description: Stored scores
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/scores.yaml#/schemas/Scores' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/scores/query:
   post:
     summary: Score an organization with a time period, filters, and rules.
@@ -48,11 +50,11 @@
       signals before scoring. The teams board and `totals.teams` omit secret teams unless the
       caller is a member of the team or an organization owner. 429 `score_rate_limited` with
       `Retry-After` means this user or organization spent its allowance of new calculations;
-      a cached result is never charged. The body must be one `application/json` object
-      (415 otherwise) of at most 16 KiB (413 `request_too_large` otherwise); the same holds
-      for scores/export and saving a preset. 422 `period_too_large` means the period holds more
-      activity than one calculation can read or return; the same request fails the same way, so
-      choose a shorter period instead of retrying.
+      a cached result is never charged. Send `Content-Type: application/json` (415 otherwise)
+      and one valid JSON query object (400 otherwise), at most 16 KiB (413 `request_too_large`
+      otherwise). The same body rules apply to scores/export and saving a preset.
+      422 `period_too_large` means the period holds more activity than one calculation can read
+      or return; the same request fails the same way, so choose a shorter period instead of retrying.
     parameters:
       - { name: login, in: path, required: true, schema: { type: string } }
       - { $ref: '../components/scores.yaml#/parameters/ScoreView' }
@@ -81,9 +83,9 @@
       '413': { $ref: '../components/common.yaml#/responses/Error' }
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '422': { $ref: '../components/common.yaml#/responses/Error' }
-      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/TooManyRequests' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/scores/export:
   post:
     operationId: exportOrganizationScores
@@ -124,9 +126,9 @@
       '413': { $ref: '../components/common.yaml#/responses/Error' }
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '422': { $ref: '../components/common.yaml#/responses/Error' }
-      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/TooManyRequests' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/presets:
   get:
@@ -151,7 +153,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/scores/presets/{name}:
   put:
     summary: Save scoring options as a current live organization owner (at most 50 presets).
@@ -186,7 +188,7 @@
       '413': { $ref: '../components/common.yaml#/responses/Error' }
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
   delete:
     summary: Remove inactive saved scoring options as a current live organization owner.
     description: |
@@ -208,7 +210,7 @@
           application/json:
             schema: { $ref: '../components/common.yaml#/schemas/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/scores/presets/{name}/active:
   put:
     summary: Activate a scoring preset as a current live organization owner.
@@ -235,4 +237,4 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '500': { $ref: '../components/common.yaml#/responses/Error' }
-      '503': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }

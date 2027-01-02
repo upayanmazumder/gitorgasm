@@ -1,7 +1,9 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/getkin/kin-openapi/openapi3filter"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
@@ -89,6 +93,24 @@ func TestScoreCalculationsAreRateLimitedPerUser(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || decode[adminError](t, rec).Error.Code != "score_rate_limited" {
 		t.Fatalf("seventh calculation returned %d %s Retry-After %q, want 429 score_rate_limited", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 	}
+	t.Run("contract_requires_retry_after", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/organizations/acme/scores/query", nil)
+		route, params, err := h.router.FindRoute(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := rec.Header().Clone()
+		header.Del("Retry-After")
+		input := &openapi3filter.ResponseValidationInput{
+			RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
+			Status:                 rec.Code,
+			Header:                 header,
+			Body:                   io.NopCloser(bytes.NewReader(rec.Body.Bytes())),
+		}
+		if err := openapi3filter.ValidateResponse(t.Context(), input); err == nil || !strings.Contains(err.Error(), "Retry-After") {
+			t.Fatalf("contract accepted the rate-limit response without Retry-After: %v", err)
+		}
+	})
 	if got := calls().calculations; got != 6 {
 		t.Fatalf("scorer ran %d times, want 6: a refused request must not start a process", got)
 	}
