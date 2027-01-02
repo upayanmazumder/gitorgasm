@@ -50,6 +50,9 @@ func notFoundCode(kind string) string {
 		return "invitation_absent"
 	case administration.KindTeamCreate:
 		return "organization_not_found"
+	case administration.KindTeamMembership, administration.KindTeamMemberRemoval:
+		// A team membership path holds both the team and the user, and GitHub does not say which one it could not find.
+		return "team_or_user_not_found"
 	default:
 		return "user_not_found"
 	}

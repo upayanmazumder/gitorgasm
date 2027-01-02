@@ -120,6 +120,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - An administration result for a team or an invitation that GitHub cannot find names the team or
   the invitation, not a user. A team change that GitHub rejects as invalid no longer says the name
   conflicts with another team.
+- Adding a person to a team or removing them from it, when GitHub cannot find the team or the
+  person, now says that GitHub could not find the team or the user. Before, it said the user could
+  not be found.
 - A score query with a date you chose, and the same query that uses the latest data, each keep
   showing their last result while new scores are prepared. Before, one of them could say scores
   were not ready.
