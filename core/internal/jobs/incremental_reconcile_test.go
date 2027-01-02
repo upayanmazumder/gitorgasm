@@ -1,6 +1,7 @@
 package jobs_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -68,5 +69,48 @@ func TestReconcileQueuesADrainForAClaimableSourceWithoutAJob(t *testing.T) {
 	exec(`UPDATE river_job SET state = 'discarded', finalized_at = now() WHERE kind = 'ingest_incremental'`)
 	if got := reconcile(); got != 1 {
 		t.Fatalf("claimable source after a discard: %d drains, want 1", got)
+	}
+}
+
+// A wake booked far ahead for one backed-off source does not stand in for the drain that another, claimable source needs now.
+func TestReconcileQueuesADueDrainBehindAFarOffWake(t *testing.T) {
+	fx := newFailureFixture(t)
+	tw := rivertest.NewWorker(t, riverpgxv5.New(fx.worker), &river.Config{},
+		&maintenance.ReconcileWorker{Pool: fx.worker, Maintenance: storemaintenance.NewSystem(testdb.System(t, fx.pool))})
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := fx.pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile := func() {
+		t.Helper()
+		tx, err := fx.worker.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(t.Context()) }()
+		if _, err := tw.Work(t.Context(), t, tx, queue.Reconcile{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due := func() (n int) {
+		t.Helper()
+		if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'ingest_incremental'
+			AND state IN ('available', 'scheduled', 'retryable') AND scheduled_at <= now()`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	fx.markQueued(t)
+	// issue:5 backed off for a day and booked its wake; the drain that held issue:8 was discarded on its last attempt.
+	exec(`UPDATE contribution_dirty_sources SET retry_at = now() + interval '1 day' WHERE source_scope = 'issue:5'`)
+	exec(`INSERT INTO river_job (kind, queue, args, state, scheduled_at, max_attempts)
+		VALUES ('ingest_incremental', 'github', jsonb_build_object('installation_id', ` + fmt.Sprint(instID) + `::bigint), 'scheduled', now() + interval '1 day', 8)`)
+	exec(`INSERT INTO river_job (kind, queue, args, state, attempt, attempted_at, finalized_at, max_attempts)
+		VALUES ('ingest_incremental', 'github', jsonb_build_object('installation_id', ` + fmt.Sprint(instID) + `::bigint), 'discarded', 8, now(), now(), 8)`)
+	reconcile()
+	if got := due(); got != 1 {
+		t.Fatalf("claimable source behind a wake a day away: %d due drains, want 1", got)
 	}
 }

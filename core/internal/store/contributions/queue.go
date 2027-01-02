@@ -69,14 +69,16 @@ func HasClaimableDirtySource(ctx context.Context, q store.DBTX, installationID i
 	return queries.HasClaimableDirtySource(ctx, q, installationID)
 }
 
-// LiveIngestionJob reports a job of one kind that is queued or running for the installation.
+// LiveIngestionJob reports a job of one kind that is running or runnable now for the installation.
+// A scheduled or retryable job counts only once due and with an attempt left, so a far-off wake is not live.
 func LiveIngestionJob(ctx context.Context, q store.DBTX, installationID int64, kind, queueName string) (bool, error) {
 	var live bool
 	// sqlc cannot express: river_job tables are not in the migrations schema.
 	err := q.QueryRow(ctx, `SELECT EXISTS (
 		SELECT FROM river_job WHERE kind = $2 AND queue = $3
 		AND args @> jsonb_build_object('installation_id', $1::bigint)
-		AND state IN ('available', 'scheduled', 'retryable', 'running')
+		AND (state IN ('available', 'running')
+			OR (state IN ('scheduled', 'retryable') AND scheduled_at <= statement_timestamp() AND attempt < max_attempts))
 	)`, installationID, kind, queueName).Scan(&live)
 	return live, err
 }
