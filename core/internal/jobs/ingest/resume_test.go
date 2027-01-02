@@ -126,3 +126,46 @@ func TestBlockedRepositoriesResumeWithTheNextCoordinator(t *testing.T) {
 		t.Fatalf("queued coordinators after the pass = %v; want no new one", got)
 	}
 }
+
+// A resumed coordinator carries the time of an earlier block. Once that block clears and a repository is
+// collected, a new refusal resumes within minutes instead of waiting as long as the old block lasted.
+func TestNewBlockAfterAClearedOneResumesWithinMinutes(t *testing.T) {
+	f := newRepositoryFixture(t, models.Repository{ID: 30, Name: "repo", FullName: "org/repo"},
+		models.Repository{ID: 31, Name: "other", FullName: "org/other"})
+	f.dispatch(t, 501)
+	ok := repositoryTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/org/other" {
+			_, _ = io.WriteString(w, `{"id":31,"name":"other","full_name":"org/other"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `[]`)
+	})
+	job31 := f.job(t, 31)
+	if err := (&RepositoryWorker{Pool: f.worker, GitHub: ok, Now: time.Now}).Work(t.Context(), job31); err != nil {
+		t.Fatal(err)
+	}
+	var phase31 string
+	if err := f.owner.QueryRow(t.Context(), `SELECT phase FROM contribution_run_repositories WHERE run_id = $1 AND repository_id = 31`, f.run.ID).Scan(&phase31); err != nil || phase31 != models.PhaseDone {
+		t.Fatalf("repo 31 phase = %q, %v; want done (access works again under the resumed coordinator)", phase31, err)
+	}
+	tokenFails := repositoryTestGitHubTokens(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message":"A JSON web token could not be decoded"}`, http.StatusUnauthorized)
+	}, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `[]`) })
+	job30 := f.job(t, 30)
+	if err := (&RepositoryWorker{Pool: f.worker, GitHub: tokenFails, Now: time.Now}).Work(t.Context(), job30); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE kind = 'ingest_repository'`)
+	if _, blocked, _ := f.repositoryState(t); !blocked {
+		t.Fatal("repo 30 not blocked")
+	}
+	since := time.Now().Add(-5 * time.Hour).UTC().Round(time.Second) // the earlier, cleared block
+	if err := (&Worker{Pool: f.worker, Now: time.Now}).Work(t.Context(), &river.Job[queue.IngestContributions]{
+		JobRow: &rivertype.JobRow{ID: 501}, Args: queue.IngestContributions{InstallationID: 11, BlockedSince: &since}}); err != nil {
+		t.Fatal(err)
+	}
+	queued := f.queuedCoordinators(t)
+	if len(queued) != 1 || queued[0].After(time.Now().Add(5*time.Minute)) {
+		t.Fatalf("queued coordinators = %v; want one within minutes of the new refusal", queued)
+	}
+}

@@ -188,3 +188,21 @@ func (q *Queries) MarkRepositoryStatusFailure(ctx context.Context, db DBTX, arg 
 	err := row.Scan(&failing_secs)
 	return failing_secs, err
 }
+
+const runProgressedSince = `-- name: RunProgressedSince :one
+SELECT EXISTS (SELECT 1 FROM contribution_run_repositories
+	WHERE run_id = $1 AND checkpoint_at > $2::timestamptz)::boolean AS progressed
+`
+
+type RunProgressedSinceParams struct {
+	RunID int64
+	Since time.Time
+}
+
+// Reports whether any repository of the run moved its checkpoint after the given time.
+func (q *Queries) RunProgressedSince(ctx context.Context, db DBTX, arg RunProgressedSinceParams) (bool, error) {
+	row := db.QueryRow(ctx, runProgressedSince, arg.RunID, arg.Since)
+	var progressed bool
+	err := row.Scan(&progressed)
+	return progressed, err
+}

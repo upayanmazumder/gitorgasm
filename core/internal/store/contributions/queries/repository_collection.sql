@@ -45,3 +45,8 @@ FROM contribution_runs cr
 WHERE rr.run_id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND rr.river_job_id = sqlc.arg(job_id)::bigint
 AND cr.id = rr.run_id AND cr.installation_id = sqlc.arg(installation_id)
 RETURNING EXTRACT(EPOCH FROM statement_timestamp() - rr.failure_started_at)::double precision AS failing_secs;
+
+-- name: RunProgressedSince :one
+-- Reports whether any repository of the run moved its checkpoint after the given time.
+SELECT EXISTS (SELECT 1 FROM contribution_run_repositories
+	WHERE run_id = sqlc.arg(run_id) AND checkpoint_at > sqlc.arg(since)::timestamptz)::boolean AS progressed;

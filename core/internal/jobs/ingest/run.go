@@ -107,7 +107,7 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 			return err
 		}
 		if blocked {
-			return w.resumeLater(ctx, tx, client, id, blockedSince)
+			return w.resumeLater(ctx, tx, client, run, blockedSince)
 		}
 		if incomplete {
 			return nil
@@ -143,12 +143,20 @@ const resumeWaitLimit = 6 * time.Hour
 // installation failure, such as a refused token, holds every repository until it clears. So the first resume
 // waits for the repositories' cooldown, and each later one as long as the block has lasted, up to
 // resumeWaitLimit: a short block resumes within minutes, and a lasting one a few times a day until the run's
-// resume limit. blockedSince is when the coordinator that queued this one found the block, or nil.
-func (w *Worker) resumeLater(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, blockedSince *time.Time) error {
+// resume limit. blockedSince is when the coordinator that queued this one found the block, or nil. A
+// repository checkpoint after it shows that the block cleared, so this block counts from now.
+func (w *Worker) resumeLater(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], run *contributions.ContributionRun, blockedSince *time.Time) error {
+	id := run.InstallationID
 	now := w.Now()
 	since := now
 	if blockedSince != nil && blockedSince.Before(now) {
-		since = *blockedSince
+		progressed, err := contributions.RunProgressedSince(ctx, tx, run.ID, *blockedSince)
+		if err != nil {
+			return err
+		}
+		if !progressed {
+			since = *blockedSince
+		}
 	}
 	at := now.Add(min(max(contributions.RepositoryFailureCooldown, now.Sub(since)), resumeWaitLimit))
 	full := queue.IngestContributions{InstallationID: id, BlockedSince: &since}
