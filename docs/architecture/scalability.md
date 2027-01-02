@@ -36,7 +36,7 @@ Consequences:
 
 - River clients in several replicas coordinate through Postgres. Each job is claimed by one worker.
 - Per replica, the `default` and `github` queues each run up to `WORKER_CONCURRENCY` jobs (default 4).
-- One sync pass runs at a time per installation (session advisory lock). Duplicate triggers within one minute collapse into one job (`ByPeriod: time.Minute`).
+- One sync pass runs at a time per installation (session advisory lock). Triggers join a queued job that has not started yet; one that arrives during a pass queues one successor.
 - One periodic `reconcile_installations` job is scheduled by the River leader, not by every replica (**Assumption** from River's leader election for periodic jobs).
 
 Scaling rules:

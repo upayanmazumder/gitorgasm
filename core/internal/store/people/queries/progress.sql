@@ -10,11 +10,13 @@ WITH active AS MATERIALIZED (
 ), pruned AS (
 	DELETE FROM people_sync_runs r
 	USING active a
-	WHERE r.installation_id = a.github_id AND r.started_at < sqlc.arg(resume_cutoff)::timestamptz
+	WHERE r.installation_id = a.github_id
+		AND (r.started_at < sqlc.arg(resume_cutoff)::timestamptz OR r.id <= sqlc.arg(after_run)::bigint)
 ), existing AS MATERIALIZED (
 	SELECT r.id, r.installation_id, r.cursor, r.started_at FROM people_sync_runs r
 	JOIN active a ON a.github_id = r.installation_id
-	WHERE r.started_at >= sqlc.arg(resume_cutoff)::timestamptz ORDER BY r.id DESC LIMIT 1
+	WHERE r.started_at >= sqlc.arg(resume_cutoff)::timestamptz AND r.id > sqlc.arg(after_run)::bigint
+	ORDER BY r.id DESC LIMIT 1
 ), created AS (
 	INSERT INTO people_sync_runs (installation_id, cursor, started_at)
 	SELECT github_id, '{"resource":"teams","page_number":1}'::jsonb, sqlc.arg(at)::timestamptz FROM active
@@ -61,3 +63,6 @@ SET last_finished_at = EXCLUDED.last_finished_at, last_error_code = EXCLUDED.las
 -- name: DiscardRun :exec
 DELETE FROM people_sync_runs
 WHERE id = sqlc.arg(run_id)::bigint AND installation_id = sqlc.arg(installation_id)::bigint;
+
+-- name: LatestRunID :one
+SELECT COALESCE(max(id), 0)::bigint FROM people_sync_runs WHERE installation_id = sqlc.arg(installation_id)::bigint;

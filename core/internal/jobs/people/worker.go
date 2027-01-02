@@ -36,7 +36,7 @@ func (w *Worker) Timeout(*river.Job[queue.SyncPeople]) time.Duration { return pe
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.SyncPeople]) error {
 	id := job.Args.InstallationID
 	return execution.WithSessionLock(ctx, w.Pool, peopleLockKey, id, func(conn *pgxpool.Conn) error {
-		err := w.sync(ctx, conn, id)
+		err := w.sync(ctx, conn, id, job.Args.AfterRun)
 		var snooze *river.JobSnoozeError
 		if err == nil || errors.As(err, &snooze) {
 			return err
@@ -52,7 +52,8 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.SyncPeople]) err
 	})
 }
 
-func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) error {
+// sync does not resume a staged run at or before afterRun, because its pages may predate the request.
+func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id, afterRun int64) error {
 	var inst peoplestore.Installation
 	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		var err error
@@ -69,7 +70,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) error {
 	var run peoplestore.Run
 	err = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		var err error
-		run, err = peoplestore.StartRun(ctx, tx, id, started)
+		run, err = peoplestore.StartRun(ctx, tx, id, started, afterRun)
 		return err
 	})
 	if err != nil {
@@ -101,7 +102,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64) error {
 					if err := peoplestore.DiscardRun(ctx, tx, id, run.ID); err != nil {
 						return err
 					}
-					run, err = peoplestore.StartRun(ctx, tx, id, started)
+					run, err = peoplestore.StartRun(ctx, tx, id, started, afterRun)
 					return err
 				}); err != nil {
 					return fmt.Errorf("people sync: restart run: %w", err)

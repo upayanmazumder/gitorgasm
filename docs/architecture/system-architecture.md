@@ -143,7 +143,7 @@ Other job sources, all **Exists**:
 - `POST /v1/organizations/{login}/sync` enqueues a sync with an audit row (`httpapi/organization`).
 - Periodic `reconcile_installations` enqueues a sync per active installation (`internal/jobs/maintenance`).
 
-Job semantics (**Verified** in `internal/jobs`): sync dedupes per installation per 1-minute window and runs one pass at a time per installation (advisory lock). Rate limits snooze. 401, 403, and other 4xx cancel. Tombstones only after every page succeeds.
+Job semantics (**Verified** in `internal/jobs`): a sync request joins a queued pass that has not started yet, a request during a running pass queues one successor, and one pass runs at a time per installation (advisory lock). Rate limits snooze. 401, 403, and other 4xx cancel. Tombstones only after every page succeeds.
 
 ## 6. Exists vs Planned
 
