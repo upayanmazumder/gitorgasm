@@ -52,8 +52,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.SyncInstallation
 			}
 		}
 		// Direct calls without a River row (tests, recovery paths) count as non-final attempts.
+		attempt := 1
+		if job.JobRow != nil {
+			attempt = job.Attempt
+		}
 		lastAttempt := job.JobRow != nil && job.Attempt >= job.MaxAttempts
-		return w.sync(ctx, conn, job.Args.InstallationID, lastAttempt)
+		return w.sync(ctx, conn, job.Args.InstallationID, attempt, lastAttempt)
 	})
 }
 
@@ -75,7 +79,7 @@ func (w *Worker) refreshCovered(ctx context.Context, conn *pgxpool.Conn, id int6
 
 // sync runs one pass. lastAttempt lets a transient failure notify members only when River will not
 // retry it.
-func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAttempt bool) (result error) {
+func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt int, lastAttempt bool) (result error) {
 	started := time.Now().UTC()
 	if w.Now != nil {
 		started = w.Now().UTC()
@@ -152,7 +156,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAtt
 			// GitHub can count repositories it does not list; confirmRemovals keeps any it cannot rule out.
 			w.log().WarnContext(ctx, "repository list shorter than its total", "installation_id", id, "listed", seen)
 		}
-		keep, err = w.confirmRemovals(ctx, conn, id, client, started, &seen, &delta)
+		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta)
 	}
 	if err != nil {
 		code = execution.GitHubFailureCode(err)

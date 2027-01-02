@@ -8,9 +8,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks"
@@ -310,7 +313,14 @@ func TestSyncFinishesWhenListingStaysShortOfItsTotal(t *testing.T) {
 	}
 }
 
-func TestSyncKeepsRepositoryListingOmitsButLookupStillReports(t *testing.T) {
+// workAttempt runs one pass as River's given attempt of the job.
+func workAttempt(t *testing.T, w *sync.Worker, attempt int) error {
+	t.Helper()
+	row := &rivertype.JobRow{Attempt: attempt, MaxAttempts: 8}
+	return w.Work(t.Context(), &river.Job[queue.SyncInstallation]{JobRow: row, Args: queue.SyncInstallation{InstallationID: instID}})
+}
+
+func TestSyncSettlesRepositoryListingOmitsButLookupStillReports(t *testing.T) {
 	api, web, infra := listedRepo{100, "api"}, listedRepo{101, "web"}, listedRepo{200, "infra"}
 	f := &fakeGitHub{installedAt: map[string]int64{"acme/infra": instID}}
 	f.listing = func(int32, int) (string, bool) { return repoPage(t, 2, api, web), false }
@@ -318,28 +328,33 @@ func TestSyncKeepsRepositoryListingOmitsButLookupStillReports(t *testing.T) {
 	seedLive(t, pool, api, web, infra)
 	w := syncWorker(t, pool, gh)
 
-	// The first attempt keeps the repository and finishes, so follow-up work is not held back.
-	if err := work(t, w); err != nil {
-		t.Fatalf("a lookup and listing that disagree failed the pass: %v", err)
+	// Early attempts fail retryably and keep the repository, so a lagging listing can catch up.
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := workAttempt(t, w, attempt); err == nil {
+			t.Fatalf("attempt %d: a lookup and listing that disagree finished the pass", attempt)
+		}
+		if code := lastSyncError(t, pool); code != "github_unavailable" {
+			t.Fatalf("attempt %d: last_error_code = %q, want github_unavailable", attempt, code)
+		}
+		if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra,web" {
+			t.Fatalf("attempt %d: active repos = %v, want infra kept", attempt, got)
+		}
+	}
+	if n := followupJobs(t, pool); n != 0 {
+		t.Fatalf("a failed pass queued %d follow-up jobs", n)
+	}
+	// A later attempt lets the complete listing decide, so the repository does not stay for ever.
+	if err := workAttempt(t, w, 4); err != nil {
+		t.Fatalf("settling attempt: %v", err)
 	}
 	if code := lastSyncError(t, pool); code != "" {
 		t.Fatalf("last_error_code = %q, want none", code)
 	}
-	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra,web" {
-		t.Fatalf("active repos = %v, want infra kept", got)
-	}
-	if n := followupJobs(t, pool); n == 0 {
-		t.Fatal("the pass queued no follow-up work")
-	}
-	// Once the lookup agrees with the listing, the repository goes.
-	f.mu.Lock()
-	delete(f.installedAt, "acme/infra")
-	f.mu.Unlock()
-	if err := work(t, w); err != nil {
-		t.Fatalf("agreeing pass: %v", err)
-	}
 	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,web" {
 		t.Fatalf("active repos = %v, want api,web", got)
+	}
+	if n := followupJobs(t, pool); n == 0 {
+		t.Fatal("the settling pass queued no follow-up work")
 	}
 }
 

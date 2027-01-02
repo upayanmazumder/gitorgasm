@@ -19,10 +19,13 @@ import (
 // maxRemovalChecks bounds per-repository lookups; more candidates go straight to a second listing.
 const maxRemovalChecks = 30
 
+// removalSettleAttempt is the first attempt on which a complete listing overrules a lookup that still reports a repository.
+const removalSettleAttempt = 4
+
 // confirmRemovals checks each repository the pass did not list and returns the ones it must keep.
 // Offset pages can skip a repository that is still installed, so a candidate GitHub does not
 // confirm as gone is looked up by ID in a fresh listing and stored if it is there.
-func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, seen *int, delta *tenancy.RepositorySyncDelta) ([]int64, error) {
+func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, attempt int, seen *int, delta *tenancy.RepositorySyncDelta) ([]int64, error) {
 	var candidates []tenancy.UnseenRepository
 	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		var err error
@@ -80,8 +83,8 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 		return nil, err
 	}
 	// GitHub's documentation does not say what the lookup returns for a repository deselected from an
-	// installation. A repository the lookup still reports here but a complete listing omits is kept,
-	// and the next pass checks it again; failing the pass would hold back its follow-ups.
+	// installation. A repository the lookup still reports but a complete listing omits fails the first
+	// attempts, so a lagging listing can catch up; from removalSettleAttempt on the listing decides.
 	// A short listing keeps only repositories the lookup reports; any other unlisted one fails the pass.
 	var keep []int64
 	disagree, unconfirmed := 0, 0
@@ -93,7 +96,6 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 		case reported && !complete:
 			keep = append(keep, candidate)
 		case reported:
-			keep = append(keep, candidate)
 			disagree++
 		case !complete:
 			unconfirmed++
@@ -104,7 +106,10 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 		return nil, &github.APIError{Operation: "confirm repository removals", Kind: github.KindTransient, Message: "repository list shorter than its total"}
 	}
 	if disagree > 0 {
-		w.log().WarnContext(ctx, "repository lookup and listing disagree", "installation_id", id, "kept", disagree)
+		w.log().WarnContext(ctx, "repository lookup and listing disagree", "installation_id", id, "repositories", disagree, "attempt", attempt)
+		if attempt < removalSettleAttempt {
+			return nil, &github.APIError{Operation: "confirm repository removals", Kind: github.KindTransient, Message: "repository lookup and listing disagree"}
+		}
 	}
 	if len(keep) > 0 {
 		w.log().WarnContext(ctx, "repository sync kept unconfirmed removals", "installation_id", id, "kept", len(keep))
