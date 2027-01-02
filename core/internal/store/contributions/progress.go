@@ -27,14 +27,18 @@ const (
 
 // forkFacts are a repository's fork compare inputs, read by the same queries as its history floor.
 type forkFacts struct {
-	compare                                bool
+	compare, own                           bool
 	parent, parentBranch, branch, ownerKey string
 }
 
 func (f forkFacts) apply(w *models.ContributionWindow) {
 	parentOwner, _, _ := strings.Cut(f.parent, "/")
-	if f.compare && parentOwner != "" {
+	switch {
+	case f.compare && parentOwner != "":
 		w.ForkCompare = &models.ForkCompare{Base: parentOwner + ":" + f.parentBranch, Head: f.ownerKey + ":" + f.branch}
+	case f.own && parentOwner != "" && f.branch != "":
+		// A parent the installation cannot read cannot be compared, so only the fork's own merged pull requests count.
+		w.ForkOwnCommits = &models.ForkOwnCommits{ParentOwner: parentOwner, Branch: f.branch}
 	}
 }
 
@@ -134,7 +138,7 @@ func ClaimRunRepository(ctx context.Context, q store.DBTX, run *ContributionRun,
 	r.Window.CommitsSince, r.Window.ActivitySince, r.Window.HistoryFloor = row.CommitsSince, row.ActivitySince, row.HistoryFloor
 	r.Cursor = models.ContributionCursor{Phase: row.Phase, Next: row.NextUrl, ItemID: row.ItemID,
 		NestedStep: row.NestedStep, NestedURL: row.NestedUrl, NestedState: row.NestedState}
-	forkFacts{compare: row.ForkCompare, parent: row.ParentFullName, parentBranch: row.ParentDefaultBranch,
+	forkFacts{compare: row.ForkCompare, own: row.ForkOwnCommits, parent: row.ParentFullName, parentBranch: row.ParentDefaultBranch,
 		branch: row.DefaultBranch, ownerKey: row.OwnerKey}.apply(&r.Window)
 	return r, err
 }
@@ -145,6 +149,11 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 	installationID, err := queries.LockRunRepository(ctx, tx, contributionsdb.LockRunRepositoryParams{RunID: runID, RepositoryID: repositoryID})
 	if err != nil {
 		return err
+	}
+	if page.ResetCommits {
+		if err := queries.DeleteStagedCommits(ctx, tx, contributionsdb.DeleteStagedCommitsParams{RunID: runID, RepositoryID: repositoryID}); err != nil {
+			return err
+		}
 	}
 	for _, scope := range page.KeptScopes {
 		if !keptScope(scope) {
@@ -199,7 +208,7 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 		}
 	}
 	for _, scope := range page.UnlistedIssues {
-		if !keptScope(scope) {
+		if !issueScope(scope) {
 			return fmt.Errorf("contributions: cannot list scope %q as an unlisted issue", scope)
 		}
 	}
@@ -224,8 +233,13 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 		UnlistedIssues: page.UnlistedIssues})
 }
 
-// keptScope accepts only an issue source, the one kind a pass keeps.
+// keptScope accepts an issue source and a repository's commits, the kinds a pass keeps.
 func keptScope(scope string) bool {
+	return scope == "commits" || issueScope(scope)
+}
+
+// issueScope accepts only an issue source.
+func issueScope(scope string) bool {
 	ref, ok := strings.CutPrefix(scope, "issue:")
 	n, err := strconv.ParseInt(ref, 10, 64)
 	return ok && err == nil && n > 0 && strconv.FormatInt(n, 10) == ref

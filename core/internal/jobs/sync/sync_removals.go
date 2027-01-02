@@ -44,7 +44,7 @@ const unlistedKeepWindow = 24 * time.Hour
 // confirmRemovals checks each repository the pass did not list and returns the ones it must keep.
 // Offset pages can skip a repository that is still installed, so a candidate GitHub does not
 // confirm as gone is looked up by ID in a fresh listing and stored if it is there.
-func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, attempt int, seen *int, delta *tenancy.RepositorySyncDelta, checks *moveChecks) ([]int64, error) {
+func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, attempt int, seen *int, delta *tenancy.RepositorySyncDelta, checks *moveChecks, lookups *parentLookups) ([]int64, error) {
 	var candidates []tenancy.UnseenRepository
 	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		var err error
@@ -87,7 +87,7 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 		if len(matched) == 0 {
 			return nil
 		}
-		return w.persistPage(ctx, conn, id, client, started, seen, delta, checks, matched)
+		return w.persistPage(ctx, conn, id, client, started, seen, delta, checks, lookups, matched)
 	})
 	if err != nil {
 		return nil, err

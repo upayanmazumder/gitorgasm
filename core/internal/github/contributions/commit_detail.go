@@ -45,10 +45,15 @@ func (p *contributionPass) collectCommitDetail(ctx context.Context, commit model
 		return false, invalidf("github commits: invalid immutable statistics")
 	}
 	p.cache[commit.SHA] = detail
-	if answered && (fact.Merged || fact.Complete) {
+	// A fork that counts only its own pull requests needs one of them, not any merged one, to end the list early.
+	decided := fact.Merged
+	if p.window.ForkOwnCommits != nil {
+		decided = fact.Own
+	}
+	if answered && (decided || fact.Complete) {
 		// One checkpoint carries the event and any new statistics. A merged pull request
 		// ends the REST list early because no later page can change the flag.
-		if err := p.finishCommit(commit, detail, fact.Merged, details, since); err != nil {
+		if err := p.finishCommit(commit, detail, fact.Merged, fact.Own, details, since); err != nil {
 			return false, err
 		}
 		commitAssociationGraphQL.Inc()

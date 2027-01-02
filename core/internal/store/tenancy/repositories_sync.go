@@ -148,30 +148,34 @@ func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int6
 	return delta, err
 }
 
-// ForkWithoutParent is a fork whose parent repository has not been looked up yet.
-type ForkWithoutParent struct {
+// Fork is a stored fork; Resolved means its parent was looked up before.
+type Fork struct {
 	ID       int64
 	FullName string
+	Resolved bool
 }
 
-// ForksWithoutParent returns the forks among ids whose parent was never resolved.
-func ForksWithoutParent(ctx context.Context, q store.DBTX, installationID int64, ids []int64) ([]ForkWithoutParent, error) {
-	rows, err := queries.ListForksWithoutParent(ctx, q, tenancydb.ListForksWithoutParentParams{InstallationID: installationID, Ids: ids})
+// Forks returns the stored forks among ids.
+func Forks(ctx context.Context, q store.DBTX, installationID int64, ids []int64) ([]Fork, error) {
+	rows, err := queries.ListForks(ctx, q, tenancydb.ListForksParams{InstallationID: installationID, Ids: ids})
 	if err != nil {
 		return nil, err
 	}
-	forks := make([]ForkWithoutParent, len(rows))
+	forks := make([]Fork, len(rows))
 	for i, row := range rows {
-		forks[i] = ForkWithoutParent{ID: row.GithubID, FullName: row.FullName}
+		forks[i] = Fork{ID: row.GithubID, FullName: row.FullName, Resolved: row.Resolved}
 	}
 	return forks, nil
 }
 
-// SetRepositoryParent records a fork's parent; an empty parentFullName means no accessible parent.
-func SetRepositoryParent(ctx context.Context, q store.DBTX, installationID, repoID int64, parentFullName, parentDefaultBranch string) error {
-	return queries.SetRepositoryParent(ctx, q, tenancydb.SetRepositoryParentParams{
+// SetRepositoryParent records a fork's parent and reports whether the stored name or branch changed. An empty
+// parentFullName means no parent could be looked up; a parent with an empty parentDefaultBranch is one the
+// installation cannot read, stored as an empty branch rather than NULL so that an earlier release still compares.
+func SetRepositoryParent(ctx context.Context, q store.DBTX, installationID, repoID int64, parentFullName, parentDefaultBranch string) (bool, error) {
+	n, err := queries.SetRepositoryParent(ctx, q, tenancydb.SetRepositoryParentParams{
 		InstallationID: installationID, RepositoryID: repoID, ParentFullName: parentFullName, ParentDefaultBranch: parentDefaultBranch,
 	})
+	return n > 0, err
 }
 
 // UnseenRepository is a live repository that the current pass has not listed.

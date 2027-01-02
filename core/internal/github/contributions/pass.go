@@ -21,6 +21,7 @@ type nestedState struct {
 	HasLinkedIssue bool                             `json:"has_linked_issue,omitempty"`
 	HasLinkedPR    bool                             `json:"has_linked_pr,omitempty"`
 	Merged         bool                             `json:"merged,omitempty"`
+	Own            bool                             `json:"own,omitempty"`
 	RefreshCommits bool                             `json:"refresh_commits,omitempty"`
 	CommitRefresh  bool                             `json:"commit_refresh,omitempty"`
 	// IssueInventory marks the issue phase's complete listing; UnseenIssues are the stored issues it has not listed yet.

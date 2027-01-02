@@ -34,7 +34,9 @@ type Repository struct {
 type RepositoryParent struct {
 	FullName      string `json:"full_name"`
 	DefaultBranch string `json:"default_branch"`
-	Owner         struct {
+	// Private parents need their own repos/get, since only one the installation can read can be compared.
+	Private bool `json:"private"`
+	Owner   struct {
 		Login string `json:"login"`
 	} `json:"owner"`
 }

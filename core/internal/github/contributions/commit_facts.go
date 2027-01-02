@@ -26,6 +26,7 @@ const commitFactsAssociations = 10
 type commitFacts struct {
 	Detail   models.ContributionCommitDetail
 	Merged   bool // some associated PR has mergedAt before window.Until
+	Own      bool // some associated PR is a merged pull request of the fork itself, see ForkOwnCommits
 	Complete bool // association list fully read: nodes were returned and no further page follows
 }
 
@@ -40,8 +41,16 @@ type graphQLCommit struct {
 		} `json:"pageInfo"`
 		// Nullable in the schema. Nil means the list was not read, which differs from an empty list.
 		Nodes []*struct {
-			Number   int64      `json:"number"`
-			MergedAt *time.Time `json:"mergedAt"`
+			Number         int64      `json:"number"`
+			MergedAt       *time.Time `json:"mergedAt"`
+			BaseRepository *struct {
+				DatabaseID int64 `json:"databaseId"`
+			} `json:"baseRepository"`
+			BaseRefName         string `json:"baseRefName"`
+			IsCrossRepository   bool   `json:"isCrossRepository"`
+			HeadRepositoryOwner *struct {
+				Login string `json:"login"`
+			} `json:"headRepositoryOwner"`
 		} `json:"nodes"`
 	} `json:"associatedPullRequests"`
 }
@@ -89,8 +98,15 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 	var data struct {
 		Repository map[string]*graphQLCommit `json:"repository"`
 	}
+	own := p.window.ForkOwnCommits != nil
+	ignore := missingCommitAlias
+	if own {
+		ignore = func(errType string, path []any) bool {
+			return missingCommitAlias(errType, path) || hiddenPullSide(errType, path)
+		}
+	}
 	// A missing object fails only its own alias; that commit falls back to REST below.
-	if err := p.api.QueryPartial(ctx, commitFactsOperation, commitFactsQuery(len(shas)), variables, &data, missingCommitAlias); err != nil {
+	if err := p.api.QueryPartial(ctx, commitFactsOperation, commitFactsQuery(len(shas), own), variables, &data, ignore); err != nil {
 		return err
 	}
 	if data.Repository == nil {
@@ -102,7 +118,7 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 			*node.Additions < 0 || *node.Deletions < 0 || node.AssociatedPullRequests == nil {
 			continue // Incomplete answers use REST for this commit only.
 		}
-		merged := false
+		merged, own := false, false
 		// A null nodes list was never read, even when no further page follows.
 		complete := node.AssociatedPullRequests.Nodes != nil && !node.AssociatedPullRequests.PageInfo.HasNextPage
 		for _, pull := range node.AssociatedPullRequests.Nodes {
@@ -112,14 +128,34 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 				continue
 			}
 			merged = merged || (pull.MergedAt != nil && pull.MergedAt.Before(p.window.Until))
+			baseID, headOwner := int64(0), ""
+			if pull.BaseRepository != nil {
+				baseID = pull.BaseRepository.DatabaseID
+			}
+			if pull.HeadRepositoryOwner != nil {
+				headOwner = pull.HeadRepositoryOwner.Login
+			}
+			own = own || p.ownPull(pull.MergedAt, baseID, pull.BaseRefName, !pull.IsCrossRepository, headOwner)
 		}
 		p.facts[sha] = commitFacts{
 			Detail:   models.ContributionCommitDetail{SHA: sha, Additions: *node.Additions, Deletions: *node.Deletions},
 			Merged:   merged,
+			Own:      own,
 			Complete: complete,
 		}
 	}
 	return nil
+}
+
+// ownPull reports whether a pull request brought its commits into a fork whose parent cannot be read: it merged
+// before the window's end into the fork's default branch, from the fork itself or from a known owner other than the
+// parent's. A pull request of the parent's owner may carry the parent's own commits, so it never counts.
+func (p *contributionPass) ownPull(mergedAt *time.Time, baseRepositoryID int64, baseRef string, sameRepository bool, headOwner string) bool {
+	own := p.window.ForkOwnCommits
+	if own == nil || mergedAt == nil || !mergedAt.Before(p.window.Until) || baseRepositoryID != p.repoID || baseRef != own.Branch {
+		return false
+	}
+	return sameRepository || (headOwner != "" && !strings.EqualFold(headOwner, own.ParentOwner))
 }
 
 // missingCommitAlias matches a NOT_FOUND error on exactly one aliased commit, path ["repository", "cN"].
@@ -131,9 +167,28 @@ func missingCommitAlias(errType string, path []any) bool {
 	return ok && len(alias) > 1 && alias[0] == 'c'
 }
 
+// hiddenPullSide matches a refused or missing base repository or head owner of one associated pull request, path
+// ["repository", "cN", "associatedPullRequests", "nodes", i, field]. The field reads as null, which never counts.
+func hiddenPullSide(errType string, path []any) bool {
+	if (errType != "FORBIDDEN" && errType != "NOT_FOUND") || len(path) != 6 || path[0] != "repository" ||
+		path[2] != "associatedPullRequests" || path[3] != "nodes" {
+		return false
+	}
+	alias, ok := path[1].(string)
+	if _, index := path[4].(float64); !ok || len(alias) < 2 || alias[0] != 'c' || !index {
+		return false
+	}
+	return path[5] == "baseRepository" || path[5] == "headRepositoryOwner"
+}
+
 // commitFactsQuery selects the same immutable statistics and merged associations as repos/get-commit and
-// repos/list-pull-requests-associated-with-commit. Fields are verified against the public GraphQL schema on docs.github.com.
-func commitFactsQuery(count int) string {
+// repos/list-pull-requests-associated-with-commit. For a fork that counts only its own pull requests it also selects
+// where each pull request came from and went to. Fields are verified against the public GraphQL schema on docs.github.com.
+func commitFactsQuery(count int, own bool) string {
+	pull := "number mergedAt"
+	if own {
+		pull += " baseRepository { databaseId } baseRefName isCrossRepository headRepositoryOwner { login }"
+	}
 	var b strings.Builder
 	b.WriteString("query CommitFacts($owner: String!, $name: String!")
 	for i := range count {
@@ -142,7 +197,7 @@ func commitFactsQuery(count int) string {
 	b.WriteString(") { repository(owner: $owner, name: $name) {")
 	for i := range count {
 		fmt.Fprintf(&b, " c%[1]d: object(oid: $c%[1]d) { ... on Commit { oid additions deletions"+
-			" associatedPullRequests(first: %[2]d) { pageInfo { hasNextPage } nodes { number mergedAt } } } }", i, commitFactsAssociations)
+			" associatedPullRequests(first: %[2]d) { pageInfo { hasNextPage } nodes { %[3]s } } } }", i, commitFactsAssociations, pull)
 	}
 	b.WriteString(" } }")
 	return b.String()
