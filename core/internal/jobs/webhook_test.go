@@ -164,3 +164,67 @@ func TestAuthorizationRevocationCompletesWithItsDelivery(t *testing.T) {
 		t.Fatalf("replayed delivery left %d sessions, want 1", sessions)
 	}
 }
+
+// A revocation that fails once and runs again after the user signed in again ends only the session
+// from before the delivery arrived and keeps the new one.
+func TestLateRevocationRetryKeepsSignInAfterTheDelivery(t *testing.T) {
+	pool, gh := setup(t, &fakeGitHub{})
+	ctx := t.Context()
+	system := identity.NewSystem(testdb.System(t, pool))
+	jobs, err := queue.NewInsertClient(testdb.Worker(t, pool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(hash string) {
+		t.Helper()
+		readAt, err := system.Now(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, nil, readAt, nil, "request", jobs, func(int64) identity.NewSession {
+			return identity.NewSession{IDHash: secure.Hash(hash), KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := func(hash string) bool {
+		t.Helper()
+		var found bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions WHERE id_hash = $1)`, secure.Hash(hash)).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	signIn("before")
+	if _, err := webhooks.InsertWebhookDelivery(ctx, pool, webhooks.WebhookDelivery{DeliveryID: "d-revoke", Event: "github_app_authorization", Payload: []byte(`{"action":"revoked","sender":{"id":7}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	w := &webhook.Worker{Pool: testdb.Worker(t, pool), Deliveries: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh}
+	work := func() error {
+		return w.Work(ctx, &river.Job[queue.ProcessWebhook]{Args: queue.ProcessWebhook{DeliveryID: "d-revoke"}})
+	}
+	// The first attempt fails at completion and rolls back.
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION fail_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'completion failed'; END $$;
+		CREATE TRIGGER fail_completion BEFORE UPDATE ON webhook_deliveries FOR EACH ROW
+		WHEN (NEW.processed_at IS NOT NULL) EXECUTE FUNCTION fail_completion()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(); err == nil {
+		t.Fatal("work succeeded although completion failed")
+	}
+	if !live("before") {
+		t.Fatal("the failed attempt ended the session")
+	}
+	if _, err := pool.Exec(ctx, `DROP TRIGGER fail_completion ON webhook_deliveries`); err != nil {
+		t.Fatal(err)
+	}
+	// The user authorizes again before the retry.
+	signIn("after")
+	if err := work(); err != nil {
+		t.Fatal(err)
+	}
+	if live("before") || !live("after") {
+		t.Fatalf("after the retry: session from before the delivery live=%v, new session live=%v; want false, true", live("before"), live("after"))
+	}
+}
