@@ -30,7 +30,7 @@ type ScoringState struct {
 	// QuarantinedSources wait for a new delivery; their data is missing, which IngestionFailed reports.
 	QuarantinedSources int64 `json:"quarantined_sources"`
 	// DeferredSources back off after failures. Those that wait after a read failure keep PendingWork set until their retry;
-	// parked ones (not shown or not confirmed on GitHub, see GetScoringState) do not.
+	// parked ones (waiting for a change on GitHub, see the codes in GetScoringState) do not.
 	DeferredSources   int64      `json:"deferred_sources"`
 	NextRetryAt       *time.Time `json:"next_retry_at"`
 	InputProvisional  bool       `json:"-"`

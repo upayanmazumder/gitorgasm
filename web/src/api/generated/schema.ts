@@ -2632,7 +2632,7 @@ export interface components {
             quarantined_sources?: number;
             /**
              * Format: int64
-             * @description Changed objects that failed and wait for a later retry. An object that waits after a read failure keeps pending_work true. An object parked because GitHub does not show it, or because its place on GitHub could not be confirmed, does not.
+             * @description Changed objects that failed and wait for a later retry. An object that waits after a read failure keeps pending_work true. An object parked until GitHub shows a change, for example one GitHub does not show, one whose place could not be confirmed or one whose issues are turned off, does not.
              */
             deferred_sources?: number;
             /**
@@ -2767,7 +2767,7 @@ export interface components {
             quarantined_sources?: number;
             /**
              * Format: int64
-             * @description Changed objects that failed and wait for a later retry. An object that waits after a read failure keeps pending_work true. An object parked because GitHub does not show it, or because its place on GitHub could not be confirmed, does not.
+             * @description Changed objects that failed and wait for a later retry. An object that waits after a read failure keeps pending_work true. An object parked until GitHub shows a change, for example one GitHub does not show, one whose place could not be confirmed or one whose issues are turned off, does not.
              */
             deferred_sources?: number;
             /**
