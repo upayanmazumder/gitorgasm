@@ -223,7 +223,7 @@ func TestIncrementalSuccessfulRetryClearsOnlyItsOwnFailure(t *testing.T) {
 	}
 }
 
-// A source that GitHub cannot show or whose deletion it did not confirm keeps its events and its retry, but while it waits it is not pending work,
+// A source that GitHub cannot show, or whose deletion it did not confirm or has yet to repeat, keeps its events and its retry, but while it waits it is not pending work,
 // so the scores turn fresh and ingestion completes; once its retry is due it counts again.
 func TestParkedMissingSourceDoesNotKeepScoresPending(t *testing.T) {
 	fx := newFailureFixture(t)
@@ -244,7 +244,7 @@ func TestParkedMissingSourceDoesNotKeepScoresPending(t *testing.T) {
 	if _, err := fx.pool.Exec(ctx, `UPDATE scoring_state SET last_failed_at = NULL, last_ingested_at = now()`); err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []string{"github_not_found", "comment_parent_unverified", "issue_repository_unverified", "issues_disabled", "gone_unconfirmed"} {
+	for _, code := range []string{"github_not_found", "comment_parent_unverified", "issue_repository_unverified", "issues_disabled", "gone_unconfirmed", "gone_pending"} {
 		if _, err := fx.pool.Exec(ctx, `UPDATE contribution_dirty_sources SET last_error_code = $1 WHERE source_scope = 'issue:5'`, code); err != nil {
 			t.Fatal(err)
 		}
@@ -260,8 +260,8 @@ func TestParkedMissingSourceDoesNotKeepScoresPending(t *testing.T) {
 			t.Fatalf("%s: ingestion %+v, want complete", code, got)
 		}
 	}
-	// Any other backed-off failure stays pending work, and so does a 410 that waits an hour for its repeat.
-	for _, code := range []string{"github_unavailable", "gone_pending"} {
+	// Any other backed-off failure stays pending work.
+	for _, code := range []string{"github_unavailable"} {
 		if _, err := fx.pool.Exec(ctx, `UPDATE contribution_dirty_sources SET last_error_code = $1 WHERE source_scope = 'issue:5'`, code); err != nil {
 			t.Fatal(err)
 		}

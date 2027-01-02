@@ -157,7 +157,7 @@ CROSS JOIN LATERAL (
 	FROM (
 		-- A parked source keeps its events and waits for a retry: GitHub did not show it, confirm its repository or confirm its deletion.
 		SELECT ds.quarantined_at, ds.retry_at, ds.quarantined_at IS NULL AND ds.attempts > 0 AND ds.retry_at > now()
-			AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed') AS parked
+			AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending') AS parked
 		FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id
 			AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
 		WHERE ds.installation_id = t.github_id

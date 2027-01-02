@@ -83,7 +83,7 @@ LEFT JOIN scoring_state state ON state.installation_id = i.github_id
 CROSS JOIN LATERAL (
 	-- A quarantined source is not runnable work, but its data is incomplete; a backed-off source stays pending unless parked (missing, unverified or not confirmed deleted on GitHub).
 	SELECT count(*) FILTER (WHERE ds.quarantined_at IS NULL AND NOT (ds.attempts > 0 AND ds.retry_at > now()
-		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed')))::bigint AS unresolved,
+		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending')))::bigint AS unresolved,
 		count(*) FILTER (WHERE ds.quarantined_at IS NOT NULL)::bigint AS quarantined,
 		count(*) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now())::bigint AS deferred,
 		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
@@ -108,7 +108,7 @@ LEFT JOIN scoring_state state ON state.installation_id = i.github_id
 CROSS JOIN LATERAL (
 	-- A quarantined source is not runnable work, but its data is incomplete; a backed-off source stays pending unless parked (missing, unverified or not confirmed deleted on GitHub).
 	SELECT count(*) FILTER (WHERE ds.quarantined_at IS NULL AND NOT (ds.attempts > 0 AND ds.retry_at > now()
-		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed')))::bigint AS unresolved,
+		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending')))::bigint AS unresolved,
 		count(*) FILTER (WHERE ds.quarantined_at IS NOT NULL)::bigint AS quarantined,
 		count(*) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now())::bigint AS deferred,
 		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
