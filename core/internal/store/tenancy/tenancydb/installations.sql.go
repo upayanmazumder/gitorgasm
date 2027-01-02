@@ -218,7 +218,7 @@ WITH account AS (
 		$7::jsonb, $8::timestamptz, $9::jsonb FROM account
 	ON CONFLICT (github_id) DO UPDATE
 	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
-	       permissions = EXCLUDED.permissions, suspended_at = coalesce(installations.suspended_at, EXCLUDED.suspended_at),
+	       permissions = EXCLUDED.permissions, suspended_at = greatest(installations.suspended_at, EXCLUDED.suspended_at),
 	       events = EXCLUDED.events, updated_at = now()
 	RETURNING github_id
 )
@@ -242,7 +242,7 @@ type PublishGrantedInstallationParams struct {
 	Events              json.RawMessage
 }
 
-// A grant check is not authoritative for lifecycle: it keeps a tombstone and may only add a suspension.
+// A grant check is not authoritative for lifecycle: it keeps a tombstone and may only add or advance a suspension.
 func (q *Queries) PublishGrantedInstallation(ctx context.Context, db DBTX, arg PublishGrantedInstallationParams) error {
 	_, err := db.Exec(ctx, publishGrantedInstallation,
 		arg.AccountID,
@@ -273,7 +273,7 @@ WITH account AS (
 	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
 	       permissions = EXCLUDED.permissions, events = EXCLUDED.events, updated_at = now(),
 	       suspended_at = CASE WHEN installations.suspended_at IS NOT DISTINCT FROM $10::timestamptz
-	           THEN EXCLUDED.suspended_at ELSE coalesce(installations.suspended_at, EXCLUDED.suspended_at) END,
+	           THEN EXCLUDED.suspended_at ELSE greatest(installations.suspended_at, EXCLUDED.suspended_at) END,
 	       deleted_at = CASE WHEN installations.deleted_at IS NOT DISTINCT FROM $11::timestamptz
 	           THEN NULL ELSE installations.deleted_at END
 	RETURNING github_id
@@ -300,7 +300,7 @@ type RefreshSyncedInstallationParams struct {
 	SeenDeletedAt       *time.Time
 }
 
-// A sync only lifts the removal and suspension it saw before its GitHub read; a newer one stays, and a read may only add a suspension.
+// A sync only lifts the removal and suspension it saw before its GitHub read; a newer one stays, and the later of two suspensions wins.
 func (q *Queries) RefreshSyncedInstallation(ctx context.Context, db DBTX, arg RefreshSyncedInstallationParams) error {
 	_, err := db.Exec(ctx, refreshSyncedInstallation,
 		arg.AccountID,

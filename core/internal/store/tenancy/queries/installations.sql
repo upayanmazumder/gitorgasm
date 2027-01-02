@@ -23,7 +23,7 @@ ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
 	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
 
 -- name: PublishGrantedInstallation :exec
--- A grant check is not authoritative for lifecycle: it keeps a tombstone and may only add a suspension.
+-- A grant check is not authoritative for lifecycle: it keeps a tombstone and may only add or advance a suspension.
 WITH account AS (
 	INSERT INTO accounts (github_id, login, type, avatar_url)
 	VALUES (sqlc.arg(account_id)::bigint, sqlc.arg(login)::text, sqlc.arg(account_type)::text, sqlc.arg(avatar_url)::text)
@@ -36,7 +36,7 @@ WITH account AS (
 		sqlc.arg(permissions)::jsonb, sqlc.narg(suspended_at)::timestamptz, sqlc.arg(events)::jsonb FROM account
 	ON CONFLICT (github_id) DO UPDATE
 	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
-	       permissions = EXCLUDED.permissions, suspended_at = coalesce(installations.suspended_at, EXCLUDED.suspended_at),
+	       permissions = EXCLUDED.permissions, suspended_at = greatest(installations.suspended_at, EXCLUDED.suspended_at),
 	       events = EXCLUDED.events, updated_at = now()
 	RETURNING github_id
 )
@@ -48,7 +48,7 @@ ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
 	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
 
 -- name: RefreshSyncedInstallation :exec
--- A sync only lifts the removal and suspension it saw before its GitHub read; a newer one stays, and a read may only add a suspension.
+-- A sync only lifts the removal and suspension it saw before its GitHub read; a newer one stays, and the later of two suspensions wins.
 WITH account AS (
 	INSERT INTO accounts (github_id, login, type, avatar_url)
 	VALUES (sqlc.arg(account_id)::bigint, sqlc.arg(login)::text, sqlc.arg(account_type)::text, sqlc.arg(avatar_url)::text)
@@ -63,7 +63,7 @@ WITH account AS (
 	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
 	       permissions = EXCLUDED.permissions, events = EXCLUDED.events, updated_at = now(),
 	       suspended_at = CASE WHEN installations.suspended_at IS NOT DISTINCT FROM sqlc.narg(seen_suspended_at)::timestamptz
-	           THEN EXCLUDED.suspended_at ELSE coalesce(installations.suspended_at, EXCLUDED.suspended_at) END,
+	           THEN EXCLUDED.suspended_at ELSE greatest(installations.suspended_at, EXCLUDED.suspended_at) END,
 	       deleted_at = CASE WHEN installations.deleted_at IS NOT DISTINCT FROM sqlc.narg(seen_deleted_at)::timestamptz
 	           THEN NULL ELSE installations.deleted_at END
 	RETURNING github_id

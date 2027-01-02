@@ -15,7 +15,7 @@ const storeLiveAccess = `-- name: StoreLiveAccess :one
 UPDATE installations i SET permissions = $1::jsonb, events = $2::jsonb,
 repository_selection = $3::text,
 suspended_at = CASE WHEN i.suspended_at IS NOT DISTINCT FROM $4::timestamptz
-	THEN $5::timestamptz ELSE coalesce(i.suspended_at, $5::timestamptz) END,
+	THEN $5::timestamptz ELSE greatest(i.suspended_at, $5::timestamptz) END,
 permissions_checked_at = now(), updated_at = now()
 FROM user_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = $6::bigint
 AND i.github_id = $7::bigint AND i.account_id = $8::bigint AND i.deleted_at IS NULL
@@ -33,7 +33,7 @@ type StoreLiveAccessParams struct {
 	AccountID           int64
 }
 
-// Only the suspension read before the GitHub request may be lifted; a newer one stays.
+// Only the suspension read before the GitHub request may be lifted; a newer one stays, and the later of two wins.
 func (q *Queries) StoreLiveAccess(ctx context.Context, db DBTX, arg StoreLiveAccessParams) (*time.Time, error) {
 	row := db.QueryRow(ctx, storeLiveAccess,
 		arg.Permissions,
