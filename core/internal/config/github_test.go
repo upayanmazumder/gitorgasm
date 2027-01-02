@@ -39,7 +39,7 @@ func TestGitHubBaseURLsMustUseHTTPSInProduction(t *testing.T) {
 				}
 				return def
 			}
-			_, errs := loadGitHub(get, tc.production)
+			_, errs := loadGitHub(get, tc.production, ModeAPI)
 			var got []string
 			for _, err := range errs {
 				got = append(got, err.Error())

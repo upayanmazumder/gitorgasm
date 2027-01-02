@@ -79,7 +79,7 @@ func reportJobs(t *testing.T, h *harness, login string) int {
 
 func TestPublicReportConcurrentRequestsChargeOneBuild(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.server.Cfg.TrustForwardedClientIP = true
 	h.srv = h.server.Handler()
 
@@ -116,7 +116,7 @@ func TestPublicReportConcurrentRequestsChargeOneBuild(t *testing.T) {
 
 func TestPublicReportRequestOverlappingCompletionKeepsReadyReport(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.server.Cfg.TrustForwardedClientIP = true
 	h.srv = h.server.Handler()
 	old := time.Now().UTC().Add(-48 * time.Hour)
@@ -157,7 +157,7 @@ func TestPublicReportRequestOverlappingCompletionKeepsReadyReport(t *testing.T) 
 
 func TestPublicReportRequestAbsorbedByLiveBuildKeepsRowAndRefunds(t *testing.T) {
 	h := newHarness(t)
-	h.server.Cfg.GitHubPublicToken = "token"
+	h.server.Cfg.PublicReportsEnabled = true
 	h.server.Cfg.TrustForwardedClientIP = true
 	h.srv = h.server.Handler()
 	old := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
