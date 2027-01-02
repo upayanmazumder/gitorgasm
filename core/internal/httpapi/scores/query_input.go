@@ -33,10 +33,8 @@ func readScoreQuery(w http.ResponseWriter, r *http.Request) (scoreQuery, bool) {
 		}
 		return nil, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var query scoreQuery
-	if err := dec.Decode(&query); err != nil || query == nil || !errors.Is(dec.Decode(new(json.RawMessage)), io.EOF) {
+	query, ok := decodeScoreQuery(body)
+	if !ok {
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "query must be one JSON object")
 		return nil, false
 	}
@@ -53,6 +51,14 @@ func readScoreQuery(w http.ResponseWriter, r *http.Request) (scoreQuery, bool) {
 		}
 	}
 	return query, true
+}
+
+func decodeScoreQuery(body []byte) (scoreQuery, bool) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var query scoreQuery
+	ok := response.DecodeSingleJSON(dec, &query)
+	return query, ok && query != nil
 }
 
 // withAsOf anchors named periods against current data without changing saved presets.
@@ -82,13 +88,8 @@ func (q scoreQuery) withoutAsOf() scoreQuery {
 // sameQuery reports whether a stored preset body encodes to exactly want. Differences in key order
 // or whitespace do not count; a number written differently only costs a redundant validation.
 func sameQuery(stored, want json.RawMessage) bool {
-	dec := json.NewDecoder(bytes.NewReader(stored))
-	dec.UseNumber()
-	var q scoreQuery
-	if err := dec.Decode(&q); err != nil || q == nil || dec.More() {
-		return false
-	}
-	return bytes.Equal(q.encode(), want)
+	q, ok := decodeScoreQuery(stored)
+	return ok && bytes.Equal(q.encode(), want)
 }
 
 func (q scoreQuery) encode() json.RawMessage {

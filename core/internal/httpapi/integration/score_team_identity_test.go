@@ -3,6 +3,7 @@ package integration_test
 import (
 	"encoding/csv"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -122,4 +123,41 @@ func TestStoredTeamRowsWithoutTeamIDAreOmitted(t *testing.T) {
 	if records := teamExport(t, h, session); len(records) != 1 {
 		t.Fatalf("legacy team row without an id was exported: %v", records)
 	}
+}
+
+// A viewer who cannot see a higher-scored secret team sees the next team at rank 1 on the board and in
+// the CSV export. Once the viewer joins the secret team, the same team is rank 2.
+func TestTeamRanksCountOnlyTeamsTheViewerSees(t *testing.T) {
+	h, session := teamIdentityFixture(t, `{"teamId":50,"teamSlug":"open","teamName":"Open","memberCount":1,"score":5,"rank":2,"counts":{},"breakdown":{}}`)
+	h.exec(`UPDATE score_snapshots SET result = jsonb_set(result, '{teams}', jsonb_build_array(
+			'{"teamId":51,"teamSlug":"hidden","teamName":"Hidden","memberCount":1,"score":9,"rank":1,"counts":{},"breakdown":{}}'::jsonb) || (result->'teams'))
+		WHERE installation_id = 10;
+		INSERT INTO teams(installation_id,github_id,slug,name,privacy) VALUES(10,50,'open','Open','closed'),(10,51,'hidden','Hidden','secret');`)
+	check := func(label, wantBoard, wantExport string) {
+		t.Helper()
+		rec := h.do("GET", "/v1/organizations/acme/scores?view=teams", session, nil, nil)
+		board := decode[struct {
+			Data []struct {
+				Slug string `json:"teamSlug"`
+				Rank int    `json:"rank"`
+			} `json:"data"`
+		}](t, rec)
+		var got []string
+		for _, row := range board.Data {
+			got = append(got, row.Slug+":"+strconv.Itoa(row.Rank))
+		}
+		if rec.Code != http.StatusOK || strings.Join(got, ",") != wantBoard {
+			t.Fatalf("%s board = %d %v, want %s", label, rec.Code, got, wantBoard)
+		}
+		var exported []string
+		for _, record := range teamExport(t, h, session)[1:] {
+			exported = append(exported, record[1]+":"+record[0])
+		}
+		if strings.Join(exported, ",") != wantExport {
+			t.Fatalf("%s export = %v, want %s", label, exported, wantExport)
+		}
+	}
+	check("outside the secret team", "open:1", "open:1")
+	h.exec(`INSERT INTO team_memberships(installation_id,team_id,github_user_id,login,role) VALUES(10,51,1,'viewer','member')`)
+	check("in the secret team", "hidden:1,open:2", "hidden:1,open:2")
 }

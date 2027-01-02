@@ -3,11 +3,16 @@ package integration_test
 import (
 	"encoding/csv"
 	"encoding/json"
+	"io"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
@@ -86,6 +91,67 @@ func TestScoreCSVUsesSameQueryAndNeutralizesTextNotNumbers(t *testing.T) {
 	h.exec(`UPDATE scoring_state SET generation=generation+1 WHERE installation_id=10`)
 	if rec := h.do("POST", "/v1/organizations/acme/scores/export", alice, []byte(`{}`), map[string]string{"Origin": appOrigin}); rec.Code != http.StatusServiceUnavailable || decode[adminError](t, rec).Error.Code != "scores_pending" {
 		t.Fatalf("pending export=%d %s", rec.Code, rec.Body)
+	}
+}
+
+type exportReadCounter struct {
+	io.Reader
+	total *atomic.Int64
+}
+
+func (r exportReadCounter) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.total.Add(int64(n))
+	return n, err
+}
+
+func TestScoreCSVReadSizeDoesNotGrowWithUnselectedBoard(t *testing.T) {
+	h, session := teamIdentityFixture(t, `{"teamId":60,"rank":1,"teamSlug":"core","teamName":"Core","memberCount":1,"score":7}`)
+	h.exec(`INSERT INTO teams(installation_id,github_id,slug,name,privacy) VALUES(10,60,'core','Core','closed')`)
+	var readBytes atomic.Int64
+	cfg := h.api.Config()
+	cfg.ConnConfig.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend {
+		return pgproto3.NewFrontend(exportReadCounter{Reader: r, total: &readBytes}, w)
+	}
+	api, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(api.Close)
+	h.server.Pool = api
+	h.srv = h.server.Handler()
+	export := func() {
+		t.Helper()
+		rec := h.do(http.MethodPost, "/v1/organizations/acme/scores/export?view=teams", session, []byte(defaultBoardQuery), jsonHeaders())
+		const want = "rank,identity,name,memberCount,score,commits,pullRequests,reviews,reviewComments,issues,comments,penalties,additions,deletions\r\n" +
+			"1,core,Core,1,7,0,0,0,0,0,0,0,0,0\r\n"
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Fatalf("team export = %d %q, want %q", rec.Code, rec.Body, want)
+		}
+	}
+	export() // Establish the connection and prepare statements before measuring.
+	measure := func(label string) int64 {
+		t.Helper()
+		const runs = 5
+		var start, end runtime.MemStats
+		before := readBytes.Load()
+		runtime.ReadMemStats(&start)
+		for range runs {
+			export()
+		}
+		runtime.ReadMemStats(&end)
+		bytesRead := readBytes.Load() - before
+		t.Logf("%s: %d PostgreSQL response bytes, %d allocated bytes and %d allocations per export",
+			label, bytesRead/runs, (end.TotalAlloc-start.TotalAlloc)/runs, (end.Mallocs-start.Mallocs)/runs)
+		return bytesRead
+	}
+	small := measure("empty contributor board")
+	h.exec(`UPDATE score_snapshots SET result = jsonb_set(result, '{contributors}', (
+		SELECT jsonb_agg(jsonb_build_object('rank', id, 'userId', id, 'userLogin', 'user-' || id, 'score', 1))
+		FROM generate_series(1, 4000) AS id))
+		WHERE installation_id=10 AND generation=1 AND query_key='default'`)
+	if large := measure("4000 contributors"); large != small {
+		t.Fatalf("PostgreSQL response bytes grew with the unselected board: %d -> %d", small, large)
 	}
 }
 
