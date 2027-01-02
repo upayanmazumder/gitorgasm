@@ -348,3 +348,68 @@ func TestSyncStatusRepositoryCheckpoints(t *testing.T) {
 		t.Fatalf("no compatible open run: active repositories = %+v", got.ActiveRepositories)
 	}
 }
+
+// Status ownership follows the run the worker would resume, so stale runs never hide a queued full job.
+func TestSyncStatusIgnoresRunsTheWorkerWouldNotResume(t *testing.T) {
+	h := newHarness(t)
+	session := h.seedTenant(1, "acme", 100, 10, "source", "other")
+	h.exec(`INSERT INTO scoring_state (installation_id, generation, scored_generation, last_ingested_at, last_scored_at)
+		VALUES (10, 1, 1, now(), now())`)
+	h.exec(`INSERT INTO river_job (kind, args, max_attempts) VALUES ('ingest_contributions', '{"installation_id":10}', 8)`)
+	pending := func() string {
+		t.Helper()
+		var kind string
+		if err := store.WithWorker(t.Context(), h.worker, 10, func(tx pgx.Tx) error {
+			var err error
+			kind, err = contributions.PendingRunKind(t.Context(), tx, 10, time.Now())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return kind
+	}
+	assertQueued := func(label, wantPending string) {
+		t.Helper()
+		if got := pending(); got != wantPending {
+			t.Fatalf("%s: worker pending run = %q; want %q", label, got, wantPending)
+		}
+		got, _ := readProcessing(t, h, session)
+		assertStage(t, got.Ingestion, "queued", nil)
+		if got.ActiveRepositories != nil {
+			t.Fatalf("%s: stale checkpoint reported as active: %+v", label, got.ActiveRepositories)
+		}
+		if got.Repositories != nil {
+			t.Fatalf("%s: stale full-run progress = %+v", label, got.Repositories)
+		}
+	}
+
+	// An expired scoped run ahead of the queued full job.
+	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version, source_repository_id, source_scope, dirty_revision, started_at)
+		VALUES (10, now(), 3, 10000, 'commits', 1, now() - interval '8 days')`)
+	h.exec(`INSERT INTO contribution_run_repositories (run_id, repository_id, commits_since, activity_since, phase, events_collected, checkpoint_at)
+		SELECT id, 10000, now(), now(), 'commits', 4, now() FROM contribution_runs WHERE installation_id = 10`)
+	assertQueued("expired scoped run", "")
+
+	// A fresh scoped run whose repository was removed.
+	h.exec(`UPDATE contribution_runs SET started_at = now() WHERE installation_id = 10`)
+	h.exec(`UPDATE repositories SET deleted_at = now() WHERE github_id = 10000`)
+	assertQueued("tombstoned scoped run", "")
+
+	// An expired full run keeps no progress the worker would discard.
+	h.exec(`DELETE FROM contribution_runs WHERE installation_id = 10`)
+	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version, started_at)
+		VALUES (10, now(), 3, now() - interval '8 days')`)
+	h.exec(`INSERT INTO contribution_run_repositories (run_id, repository_id, commits_since, activity_since, phase, events_collected, checkpoint_at)
+		SELECT id, 10001, now(), now(), 'commits', 2, now() FROM contribution_runs WHERE installation_id = 10`)
+	assertQueued("expired full run", "")
+
+	// The worker resumes a fresh scoped run on a live repository, so it still owns the status.
+	h.exec(`DELETE FROM contribution_runs WHERE installation_id = 10`)
+	h.exec(`INSERT INTO contribution_runs (installation_id, window_end, input_version, source_repository_id, source_scope, dirty_revision)
+		VALUES (10, now(), 3, 10001, 'commits', 1)`)
+	if got := pending(); got != "scoped" {
+		t.Fatalf("worker pending run = %q; want scoped", got)
+	}
+	got, _ := readProcessing(t, h, session)
+	assertStage(t, got.Ingestion, "failed", nil)
+}

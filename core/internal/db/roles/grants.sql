@@ -72,6 +72,8 @@ GRANT SELECT (installation_id, last_started_at, last_succeeded_at, last_finished
 GRANT SELECT (installation_id, repository_id, day, kind, is_bot, event_count)
     ON public.contribution_daily_rollups
     TO gitorgasm_system;
+-- and counts only repositories still in the installation.
+GRANT SELECT (github_id, installation_id, deleted_at) ON public.repositories TO gitorgasm_system;
 
 -- River's queue is deliberately outside tenant RLS; runtime roles may not migrate it.
 GRANT SELECT, INSERT, UPDATE ON public.river_job TO gitorgasm_api, gitorgasm_system;

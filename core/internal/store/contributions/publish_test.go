@@ -98,6 +98,8 @@ func (f fixture) stage(t *testing.T, runID, repositoryID int64, page models.Cont
 
 func (f fixture) publish(t *testing.T, runID int64) int64 {
 	t.Helper()
+	// Rollups that matched a full rebuild before a publication must still match one after it.
+	consistent := f.rollupsMatchRebuild(t)
 	var generation int64
 	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
 		var err error
@@ -105,6 +107,9 @@ func (f fixture) publish(t *testing.T, runID int64) int64 {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if consistent {
+		f.assertRollupsMatchRebuild(t)
 	}
 	return generation
 }
@@ -243,7 +248,9 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 		(11, 101, 'dismissed', 1001, 'alice', 'review', $1, false, 'pull:8'),
 		(11, 101, 'keep', 1001, 'alice', 'issue_open', $1, false, 'issue:2')`, sourceTime.AddDate(-1, 0, 0))
 	f.exec(t, `INSERT INTO contribution_daily_rollups (installation_id, repository_id, user_id, day, kind, is_bot, event_count, additions, deletions)
-		VALUES (11,101,1001,($1::timestamptz AT TIME ZONE 'UTC')::date,'comment',false,1,0,0)`, sourceTime.AddDate(-1, 0, 0))
+		VALUES (11,101,1001,($1::timestamptz AT TIME ZONE 'UTC')::date,'comment',false,1,0,0),
+		(11,101,1001,($1::timestamptz AT TIME ZONE 'UTC')::date,'review',false,1,0,0),
+		(11,101,1001,($1::timestamptz AT TIME ZONE 'UTC')::date,'issue_open',false,1,0,0)`, sourceTime.AddDate(-1, 0, 0))
 	run := f.begin(t, sourceTime.Add(time.Hour))
 	f.claim(t, run, 101)
 	f.claim(t, run, 102)

@@ -779,9 +779,36 @@ func TestAdministrationConfirmedPlanRechecksChangedMembershipAndIdempotency(t *t
 	}
 }
 
+// A write-time 404 names the resource the operation changes, and a 422 alone is not a name conflict.
+func TestAdministrationWriteErrorsNameTheChangedResource(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, body, result string
+		status                  int
+	}{
+		{"team update gone", "team", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"privacy":"secret"}}`, "core=failed:team_not_found", http.StatusNotFound},
+		{"team delete gone", "team", `{"kind":"team_delete","mode":"execute","targets":[{"kind":"team","slug":"core"}]}`, "core=failed:team_not_found", http.StatusNotFound},
+		{"invitation gone", "82", `{"kind":"invitation_cancellation","mode":"execute","targets":[{"kind":"invitation","id":82}]}`, "82=failed:invitation_absent", http.StatusNotFound},
+		{"team create invalid", "team", `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"New People","privacy":"secret"}}`, "New People=failed:github_invalid", http.StatusUnprocessableEntity},
+		{"team update conflict", "team", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"privacy":"secret"}}`, "core=failed:team_conflict", http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOrgGitHub()
+			f.writeStatus[tc.key] = tc.status
+			f.invitations[1] = []models.OrganizationInvitation{{ID: 82}}
+			a := newAdminFixture(t, f)
+			id := a.submit(t, tc.body)
+			a.run(t.Context(), t, id)
+			assertAdminResults(t, a, id, "completed", tc.result)
+			if writes, _ := f.recorded(); len(writes) != 1 {
+				t.Fatalf("writes = %v, want one", writes)
+			}
+		})
+	}
+}
+
 func TestAdministrationTeamWriteConflictDoesNotChooseExistingResource(t *testing.T) {
 	f := newOrgGitHub()
-	f.writeStatus["team"] = http.StatusUnprocessableEntity
+	f.writeStatus["team"] = http.StatusConflict
 	a := newAdminFixture(t, f)
 	id := a.submit(t, `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"New People","privacy":"secret"}}`)
 	a.run(t.Context(), t, id)

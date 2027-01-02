@@ -19,6 +19,8 @@ import (
 const (
 	releasesPerPass = 5
 	releaseBodyMax  = 300
+	// releasePages bounds how far back one pass reads to reach a release it already announced.
+	releasePages = 10
 )
 
 // ReleasesWorker turns new GitHub Releases of Repository into release notes.
@@ -36,15 +38,34 @@ func (w *ReleasesWorker) Work(ctx context.Context, _ *river.Job[queue.PollReleas
 		return nil
 	}
 	owner, repo, _ := strings.Cut(w.Repository, "/")
-	releases, err := w.GitHub.WithToken(w.Token).Releases(ctx, owner, repo, 20)
-	if err != nil {
-		return err
-	}
 	newestKey, newestAt, err := w.Notifications.NewestReleaseKey(ctx)
 	if err != nil {
 		return err
 	}
-	fresh := newReleases(releases, newestKey != "", newestAt)
+	stored := newestKey != ""
+	known := map[string]bool{}
+	// Read back until a page holds only releases older than the newest stored.
+	releases, err := w.GitHub.WithToken(w.Token).Releases(ctx, owner, repo, releasePages, func(page []models.Release) (bool, error) {
+		keys := make([]string, 0, len(page))
+		for _, r := range page {
+			keys = append(keys, releaseKey(r))
+		}
+		found, err := w.Notifications.KnownAnnouncements(ctx, keys)
+		if err != nil {
+			return false, err
+		}
+		for k := range found {
+			known[k] = true
+		}
+		if !stored {
+			return false, nil
+		}
+		return !olderPage(page, newestAt), nil
+	})
+	if err != nil {
+		return err
+	}
+	fresh := newReleases(releases, known, stored, newestAt)
 	jobs := river.ClientFromContext[pgx.Tx](ctx)
 	for _, r := range fresh {
 		_, created, err := w.Notifications.InsertAnnouncement(ctx, releaseAnnouncement(r), jobs)
@@ -58,29 +79,73 @@ func (w *ReleasesWorker) Work(ctx context.Context, _ *river.Job[queue.PollReleas
 	return nil
 }
 
-// newReleases keeps published, non-draft, non-prerelease releases newer than the stored newest one,
-// oldest first, at most releasesPerPass. With nothing stored it keeps only the newest release, so a
-// first deployment does not announce the project's history.
-func newReleases(all []models.Release, stored bool, newestAt time.Time) []models.Release {
-	var out []models.Release
-	for _, r := range all {
-		if r.Draft || r.Prerelease || r.PublishedAt == nil || !strings.HasPrefix(r.HTMLURL, "https://") {
+func eligibleRelease(r models.Release) bool {
+	return !r.Draft && !r.Prerelease && r.PublishedAt != nil && strings.HasPrefix(r.HTMLURL, "https://")
+}
+
+func releaseKey(r models.Release) string {
+	return storenotifications.Clip("release:"+r.TagName, 100)
+}
+
+// olderPage reports whether page has eligible releases and all of them were published before newestAt.
+func olderPage(page []models.Release, newestAt time.Time) bool {
+	older := false
+	for _, r := range page {
+		if !eligibleRelease(r) {
 			continue
 		}
-		// Equal times stay in: the announcement key drops the one already stored.
-		if stored && r.PublishedAt.Before(newestAt) {
-			continue
+		if !r.PublishedAt.Before(newestAt) {
+			return false
 		}
-		out = append(out, r)
+		older = true
 	}
-	// Newest first, then keep the newest few and deliver them oldest first.
-	slices.SortFunc(out, func(a, b models.Release) int { return b.PublishedAt.Compare(*a.PublishedAt) })
-	limit := releasesPerPass
+	return older
+}
+
+// newReleases picks the release notes to announce from all, newest first as GitHub lists them. With
+// nothing stored it keeps only the newest published release, so a first deployment does not announce
+// the project's history. Otherwise every eligible release not yet announced and published at or after
+// the newest stored one is pending, wherever it sits in the list: GitHub orders the list by creation,
+// so a release published later from an older commit can sit below one already announced. The oldest
+// releasesPerPass go out, oldest first by publication time and then from the bottom of the list, so
+// equal times cannot drop one; the rest stay pending for the next pass.
+func newReleases(all []models.Release, known map[string]bool, stored bool, newestAt time.Time) []models.Release {
 	if !stored {
-		limit = 1
+		var newest *models.Release
+		for i, r := range all {
+			if eligibleRelease(r) && (newest == nil || r.PublishedAt.After(*newest.PublishedAt)) {
+				newest = &all[i]
+			}
+		}
+		if newest == nil {
+			return nil
+		}
+		return []models.Release{*newest}
 	}
-	out = out[:min(len(out), limit)]
-	slices.Reverse(out)
+	type candidate struct {
+		release  models.Release
+		position int
+	}
+	var pending []candidate
+	seen := map[string]bool{}
+	for i, r := range all {
+		// A release listed twice, as when the list shifts between pages, is pending once.
+		if known[releaseKey(r)] || seen[releaseKey(r)] || !eligibleRelease(r) || r.PublishedAt.Before(newestAt) {
+			continue
+		}
+		seen[releaseKey(r)] = true
+		pending = append(pending, candidate{r, i})
+	}
+	slices.SortFunc(pending, func(a, b candidate) int {
+		if c := a.release.PublishedAt.Compare(*b.release.PublishedAt); c != 0 {
+			return c
+		}
+		return b.position - a.position
+	})
+	out := make([]models.Release, 0, min(len(pending), releasesPerPass))
+	for _, c := range pending[:min(len(pending), releasesPerPass)] {
+		out = append(out, c.release)
+	}
 	return out
 }
 
@@ -123,7 +188,7 @@ func releaseAnnouncement(r models.Release) storenotifications.Announcement {
 		body = "Release " + r.TagName + " is out."
 	}
 	return storenotifications.Announcement{
-		Kind: "release_note", Key: storenotifications.Clip("release:"+r.TagName, 100),
+		Kind: "release_note", Key: releaseKey(r),
 		Title: title, Body: storenotifications.Clip(body, releaseBodyMax), URL: r.HTMLURL,
 		PublishedAt: *r.PublishedAt,
 	}

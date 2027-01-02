@@ -23,10 +23,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: read # paths-filter lists PR files through the API
+      packages: read # read the revision of the published image on main
     outputs:
-      core: ${{ steps.filter.outputs.core == 'true' || github.event_name == 'workflow_dispatch' }}
+      core: ${{ steps.filter.outputs.core == 'true' || steps.unpublished.outputs.core == 'true' || github.event_name == 'workflow_dispatch' }}
       web: ${{ steps.filter.outputs.web == 'true' || github.event_name == 'workflow_dispatch' }}
-      scoring: ${{ steps.filter.outputs.scoring == 'true' || github.event_name == 'workflow_dispatch' }}
+      scoring: ${{ steps.filter.outputs.scoring == 'true' || steps.unpublished.outputs.scoring == 'true' || github.event_name == 'workflow_dispatch' }}
       bench: ${{ steps.filter.outputs.bench == 'true' || github.event_name == 'workflow_dispatch' }}
       manifests: ${{ steps.filter.outputs.manifests == 'true' || github.event_name == 'workflow_dispatch' }}
       tooling: ${{ steps.filter.outputs.tooling == 'true' || github.event_name == 'workflow_dispatch' }}
@@ -35,6 +36,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # A push to main compares with the published revision, which can be several pushes back.
+          fetch-depth: 0
+      # A push to main selects every backend change since the published image, not only since
+      # the previous push, so a later docs-only push cannot leave a backend change unpublished.
+      - id: unpublished
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/core
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          skopeo login ghcr.io --username "$REGISTRY_USER" --password-stdin <<<"$REGISTRY_TOKEN"
+          promoted=$(scripts/image-promotion.sh promoted "$IMAGE")
+          echo "Published revision: ${promoted:-none}"
+          scripts/image-promotion.sh unpublished "$promoted" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
       - id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         with:
@@ -44,6 +60,7 @@ jobs:
               - .github/workflows/core.yml
               - .github/workflows/image.yml
               - .github/workflows/image-publish.yml
+              - scripts/image-promotion.sh
               - core/**
               - contracts/**
               - scoring/**
@@ -156,6 +173,7 @@ jobs:
       - run: pnpm run test:hooks
       # A tag publishes only a well-formed CHANGELOG.md section, so a broken file fails here first.
       - run: pnpm run test:changelog
+      - run: pnpm run test:ci
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: core/go.mod
@@ -218,11 +236,17 @@ jobs:
       contents: read # build only, no packages scope on any event
     uses: ./.github/workflows/image.yml
 
+  # Publish only after every selected check of the shipped binaries passed. The scoring checks
+  # cover the Rust binary in the image; they may be skipped only when scoring was not selected.
   image-publish:
     name: Image publish
-    needs: [changes, core, image]
+    needs: [changes, core, scoring, image]
     if: >-
-      needs.changes.outputs.core == 'true' &&
+      !cancelled() &&
+      needs.changes.result == 'success' && needs.changes.outputs.core == 'true' &&
+      needs.core.result == 'success' && needs.image.result == 'success' &&
+      (needs.scoring.result == 'success' ||
+        (needs.scoring.result == 'skipped' && needs.changes.outputs.scoring != 'true')) &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read

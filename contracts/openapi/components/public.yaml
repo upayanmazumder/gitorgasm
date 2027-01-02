@@ -13,8 +13,8 @@ schemas:
   PublicReportStatus:
     type: object
     additionalProperties: false
-    required: [status, error_code, requested_at, finished_at, data_as_of]
-    properties:
+    required: &reportStatusRequired [status, error_code, requested_at, finished_at, data_as_of]
+    properties: &reportStatusProperties
       status: { type: string, enum: [queued, collecting, ready, failed] }
       error_code: { type: string, nullable: true, description: 'Fixed code of the last failed run, for example organization_not_found, collection_failed or public_reports_disabled.' }
       requested_at: { type: string, format: date-time }
@@ -30,8 +30,13 @@ schemas:
       reports_enabled: { type: boolean, description: 'Whether this server can build reports from public GitHub data.' }
       data_as_of: { type: string, format: date-time, nullable: true }
       report:
-        allOf: [{ $ref: '#/schemas/PublicReportStatus' }]
+        # OpenAPI 3.0 ignores nullable beside a bare $ref, so the nullable copy repeats PublicReportStatus.
+        type: object
         nullable: true
+        additionalProperties: false
+        required: *reportStatusRequired
+        properties: *reportStatusProperties
+        description: 'The last public report request, or null when there is none.'
   PublicOverview:
     type: object
     additionalProperties: false
