@@ -1,6 +1,9 @@
 -- +goose Up
 -- Failure state lives on the dirty source, so one failing source cannot hold an installation's queue.
 -- Older releases insert and update rows without these columns; every column has a default.
+-- Waiting for the exclusive lock would queue every later query on the table, so the wait is short and Migrate tries again.
+SET LOCAL lock_timeout = '1s';
+
 ALTER TABLE public.contribution_dirty_sources
     ADD COLUMN first_requested_at TIMESTAMPTZ DEFAULT now(),
     ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
