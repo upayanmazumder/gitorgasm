@@ -114,6 +114,8 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
       INSERT INTO user_installations (user_id, installation_id) VALUES (1, 301);
       INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at)
         VALUES (decode(repeat('ab',32),'hex'), 1, 1, decode('ab','hex'), now() + interval '1 day');
+      INSERT INTO session_installations (session_id_hash, user_id, installation_id) VALUES (decode(repeat('ab',32),'hex'), 1, 301);
+      INSERT INTO github_user_revocations (github_id, revoked_at) VALUES (101, now());
       INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
         VALUES (401, 301, 201, 'fixture', 'reset-org/fixture', false, false, false, now());
       INSERT INTO sync_state (installation_id) VALUES (301);
