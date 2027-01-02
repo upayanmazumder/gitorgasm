@@ -226,6 +226,24 @@ SELECT jsonb_set(snap.result, '{teams}', COALESCE((
 	WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams)), '[]'::jsonb))::jsonb AS result
 FROM snap;
 
+-- name: LoadSnapshotBoard :one
+SELECT CASE WHEN sqlc.arg(view)::text = 'teams' THEN COALESCE((
+	SELECT jsonb_agg(v.value - 'teamId' ORDER BY v.ord)
+	FROM jsonb_array_elements(COALESCE(ss.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
+	WHERE v.value->'teamId' IN (
+		SELECT to_jsonb(t.github_id) FROM teams t
+		WHERE t.installation_id = ss.installation_id AND (t.privacy <> 'secret'
+			OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+				AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
+			OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+				AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin'))
+	)), '[]'::jsonb)
+	ELSE COALESCE(ss.result -> sqlc.arg(view)::text, '[]'::jsonb)
+END::jsonb AS board_rows
+FROM score_snapshots ss
+JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key);
+
 -- name: VisibleTeamsDigest :one
 SELECT COALESCE(md5(string_agg(t.github_id::text, ',' ORDER BY t.github_id)), '')::text AS digest
 FROM teams t
