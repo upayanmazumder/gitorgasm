@@ -12,6 +12,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -23,21 +24,20 @@ func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, 
 		if err != nil {
 			return err
 		}
-		delta.ScoreAffected = delta.ScoreAffected || pageDelta.ScoreAffected
-		delta.PublicExposed = delta.PublicExposed || pageDelta.PublicExposed
 		delta.Added += pageDelta.Added
-		if !pageDelta.PublicExposed {
+		if !pageDelta.ScoreAffected && !pageDelta.PublicExposed {
 			return nil
 		}
-		// Fence and drop public snapshots with the page: a later failure retries against rows already
-		// updated, and a scoring job for the old generation can no longer republish them.
+		// Invalidate and book scoring with the page: a retry after a later failure sees these rows
+		// already updated and would no longer detect the change. Public snapshots are fenced too.
 		update, changed, err := tenancy.InvalidateMetadataSnapshots(ctx, tx, id, pageDelta)
-		if err != nil {
+		if err != nil || !changed {
 			return err
 		}
-		if changed && update.InputProvisional {
-			err = scoring.ScheduleProvisional(ctx, tx, client, id, w.Now())
+		if update.InputProvisional {
+			return scoring.ScheduleProvisional(ctx, tx, client, id, w.Now())
 		}
+		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: update.Generation}, nil)
 		return err
 	}); err != nil {
 		return err

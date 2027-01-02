@@ -388,6 +388,7 @@ func TestIncrementalNestedGoneChecksTheIssueItself(t *testing.T) {
 		}
 		fx.timeline5 = gone
 		fx.markQueued(t)
+		fx.holdGone(t, "issue:5", "61 minutes")
 		if err := fx.work(t); err != nil {
 			t.Fatalf("drain = %v", err)
 		}
@@ -405,6 +406,7 @@ func TestIncrementalMissingSourceCleanupIsAtomic(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"message":"This issue was deleted"}`)
 	}
 	fx.markQueued(t)
+	fx.holdGone(t, "issue:5", "61 minutes")
 	fx.publishedEvent(t, "deleted-issue-event", "issue:5")
 	// The first write of a finished checkpoint fails once, as a lost connection would.
 	if _, err := fx.pool.Exec(t.Context(), `CREATE SEQUENCE checkpoint_failures;

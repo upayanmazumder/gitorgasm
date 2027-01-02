@@ -17,7 +17,10 @@ DELETE FROM contribution_dirty_sources d USING contribution_run_repositories rr,
 WHERE rr.run_id = $1 AND cr.id = rr.run_id AND cr.installation_id = $2 AND cr.source_scope IS NULL
 AND rr.repository_id = ANY($3::bigint[]) AND rr.phase = 'done'
 AND d.installation_id = $2 AND d.repository_id = rr.repository_id
-AND d.quarantined_at IS NOT NULL AND d.source_scope = ANY(rr.completed_scopes)
+AND d.quarantined_at IS NOT NULL
+AND (d.source_scope = ANY(rr.completed_scopes) OR split_part(d.source_scope, ':', 1) = ANY(rr.completed_kinds)
+     OR EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = d.repository_id
+                AND s.source_scope = d.source_scope))
 AND d.requested_at < COALESCE(rr.collection_started_at, cr.started_at)
 `
 
@@ -27,8 +30,8 @@ type AcknowledgeCoveredQuarantinedSourcesParams struct {
 	RepositoryIds  []int64
 }
 
-// A published repository of a full pass read each completed scope after its collection began, so a quarantined
-// revision requested before then is covered; a revision requested later stays.
+// A published repository of a full pass read each completed scope, each object of a completed kind and each object it
+// staged after its collection began, so a quarantined revision requested before then is covered; a later revision stays.
 func (q *Queries) AcknowledgeCoveredQuarantinedSources(ctx context.Context, db DBTX, arg AcknowledgeCoveredQuarantinedSourcesParams) error {
 	_, err := db.Exec(ctx, acknowledgeCoveredQuarantinedSources, arg.RunID, arg.InstallationID, arg.RepositoryIds)
 	return err

@@ -200,4 +200,25 @@ func TestIncrementalSuccessfulRetryClearsOnlyItsOwnFailure(t *testing.T) {
 	if v := fx.freshness(t, userID); !v.state.IngestionFailed || v.processing.Ingestion.State != "failed" {
 		t.Fatalf("a drain cleared a full pass failure: state %+v, ingestion %+v", v.state, v.processing.Ingestion)
 	}
+	// A drain that fails after the full pass failed does not take over that failure, so its later success keeps it.
+	if err := contributions.MarkDirtySource(ctx, fx.pool, instID, apiRepoID, "issue:5", time.Now().UTC(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	fx.issue5 = answer(http.StatusBadGateway, `{"message":"Server Error"}`)
+	if err := fx.work(t); err == nil {
+		t.Fatal("drain succeeded while GitHub failed")
+	}
+	fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatal(err)
+	}
+	var code *string
+	if err := fx.pool.QueryRow(ctx, `SELECT last_error FROM scoring_state WHERE installation_id = $1`, instID).Scan(&code); err != nil {
+		t.Fatal(err)
+	}
+	if v := fx.freshness(t, userID); !v.state.IngestionFailed || code == nil || *code != "incomplete_repository_coverage" {
+		t.Fatalf("a failed then successful drain cleared a full pass failure: state %+v, last_error %v", v.state, code)
+	}
 }

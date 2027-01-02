@@ -176,12 +176,23 @@ func retiredAlias(scope string, completed []string) string {
 // A newer revision that arrived meanwhile keeps its own clean failure state and stays eligible.
 // It returns the retry time it wrote, nil for a quarantine or when the run was already gone.
 func FailDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine bool) (*time.Time, error) {
-	return failDirtySource(ctx, tx, d, code, quarantine, false)
+	return failDirtySource(ctx, tx, d, code, quarantine, false, false)
+}
+
+// HoldDirtySource backs a source off for exactly one hour, returning the retry time it wrote.
+func HoldDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string) (*time.Time, error) {
+	return failDirtySource(ctx, tx, d, code, false, false, true)
+}
+
+// DirtySourceHeldAnHour reports that the claimed revision's last failure was code, recorded at least an hour ago.
+func DirtySourceHeldAnHour(ctx context.Context, q store.DBTX, d *DirtySource, code string) (bool, error) {
+	return queries.DirtySourceHeldAnHour(ctx, q, contributionsdb.DirtySourceHeldAnHourParams{
+		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision, Code: code})
 }
 
 // BackOffDirtySource starts a source's backoff after failed attempts that kept its run for resumption, returning the retry time it wrote.
 func BackOffDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string) (*time.Time, error) {
-	return failDirtySource(ctx, tx, d, code, false, true)
+	return failDirtySource(ctx, tx, d, code, false, true, false)
 }
 
 // DropDirtyRun deletes the claimed unpublished run of a superseded revision; the newer revision starts clean.
@@ -197,14 +208,14 @@ func dropDirtyRun(ctx context.Context, tx pgx.Tx, d *DirtySource) (bool, error) 
 }
 
 // failDirtySource penalizes the row only if its exact run was open; a row recreated after a transfer can reuse the revision.
-func failDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine, restart bool) (*time.Time, error) {
+func failDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine, restart, hold bool) (*time.Time, error) {
 	dropped, err := dropDirtyRun(ctx, tx, d)
 	if err != nil || !dropped {
 		return nil, err
 	}
 	retryAt, err := queries.FailDirtySource(ctx, tx, contributionsdb.FailDirtySourceParams{
 		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision,
-		Code: code, Quarantine: quarantine, Restart: restart})
+		Code: code, Quarantine: quarantine, Restart: restart, Hold: hold})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

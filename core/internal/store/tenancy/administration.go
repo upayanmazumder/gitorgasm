@@ -3,6 +3,7 @@ package tenancy
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -17,6 +18,7 @@ type AdministrationInstallation struct {
 	InstallationID int64
 	AccountType    string
 	Suspended      bool
+	SuspendedAt    *time.Time
 }
 
 // AccessibleAdministrationInstallation resolves tenant access before any upstream call.
@@ -31,6 +33,6 @@ func AccessibleAdministrationInstallation(ctx context.Context, q store.DBTX, use
 	}
 	return &AdministrationInstallation{
 		Organization: row.Login, AccountID: row.AccountID, InstallationID: row.InstallationID,
-		AccountType: row.Type, Suspended: row.Suspended,
+		AccountType: row.Type, Suspended: row.Suspended, SuspendedAt: row.SuspendedAt,
 	}, nil
 }

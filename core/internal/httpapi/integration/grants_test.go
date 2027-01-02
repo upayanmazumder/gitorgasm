@@ -30,6 +30,7 @@ type fakeGitHub struct {
 	memberships   map[string]string // org login -> membership JSON; a missing org answers 404
 	forbidden     map[string]bool   // org login -> 403
 	installsCode  int               // non-zero replaces the GET /user/installations answer
+	installsNext  string            // when set, page 1 links to a page 2 with this body
 	installsCalls int
 	token         string
 }
@@ -71,6 +72,13 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.installsCode)
 			_, _ = w.Write([]byte(`{"message":"upstream-private-detail"}`))
 			return
+		}
+		if f.installsNext != "" {
+			if r.URL.Query().Get("page") == "2" {
+				_, _ = w.Write([]byte(f.installsNext))
+				return
+			}
+			w.Header().Set("Link", `<http://`+r.Host+`/user/installations?per_page=100&page=2>; rel="next"`)
 		}
 		_, _ = w.Write([]byte(`{"total_count":0,"installations":` + f.installs + `}`))
 	case strings.HasPrefix(r.URL.Path, "/user/memberships/orgs/"):
@@ -335,6 +343,41 @@ func TestFailedReverificationNeverServesStaleGrants(t *testing.T) {
 	}
 }
 
+func TestMalformedInstallationPageKeepsGrants(t *testing.T) {
+	gh := &fakeGitHub{token: "alice-token", installs: "[" + orgInstallation(10, "acme", 100) + "]",
+		memberships: map[string]string{
+			"acme": membershipJSON("acme", 100, "active", "member"),
+			"beta": membershipJSON("beta", 200, "active", "member"),
+		}}
+	h := newGrantHarness(t, gh)
+	h.seedTenant(1, "beta", 200, 20, "tool")
+	session := h.seedTenant(1, "acme", 100, 10, "repo")
+	h.exec(`INSERT INTO user_installations (user_id, installation_id) SELECT id, 20 FROM users WHERE github_id = 1`)
+	h.sealSessionToken(session, "alice-token", nil)
+
+	// The second page omits its required installation list: that is not proof of an empty page.
+	for _, body := range []string{`{"total_count":2}`, `{"total_count":2,"installations":null}`} {
+		gh.set(func() { gh.installsNext = body })
+		h.ageGrants(session)
+		if rec := h.do("GET", "/v1/organizations/beta/repositories", session, nil, nil); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("malformed page %s = %d %s, want 503", body, rec.Code, rec.Body)
+		}
+		if h.grantCount() != 2 {
+			t.Fatalf("grants after malformed page %s = %d, want both kept", body, h.grantCount())
+		}
+	}
+
+	gh.set(func() {
+		gh.installsNext = `{"total_count":2,"installations":[` + orgInstallation(20, "beta", 200) + `]}`
+	})
+	if rec := h.do("GET", "/v1/organizations/beta/repositories", session, nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("healthy verification = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if h.grantCount() != 2 {
+		t.Fatalf("grants after healthy verification = %d, want 2", h.grantCount())
+	}
+}
+
 func TestExpiredUserTokenCannotReverifyGrants(t *testing.T) {
 	gh := &fakeGitHub{token: "alice-token", installs: "[" + orgInstallation(10, "acme", 100) + "]",
 		memberships: map[string]string{"acme": membershipJSON("acme", 100, "active", "member")}}
@@ -346,5 +389,99 @@ func TestExpiredUserTokenCannotReverifyGrants(t *testing.T) {
 	rec := h.do("GET", "/v1/organizations/acme/repositories", session, nil, nil)
 	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "github_reauthentication_required") || gh.calls() != 0 {
 		t.Fatalf("expired token = %d %s with %d GitHub calls", rec.Code, rec.Body, gh.calls())
+	}
+}
+
+// heldMembership pauses the membership answer for one organization until released.
+type heldMembership struct {
+	*fakeGitHub
+	org      string
+	reached  chan struct{}
+	released chan struct{}
+}
+
+func (h *heldMembership) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/user/memberships/orgs/"+h.org {
+		close(h.reached)
+		<-h.released
+	}
+	h.fakeGitHub.ServeHTTP(w, r)
+}
+
+// A grant check that confirmed access before an uninstall must not restore the installation when it publishes.
+func TestGrantRefreshKeepsALaterInstallationRemoval(t *testing.T) {
+	gh := &fakeGitHub{token: "alice-token", installs: "[" + orgInstallation(10, "acme", 100) + "]",
+		memberships: map[string]string{"acme": membershipJSON("acme", 100, "active", "member")}}
+	held := &heldMembership{fakeGitHub: gh, org: "acme", reached: make(chan struct{}), released: make(chan struct{})}
+	upstream := httptest.NewServer(held)
+	t.Cleanup(upstream.Close)
+	h := newHarnessWithGitHub(t, &config.GitHub{
+		APIBaseURL: upstream.URL, WebBaseURL: upstream.URL, InstallURL: upstream.URL + "/install",
+		OAuthCallback: appOrigin + "/api/v1/auth/callback", RequestTimeout: 10 * time.Second,
+	})
+	session := h.seedTenant(1, "acme", 100, 10, "repo")
+	h.sealSessionToken(session, "alice-token", nil)
+	h.ageGrants(session)
+
+	done := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodGet, "/v1/organizations/acme/repositories", nil)
+		req.AddCookie(&http.Cookie{Name: "__Host-gitorgasm_session", Value: session})
+		rec := httptest.NewRecorder()
+		h.srv.ServeHTTP(rec, req)
+		done <- rec.Code
+	}()
+	<-held.reached
+	if err := webhooks.NewSystem(h.system).RevokeInstallation(t.Context(), 10); err != nil {
+		close(held.released)
+		t.Fatal(err)
+	}
+	close(held.released)
+	if code := <-done; code != http.StatusNotFound {
+		t.Fatalf("request after removal = %d, want 404", code)
+	}
+
+	var deleted bool
+	if err := h.pool.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM installations WHERE github_id = 10`).Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted || h.grantCount() != 0 {
+		t.Fatalf("after publication deleted=%v grants=%d, want true and 0", deleted, h.grantCount())
+	}
+}
+
+// A grant check whose GitHub answer shows no suspension must not lift one that was recorded.
+func TestGrantRefreshNeverLiftsASuspension(t *testing.T) {
+	gh := &fakeGitHub{token: "alice-token", installs: "[" + orgInstallation(10, "acme", 100) + "]",
+		memberships: map[string]string{"acme": membershipJSON("acme", 100, "active", "member")}}
+	upstream := httptest.NewServer(gh)
+	t.Cleanup(upstream.Close)
+	h := newHarnessWithGitHub(t, &config.GitHub{
+		APIBaseURL: upstream.URL, WebBaseURL: upstream.URL, InstallURL: upstream.URL + "/install",
+		OAuthCallback: appOrigin + "/api/v1/auth/callback", RequestTimeout: 10 * time.Second,
+	})
+	session := h.seedTenant(1, "acme", 100, 10, "repo")
+	h.sealSessionToken(session, "alice-token", nil)
+	if _, err := h.pool.Exec(t.Context(), `UPDATE installations SET suspended_at = now() WHERE github_id = 10`); err != nil {
+		t.Fatal(err)
+	}
+	h.ageGrants(session)
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/organizations", nil)
+	req.AddCookie(&http.Cookie{Name: "__Host-gitorgasm_session", Value: session})
+	rec := httptest.NewRecorder()
+	h.srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"suspended":true`) {
+		t.Fatalf("organization list after grant check = %d %s, want acme still suspended", rec.Code, rec.Body)
+	}
+	var suspended bool
+	if err := h.pool.QueryRow(t.Context(), `SELECT suspended_at IS NOT NULL FROM installations WHERE github_id = 10`).Scan(&suspended); err != nil {
+		t.Fatal(err)
+	}
+	if !suspended {
+		t.Fatal("grant check lifted the recorded suspension")
+	}
+	if gh.calls() == 0 {
+		t.Fatal("grant check did not run")
 	}
 }

@@ -42,8 +42,8 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
-      # preStop sleep (5 s) + SHUTDOWN_TIMEOUT (25 s) + margin.
-      terminationGracePeriodSeconds: 35
+      # preStop sleep (5 s) + SHUTDOWN_TIMEOUT (25 s) + trace flush (5 s) + 5 s margin (see deploycheck).
+      terminationGracePeriodSeconds: 40
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

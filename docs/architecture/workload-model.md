@@ -41,11 +41,9 @@ This document estimates GitHub request counts, rate-budget use, database size, a
 
 ### 1.3 Sync deduplication and serialization
 
-**Verified** (`core/internal/jobs/queue`): `queue.SyncInstallation.InsertOpts` sets `UniqueOpts{ByArgs: true, ByPeriod: time.Minute}`. River keeps at most one `sync_installation` job per installation per 1-minute window. A webhook that arrives during a running sync falls into a later window and queues one follow-up pass. The sync worker in `core/internal/jobs/sync` takes a session advisory lock `pg_try_advisory_lock(hashtextextended('gitorgasm:sync_installation:' || installation_id, 0))` for the whole pass (`execution.WithSessionLock`). If another pass holds the lock, the job snoozes 30 s. So at most one pass runs per installation at a time.
+**Verified** (`core/internal/store/tenancy`, `core/internal/jobs/sync`): `sync_installation` has no River uniqueness. River requires `running` in any unique state set, so uniqueness would let a running pass absorb a webhook for a page it already read. `tenancy.EnqueueSync` records the request and joins a job that is not running (available, scheduled, snoozed for a rate limit, or retrying with at least two attempts left), locked so River cannot claim it first; otherwise it inserts one. Each attempt restarts the listing, so a joined job covers the request. An event never joins a refresh, which can skip itself. The `sync_state` row written first serializes producers of one installation. The sync worker takes a session advisory lock `pg_try_advisory_lock(hashtextextended('gitorgasm:sync_installation:' || installation_id, 0))` for the whole pass (`execution.WithSessionLock`). If another pass holds the lock, the job snoozes 30 s and stays joinable. So at most one pass runs per installation at a time, with at most one waiting behind it. `people.EnqueueSync` does the same for `sync_people` and moves the joined job's `after_run` up to the newest staged run, which that pass then does not resume.
 
-**Verified** (River source): without `ByPeriod`, the default unique states include `completed`, and completed jobs stay for 24 h (`river@v0.49.0/insert_opts.go`, `rivershared@v0.49.0/riversharedmaintenance`). The code comment on `SyncInstallation.InsertOpts` in `jobs/queue` records why `ByPeriod` is set.
-
-Consequence for the numbers below: a burst of N sync triggers over T minutes costs at most about T + 1 passes per installation, not N.
+Consequence for the numbers below: a burst of N sync triggers during one pass costs about one more pass, not N.
 
 Note: the lock key is a 64-bit hash of a namespaced string (`syncLockKey` in `jobs/sync`). The installation id is not truncated, and the namespace keeps the key apart from goose and River locks. Two installations share a key only on a 64-bit hash collision. The effect would be extra snoozes, not data corruption.
 
@@ -95,7 +93,7 @@ One `process_webhook` job then runs. **Verified**: `httpapi/webhook/deliveries.g
 | 1,000 events in 1 min, 10,000-repo org           | 1–2 syncs = 100–200 req       | ~2,000 rows                              | Webhook worker throughput (4 workers per replica, `default` queue). **Estimate**: hundreds of jobs/s. Not measured. |
 | 1,000 events without dedupe (counterfactual)     | 1,000 × 100 = 100,000 req     | same                                     | Primary budget exhausted in under an hour. This is why dedupe matters.                                              |
 
-**Estimate**: payload size is a few KB to tens of KB per delivery (**Assumption**; GitHub caps payloads at 25 MB). At 10,000 deliveries/day × 20 KB ≈ 200 MB/day. `purge_webhook_deliveries` deletes processed deliveries after 14 days and all deliveries after 30 days, so the table holds about 14 days of payloads (≈ 2.8 GB at the upper rate).
+**Estimate**: payload size is a few KB to tens of KB per delivery (**Assumption**; GitHub caps payloads at 25 MB). At 10,000 deliveries/day × 20 KB ≈ 200 MB/day. `purge_webhook_deliveries` clears the payload of processed deliveries after 3 days, deletes processed deliveries after 14 days and deletes all deliveries after 30 days, so the table holds about 3 days of payloads (≈ 0.6 GB at the upper rate) plus small rows for 14 days.
 
 ### 2.4 Parallel sync
 
@@ -150,7 +148,7 @@ Row sizes are **Assumption** (column widths in `core/internal/db/migrations/` pl
 | `repositories`                            | ~0.5 KB + index                          | 5 KB                               | 0.5 MB                            | 50 MB                                    |
 | `installations`, `accounts`, `sync_state` | ~0.3 KB                                  | negligible                         | negligible                        | negligible                               |
 | `users`, `sessions`, `user_installations` | ~0.3 KB                                  | negligible                         | < 1 MB at 1,000 users             | < 5 MB                                   |
-| `webhook_deliveries`                      | ~20 KB                                   | grows with events                  | 10–200 MB/day                     | bounded at ~14 days (daily purge)        |
+| `webhook_deliveries`                      | ~20 KB                                   | grows with events                  | 10–200 MB/day                     | payloads ~3 days, rows ~14 days (daily purge) |
 | `river_job`                               | ~1 KB                                    | cleaned after 24 h (River default) | bounded by daily jobs             | bounded                                  |
 | `audit_events`                            | ~0.5 KB                                  | negligible                         | grows with actions                | grows with actions                       |
 | `signals` (Stage 5)                       | ~0.5–2 KB (metadata ≤ 2,048 B in legacy) | —                                  | 1–10 M rows/year (**Assumption**) | 10–100 M rows/year → partitioning needed |

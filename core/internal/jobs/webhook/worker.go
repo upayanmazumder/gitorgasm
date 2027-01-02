@@ -43,6 +43,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ProcessWebhook])
 		reason := decodeFailure(err)
 		return river.JobCancel(errors.Join(errors.New(reason), w.finishFailed(ctx, d.DeliveryID, reason)))
 	}
+	if d.Event == "github_app_authorization" && p.Action == "revoked" && p.Sender != nil {
+		if err := w.Deliveries.RevokeGitHubUser(ctx, d.DeliveryID, p.Sender.ID); err != nil {
+			return errors.Join(err, w.finishFailed(ctx, d.DeliveryID, err.Error()))
+		}
+		return nil
+	}
 	if err := w.apply(ctx, d.Event, &p, d.ReceivedAt); err != nil {
 		return errors.Join(err, w.finishFailed(ctx, d.DeliveryID, err.Error()))
 	}

@@ -81,8 +81,13 @@ func (s *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The session this browser already holds is retired with the new one's creation.
+	var previousHash []byte
+	if c, err := r.Cookie(s.cookieName(sessionCookie)); err == nil && c.Value != "" {
+		previousHash = secure.Hash(c.Value)
+	}
 	sessionID := secure.RandomToken()
-	err = s.Identity.PublishOAuth(ctx, user, insts, requestid.From(ctx), s.Jobs, func(userID int64) identity.NewSession {
+	err = s.Identity.PublishOAuth(ctx, user, insts, previousHash, requestid.From(ctx), s.Jobs, func(userID int64) identity.NewSession {
 		return s.sealSession(sessionID, userID, tok)
 	})
 	if err != nil {

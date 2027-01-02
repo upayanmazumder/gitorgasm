@@ -126,8 +126,8 @@ func (w *Worker) fail(ctx context.Context, conn *pgxpool.Conn, source *contribut
 	})
 }
 
-// settle applies one disposition and, in the same transaction, makes sure a job wakes for the retry time it wrote
-// and for the earliest retry; a due retry cannot stand in for it, since the running job may then snooze for long.
+// settle applies one disposition and, in the same transaction, makes sure a job wakes at the retry time it wrote
+// and for the earliest retry; a due or earlier job cannot stand in for the written time, since it may snooze past it.
 func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fn func(pgx.Tx) (*time.Time, error)) error {
 	client, err := execution.InsertClient(ctx, w.Pool)
 	if err != nil {
@@ -141,7 +141,7 @@ func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contrib
 		if err := w.wakeForRetryTx(ctx, client, tx, source.InstallationID, false); err != nil || written == nil {
 			return err
 		}
-		return w.wakeBy(ctx, client, tx, source.InstallationID, *written)
+		return w.wakeAt(ctx, client, tx, source.InstallationID, *written)
 	})
 }
 
@@ -157,16 +157,19 @@ func (w *Worker) wakeForRetry(ctx context.Context, conn *pgxpool.Conn, id int64)
 	})
 }
 
-// wakeForRetryTx books the earliest retry; mid-drain (due false) a due retry is the running job's, covered on a crash by River's retry or the last-attempt continuation.
+// wakeForRetryTx books the earliest retry, a future one within a minute after it; mid-drain (due false) a due retry is the running job's, covered on a crash by River's retry or the last-attempt continuation.
 func (w *Worker) wakeForRetryTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, due bool) error {
 	next, err := contributions.NextDirtyRetry(ctx, tx, id)
 	if err != nil || next == nil {
 		return err
 	}
-	if !due && !next.After(w.Now().UTC()) {
-		return nil
+	if !next.After(w.Now().UTC()) {
+		if !due {
+			return nil
+		}
+		return w.wakeBy(ctx, client, tx, id, *next)
 	}
-	return w.wakeBy(ctx, client, tx, id, *next)
+	return execution.EnsureIncrementalWakeNear(ctx, tx, client, id, *next)
 }
 
 // wakeBy queues a job for at, or now if at has passed, unless a queued job (not the running one) runs by then.
@@ -175,4 +178,12 @@ func (w *Worker) wakeBy(ctx context.Context, client *river.Client[pgx.Tx], tx pg
 		at = now
 	}
 	return execution.EnsureIncrementalWake(ctx, tx, client, id, at)
+}
+
+// wakeAt keeps a job at a written retry time; a time that has passed is left to wakeBy.
+func (w *Worker) wakeAt(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, at time.Time) error {
+	if !at.After(w.Now().UTC()) {
+		return w.wakeBy(ctx, client, tx, id, at)
+	}
+	return execution.EnsureIncrementalWakeAt(ctx, tx, client, id, at)
 }

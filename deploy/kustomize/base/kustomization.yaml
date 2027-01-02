@@ -14,6 +14,10 @@ resources:
   - worker.yaml
   - pgbouncer.yaml
   - networkpolicies.yaml
+# Argo CD deletes replaced ConfigMaps only after the new pods are healthy, so old pods can still restart.
+generatorOptions:
+  annotations:
+    argocd.argoproj.io/sync-options: PruneLast=true
 configMapGenerator:
   - name: gitorgasm-core
     envs: [config.env]

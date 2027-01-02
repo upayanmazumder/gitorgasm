@@ -240,7 +240,8 @@ func TestIncrementalMoveRetirementChecksTheLiveRevision(t *testing.T) {
 }
 
 // After a rename is followed by the proven repository ID, the followed read decides as any issues/get does:
-// a 404 can mean a transfer or missing access and keeps the facts, a 410 is a deletion once a second read confirms it.
+// a 404 can mean a transfer or missing access and keeps the facts, a 410 is a deletion once a second read confirms it
+// an hour after an earlier confirmed 410.
 func TestIncrementalFollowedRenameReadKeepsFactsUnlessGone(t *testing.T) {
 	for _, tc := range []struct {
 		status int
@@ -258,6 +259,9 @@ func TestIncrementalFollowedRenameReadKeepsFactsUnlessGone(t *testing.T) {
 			}
 			fx.seedEvent(t, apiRepoID, "kept", "issue_open", "issue:5")
 			fx.markQueued(t)
+			if tc.status == http.StatusGone {
+				fx.holdGone(t, "issue:5", "2 hours")
+			}
 			if err := fx.work(t); err != nil {
 				t.Fatalf("drain: %v", err)
 			}

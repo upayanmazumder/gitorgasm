@@ -26,10 +26,12 @@ import (
 )
 
 type peopleFixture struct {
-	changed atomic.Bool
-	fail    atomic.Int32
-	mu      sync.Mutex
-	calls   map[string]int
+	changed  atomic.Bool
+	nullPath atomic.Value // a list path whose pages answer JSON null
+	noTeams  atomic.Bool  // the teams list answers an explicit empty list
+	fail     atomic.Int32
+	mu       sync.Mutex
+	calls    map[string]int
 }
 
 func (f *peopleFixture) key(r *http.Request) string {
@@ -76,8 +78,15 @@ func (f *peopleFixture) serve(w http.ResponseWriter, r *http.Request) {
 	if f.changed.Load() {
 		alice, teamName = "alice-new", "Core Updated"
 	}
+	if null, _ := f.nullPath.Load().(string); null == r.URL.Path {
+		_, _ = w.Write([]byte("null"))
+		return
+	}
 	switch r.URL.Path {
 	case "/orgs/acme/teams":
+		if f.noTeams.Load() {
+			break
+		}
 		if second {
 			rows = append(rows, map[string]any{"id": 10, "slug": "empty", "name": "Empty", "description": nil, "privacy": "secret"})
 		} else {
@@ -367,5 +376,58 @@ func TestPeopleRecoversFromDeletedTeamMidSync(t *testing.T) {
 	f.fail.Store(0)
 	if err := runPeople(t, worker); err != nil {
 		t.Fatalf("recovery sync failed: %v", err)
+	}
+}
+
+func TestPeopleRejectsNullPageBeforePublishing(t *testing.T) {
+	for _, tc := range []struct{ name, path string }{
+		{"teams", "/orgs/acme/teams"},
+		{"members", "/orgs/acme/members"},
+		{"team members", "/orgs/acme/teams/core/members"},
+		{"team repositories", "/orgs/acme/teams/core/repos"},
+		{"invitations", "/orgs/acme/invitations"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, worker, f := setupPeople(t, "Organization")
+			if err := runPeople(t, worker); err != nil {
+				t.Fatal(err)
+			}
+			counts := func() string {
+				t.Helper()
+				return peopleString(t, pool, `SELECT concat_ws(',',
+					(SELECT count(*) FROM teams WHERE installation_id=$1),
+					(SELECT count(*) FROM organization_members WHERE installation_id=$1),
+					(SELECT count(*) FROM team_memberships WHERE installation_id=$1),
+					(SELECT count(*) FROM team_repositories WHERE installation_id=$1),
+					(SELECT count(*) FROM organization_invitations WHERE installation_id=$1),
+					(SELECT count(*) FROM river_job WHERE kind='score_organization'))`)
+			}
+			before := counts()
+			if before != "2,2,2,1,2,0" {
+				t.Fatalf("published teams,members,team members,team repos,invitations,score jobs = %s", before)
+			}
+			f.nullPath.Store(tc.path)
+			if err := runPeople(t, worker); !github.IsKind(err, github.KindTransient) {
+				t.Fatalf("null page: %v, want a retryable error", err)
+			}
+			if after := counts(); after != before {
+				t.Fatalf("after a null page = %s, want %s unchanged", after, before)
+			}
+		})
+	}
+}
+
+func TestPeoplePublishesExplicitlyEmptyTeamsList(t *testing.T) {
+	pool, worker, f := setupPeople(t, "Organization")
+	if err := runPeople(t, worker); err != nil {
+		t.Fatal(err)
+	}
+	// An explicit empty list is a real answer: the completed pass removes the teams.
+	f.noTeams.Store(true)
+	if err := runPeople(t, worker); err != nil {
+		t.Fatalf("empty teams page: %v", err)
+	}
+	if got := peopleString(t, pool, `SELECT count(*)::text FROM teams WHERE installation_id=$1`); got != "0" {
+		t.Fatalf("teams after an empty list = %s, want 0", got)
 	}
 }

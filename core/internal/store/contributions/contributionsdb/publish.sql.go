@@ -175,6 +175,31 @@ func (q *Queries) IsRunCoverageComplete(ctx context.Context, db DBTX, arg IsRunC
 	return column_1, err
 }
 
+const recordIncrementalFailure = `-- name: RecordIncrementalFailure :exec
+INSERT INTO scoring_state (installation_id, last_failed_at, last_error)
+VALUES ($1, now(), left($2::text, $3::integer))
+ON CONFLICT (installation_id) DO UPDATE SET last_failed_at = EXCLUDED.last_failed_at, last_error = EXCLUDED.last_error
+WHERE scoring_state.last_error IS NULL OR starts_with(scoring_state.last_error, $4::text)
+`
+
+type RecordIncrementalFailureParams struct {
+	InstallationID int64
+	Code           string
+	MaxLength      int32
+	Prefix         string
+}
+
+// A full pass failure stays, with its time, until a full pass completes; a drain replaces only its own.
+func (q *Queries) RecordIncrementalFailure(ctx context.Context, db DBTX, arg RecordIncrementalFailureParams) error {
+	_, err := db.Exec(ctx, recordIncrementalFailure,
+		arg.InstallationID,
+		arg.Code,
+		arg.MaxLength,
+		arg.Prefix,
+	)
+	return err
+}
+
 const recordIngestionFailure = `-- name: RecordIngestionFailure :exec
 INSERT INTO scoring_state (installation_id, last_failed_at, last_error)
 VALUES ($1, now(), left($2::text, $3::integer))
