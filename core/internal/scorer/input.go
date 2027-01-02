@@ -88,7 +88,20 @@ func (in *Input) Close() error {
 	release := in.release
 	in.release = nil
 	defer release()
-	return errors.Join(in.file.Close(), os.Remove(in.file.Name()))
+	return in.file.Close()
+}
+
+func newInput(release func()) (*Input, error) {
+	file, err := os.CreateTemp("", "gitorgasm-score-*")
+	if err != nil {
+		release()
+		return nil, err
+	}
+	input := &Input{file: file, release: release}
+	if err := os.Remove(file.Name()); err != nil {
+		return nil, errors.Join(err, input.Close())
+	}
+	return input, nil
 }
 
 // PrepareUserInput captures a granted user's inputs within the caller's snapshot. The input takes
@@ -147,20 +160,18 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 }
 
 func (r *Runner) writeInputFile(ctx context.Context, tx pgx.Tx, release func(), installationID, userID int64, worker, public bool, organization string, query json.RawMessage) (*Input, error) {
-	file, err := os.CreateTemp("", "gitorgasm-score-*")
+	input, err := newInput(release)
 	if err != nil {
-		release()
 		return nil, err
 	}
-	input := &Input{file: file, release: release}
-	buffered := bufio.NewWriterSize(&limitedWriter{w: file, limit: maxInputBytes}, 64<<10)
+	buffered := bufio.NewWriterSize(&limitedWriter{w: input.file, limit: maxInputBytes}, 64<<10)
 	if err := writeInput(ctx, buffered, tx, installationID, userID, worker, public, organization, query); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
 	if err := buffered.Flush(); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	if _, err := input.file.Seek(0, io.SeekStart); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
 	return input, nil

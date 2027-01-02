@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
@@ -31,20 +30,18 @@ func (r *Runner) PrepareSignalsInput(ctx context.Context, organization string, q
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.CreateTemp("", "gitorgasm-score-*")
+	input, err := newInput(release)
 	if err != nil {
-		release()
 		return nil, err
 	}
-	input := &Input{file: file, release: release}
-	buffered := bufio.NewWriterSize(file, 64<<10)
+	buffered := bufio.NewWriterSize(input.file, 64<<10)
 	if err := writeSignals(buffered, organization, query, events, repoNames); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
 	if err := buffered.Flush(); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	if _, err := input.file.Seek(0, io.SeekStart); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
 	return input, nil

@@ -181,7 +181,8 @@ prerequisite, not a claim of live provisioning. Follow the reviewed
 only SOPS-encrypted values. Startup rejects owner/bypass/superuser runtime roles;
 never work around missing credentials by reusing the migration DSN.
 The API/worker source manifests add a UID/GID-65532 private `/tmp` emptyDir
-(1 GiB) for mode-0600 coherent scoring input, removed after execution. Root filesystems
+(1 GiB) for mode-0600 coherent scoring input. The worker and API unlink each input
+as soon as it is created and pass its open descriptor to the scorer. Root filesystems
 remain read-only. These manifest changes require a pull request and were not
 applied to a live cluster.
 
