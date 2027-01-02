@@ -531,7 +531,7 @@ func TestIncrementalGoneIssueWithAFailedBudgetWriteKeepsItsEvents(t *testing.T) 
 	if !fx.hasEvent(t, "kept") {
 		t.Fatal("the issue's events were removed on an answer whose budget was not recorded")
 	}
-	if s := fx.state(t, "issue:5"); s == nil || s.Attempts != 1 || s.Code == nil || *s.Code != "gone_unconfirmed" {
+	if s := fx.state(t, "issue:5"); s == nil || s.Attempts != 1 || s.Code == nil || *s.Code != "gone_pending" {
 		t.Fatalf("source state = %+v, want the earlier 410 kept and no failure recorded", s)
 	}
 }
@@ -539,8 +539,18 @@ func TestIncrementalGoneIssueWithAFailedBudgetWriteKeepsItsEvents(t *testing.T) 
 // holdGone records that the source's current revision got a confirmed 410 ago, and makes it due again.
 func (fx *failureFixture) holdGone(t *testing.T, scope, ago string) {
 	t.Helper()
-	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET attempts = 1, last_error_code = 'gone_unconfirmed',
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET attempts = 1, last_error_code = 'gone_pending',
 		last_attempt_at = now() - $1::interval, retry_at = now() - interval '1 second' WHERE source_scope = $2`, ago, scope); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// differedGone records what the previous release writes when a 410 was followed by a differing answer: its usual
+// 2-minute backoff, long since due.
+func (fx *failureFixture) differedGone(t *testing.T, scope, ago string) {
+	t.Helper()
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET attempts = 1, last_error_code = 'gone_unconfirmed',
+		last_attempt_at = now() - $1::interval, retry_at = now() - $1::interval + interval '2 minutes' WHERE source_scope = $2`, ago, scope); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -552,18 +562,20 @@ func TestIncrementalGoneIssueRetiresOnlyAfterTwoAttemptsAnHourApart(t *testing.T
 	for _, tc := range []struct {
 		name    string
 		held    string // age of an earlier confirmed 410, empty for none
+		legacy  bool   // the earlier attempt is the previous release's differing answer, not a confirmed 410
 		issues  bool   // has_issues of every repos/get
 		second  http.HandlerFunc
 		retired bool
 		code    string
 	}{
-		{"first 410", "", true, gone, false, "gone_unconfirmed"},
-		{"second 410 an hour later", "61 minutes", true, gone, true, ""},
-		{"second 410 within the hour", "30 minutes", true, gone, false, "gone_unconfirmed"},
-		{"second 410 with issues off", "61 minutes", false, gone, false, "issues_disabled"},
-		{"second attempt finds the issue", "61 minutes", true, func(w http.ResponseWriter, _ *http.Request) {
+		{"first 410", "", false, true, gone, false, "gone_pending"},
+		{"second 410 an hour later", "61 minutes", false, true, gone, true, ""},
+		{"second 410 within the hour", "30 minutes", false, true, gone, false, "gone_pending"},
+		{"second 410 with issues off", "61 minutes", false, false, gone, false, "issues_disabled"},
+		{"second attempt finds the issue", "61 minutes", false, true, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
-		}, false, "gone_differs"},
+		}, false, "gone_unconfirmed"},
+		{"410 an hour after the previous release's differing answer", "61 minutes", true, true, gone, false, "gone_pending"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newFailureFixture(t)
@@ -579,7 +591,10 @@ func TestIncrementalGoneIssueRetiresOnlyAfterTwoAttemptsAnHourApart(t *testing.T
 				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api","has_issues":%v}`, apiRepoID, tc.issues)
 			}
 			fx.markQueued(t)
-			if tc.held != "" {
+			switch {
+			case tc.legacy:
+				fx.differedGone(t, "issue:5", tc.held)
+			case tc.held != "":
 				fx.holdGone(t, "issue:5", tc.held)
 			}
 			fx.publishedEvent(t, "kept", "issue:5")
@@ -599,7 +614,7 @@ func TestIncrementalGoneIssueRetiresOnlyAfterTwoAttemptsAnHourApart(t *testing.T
 			if s == nil || s.Quarantined || s.RetryAt == nil || s.Code == nil || *s.Code != tc.code {
 				t.Fatalf("source state = %+v, want a backoff with %s", s, tc.code)
 			}
-			if tc.code == "gone_unconfirmed" {
+			if tc.code == "gone_pending" {
 				// The repeat read must come an hour later, not after the daily backoff of a source that failed often.
 				if wait := time.Until(*s.RetryAt); wait < 59*time.Minute || wait > 61*time.Minute {
 					t.Fatalf("retry in %v, want one hour", wait)

@@ -146,8 +146,8 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	return false, err
 }
 
-// goneHold is the code of an issue whose 410 waits for a repeat an hour later.
-const goneHold = "gone_unconfirmed"
+// goneHold marks a confirmed 410 that waits for a repeat an hour later; gone_unconfirmed, a differing second answer, never counts as one.
+const goneHold = "gone_pending"
 
 // confirmIssueGone accepts an issue's 410 as a deletion only if two attempts at least an hour apart each read a second
 // 410 between two repository reads that report issues on: issues/get also answers 410 while issues are off, and a
@@ -186,7 +186,7 @@ func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, sourc
 	if apiErr, ok := errors.AsType[*github.APIError](err); !ok || apiErr.Operation != directSourceOperation(source.SourceScope) || apiErr.Status != http.StatusGone {
 		if err == nil || (ok && missingStatus(apiErr.Status)) {
 			// The second answer differs from the first, so the events stay and the source is read again later.
-			return false, w.preserveSource(ctx, conn, source, "gone_differs")
+			return false, w.preserveSource(ctx, conn, source, "gone_unconfirmed")
 		}
 		return false, err
 	}
