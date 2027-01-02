@@ -67,14 +67,29 @@ func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installatio
 	if err != nil || len(repositories) == 0 {
 		return 0, err
 	}
+	retired, err := queries.LockRetiredCommentSources(ctx, tx, contributionsdb.LockRetiredCommentSourcesParams{
+		RunID: runID, InstallationID: installationID, RepositoryIds: repositories})
+	if err != nil {
+		return 0, err
+	}
+	retiredRepositories, retiredScopes := make([]int64, 0, len(retired)), make([]string, 0, len(retired))
+	for _, r := range retired {
+		retiredRepositories, retiredScopes = append(retiredRepositories, r.RepositoryID), append(retiredScopes, r.SourceScope)
+	}
 	if err := queries.MarkUnseenCommentSources(ctx, tx, contributionsdb.MarkUnseenCommentSourcesParams{
 		RunID: runID, InstallationID: installationID, RepositoryIds: repositories}); err != nil {
 		return 0, err
 	}
 	deleted, err := queries.DeleteReplacedEvents(ctx, tx, contributionsdb.DeleteReplacedEventsParams{
 		RunID: runID, InstallationID: installationID, RepositoryIds: repositories,
-		FullHistory: window.fullHistory, Until: window.until})
+		FullHistory: window.fullHistory, Until: window.until,
+		RetiredRepositoryIds: retiredRepositories, RetiredScopes: retiredScopes})
 	if err != nil {
+		return 0, err
+	}
+	// The locked list also drops the retired rows, so a delivery that waited on the lock starts a new revision.
+	if err := queries.DeleteRetiredCommentSources(ctx, tx, contributionsdb.DeleteRetiredCommentSourcesParams{
+		InstallationID: installationID, RepositoryIds: retiredRepositories, Scopes: retiredScopes}); err != nil {
 		return 0, err
 	}
 	written, err := insertStaged(ctx, tx, runID, installationID, repositories...)
