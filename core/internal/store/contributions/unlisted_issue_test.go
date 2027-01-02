@@ -69,9 +69,10 @@ func (f fixture) issueRevision(t *testing.T, scope string) (revision int64, quar
 }
 
 // issues/get answers 404 also for an issue moved to a repository the installation cannot read, so an issue is retired,
-// with its rollup, only once its own read answered 404 and a complete inventory that began after it did not list it.
-func TestUnlistedIssueIsRetiredAfterA404AndALaterInventory(t *testing.T) {
+// with its rollup, only once its own repeated read answered 404 and a complete inventory that began after it did not list it.
+func TestUnlistedIssueIsRetiredAfterRepeated404sAndALaterInventory(t *testing.T) {
 	f := seedIssues(t)
+	f.answer404(t, "issue:5")
 	f.answer404(t, "issue:5")
 	p := f.startIssuePass(t, sourceTime.Add(2*time.Hour), false)
 	p.inventory(t, "issue:5")
@@ -85,8 +86,8 @@ func TestUnlistedIssueIsRetiredAfterA404AndALaterInventory(t *testing.T) {
 	f.assertRollupsMatchRebuild(t)
 }
 
-// One of the two alone, a 404 the inventory did not follow, or a newer request keeps the issue and its source.
-func TestUnlistedIssueIsKeptWithoutBothA404AndALaterInventory(t *testing.T) {
+// One of the two alone, a single 404, a 404 the inventory did not follow, or a newer request keeps the issue and its source.
+func TestUnlistedIssueIsKeptWithoutBothRepeated404sAndALaterInventory(t *testing.T) {
 	kept := func(t *testing.T, f fixture) {
 		t.Helper()
 		if got := f.ids(t); !slices.Equal(got, []string{"101:issue_close:1", "101:issue_open:5005", "101:issue_open:6006"}) {
@@ -103,14 +104,24 @@ func TestUnlistedIssueIsKeptWithoutBothA404AndALaterInventory(t *testing.T) {
 		p.finish(t)
 		kept(t, f)
 	})
+	t.Run("one passing 404", func(t *testing.T) {
+		f := seedIssues(t)
+		f.answer404(t, "issue:5")
+		p := f.startIssuePass(t, sourceTime.Add(2*time.Hour), false)
+		p.inventory(t, "issue:5")
+		p.finish(t)
+		kept(t, f)
+	})
 	t.Run("404 only", func(t *testing.T) {
 		f := seedIssues(t)
+		f.answer404(t, "issue:5")
 		f.answer404(t, "issue:5")
 		f.startIssuePass(t, sourceTime.Add(2*time.Hour), false).finish(t)
 		kept(t, f)
 	})
 	t.Run("404 but listed", func(t *testing.T) {
 		f := seedIssues(t)
+		f.answer404(t, "issue:5")
 		f.answer404(t, "issue:5")
 		p := f.startIssuePass(t, sourceTime.Add(2*time.Hour), false)
 		p.inventory(t)
@@ -119,6 +130,7 @@ func TestUnlistedIssueIsKeptWithoutBothA404AndALaterInventory(t *testing.T) {
 	})
 	t.Run("404 during the inventory", func(t *testing.T) {
 		f := seedIssues(t)
+		f.answer404(t, "issue:5")
 		p := f.startIssuePass(t, sourceTime.Add(2*time.Hour), false)
 		f.answer404(t, "issue:5")
 		p.inventory(t, "issue:5")
@@ -127,6 +139,7 @@ func TestUnlistedIssueIsKeptWithoutBothA404AndALaterInventory(t *testing.T) {
 	})
 	t.Run("request after the inventory began", func(t *testing.T) {
 		f := seedIssues(t)
+		f.answer404(t, "issue:5")
 		f.answer404(t, "issue:5")
 		p := f.startIssuePass(t, sourceTime.Add(2*time.Hour), false)
 		f.exec(t, `UPDATE contribution_dirty_sources SET requested_at = clock_timestamp() WHERE source_scope = 'issue:5'`)

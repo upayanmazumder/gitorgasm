@@ -120,11 +120,11 @@ Rules that `node scripts/changelog.mjs check` enforces:
   later daily update misses it again, also when its issue was deleted. If it shows up again, it
   counts again.
 - Gitorgasm now looks for deleted issues once a week, even when GitHub never reported the deletion.
-  An issue stops counting only after GitHub confirms that it is deleted. A repository with more
-  than 5,000 counted issues is checked in parts over several weeks.
-- An issue that GitHub answers as not found, as it does for an issue moved to a repository that
-  Gitorgasm cannot read, now stops counting once a later weekly check does not list it either. Before,
-  it kept counting forever. An issue that the weekly check lists keeps counting.
+  An issue stops counting after GitHub confirms that it is deleted. A repository with more than
+  5,000 counted issues is checked in parts over several weeks.
+- An issue that GitHub repeatedly answers as not found, as it does for an issue moved to a
+  repository that Gitorgasm cannot read, now stops counting once a later weekly check does not list
+  it either. Before, it kept counting forever. An issue that the weekly check lists keeps counting.
 - An issue that Gitorgasm could not read because of invalid data from GitHub is read again when the
   weekly check does not list it, at most once for each check. Before, it was never read again.
 - A full rebuild keeps an issue that it did not see in GitHub's list, which can happen when issues

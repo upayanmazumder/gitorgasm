@@ -290,7 +290,7 @@ AND d.source_scope ~ '^issue:[1-9][0-9]*$'
 AND jsonb_typeof(rr.nested_state->'unlisted_issues') = 'array' AND rr.nested_state->'unlisted_issues' @> jsonb_build_array(d.source_scope)
 AND NOT COALESCE(rr.nested_state->'kept_scopes' @> jsonb_build_array(d.source_scope), false)
 AND d.source_scope <> ALL(rr.completed_scopes)
-AND d.quarantined_at IS NULL AND d.last_error_code = 'github_not_found'
+AND d.quarantined_at IS NULL AND d.last_error_code = 'github_not_found' AND d.attempts >= 2
 AND d.last_attempt_at < COALESCE(rr.collection_started_at, cr.started_at)
 AND d.requested_at < COALESCE(rr.collection_started_at, cr.started_at)
 AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = d.repository_id
@@ -311,8 +311,10 @@ type LockRetiredIssueSourcesRow struct {
 
 // issues/get answers 404 for an issue moved to or deleted from a repository this installation cannot read, so a 404
 // alone proves nothing. An issue whose own read answered 404 before this repository's collection began, and that this
-// collection's complete inventory did not list either, is retired: the listing proves the read permission. A later
-// request, a read of the issue in this pass or a kept scope keeps it. The lock holds the rows for both deletes.
+// collection's complete inventory did not list either, is retired: the listing proves the read permission. A deletion
+// between two pages can hide a surviving issue from the listing, so one failed read is not enough: a passing 404 is
+// read again within a minute. A later request, a read of the issue in this pass or a kept scope keeps it. The lock
+// holds the rows for both deletes.
 func (q *Queries) LockRetiredIssueSources(ctx context.Context, db DBTX, arg LockRetiredIssueSourcesParams) ([]LockRetiredIssueSourcesRow, error) {
 	rows, err := db.Query(ctx, lockRetiredIssueSources, arg.RunID, arg.InstallationID, arg.RepositoryIds)
 	if err != nil {
