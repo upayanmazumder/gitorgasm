@@ -153,7 +153,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 	var keep []int64
 	if err == nil {
 		if !complete {
-			// GitHub can count repositories it does not list; confirmRemovals keeps any it cannot rule out.
+			// GitHub can count repositories it does not list; confirmRemovals keeps only those the lookup still reports.
 			w.log().WarnContext(ctx, "repository list shorter than its total", "installation_id", id, "listed", seen)
 		}
 		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta)
