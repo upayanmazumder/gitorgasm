@@ -32,6 +32,7 @@ type forkGitHub struct {
 	mu         gosync.Mutex
 	parent     string // full-repository parent JSON, or "" when the parent is not visible
 	secondPage int    // status of the second compare page
+	repoStatus int    // status of the fork's own repository read, or 0 to serve it
 }
 
 func (f *forkGitHub) set(fn func(*forkGitHub)) {
@@ -62,8 +63,13 @@ func (f *forkGitHub) handler(t *testing.T) http.Handler {
 	})
 	mux.HandleFunc("GET /repos/acme/fork", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		parent := f.parent
+		parent, status := f.parent, f.repoStatus
 		f.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"message":"failed"}`))
+			return
+		}
 		body, _ := json.Marshal(fork)
 		if parent != "" {
 			body = []byte(strings.TrimSuffix(string(body), "}") + `,"parent":` + parent + `}`)
@@ -126,24 +132,27 @@ func forkTestSetup(t *testing.T, f *forkGitHub) (*pgxpool.Pool, *github.Client) 
 	return pool, gh
 }
 
+// forkParent returns the fork's stored parent as name@branch, or <unresolved> before any lookup.
+func forkParent(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	var name, branch *string
+	if err := pool.QueryRow(t.Context(), `SELECT parent_full_name, parent_default_branch FROM repositories WHERE github_id = $1`, forkRepoID).Scan(&name, &branch); err != nil {
+		t.Fatal(err)
+	}
+	if name == nil {
+		return "<unresolved>"
+	}
+	if branch == nil {
+		return *name
+	}
+	return *name + "@" + *branch
+}
+
 func TestForkParentIsResolvedAgainOnLaterSync(t *testing.T) {
 	f := &forkGitHub{}
 	pool, gh := forkTestSetup(t, f)
 	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
-	parent := func() string {
-		t.Helper()
-		var name, branch *string
-		if err := pool.QueryRow(t.Context(), `SELECT parent_full_name, parent_default_branch FROM repositories WHERE github_id = $1`, forkRepoID).Scan(&name, &branch); err != nil {
-			t.Fatal(err)
-		}
-		if name == nil {
-			return "<unresolved>"
-		}
-		if branch == nil {
-			return *name
-		}
-		return *name + "@" + *branch
-	}
+	parent := func() string { t.Helper(); return forkParent(t, pool) }
 	if err := work(t, syncer); err != nil {
 		t.Fatal(err)
 	}
@@ -202,5 +211,80 @@ func TestScopedForkCompareFailureKeepsCommits(t *testing.T) {
 		if state := scoringState(t, pool); state.Generation != generation || state.DeferredSources != 1 {
 			t.Fatalf("compare %d published the source: %+v", status, state)
 		}
+	}
+}
+
+func TestResolvedForkKeepsParentWhenLookupFails(t *testing.T) {
+	f := &forkGitHub{parent: `{"full_name":"up/fork","default_branch":"main"}`}
+	pool, gh := forkTestSetup(t, f)
+	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+	if err := work(t, syncer); err != nil {
+		t.Fatal(err)
+	}
+	f.set(func(f *forkGitHub) { f.repoStatus = http.StatusBadGateway })
+	if err := work(t, syncer); err != nil {
+		t.Fatalf("sync after a failed parent lookup = %v, want nil", err)
+	}
+	if got := forkParent(t, pool); got != "up/fork@main" {
+		t.Fatalf("parent after a failed lookup = %q, want up/fork@main", got)
+	}
+}
+
+func TestUnresolvedForkFailsSyncWhenLookupFails(t *testing.T) {
+	f := &forkGitHub{repoStatus: http.StatusBadGateway}
+	pool, gh := forkTestSetup(t, f)
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}); err == nil {
+		t.Fatal("sync with an unresolved fork and a failed lookup = nil, want the error")
+	}
+	if got := forkParent(t, pool); got != "<unresolved>" {
+		t.Fatalf("parent after a failed first lookup = %q", got)
+	}
+}
+
+func TestHiddenForkKeepsStoredParent(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			f := &forkGitHub{parent: `{"full_name":"up/fork","default_branch":"main"}`}
+			pool, gh := forkTestSetup(t, f)
+			syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+			if err := work(t, syncer); err != nil {
+				t.Fatal(err)
+			}
+			f.set(func(f *forkGitHub) { f.repoStatus = status })
+			if err := work(t, syncer); err != nil {
+				t.Fatal(err)
+			}
+			if got := forkParent(t, pool); got != "up/fork@main" {
+				t.Fatalf("parent after a %d lookup = %q, want up/fork@main", status, got)
+			}
+		})
+	}
+	// A fork never resolved stores no accessible parent, so its commits are listed from its own branch.
+	f := &forkGitHub{repoStatus: http.StatusNotFound}
+	pool, gh := forkTestSetup(t, f)
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}); err != nil {
+		t.Fatal(err)
+	}
+	if got := forkParent(t, pool); got != "" {
+		t.Fatalf("parent of a hidden unresolved fork = %q, want empty", got)
+	}
+}
+
+func TestUnchangedForkParentIsNotRewritten(t *testing.T) {
+	f := &forkGitHub{parent: `{"full_name":"up/fork","default_branch":"main"}`}
+	pool, gh := forkTestSetup(t, f)
+	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+	if err := work(t, syncer); err != nil {
+		t.Fatal(err)
+	}
+	// Any later write to the parent columns fails the sync.
+	if _, err := pool.Exec(t.Context(), `CREATE FUNCTION refuse_parent_write() RETURNS trigger LANGUAGE plpgsql AS
+		$$BEGIN RAISE EXCEPTION 'parent rewritten'; END$$;
+		CREATE TRIGGER refuse_parent_write BEFORE UPDATE OF parent_full_name, parent_default_branch ON repositories
+		FOR EACH ROW EXECUTE FUNCTION refuse_parent_write()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(t, syncer); err != nil {
+		t.Fatalf("sync with an unchanged parent = %v, want no parent write", err)
 	}
 }

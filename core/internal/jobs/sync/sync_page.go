@@ -71,7 +71,8 @@ func refreshBranchHistory(ctx context.Context, tx pgx.Tx, client *river.Client[p
 }
 
 // resolveForkParents looks up every fork's parent on each sync, so a moved parent, a renamed parent
-// branch or a newly visible parent replaces the stored one. An inaccessible parent is stored as "".
+// branch or a newly visible parent replaces the stored one. An inaccessible parent is stored as "", and a
+// failed lookup keeps a stored parent.
 func (w *Worker) resolveForkParents(ctx context.Context, conn *pgxpool.Conn, id int64, page []models.Repository) error {
 	ids := make([]int64, 0, len(page))
 	for _, r := range page {
@@ -103,6 +104,9 @@ func (w *Worker) resolveForkParents(ctx context.Context, conn *pgxpool.Conn, id 
 				continue // The fork itself is hidden, which says nothing new about its parent.
 			}
 		case err != nil:
+			if fork.Resolved {
+				continue // The lookup is best effort once a parent is stored, so a failure keeps it.
+			}
 			return err
 		case repo.Parent != nil:
 			parentName, parentBranch = repo.Parent.FullName, repo.Parent.DefaultBranch
