@@ -9,6 +9,39 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
+// LockQueuedFullPass holds a queued full pass of the installation until the requesting transaction commits,
+// as a request for a pass starting by by. It counts every queued pass, as a snoozed coordinator of an open run
+// must absorb the request, except a resume coordinator that has not run yet and starts after by: it was queued
+// ahead to retry a blocked run and must not delay the request. A by earlier than the database clock means now.
+func LockQueuedFullPass(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) (bool, error) {
+	var queued bool
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	// Skip rows River may already be claiming. Pending jobs require external activation.
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT FROM river_job WHERE kind = $2 AND queue = $3
+		AND args @> jsonb_build_object('installation_id', $1::bigint)
+		AND state IN ('available', 'scheduled', 'retryable')
+		AND NOT (args ? 'blocked_since' AND attempted_at IS NULL AND scheduled_at > greatest($4::timestamptz, statement_timestamp()))
+		LIMIT 1 FOR UPDATE SKIP LOCKED
+	)`, installationID, kind, queueName, by).Scan(&queued)
+	return queued, err
+}
+
+// LockPendingResumeJobs locks the resume coordinators of the installation that have not run yet and start
+// after by, and returns their IDs. A pass queued or absorbed by LockQueuedFullPass makes them redundant.
+func LockPendingResumeJobs(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) ([]int64, error) {
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	rows, err := tx.Query(ctx, `SELECT id FROM river_job WHERE kind = $2 AND queue = $3
+		AND args @> jsonb_build_object('installation_id', $1::bigint)
+		AND state IN ('available', 'scheduled', 'retryable')
+		AND args ? 'blocked_since' AND attempted_at IS NULL AND scheduled_at > greatest($4::timestamptz, statement_timestamp())
+		ORDER BY id FOR UPDATE SKIP LOCKED`, installationID, kind, queueName, by)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
 // LockQueuedIngestionJobBy holds a queued job of kind for the installation until the requesting transaction
 // commits. It counts only jobs that become runnable no later than by and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
 // The lock lasts until commit, so call it last in a short transaction.

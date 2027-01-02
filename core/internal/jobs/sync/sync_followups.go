@@ -52,10 +52,9 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 		// A full pass starts no sooner than store.SyncGap after the last one. Hold it until that time,
 		// whatever the wait: a prior collection that ran late leaves a valid refresh far from it, and a
 		// pass dropped here would not come back. The ingest worker applies the same gate, so an early pass
-		// would only do nothing. A queued pass covers this one only if it starts by then: a coordinator
-		// queued hours ahead to resume a blocked run must not hold back the pass this sync starts, since
-		// the sync succeeding with the same token shows that the block has cleared.
-		full := queue.IngestContributions{InstallationID: id}
+		// would only do nothing. Queued passes coalesce, but a coordinator queued hours ahead to resume a
+		// blocked run must not hold back the pass this sync starts: the sync succeeding with the same token
+		// shows that the block has cleared.
 		last, err := contributions.LastFullCollection(ctx, tx, id)
 		if err != nil {
 			return err
@@ -66,14 +65,8 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 			startAt = last.WindowEnd.Add(store.SyncGap)
 			opts = &river.InsertOpts{ScheduledAt: startAt}
 		}
-		queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, full.Kind(), queue.GitHub, startAt)
-		if err != nil {
+		if err := execution.RequestFullPass(ctx, tx, client, id, startAt, opts); err != nil {
 			return err
-		}
-		if !queued {
-			if _, err := client.InsertTx(ctx, tx, full, opts); err != nil {
-				return err
-			}
 		}
 		if err := people.EnqueueSync(ctx, tx, client, id); err != nil {
 			return err

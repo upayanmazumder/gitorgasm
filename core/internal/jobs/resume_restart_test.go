@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertest"
@@ -13,6 +14,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/ingest"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/maintenance"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	storemaintenance "github.com/upayanmazumder/gitorgasm/core/internal/store/maintenance"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
@@ -85,6 +87,78 @@ func TestAQueuedResumeDoesNotHoldBackARestart(t *testing.T) {
 			if due != 1 {
 				t.Fatalf("passes due within seconds after the %s = %d; want 1", via, due)
 			}
+			// The new pass resumes the run, so the resume coordinator queued ahead is cancelled.
+			var ahead int
+			if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'ingest_contributions'
+				AND state IN ('available', 'scheduled', 'retryable') AND scheduled_at > now() + interval '1 minute'`).Scan(&ahead); err != nil {
+				t.Fatal(err)
+			}
+			if ahead != 0 {
+				t.Fatalf("passes queued ahead after the %s = %d; want the resume cancelled", via, ahead)
+			}
 		})
+	}
+}
+
+// A sync during an open run joins the run's coordinator, which River leaves scheduled a few seconds ahead
+// between dispatch rounds, whether or not it resumed a block. Repeated syncs within the collection gap join
+// the pass the first one held.
+func TestRepeatedSyncsQueueOneFullPass(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, pool *pgxpool.Pool)
+	}{
+		{"open run, snoozed coordinator", func(t *testing.T, pool *pgxpool.Pool) {
+			t.Helper()
+			snoozedCoordinator(t, pool, `jsonb_build_object('installation_id', $2::bigint)`)
+		}},
+		{"open run, snoozed resume coordinator", func(t *testing.T, pool *pgxpool.Pool) {
+			t.Helper()
+			snoozedCoordinator(t, pool, `jsonb_build_object('installation_id', $2::bigint, 'blocked_since', now() - interval '16 hours')`)
+		}},
+		{"within the collection gap", func(t *testing.T, pool *pgxpool.Pool) {
+			t.Helper()
+			seedCollection(t, pool, instID, 4*time.Hour, contributions.InputVersion)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, gh := setup(t, &fakeGitHub{})
+			seedStale(t, pool)
+			seedSync(t, pool, instID, time.Hour, nil)
+			tc.setup(t, pool)
+			for range 3 {
+				if err := work(t, syncWorker(t, pool, gh)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var n int
+			if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'ingest_contributions'
+				AND state IN ('available', 'scheduled', 'retryable')`).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n != 1 {
+				t.Fatalf("full passes queued after three syncs = %d; want 1", n)
+			}
+		})
+	}
+}
+
+// snoozedCoordinator opens a run with a first coordinator and leaves it as River does between dispatch rounds:
+// scheduled a few seconds ahead after an attempt, with the given args.
+func snoozedCoordinator(t *testing.T, pool *pgxpool.Pool, args string) {
+	t.Helper()
+	coordinator := &ingest.Worker{Pool: testdb.Worker(t, pool), Now: time.Now}
+	err := coordinator.Work(t.Context(), &river.Job[queue.IngestContributions]{
+		JobRow: &rivertype.JobRow{ID: 500}, Args: queue.IngestContributions{InstallationID: instID}})
+	var snooze *river.JobSnoozeError
+	if err != nil && !errors.As(err, &snooze) {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM river_job WHERE kind = 'ingest_contributions'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO river_job (kind, queue, args, state, scheduled_at, attempted_at, max_attempts, attempt, priority)
+		VALUES ('ingest_contributions', $1, `+args+`, 'scheduled', now() + interval '30 seconds', now(), 9, 1, 1)`, queue.GitHub, instID); err != nil {
+		t.Fatal(err)
 	}
 }
