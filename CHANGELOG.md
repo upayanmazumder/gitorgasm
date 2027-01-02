@@ -51,6 +51,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - While new scores are prepared, the scores page keeps your filters and the last results for them,
   with an "Updating…" note, instead of switching back to the default board.
 - The analytics breakdown table lists kinds with no activity last and dimmed.
+- A contributor's analytics page loads faster in large organizations, because its totals and last
+  activity read only that contributor's events.
 
 ### Fixed
 
@@ -70,6 +72,11 @@ Rules that `node scripts/changelog.mjs check` enforces:
   one per change, so a busy organization no longer builds up a backlog of repeated runs.
 - An organization's sync status shows a waiting activity collection as queued. Before, an old,
   abandoned collection could make it show failed or finished, with that collection's progress.
+- Asking for a sync of an organization you lost access to a moment ago says the organization was
+  not found. Before, it showed an internal error.
+- An administration result for a team or an invitation that GitHub cannot find names the team or
+  the invitation, not a user. A team change that GitHub rejects as invalid no longer says the name
+  conflicts with another team.
 - A score query with a date you chose, and the same query that uses the latest data, each keep
   showing their last result while new scores are prepared. Before, one of them could say scores
   were not ready.
@@ -117,11 +124,18 @@ Rules that `node scripts/changelog.mjs check` enforces:
   turned notifications on again.
 - Push alerts go only to the browser push service the device registered with. A push service
   that answers with a redirect counts as a failed delivery.
+- A device that has just turned notifications on again is no longer removed by the daily cleanup,
+  and a stopped or restarted server no longer counts against your devices.
+- The weekly digest still arrives when the server was busy or restarted on Monday, counts only
+  repositories where commits, merged pull requests or reviews happened, and leaves out repositories
+  removed from Gitorgasm.
+- Every new release gets its release note, also when several come out between two checks.
 
 ### Security
 
 - Public data policies in the database now allow reading only, never writing.
 - Job errors, logs and traces now record fixed reasons and the host of a URL only.
+- Each server process now receives only the configuration values it reads.
 - Updated semver, minimatch and Vite in the build and test tools to versions without known
   vulnerabilities.
 

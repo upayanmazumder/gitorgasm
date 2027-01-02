@@ -117,7 +117,7 @@ Once `API_DATABASE_URL` points at `pgbouncer:6432`, api runtime connections shar
 | api surge pod with migration, api through PgBouncer  | `20 + 2 * 2 + (15 + 2) + 2`   | 43                 |
 | PostgreSQL limit                                     | `max_connections`             | 80                 |
 
-The worst case leaves at least 37 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`.
+The worst case leaves at least 37 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`, and writes no statement parameter values to its log (`log_parameter_max_length=0` and `log_parameter_max_length_on_error=0`). `core/internal/deploycheck` pins the memory and pool settings to the 512Mi limit.
 
 ## 4. Argo CD and change path
 
@@ -166,10 +166,10 @@ The cluster needs pull access to GHCR. If package visibility changes to private,
 
 **Verified** (`deploy/kustomize/README.md`, `base/api.yaml`, `base/postgres.yaml`): `deploy/argocd/secrets.sops.yaml` holds two Secrets, encrypted with SOPS and age to the two cluster recipients (root `.sops.yaml`). Only the Argo CD repo-server decrypts them.
 
-| Secret               | Keys                                                                                                                                                                          | Used by                                                                                              |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `gitorgasm-core`     | owner `DATABASE_URL` for migration; required release additions `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`; token key/keyring and GitHub App credentials | API/worker map their runtime DSN to `DATABASE_URL`; narrow system stores use the separate system DSN |
-| `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                           | postgres                                                                                             |
+| Secret               | Keys                                                                                                                                                                          | Used by                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitorgasm-core`     | owner `DATABASE_URL` for migration; required release additions `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`; token key/keyring and GitHub App credentials | Each container references only the keys it reads ([table](../../deploy/kustomize/README.md#secrets)); API/worker map their runtime DSN to `DATABASE_URL` |
+| `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                           | postgres                                                                                                                                                 |
 
 Non-secret values are generated from `base/config.env` and merged from `overlays/production/config.env` into the hashed ConfigMap `gitorgasm-core`.
 

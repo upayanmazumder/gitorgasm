@@ -145,6 +145,13 @@ func (h *harness) do(method, path, session string, body []byte, hdr map[string]s
 	if err != nil {
 		h.t.Fatalf("%s %s is not in the contract: %v", method, path, err)
 	}
+	// default would accept any status, so each returned status must be listed for the operation.
+	if route.Operation.Responses.Value(strconv.Itoa(rec.Code)) == nil {
+		h.t.Fatalf("%s %s returned %d, which its operation does not document\nbody: %s", method, path, rec.Code, rec.Body.String())
+	}
+	if rec.Code == http.StatusNotModified && rec.Body.Len() != 0 {
+		h.t.Fatalf("%s %s returned 304 with a body", method, path)
+	}
 	in := &openapi3filter.RequestValidationInput{
 		Request: req, PathParams: params, Route: route,
 		Options: &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},

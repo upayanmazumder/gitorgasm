@@ -8,6 +8,8 @@ package contributionsdb
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const acknowledgeDirtySource = `-- name: AcknowledgeDirtySource :execrows
@@ -153,10 +155,13 @@ func (q *Queries) DeleteDirtySourcesOfDeletedRepositories(ctx context.Context, d
 	return err
 }
 
-const deleteSourceEvents = `-- name: DeleteSourceEvents :exec
+const deleteSourceEvents = `-- name: DeleteSourceEvents :many
 DELETE FROM contribution_events WHERE installation_id = $1 AND repository_id = $2::bigint
 AND ((source_scope = $3::text AND $3::text <> 'commits') OR ($3::text = 'commits' AND kind = 'commit'
 AND ($4::boolean OR (occurred_at >= $5::timestamptz AND occurred_at < $6::timestamptz))))
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = $7
+	AND s.repository_id = contribution_events.repository_id AND s.event_id = contribution_events.event_id)
+RETURNING repository_id, user_id, (occurred_at AT TIME ZONE 'UTC')::date AS day, kind, is_bot
 `
 
 type DeleteSourceEventsParams struct {
@@ -166,18 +171,51 @@ type DeleteSourceEventsParams struct {
 	FullHistory    bool
 	Since          time.Time
 	Until          time.Time
+	RunID          int64
 }
 
-func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSourceEventsParams) error {
-	_, err := db.Exec(ctx, deleteSourceEvents,
+type DeleteSourceEventsRow struct {
+	RepositoryID int64
+	UserID       int64
+	Day          pgtype.Date
+	Kind         string
+	IsBot        bool
+}
+
+// Deletes covered events the run did not stage and returns their rollup buckets; InsertStagedEvents updates the rest in place.
+// The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
+func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSourceEventsParams) ([]DeleteSourceEventsRow, error) {
+	rows, err := db.Query(ctx, deleteSourceEvents,
 		arg.InstallationID,
 		arg.RepositoryID,
 		arg.SourceScope,
 		arg.FullHistory,
 		arg.Since,
 		arg.Until,
+		arg.RunID,
 	)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteSourceEventsRow{}
+	for rows.Next() {
+		var i DeleteSourceEventsRow
+		if err := rows.Scan(
+			&i.RepositoryID,
+			&i.UserID,
+			&i.Day,
+			&i.Kind,
+			&i.IsBot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteStaleDirtyRuns = `-- name: DeleteStaleDirtyRuns :exec

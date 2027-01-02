@@ -83,7 +83,7 @@ func OutcomeMessage(code string) string {
 	case "github_forbidden":
 		return "GitHub did not allow this action."
 	case "github_invalid":
-		return "GitHub could not accept this action for the selected user."
+		return "GitHub did not accept this change for the selected target."
 	case "outcome_unknown":
 		return "The outcome is unknown. Check GitHub before retrying; the action may have succeeded."
 	case "membership_changed":

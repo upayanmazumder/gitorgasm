@@ -18,12 +18,16 @@ JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = sq
 WHERE rr.run_id = sqlc.arg(run_id) AND rr.phase = 'done' AND rr.published_at IS NULL
 ORDER BY rr.repository_id LIMIT sqlc.narg(batch_limit)::bigint FOR UPDATE OF rr;
 
--- name: DeleteReplacedEvents :exec
+-- name: DeleteReplacedEvents :many
+-- Deletes covered events the pass did not return and returns their rollup buckets; InsertStagedEvents updates the rest in place.
 DELETE FROM contribution_events e USING contribution_run_repositories rr
 WHERE rr.run_id = sqlc.arg(run_id) AND e.installation_id = sqlc.arg(installation_id) AND e.repository_id = rr.repository_id
 AND rr.repository_id = ANY(sqlc.arg(repository_ids)::bigint[])
 AND (sqlc.arg(full_history)::boolean OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < sqlc.arg(until)::timestamptz)
-     OR e.source_scope = ANY(rr.completed_scopes) OR e.kind = ANY(rr.completed_kinds));
+     OR e.source_scope = ANY(rr.completed_scopes) OR e.kind = ANY(rr.completed_kinds))
+-- The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = e.repository_id AND s.event_id = e.event_id)
+RETURNING e.repository_id, e.user_id, (e.occurred_at AT TIME ZONE 'UTC')::date AS day, e.kind, e.is_bot;
 
 -- name: AdvanceIngestState :exec
 INSERT INTO repository_ingest_state (repository_id, ingested_until)

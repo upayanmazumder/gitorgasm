@@ -26,6 +26,10 @@ services:
       - -c
       - log_lock_waits=on
       - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+      - -c
       - idle_in_transaction_session_timeout=5min
     environment:
       POSTGRES_USER: gitorgasm
