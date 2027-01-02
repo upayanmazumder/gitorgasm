@@ -82,19 +82,26 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 	// GitHub's documentation does not say what the lookup returns for a repository deselected from an
 	// installation. A repository the lookup still reports here but a complete listing omits is kept,
 	// and the next pass checks it again; failing the pass would hold back its follow-ups.
+	// A short listing keeps only repositories the lookup reports; any other unlisted one fails the pass.
 	var keep []int64
-	disagree := 0
+	disagree, unconfirmed := 0, 0
 	for candidate, reported := range unresolved {
 		if _, ok := found[candidate]; ok {
 			continue
 		}
 		switch {
-		case !complete:
+		case reported && !complete:
 			keep = append(keep, candidate)
 		case reported:
 			keep = append(keep, candidate)
 			disagree++
+		case !complete:
+			unconfirmed++
 		}
+	}
+	if unconfirmed > 0 {
+		w.log().WarnContext(ctx, "repository removals unconfirmed by a short listing", "installation_id", id, "unconfirmed", unconfirmed)
+		return nil, &github.APIError{Operation: "confirm repository removals", Kind: github.KindTransient, Message: "repository list shorter than its total"}
 	}
 	if disagree > 0 {
 		w.log().WarnContext(ctx, "repository lookup and listing disagree", "installation_id", id, "kept", disagree)

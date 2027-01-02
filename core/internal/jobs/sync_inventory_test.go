@@ -343,6 +343,38 @@ func TestSyncKeepsRepositoryListingOmitsButLookupStillReports(t *testing.T) {
 	}
 }
 
+func TestSyncRetriesManyRemovalsOnShortListings(t *testing.T) {
+	api := listedRepo{100, "api"}
+	stale := make([]listedRepo, 0, 31)
+	for i := range 31 {
+		stale = append(stale, listedRepo{int64(500 + i), "old-" + strconv.Itoa(i)})
+	}
+	// Both listings count more repositories than they list, so neither confirms the removals.
+	f := &fakeGitHub{}
+	f.listing = func(int32, int) (string, bool) { return repoPage(t, 40, api), false }
+	pool, gh := setup(t, f)
+	seedLive(t, pool, append(stale, api)...)
+	if err := work(t, syncWorker(t, pool, gh)); err == nil {
+		t.Fatal("a pass with unconfirmed removals finished")
+	}
+	if code := lastSyncError(t, pool); code != "github_unavailable" {
+		t.Fatalf("last_error_code = %q, want github_unavailable", code)
+	}
+	if got := activeRepos(t, pool); len(got) != 32 {
+		t.Fatalf("active repos = %d, want all 32 kept", len(got))
+	}
+	if n := followupJobs(t, pool); n != 0 {
+		t.Fatalf("a failed pass queued %d follow-up jobs", n)
+	}
+	var succeeded *time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT last_succeeded_at FROM sync_state WHERE installation_id = $1`, instID).Scan(&succeeded); err != nil {
+		t.Fatal(err)
+	}
+	if succeeded != nil {
+		t.Fatal("a pass with unconfirmed removals counted as succeeded")
+	}
+}
+
 func TestSyncLeavesRefusedLookupsToTheListing(t *testing.T) {
 	api := listedRepo{100, "api"}
 	refused := []listedRepo{{401, "unauthorized"}, {403, "forbidden"}, {422, "invalid"}, {302, "elsewhere"}, {500, "listed"}}
