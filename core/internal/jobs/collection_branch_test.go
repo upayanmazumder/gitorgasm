@@ -42,8 +42,17 @@ func TestSyncRecollectsCommitHistoryWhenTheDefaultBranchChanges(t *testing.T) {
 		t.Fatalf("an unchanged branch queued %d sources", n)
 	}
 	f.defaultBranch.Store("trunk")
+	// A drain already queued serves the recollection, which books no second one.
+	if _, err := pool.Exec(ctx, `INSERT INTO river_job (kind, queue, args, state, scheduled_at, max_attempts)
+		VALUES ('ingest_incremental', 'github', jsonb_build_object('installation_id', $1::bigint), 'available', now() - interval '1 minute', 8)`, instID); err != nil {
+		t.Fatal(err)
+	}
 	if err := work(t, w); err != nil {
 		t.Fatalf("sync after the branch change: %v", err)
+	}
+	var wakes int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'ingest_incremental'`).Scan(&wakes); err != nil || wakes != 1 {
+		t.Fatalf("incremental wakes = %d, %v; want the queued one to serve the recollection", wakes, err)
 	}
 	rows, err := pool.Query(ctx, `SELECT repository_id FROM contribution_dirty_sources WHERE installation_id = $1 AND source_scope = 'commits' AND full_history ORDER BY 1`, instID)
 	if err != nil {

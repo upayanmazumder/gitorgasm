@@ -67,8 +67,7 @@ func refreshBranchHistory(ctx context.Context, tx pgx.Tx, client *river.Client[p
 	if !marked {
 		return nil
 	}
-	_, err := client.InsertTx(ctx, tx, queue.IngestIncremental{InstallationID: id}, nil)
-	return err
+	return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 }
 
 // resolveForkParents looks up each newly seen fork's parent once; an inaccessible parent is stored as "".

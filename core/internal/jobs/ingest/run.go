@@ -117,8 +117,7 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		if err != nil || !dirty {
 			return err
 		}
-		_, err = client.InsertTx(ctx, tx, queue.IngestIncremental{InstallationID: id}, nil)
-		return err
+		return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 	})
 	if err != nil {
 		return fmt.Errorf("ingest: dispatch repositories: %w", err)

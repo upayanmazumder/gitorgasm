@@ -92,6 +92,9 @@ func TestFullPassConfirmsUnseenCommentsAndIssuesBeforeRetiringThem(t *testing.T)
 		args []any
 	}{
 		{`DELETE FROM river_job`, nil},
+		// A drain already queued serves the final publication, which books no second one.
+		{`INSERT INTO river_job (kind, queue, args, state, scheduled_at, max_attempts)
+			VALUES ('ingest_incremental', 'github', jsonb_build_object('installation_id', $1::bigint), 'available', now() - interval '1 minute', 8)`, []any{instID}},
 		{`INSERT INTO scoring_state (installation_id, generation, input_version, last_ingested_at, data_as_of) VALUES ($1, 3, $2, $3, $3)`,
 			[]any{instID, contributions.InputVersion, at.Add(-24 * time.Hour)}},
 		{`INSERT INTO repository_ingest_state (repository_id, ingested_until) SELECT github_id, $2 FROM repositories WHERE installation_id = $1`,
@@ -135,7 +138,7 @@ func TestFullPassConfirmsUnseenCommentsAndIssuesBeforeRetiringThem(t *testing.T)
 	}
 	var wakes int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = $1`, queue.IngestIncremental{}.Kind()).Scan(&wakes); err != nil || wakes != 1 {
-		t.Fatalf("incremental wakes = %d, %v; want one booked with the final publication", wakes, err)
+		t.Fatalf("incremental wakes = %d, %v; want the queued one to serve the final publication", wakes, err)
 	}
 	drain := &incremental.Worker{Pool: worker, GitHub: gh, Now: func() time.Time { return at.Add(time.Minute) }}
 	err = drain.Work(ctx, &river.Job[queue.IngestIncremental]{Args: queue.IngestIncremental{InstallationID: instID}})
