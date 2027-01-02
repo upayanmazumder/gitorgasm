@@ -379,3 +379,58 @@ func TestConfirmMoveNeedsTheIssueAtItsLocation(t *testing.T) {
 		})
 	}
 }
+
+// A redirect or refusal whose budget could not be recorded is the job's budget failure, never a move or an unavailable target.
+func TestIssueRedirectWithBudgetFailureIsTheJobsFailure(t *testing.T) {
+	marked := func(w http.ResponseWriter) { w.Header().Set("X-RateLimit-Remaining", "4242") }
+	for _, tc := range []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"redirect to another repository", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/repos/org/repo/issues/7" {
+				marked(w)
+				redirectTo(w, "/repositories/555/issues/3")
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}},
+		{"named target refused", func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/org/repo/issues/7":
+				redirectTo(w, "/repos/acme/other/issues/3")
+			case "/repos/acme/other":
+				marked(w)
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+			default:
+				_, _ = fmt.Fprint(w, `{"id":99,"full_name":"org/repo"}`)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := contributionClient(t, tc.handler)
+			c.SetInstallationRequestBudget(failingObserve{})
+			err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "issue:7", Options{},
+				func(models.ContributionPage) error { return nil })
+			_, moved := errors.AsType[*MovedError](err)
+			_, unavailable := errors.AsType[*RedirectTargetUnavailableError](err)
+			if _, ok := errors.AsType[*github.BudgetError](err); !ok || moved || unavailable {
+				t.Fatalf("CollectSource = %v, want only the budget failure", err)
+			}
+		})
+	}
+}
+
+// A redirect at the moved issue's Location whose budget could not be recorded is the job's failure, not an unconfirmed move.
+func TestConfirmMoveRedirectWithBudgetFailureIsTheJobsFailure(t *testing.T) {
+	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "4242")
+		redirectTo(w, "/repositories/556/issues/3")
+	})
+	c.SetInstallationRequestBudget(failingObserve{})
+	err := ConfirmMove(t.Context(), c.Installation(42), 99, &MovedError{Scope: "issue:5", RepositoryID: 555, Number: 3, Location: "/repositories/555/issues/3"})
+	if _, ok := errors.AsType[*github.BudgetError](err); !ok {
+		t.Fatalf("ConfirmMove = %v, want the budget failure", err)
+	}
+}

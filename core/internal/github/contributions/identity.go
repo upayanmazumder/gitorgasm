@@ -77,6 +77,10 @@ func (p *contributionPass) getIssue(ctx context.Context, id int64, issue *models
 	path := p.base + "/issues/" + number(id)
 	for hop := 0; ; hop++ {
 		err := p.api.GetObject(ctx, path, "issues/get", issue)
+		if passThrough(err) {
+			// The client joins a budget or credential failure to GitHub's answer; the job retries before it reads the answer.
+			return false, err
+		}
 		redirect, ok := errors.AsType[*github.RedirectError](err)
 		if !ok {
 			if err == nil && hop == 0 && p.scope != "" {
@@ -124,12 +128,15 @@ func (p *contributionPass) issueTarget(ctx context.Context, scope, path string) 
 		}
 		repoPath := "/repos/" + segments[1] + "/" + segments[2]
 		if _, err := p.api.GetPage(ctx, repoPath, "repos/get", &repo); err != nil {
+			if passThrough(err) {
+				return issueTarget{}, err
+			}
 			// A refusal is GitHub's answer about the target, not proof about the issue; anything else is the job's to retry.
 			apiErr, ok := errors.AsType[*github.APIError](err)
 			if !ok || apiErr.Status <= 0 || github.IsKind(err, github.KindRateLimited) || github.IsKind(err, github.KindTransient) {
 				return issueTarget{}, err
 			}
-			if github.IsKind(err, github.KindNotFound) && !passThrough(err) {
+			if github.IsKind(err, github.KindNotFound) {
 				// A hidden target is another repository when this one answers under its own ID and another name.
 				herr := p.ownHidden(ctx, scope, repoPath)
 				parent, ok := errors.AsType[*ParentRepositoryError](herr)
@@ -197,6 +204,9 @@ func ConfirmMove(ctx context.Context, api API, repoID int64, moved *MovedError) 
 
 // moveRefusal keeps GitHub's refusal of the destination as an unconfirmed move; a redirect proves no place either.
 func moveRefusal(err error, unconfirmed *MoveUnconfirmedError) error {
+	if passThrough(err) {
+		return err
+	}
 	if _, ok := errors.AsType[*github.RedirectError](err); ok {
 		return unconfirmed
 	}
