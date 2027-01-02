@@ -87,20 +87,23 @@ func TestCollectSourceResolvesANamedRedirectTarget(t *testing.T) {
 	}
 }
 
-// A renamed repository redirects to itself; the read follows it by the proven repository ID, never by a
-// name that could be reassigned after repos/get, and collects the issue as usual.
+// A renamed repository redirects to itself; the read follows GitHub's own Location, once proven to name
+// the same repository ID and number, and collects the issue as usual.
 func TestCollectSourceFollowsARenameOfTheSameRepository(t *testing.T) {
 	for _, tc := range []struct{ name, location string }{
 		{"by ID", "/repositories/99/issues/7"}, {"by name", "/repos/org/renamed/issues/7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var reads []string
 			events, scopes, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/repos/org/repo/issues/7":
+					reads = append(reads, r.URL.Path)
 					redirectTo(w, tc.location)
 				case "/repos/org/renamed":
 					_, _ = fmt.Fprint(w, `{"id":99}`)
-				case "/repositories/99/issues/7":
+				case tc.location:
+					reads = append(reads, r.URL.Path)
 					_, _ = fmt.Fprint(w, issueSeven)
 				case "/repos/org/repo/issues/7/timeline":
 					_, _ = fmt.Fprint(w, `[]`)
@@ -111,6 +114,9 @@ func TestCollectSourceFollowsARenameOfTheSameRepository(t *testing.T) {
 			})
 			if err != nil || len(events) != 1 || events[0].EventID != "99:issue_open:7007" || !slices.Contains(scopes, "issue:7") {
 				t.Fatalf("CollectSource = %v, events %v, scopes %v; want the renamed issue collected", err, events, scopes)
+			}
+			if !slices.Equal(reads, []string{"/repos/org/repo/issues/7", tc.location}) {
+				t.Fatalf("issue reads %v; want the next read at exactly the Location %s", reads, tc.location)
 			}
 		})
 	}

@@ -51,7 +51,7 @@ type issueTarget struct{ repositoryID, number int64 }
 var repositoryName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // getIssue reads issues/get without following redirects blindly. A redirect to the same repository ID
-// and number, as a repository rename gives, is followed by ID; byID then reports that the path proved the repository.
+// and number, as a repository rename gives, is followed as given; byID then reports that the target proved the repository.
 func (p *contributionPass) getIssue(ctx context.Context, id int64, issue *models.ContributionIssue) (byID bool, err error) {
 	scope := "issue:" + number(id)
 	path := p.base + "/issues/" + number(id)
@@ -75,8 +75,8 @@ func (p *contributionPass) getIssue(ctx context.Context, id int64, issue *models
 		case target.number != id:
 			return false, &UnverifiedRedirectError{Scope: scope}
 		}
-		// A name can be reassigned after repos/get, so the next read names the proven repository ID.
-		path = "/repositories/" + number(p.repoID) + "/issues/" + number(id)
+		// Follow GitHub's own Location, which now names the proven repository and the same number.
+		path = redirect.Path
 	}
 }
 
