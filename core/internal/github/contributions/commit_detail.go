@@ -23,7 +23,8 @@ func (p *contributionPass) collectCommitDetail(ctx context.Context, commit model
 			commitDetailDurableHit.Inc()
 		}
 	}
-	fact, answered := p.facts[commit.SHA]
+	fact := p.facts[commit.SHA]
+	answered := fact.Answered
 	var details []models.ContributionCommitDetail
 	if !known {
 		commitDetailCacheMiss.Inc()

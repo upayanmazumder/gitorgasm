@@ -34,6 +34,9 @@ type parentPage struct {
 	Issues  []models.ContributionIssue  `json:"issues,omitempty"`
 	Commits []models.ContributionCommit `json:"commits,omitempty"`
 	Next    string                      `json:"next,omitempty"`
+	// CommitFacts keeps GraphQL answers for commits of this page that are not consumed yet, so a later
+	// slice does not query them again. A checkpoint without it queries them.
+	CommitFacts map[string]commitFacts `json:"commit_facts,omitempty"`
 }
 
 type contributionPass struct {
@@ -49,7 +52,7 @@ type contributionPass struct {
 	cursor      models.ContributionCursor
 	scope       string
 	cache       map[string]models.ContributionCommitDetail
-	facts       map[string]commitFacts // GraphQL answers for the current commit page, in memory only.
+	facts       map[string]commitFacts // GraphQL answers for the current commit page; shared with state.Parent.
 	floor       time.Time              // earliest kept activity: HistoryStart or a fork's creation
 	// The page's stored statistics by SHA, read at once; nil marks a SHA without a record.
 	stored map[string]*models.ContributionCommitDetail

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,12 +22,13 @@ const commitFactsBatch = 50
 // The REST list pages through all of them. A longer list uses REST for that commit, unless a merged one shows first.
 const commitFactsAssociations = 10
 
-// commitFacts is what GraphQL answered for one commit. It lives in memory for one commit page
-// and never enters nestedState.
+// commitFacts is what GraphQL answered for one commit. Answered is false for a queried commit that
+// uses REST for everything. The page snapshot keeps it until the commit is consumed.
 type commitFacts struct {
-	Detail   models.ContributionCommitDetail
-	Merged   bool // some associated PR has mergedAt before window.Until
-	Complete bool // association list fully read: nodes were returned and no further page follows
+	Detail   models.ContributionCommitDetail `json:"detail,omitzero"`
+	Merged   bool                            `json:"merged,omitempty"`   // some associated PR has mergedAt before window.Until
+	Complete bool                            `json:"complete,omitempty"` // association list fully read: nodes were returned and no further page follows
+	Answered bool                            `json:"answered,omitempty"`
 }
 
 // graphQLCommit is the Commit fragment of commitFactsQuery. A pointer field is nil when GitHub did not answer it.
@@ -54,29 +56,34 @@ func (p *contributionPass) commitInWindow(commit models.ContributionCommit, sinc
 		!commit.Commit.Committer.Date.Before(since) && commit.Commit.Committer.Date.Before(p.window.Until)
 }
 
-// loadCommitFacts reads statistics and pull request associations for a page of commits in GraphQL batches.
-// A commit without valid statistics or without an association connection gets no entry and uses REST for
-// everything. A commit whose association list is unread or continues on a later page keeps its statistics
-// and reads only its associations with REST. A failed query returns before any event or checkpoint, so a
-// retry resumes from the same cursor.
+// loadCommitFacts reads statistics and pull request associations in one GraphQL batch when the first
+// commit still needs them. The batch holds the next commits of the page that need them, so a slice queries
+// only what it is about to consume. A commit without valid statistics or without an association connection
+// uses REST for everything. A commit whose association list is unread or continues on a later page keeps
+// its statistics and reads only its associations with REST. A failed query returns before the event or
+// checkpoint of the commit that needed it, so a retry resumes from the same cursor.
 func (p *contributionPass) loadCommitFacts(ctx context.Context, commits []models.ContributionCommit, since time.Time) error {
-	p.facts = make(map[string]commitFacts, len(commits))
+	if len(commits) == 0 || !p.needsCommitFacts(commits[0], since) {
+		return nil
+	}
 	var shas []string
 	for _, commit := range commits {
-		// A checkpointed association list resumes on its REST page.
-		resuming := commit.SHA == p.cursor.ItemID && p.cursor.NestedStep == "commit_associations"
-		if p.commitInWindow(commit, since) && !resuming {
+		if p.needsCommitFacts(commit, since) && !slices.Contains(shas, commit.SHA) {
 			shas = append(shas, commit.SHA)
+			if len(shas) == commitFactsBatch {
+				break
+			}
 		}
 	}
-	for len(shas) > 0 {
-		n := min(len(shas), commitFactsBatch)
-		if err := p.queryCommitFacts(ctx, shas[:n]); err != nil {
-			return err
-		}
-		shas = shas[n:]
+	return p.queryCommitFacts(ctx, shas)
+}
+
+// needsCommitFacts reports an in-window commit without an answer; a checkpointed association list resumes on its REST page.
+func (p *contributionPass) needsCommitFacts(commit models.ContributionCommit, since time.Time) bool {
+	if _, queried := p.facts[commit.SHA]; queried || !p.commitInWindow(commit, since) {
+		return false
 	}
-	return nil
+	return commit.SHA != p.cursor.ItemID || p.cursor.NestedStep != "commit_associations"
 }
 
 func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) error {
@@ -100,7 +107,8 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 		node := data.Repository["c"+strconv.Itoa(i)]
 		if node == nil || node.Oid != sha || node.Additions == nil || node.Deletions == nil ||
 			*node.Additions < 0 || *node.Deletions < 0 || node.AssociatedPullRequests == nil {
-			continue // Incomplete answers use REST for this commit only.
+			p.facts[sha] = commitFacts{} // Incomplete answers use REST for this commit only.
+			continue
 		}
 		merged := false
 		// A null nodes list was never read, even when no further page follows.
@@ -117,6 +125,7 @@ func (p *contributionPass) queryCommitFacts(ctx context.Context, shas []string) 
 			Detail:   models.ContributionCommitDetail{SHA: sha, Additions: *node.Additions, Deletions: *node.Deletions},
 			Merged:   merged,
 			Complete: complete,
+			Answered: true,
 		}
 	}
 	return nil
