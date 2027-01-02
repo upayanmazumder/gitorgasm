@@ -48,10 +48,13 @@ func (q *Queries) DeleteUserInstallationsByInstallation(ctx context.Context, db 
 const expireUserGrants = `-- name: ExpireUserGrants :exec
 UPDATE sessions SET grants_verified_at = '-infinity', session_grants_verified_at = '-infinity',
        grants_generation = grants_generation + 1
- WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
+ WHERE id_hash IN (SELECT id_hash FROM sessions
+                    WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
+                    ORDER BY id_hash FOR UPDATE)
 `
 
 // A verification that started before this expiry no longer publishes its result.
+// Sessions are locked in id order, as a revocation locks them.
 func (q *Queries) ExpireUserGrants(ctx context.Context, db DBTX, githubID int64) error {
 	_, err := db.Exec(ctx, expireUserGrants, githubID)
 	return err
@@ -129,6 +132,18 @@ SELECT FROM session_installations WHERE installation_id = $1
 // Session grants in session order, the order of a user revocation.
 func (q *Queries) LockSessionInstallationsByInstallation(ctx context.Context, db DBTX, installationID int64) error {
 	_, err := db.Exec(ctx, lockSessionInstallationsByInstallation, installationID)
+	return err
+}
+
+const lockSessionsByGitHubUser = `-- name: LockSessionsByGitHubUser :exec
+SELECT FROM sessions
+ WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
+ ORDER BY id_hash FOR UPDATE
+`
+
+// Sessions before their grants, as sign-out and the expiry purge do; in one order for all writers.
+func (q *Queries) LockSessionsByGitHubUser(ctx context.Context, db DBTX, githubID int64) error {
+	_, err := db.Exec(ctx, lockSessionsByGitHubUser, githubID)
 	return err
 }
 

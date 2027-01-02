@@ -87,7 +87,8 @@ func (q *Queries) LiveInstallations(ctx context.Context, db DBTX) ([]LiveInstall
 
 const purgeExpiredSessions = `-- name: PurgeExpiredSessions :execrows
 DELETE FROM sessions WHERE id_hash IN (
-  SELECT id_hash FROM sessions WHERE expires_at < $1::timestamptz LIMIT $2::bigint)
+  SELECT id_hash FROM sessions WHERE expires_at < $1::timestamptz
+   ORDER BY id_hash LIMIT $2::bigint FOR UPDATE)
 `
 
 type PurgeExpiredSessionsParams struct {
@@ -95,6 +96,7 @@ type PurgeExpiredSessionsParams struct {
 	Batch  int64
 }
 
+// Sessions are locked in id order, as a revocation locks them, before the cascade reaches their grants.
 func (q *Queries) PurgeExpiredSessions(ctx context.Context, db DBTX, arg PurgeExpiredSessionsParams) (int64, error) {
 	result, err := db.Exec(ctx, purgeExpiredSessions, arg.Before, arg.Batch)
 	if err != nil {

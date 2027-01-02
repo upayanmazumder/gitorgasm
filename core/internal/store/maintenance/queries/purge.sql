@@ -1,6 +1,8 @@
 -- name: PurgeExpiredSessions :execrows
+-- Sessions are locked in id order, as a revocation locks them, before the cascade reaches their grants.
 DELETE FROM sessions WHERE id_hash IN (
-  SELECT id_hash FROM sessions WHERE expires_at < sqlc.arg(before)::timestamptz LIMIT sqlc.arg(batch)::bigint);
+  SELECT id_hash FROM sessions WHERE expires_at < sqlc.arg(before)::timestamptz
+   ORDER BY id_hash LIMIT sqlc.arg(batch)::bigint FOR UPDATE);
 
 -- name: PurgeWebhookDeliveries :execrows
 DELETE FROM webhook_deliveries WHERE delivery_id IN (

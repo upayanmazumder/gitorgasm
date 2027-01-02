@@ -76,6 +76,9 @@ func (s *System) RevokeGitHubUser(ctx context.Context, deliveryID string, github
 		if err := queries.LockUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
+		if err := queries.LockSessionsByGitHubUser(ctx, tx, githubID); err != nil {
+			return err
+		}
 		if err := queries.LockSessionInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}

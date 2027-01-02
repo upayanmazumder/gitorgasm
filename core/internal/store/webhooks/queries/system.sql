@@ -20,6 +20,12 @@ SELECT FROM user_installations
  WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id))
  ORDER BY installation_id FOR UPDATE;
 
+-- name: LockSessionsByGitHubUser :exec
+-- Sessions before their grants, as sign-out and the expiry purge do; in one order for all writers.
+SELECT FROM sessions
+ WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id))
+ ORDER BY id_hash FOR UPDATE;
+
 -- name: LockSessionInstallationsByGitHubUser :exec
 -- Session grants in session order, the order of an installation removal.
 SELECT FROM session_installations
@@ -40,9 +46,12 @@ DELETE FROM user_installations ui
 
 -- name: ExpireUserGrants :exec
 -- A verification that started before this expiry no longer publishes its result.
+-- Sessions are locked in id order, as a revocation locks them.
 UPDATE sessions SET grants_verified_at = '-infinity', session_grants_verified_at = '-infinity',
        grants_generation = grants_generation + 1
- WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id));
+ WHERE id_hash IN (SELECT id_hash FROM sessions
+                    WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id))
+                    ORDER BY id_hash FOR UPDATE);
 
 -- name: InsertAccountIfAbsent :exec
 INSERT INTO accounts (github_id, login, type, avatar_url)
