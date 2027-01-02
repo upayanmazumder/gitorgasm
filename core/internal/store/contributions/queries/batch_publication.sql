@@ -47,6 +47,42 @@ AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id 
 	AND s.source_scope = d.source_scope)
 ORDER BY d.repository_id, d.source_scope FOR UPDATE OF d;
 
+-- name: LockRetiredIssueSources :many
+-- issues/get answers 404 for an issue moved to or deleted from a repository this installation cannot read, so a 404
+-- alone proves nothing. An issue whose own read answered 404 before this repository's collection began, and that this
+-- collection's complete inventory did not list either, is retired: the listing proves the read permission. A later
+-- request, a read of the issue in this pass or a kept scope keeps it. The lock holds the rows for both deletes.
+SELECT d.repository_id, d.source_scope FROM contribution_dirty_sources d
+JOIN contribution_run_repositories rr ON rr.run_id = sqlc.arg(run_id) AND rr.repository_id = d.repository_id AND rr.phase = 'done'
+JOIN contribution_runs cr ON cr.id = rr.run_id AND cr.installation_id = sqlc.arg(installation_id) AND cr.source_scope IS NULL
+WHERE d.installation_id = sqlc.arg(installation_id) AND d.repository_id = ANY(sqlc.arg(repository_ids)::bigint[])
+AND d.source_scope ~ '^issue:[1-9][0-9]*$'
+AND jsonb_typeof(rr.nested_state->'unlisted_issues') = 'array' AND rr.nested_state->'unlisted_issues' @> jsonb_build_array(d.source_scope)
+AND NOT COALESCE(rr.nested_state->'kept_scopes' @> jsonb_build_array(d.source_scope), false)
+AND d.source_scope <> ALL(rr.completed_scopes)
+AND d.quarantined_at IS NULL AND d.last_error_code = 'github_not_found'
+AND d.last_attempt_at < COALESCE(rr.collection_started_at, cr.started_at)
+AND d.requested_at < COALESCE(rr.collection_started_at, cr.started_at)
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = d.repository_id
+	AND s.source_scope = d.source_scope)
+ORDER BY d.repository_id, d.source_scope FOR UPDATE OF d;
+
+-- name: MarkUnseenIssueSources :exec
+-- A full-history pass lists issues by update time, so an update between pages can hide a surviving issue. Each stored
+-- issue the pass did not read is confirmed by its own read, and DeleteReplacedEvents keeps its events meanwhile.
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT e.installation_id, e.repository_id, e.source_scope, max(e.occurred_at)
+FROM contribution_events e
+JOIN contribution_run_repositories rr ON rr.run_id = sqlc.arg(run_id) AND rr.repository_id = e.repository_id
+JOIN repositories r ON r.github_id = e.repository_id AND r.installation_id = e.installation_id AND r.deleted_at IS NULL
+JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+WHERE sqlc.arg(full_history)::boolean AND e.installation_id = sqlc.arg(installation_id) AND e.repository_id = ANY(sqlc.arg(repository_ids)::bigint[])
+AND e.source_scope ~ '^issue:[1-9][0-9]*$' AND e.source_scope <> ALL(rr.completed_scopes)
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = e.repository_id
+	AND s.source_scope = e.source_scope)
+GROUP BY e.installation_id, e.repository_id, e.source_scope
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING;
+
 -- name: DeleteRetiredCommentSources :exec
 DELETE FROM contribution_dirty_sources d WHERE d.installation_id = sqlc.arg(installation_id)
 AND (d.repository_id, d.source_scope) IN (SELECT unnest(sqlc.arg(repository_ids)::bigint[]), unnest(sqlc.arg(scopes)::text[]));
@@ -55,19 +91,21 @@ AND (d.repository_id, d.source_scope) IN (SELECT unnest(sqlc.arg(repository_ids)
 -- Deletes covered events the pass did not return and returns their rollup buckets; InsertStagedEvents updates the rest in place.
 -- A completed comment kind replaces only the comments the pass returned, in a full-history rebuild too; MarkUnseenCommentSources covers
 -- the rest, apart from the comments LockRetiredCommentSources retired. A full-history replacement also keeps kept scopes it did not
--- complete and scopes whose own dirty source is open, as a list omits a moved issue.
+-- complete and scopes whose own dirty source is open, as a list omits a moved issue, and every issue it did not read,
+-- which MarkUnseenIssueSources queued. A retired issue is deleted whatever the pass.
 DELETE FROM contribution_events e USING contribution_run_repositories rr
 WHERE rr.run_id = sqlc.arg(run_id) AND e.installation_id = sqlc.arg(installation_id) AND e.repository_id = rr.repository_id
 AND rr.repository_id = ANY(sqlc.arg(repository_ids)::bigint[])
 AND ((((sqlc.arg(full_history)::boolean AND NOT COALESCE(rr.nested_state->'kept_scopes' @> jsonb_build_array(e.source_scope), false)
+       AND NOT COALESCE(e.source_scope ~ '^issue:[1-9][0-9]*$', false)
        AND NOT EXISTS (SELECT 1 FROM contribution_dirty_sources d WHERE d.installation_id = e.installation_id
            AND d.repository_id = e.repository_id AND d.source_scope = e.source_scope AND d.source_scope <> 'commits'))
      OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < sqlc.arg(until)::timestamptz)
      OR e.source_scope = ANY(rr.completed_scopes))
   AND NOT COALESCE(e.kind = ANY(rr.completed_kinds) AND e.source_scope ~ '^(comment|review_comment):[1-9][0-9]*$'
 	AND e.source_scope <> ALL(rr.completed_scopes), false))
-  -- A retired comment is the one unseen comment of a completed kind that this pass deletes.
-  OR (e.kind = ANY(rr.completed_kinds) AND (e.repository_id, e.source_scope) IN (
+  -- A retired comment is the one unseen comment of a completed kind that this pass deletes; a retired issue is the one unread issue.
+  OR ((e.kind = ANY(rr.completed_kinds) OR e.source_scope ~ '^issue:[1-9][0-9]*$') AND (e.repository_id, e.source_scope) IN (
 	SELECT unnest(sqlc.arg(retired_repository_ids)::bigint[]), unnest(sqlc.arg(retired_scopes)::text[]))))
 -- The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
 AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = e.repository_id AND s.event_id = e.event_id)

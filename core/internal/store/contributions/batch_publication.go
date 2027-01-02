@@ -77,12 +77,24 @@ func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installatio
 	if err != nil {
 		return 0, err
 	}
-	retiredRepositories, retiredScopes := make([]int64, 0, len(retired)), make([]string, 0, len(retired))
+	retiredIssues, err := queries.LockRetiredIssueSources(ctx, tx, contributionsdb.LockRetiredIssueSourcesParams{
+		RunID: runID, InstallationID: installationID, RepositoryIds: repositories})
+	if err != nil {
+		return 0, err
+	}
+	retiredRepositories, retiredScopes := make([]int64, 0, len(retired)+len(retiredIssues)), make([]string, 0, len(retired)+len(retiredIssues))
 	for _, r := range retired {
+		retiredRepositories, retiredScopes = append(retiredRepositories, r.RepositoryID), append(retiredScopes, r.SourceScope)
+	}
+	for _, r := range retiredIssues {
 		retiredRepositories, retiredScopes = append(retiredRepositories, r.RepositoryID), append(retiredScopes, r.SourceScope)
 	}
 	if err := queries.MarkUnseenCommentSources(ctx, tx, contributionsdb.MarkUnseenCommentSourcesParams{
 		RunID: runID, InstallationID: installationID, RepositoryIds: repositories}); err != nil {
+		return 0, err
+	}
+	if err := queries.MarkUnseenIssueSources(ctx, tx, contributionsdb.MarkUnseenIssueSourcesParams{
+		RunID: runID, InstallationID: installationID, RepositoryIds: repositories, FullHistory: window.fullHistory}); err != nil {
 		return 0, err
 	}
 	deleted, err := queries.DeleteReplacedEvents(ctx, tx, contributionsdb.DeleteReplacedEventsParams{

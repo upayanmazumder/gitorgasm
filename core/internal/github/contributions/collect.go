@@ -18,6 +18,10 @@ type Options struct {
 	WindowedComments bool
 	// StoredIssues, when set, lists the stored issue numbers for a complete issue inventory after the issue phase.
 	StoredIssues func(context.Context) ([]int64, error)
+	// VerifyRepository makes each call read repos/get by the stored name before it emits anything, and stop with a
+	// RepositoryReassignedError unless GitHub answers repoID: a repository that took a renamed repository's old name
+	// is answered by that name without a redirect.
+	VerifyRepository bool
 }
 
 // Collect emits facts and resumable progress after every parent or nested page.
@@ -25,6 +29,11 @@ func Collect(ctx context.Context, api API, repoID int64, owner, repo string, w m
 	p, err := newPass(api, repoID, owner, repo, w, from, options, emit)
 	if err != nil {
 		return err
+	}
+	if options.VerifyRepository && p.cursor.Phase != models.PhaseDone {
+		if err := p.ownName(ctx, "repository"); err != nil {
+			return err
+		}
 	}
 	for {
 		switch p.cursor.Phase {
