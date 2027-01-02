@@ -197,6 +197,12 @@ that reaches a new image first, does not stop the worker: it lowers its own Go
 target until the minimum fits and logs one warning with both values. Only a
 container limit that cannot fit the minimum above a 32 MiB Go target stops it.
 
+The API sizes its two scorer processes with the same budget, from
+`API_MEMORY_LIMIT_BYTES` (384 MiB by default) and its Go target. Each process
+gets at least 12 MiB of input, and the API lowers its Go target the same way
+when the target leaves less. A query whose input exceeds the cap gets 422
+`period_too_large`, which clients do not retry.
+
 ## 8. Migration coordination
 
 **Verified**: the `migrate` role applies goose migrations and then River migrations, and exits (`main.go` `runMigrate`, `internal/db/db.go`). One session advisory lock covers the whole run, so a second pod waits up to 10 minutes for the first (`data-architecture.md` §2). It opens a pool of 3 connections.

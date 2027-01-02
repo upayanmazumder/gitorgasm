@@ -14,6 +14,9 @@ const (
 	minGoLimit = 32 << 20
 	// workerMinInputBytes is the smallest input the worker's one scorer slot accepts.
 	workerMinInputBytes = 24 << 20
+	// apiSlots scorer processes run at once in the API, each with at least apiMinInputBytes of input.
+	apiSlots         = 2
+	apiMinInputBytes = 12 << 20
 )
 
 // MemoryPlan splits one container's memory between Go's soft target and its scorer slots.
@@ -29,6 +32,12 @@ type MemoryPlan struct {
 // Go runtime's current soft target.
 func WorkerPlan(podLimit, goLimit int64) (MemoryPlan, error) {
 	return planMemory(podLimit, goLimit, 1, workerMinInputBytes)
+}
+
+// APIPlan sizes the API's two scorer slots for a container of podLimit bytes, so that one large
+// query cannot take the memory that the other slot and the API itself need.
+func APIPlan(podLimit, goLimit int64) (MemoryPlan, error) {
+	return planMemory(podLimit, goLimit, apiSlots, apiMinInputBytes)
 }
 
 func planMemory(podLimit, goLimit int64, slots int, minInput int64) (MemoryPlan, error) {

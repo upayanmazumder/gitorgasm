@@ -83,6 +83,7 @@ func Load(mode Mode) (*Config, error) {
 	}
 
 	if mode == ModeAPI {
+		c.APIMemoryLimit = int64(integer("API_MEMORY_LIMIT_BYTES", 384<<20))
 		origin, err := url.Parse(req("APP_ORIGIN"))
 		if err != nil || origin.Scheme == "" || origin.Host == "" {
 			errs = append(errs, errors.New("APP_ORIGIN must be an absolute URL such as https://gitorgasm.upayan.dev"))

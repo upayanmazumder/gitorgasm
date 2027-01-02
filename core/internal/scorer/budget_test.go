@@ -28,3 +28,18 @@ func TestWorkerPlanRefusesOnlyATooSmallContainer(t *testing.T) {
 		t.Fatalf("err = %v, want a container that is too small", err)
 	}
 }
+
+func TestAPIPlanKeepsTwoSlotsWithTheMinimumInput(t *testing.T) {
+	// The API ran with a Go target of 256 MiB in a 384 MiB container.
+	plan, err := APIPlan(384<<20, 256<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Slots != 2 || plan.InputBytes != apiMinInputBytes || plan.GoLimit >= 256<<20 {
+		t.Fatalf("plan = %+v, want two slots of 12 MiB with a lower Go target", plan)
+	}
+	fixed := int64(goHeadroom + plan.Slots*childBaseRSS)
+	if used := plan.GoLimit + fixed + int64(plan.Slots)*plan.InputBytes*(childExpansion+fileExpansion); used > 384<<20 {
+		t.Fatalf("plan %+v needs %d bytes, more than the container", plan, used)
+	}
+}

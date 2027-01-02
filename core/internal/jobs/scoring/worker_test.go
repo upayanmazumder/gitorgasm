@@ -195,7 +195,7 @@ func TestOversizedDatabaseInputCancelsScoringJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := scorer.NewWorker(os.Getenv("SCORING_BIN"), plan, time.Second)
+	runner := scorer.NewPlanned(os.Getenv("SCORING_BIN"), plan, time.Second)
 	requireCancelled := func(err error) {
 		t.Helper()
 		if _, ok := errors.AsType[*river.JobCancelError](err); !ok || !strings.Contains(err.Error(), "input exceeds 25165824 bytes") {

@@ -49,13 +49,15 @@ type Runner struct {
 	installations *tenantLimiter
 }
 
-// New returns a runner for the binary at bin. Callers wait up to wait for a free slot.
+// New returns a runner for the binary at bin with the binary's own input limit, for tests and tools.
+// Callers wait up to wait for a free slot.
 func New(bin string, concurrency int, wait time.Duration) *Runner {
 	return newRunner(bin, max(concurrency, 1), wait, apiMaxInputBytes)
 }
 
-// NewWorker returns the runner shared by scoring jobs and public reports, sized by plan.
-func NewWorker(bin string, plan MemoryPlan, wait time.Duration) *Runner {
+// NewPlanned returns a runner with plan's slots and input limit: in the worker, the runner shared
+// by scoring jobs and public reports; in the API, the runner for score queries.
+func NewPlanned(bin string, plan MemoryPlan, wait time.Duration) *Runner {
 	return newRunner(bin, plan.Slots, wait, plan.InputBytes)
 }
 

@@ -36,7 +36,7 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	runner := scorer.NewWorker(cfg.ScoringBin, plan, time.Minute)
+	runner := scorer.NewPlanned(cfg.ScoringBin, plan, time.Minute)
 	shutdownTracing, err := obs.InitTracing(ctx, "worker", cfg.OTLPEndpoint)
 	if err != nil {
 		return err
