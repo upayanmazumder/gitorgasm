@@ -92,7 +92,7 @@ DECLARE
     "contribution_runs.require_repository_publication_finalization":"9be1929902819ddde91a950a4ce18865",
     "contribution_run_repositories.stamp_repository_checkpoint":"04ad375fcb48e18fee584163ecc6d658",
     "contribution_dirty_sources.reset_dirty_source_failure":"5047c46164f158869c3dc892d8ff6bda",
-    "contribution_run_repositories.keep_kept_scopes":"9d1bec00e436ee695a3e6ff60021d178"
+    "contribution_run_repositories.keep_kept_scopes":"11e9a0bb53eacb59230e37a8e23ece29"
   }';
   trigger_function_hashes constant jsonb := '{
     "count_staged_checkpoint_events":"0e1b096c7e4d659b5349a6037d6acb87",
