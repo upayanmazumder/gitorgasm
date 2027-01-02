@@ -94,3 +94,6 @@ ORDER BY cr.id LIMIT 1;
 -- name: AbandonScopedRuns :exec
 -- Unpublished scoped attempts only; their dirty revisions stay pending.
 DELETE FROM contribution_runs WHERE installation_id = sqlc.arg(installation_id) AND source_scope IS NOT NULL AND completed_at IS NULL;
+
+-- name: HasStagedRepositoryEvents :one
+SELECT EXISTS (SELECT FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id))::boolean;

@@ -25,6 +25,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/users:
@@ -59,6 +60,7 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
@@ -81,6 +83,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
@@ -111,6 +114,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/invitations:
@@ -136,6 +140,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations:
@@ -161,6 +166,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
   post:
@@ -219,6 +225,7 @@
       '415': { $ref: '../components/common.yaml#/responses/Error' }
       '422': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
@@ -247,6 +254,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/execute:
@@ -276,6 +284,8 @@
             schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
       '200':
         description: Existing terminal execution
+        headers:
+          Location: { schema: { type: string }, description: Relative v2 execution receipt URL. }
         content:
           application/json:
             schema: { $ref: '../components/administration.yaml#/schemas/AdministrationOperationResponse' }
@@ -285,6 +295,7 @@
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/cancel:
@@ -311,6 +322,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v2/organizations/{login}/administration/operations/{id}/events:
@@ -338,6 +350,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/administration/audit:
@@ -347,7 +360,8 @@
     operationId: listAdministrationAudit
     summary: Read owner-only tenant audit history with exact-action filtering
     description: |
-      Pages are ordered newest first and scoped to the actor, installation and exact action.
+      Pages are ordered newest first and cover every actor's events of this installation,
+      optionally narrowed to one exact action. The caller's own receipts are the operations route.
       Historical null-tenant rows are not guessed into an organization. Metadata
       contains safe outcome facts, never administration usernames, payloads or tokens.
     parameters:
@@ -366,3 +380,5 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }

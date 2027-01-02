@@ -59,6 +59,15 @@ The worker exports queue metrics without installation labels.
 - `gitorgasm_installation_sync_oldest_age_seconds` measures time since the oldest successful metadata sync. For an installation that never synced, it uses the creation time.
 - `gitorgasm_ingestion_oldest_checkpoint_age_seconds` measures the oldest runnable collection checkpoint.
 - `gitorgasm_ingestions_stalled` counts runnable collection attempts without a new checkpoint for 15 minutes. It excludes scheduled backoff.
+- `gitorgasm_ingestion_idle_runs` counts open collection runs without progress for 6 hours while no collection job of their installation is running: retrying, backed off, discarded or never queued. Each run counts once.
+- `gitorgasm_contribution_dirty_sources{state}` counts dirty sources of active installations as `pending` (due now), `backoff` (waiting for a retry after a failure) or `quarantined` (waiting for a new delivery).
+- `gitorgasm_contribution_dirty_quarantined_sources{reason}` counts quarantined sources by failure code: `invalid_object` or `other`.
+- `gitorgasm_contribution_dirty_oldest_age_seconds{state}` measures, for `pending` and `backoff`, time since the first request of the oldest source in that state. It uses `first_requested_at`, which retries, backoff and worker restarts keep. When a source publishes while a newer delivery waits, the age restarts at the published claim, so it measures unpublished work. `requested_at` moves on every delivery.
+- `gitorgasm_job_metrics_last_success_timestamp_seconds` is the time of the last sample in which every queue query succeeded. It is 0 until the first one. The queries run independently: a failed one keeps its own gauges at their last values and stops this timestamp, and the others stay current.
+
+`gitorgasm_jobs_total` has a zero `retryable` and `discarded` series for every job kind on its default queue from worker start, so the first failure after a restart is an increase.
+
+Each failed job attempt is logged once by the worker: `job attempt failed` at warning level, or `job attempt failed; no attempts left` at error level on the last attempt, with `job_kind`, `job_id`, `attempt`, `max_attempts` and a fixed `error_code` (for example `github_unavailable`, `github_not_found`, `database_error`, `timeout`, `internal_error`). GitHub failures add `github_operation` and `github_status`; database failures add `sqlstate`. The error text is not logged; it stays in the job's stored errors. A River rescuer pass that discarded jobs is logged at warning level.
 
 The worker logs a warning when it detects a stall. Check GitHub errors and queue age before intervening. Do not reset saved collection state.
 
@@ -160,4 +169,24 @@ max(container_memory_working_set_bytes{namespace="gitorgasm", container=~"api|wo
 
 **Assumption**: the `namespace` label exists on scraped series. It depends on relabel rules in `k8s/monitoring/prometheus-configmap.yaml`. Pods carry `app.kubernetes.io/name` (`api`, `worker`), not `app`. Check which pod labels the relabel rules copy before you create per-process alerts.
 
-For a stalled queue, check `gitorgasm_job_oldest_due_age_seconds` and the `retryable`, `discarded`, and `interrupted` outcomes in `gitorgasm_jobs_total`. A growing age with few completions warrants inspection of worker health and upstream errors. Do not reset the queue to clear the metric. For metadata freshness, use `gitorgasm_installation_sync_oldest_age_seconds` and the configured reconcile interval.
+### Job and backlog alerts
+
+These rules belong in the cluster repository's existing Grafana alert group and notification route, with one-minute evaluation; this repository keeps no rule files. The selectors use the namespace `gitorgasm` (**Verified** `deploy/kustomize/base/kustomization.yaml`) and the container `worker` (**Verified** `deploy/kustomize/base/worker.yaml`), which the pod-annotation scrape copies into the `namespace` and `container` labels (**Assumption**, see above). Every rule has a pending duration (`for`).
+
+| Rule | Expression | For | Severity |
+| ---- | ---------- | --- | -------- |
+| Incremental attempts repeatedly fail | `sum(increase(gitorgasm_jobs_total{namespace="gitorgasm",container="worker",kind="ingest_incremental",outcome=~"retryable\|discarded"}[30m])) >= 3` | 5m | warning |
+| Unresolved incremental work | `(max(gitorgasm_contribution_dirty_oldest_age_seconds{namespace="gitorgasm",container="worker",state=~"pending\|backoff"}) > 21600) or (sum(gitorgasm_contribution_dirty_sources{namespace="gitorgasm",container="worker",state="quarantined"}) > 0)` | 15m | page |
+| Queue metrics are blind | `(time() - max(gitorgasm_job_metrics_last_success_timestamp_seconds{namespace="gitorgasm",container="worker"}) > 300) or absent(gitorgasm_job_metrics_last_success_timestamp_seconds{namespace="gitorgasm",container="worker"})` | 5m | warning, same route |
+| A job used all its attempts | `sum by (kind) (increase(gitorgasm_jobs_total{namespace="gitorgasm",container="worker",outcome="discarded"}[1h])) > 0` | 5m | warning |
+| Collection run idle | `max(gitorgasm_ingestion_idle_runs{namespace="gitorgasm",container="worker"}) > 0` | 15m | warning |
+
+`\|` escapes the table separator: the regular expressions are `retryable|discarded` and `pending|backoff`.
+
+- The first rule catches repeated executor failures early. It is not the only page: rescuer discards are not worker events.
+- The second rule is the page. A source that stays unresolved pages after about 6 hours 15 minutes, even when no job is runnable. A quarantine pages after 15 minutes even if all other work drains.
+- The third rule keeps an unavailable sampler from turning the second rule silently green. `/metrics` still answers while a query fails, with the last values.
+- The last two rules add detail. An idle full collection run has no dirty source, so the second rule does not see it.
+- `gitorgasm_ingestions_stalled` keeps its meaning for the existing checkpoint-stall alert.
+
+For a stalled contribution backlog, compare `gitorgasm_contribution_dirty_sources` by state with `gitorgasm_contribution_dirty_quarantined_sources`. Do not acknowledge or delete dirty sources to clear the age. For a stalled queue, check `gitorgasm_job_oldest_due_age_seconds` and the `retryable`, `discarded`, and `interrupted` outcomes in `gitorgasm_jobs_total`. A growing age with few completions warrants inspection of worker health and upstream errors. Do not reset the queue to clear the metric. For metadata freshness, use `gitorgasm_installation_sync_oldest_age_seconds` and the configured reconcile interval.

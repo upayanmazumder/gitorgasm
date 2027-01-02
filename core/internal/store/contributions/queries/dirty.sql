@@ -39,7 +39,8 @@ FROM contribution_dirty_sources d JOIN installations i ON i.github_id = d.instal
 JOIN repositories r ON r.github_id = d.repository_id AND r.installation_id = d.installation_id
 WHERE d.installation_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
 AND d.quarantined_at IS NULL AND (d.retry_at IS NULL OR d.retry_at <= now())
-ORDER BY d.requested_at, d.repository_id, d.source_scope LIMIT 1 FOR UPDATE OF d;
+-- The first request orders the queue: a re-mark moves requested_at, so a busy source would otherwise never get its turn.
+ORDER BY d.first_requested_at, d.repository_id, d.source_scope LIMIT 1 FOR UPDATE OF d;
 
 -- name: InsertDirtyRun :one
 INSERT INTO contribution_runs
@@ -56,19 +57,32 @@ WHERE cr.id = sqlc.arg(run_id) AND cr.installation_id = sqlc.arg(installation_id
 AND cr.dirty_revision = sqlc.arg(revision)::bigint AND cr.completed_at IS NULL AND cr.input_version = sqlc.arg(input_version)::smallint AND rr.phase = 'done'
 AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL FOR UPDATE OF cr;
 
--- name: DeleteSourceEvents :exec
+-- name: DeleteSourceEvents :many
+-- Deletes covered events the run did not stage and returns their rollup buckets; InsertStagedEvents updates the rest in place.
 DELETE FROM contribution_events WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
 AND ((source_scope = sqlc.arg(source_scope)::text AND sqlc.arg(source_scope)::text <> 'commits') OR (sqlc.arg(source_scope)::text = 'commits' AND kind = 'commit'
-AND (sqlc.arg(full_history)::boolean OR (occurred_at >= sqlc.arg(since)::timestamptz AND occurred_at < sqlc.arg(until)::timestamptz))));
+AND (sqlc.arg(full_history)::boolean OR (occurred_at >= sqlc.arg(since)::timestamptz AND occurred_at < sqlc.arg(until)::timestamptz))))
+-- The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = sqlc.arg(run_id)
+	AND s.repository_id = contribution_events.repository_id AND s.event_id = contribution_events.event_id)
+RETURNING repository_id, user_id, (occurred_at AT TIME ZONE 'UTC')::date AS day, kind, is_bot;
 
 -- name: AdvanceScoringGeneration :one
 INSERT INTO scoring_state (installation_id, generation, data_as_of) VALUES (sqlc.arg(installation_id), 1, sqlc.arg(data_as_of)::timestamptz)
 ON CONFLICT (installation_id) DO UPDATE SET generation = scoring_state.generation + 1,
 data_as_of = GREATEST(scoring_state.data_as_of, EXCLUDED.data_as_of) RETURNING generation;
 
--- name: AcknowledgeDirtySource :exec
+-- name: AcknowledgeDirtySource :execrows
 DELETE FROM contribution_dirty_sources WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
 AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint;
+
+-- name: AdvanceDirtySourceFirstRequest :exec
+-- A newer revision waits only for deliveries after the published run was claimed, so its age starts there.
+UPDATE contribution_dirty_sources d SET first_requested_at = GREATEST(d.first_requested_at, cr.started_at)
+FROM contribution_runs cr
+WHERE cr.id = sqlc.arg(run_id) AND cr.installation_id = d.installation_id AND cr.source_repository_id = d.repository_id
+AND cr.source_scope = d.source_scope AND d.installation_id = sqlc.arg(installation_id) AND d.repository_id = sqlc.arg(repository_id)::bigint
+AND d.source_scope = sqlc.arg(source_scope)::text AND d.revision > sqlc.arg(revision)::bigint;
 
 -- name: DeleteUnpublishedDirtyRun :execrows
 DELETE FROM contribution_runs WHERE id = sqlc.arg(run_id) AND installation_id = sqlc.arg(installation_id)
@@ -98,7 +112,7 @@ SELECT EXISTS (SELECT 1 FROM contribution_dirty_sources WHERE installation_id = 
 AND repository_id = sqlc.arg(repository_id)::bigint AND source_scope = sqlc.arg(source_scope)::text
 AND event_time >= sqlc.arg(event_time)::timestamptz AND quarantined_at IS NULL)::boolean;
 
--- name: FailDirtySource :execrows
+-- name: FailDirtySource :one
 -- Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
 -- restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
 UPDATE contribution_dirty_sources SET attempts = CASE WHEN sqlc.arg(restart)::boolean THEN 1 ELSE attempts + 1 END,
@@ -109,7 +123,8 @@ retry_at = CASE WHEN sqlc.arg(quarantine)::boolean THEN NULL
 	ELSE now() + LEAST(interval '1 minute' * power(2, LEAST(attempts, 16)), interval '6 hours') END,
 quarantined_at = CASE WHEN sqlc.arg(quarantine)::boolean THEN now() END
 WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
-AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint;
+AND source_scope = sqlc.arg(source_scope)::text AND revision = sqlc.arg(revision)::bigint
+RETURNING retry_at;
 
 -- name: NoteDirtySourceAttempt :one
 -- Only the claimed revision whose exact unpublished run still exists is counted.

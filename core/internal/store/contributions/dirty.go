@@ -11,7 +11,6 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions/contributionsdb"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -111,15 +110,17 @@ func PublishDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (int64, 
 		return 0, err
 	}
 	until := locked.WindowEnd
-	if err := queries.DeleteSourceEvents(ctx, tx, contributionsdb.DeleteSourceEventsParams{
+	deleted, err := queries.DeleteSourceEvents(ctx, tx, contributionsdb.DeleteSourceEventsParams{
 		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope,
-		FullHistory: locked.FullHistory, Since: locked.CommitsSince, Until: until}); err != nil {
+		FullHistory: locked.FullHistory, Since: locked.CommitsSince, Until: until, RunID: d.Run.ID})
+	if err != nil {
 		return 0, err
 	}
-	if err := insertStaged(ctx, tx, d.Run.ID, d.InstallationID); err != nil {
+	written, err := insertStaged(ctx, tx, d.Run.ID, d.InstallationID)
+	if err != nil {
 		return 0, err
 	}
-	if err := analytics.RebuildRepositories(ctx, tx, d.InstallationID, []int64{d.RepositoryID}); err != nil {
+	if err := refreshRollups(ctx, tx, d.InstallationID, []int64{d.RepositoryID}, locked.FullHistory, append(buckets(deleted), written...)); err != nil {
 		return 0, err
 	}
 	generation, err := queries.AdvanceScoringGeneration(ctx, tx, contributionsdb.AdvanceScoringGenerationParams{
@@ -130,9 +131,13 @@ func PublishDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (int64, 
 	if err := finishRun(ctx, tx, d.Run.ID, d.InstallationID); err != nil {
 		return 0, err
 	}
-	err = queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
+	acknowledged, err := queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
 		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision})
-	return generation, err
+	if err != nil || acknowledged > 0 {
+		return generation, err
+	}
+	return generation, queries.AdvanceDirtySourceFirstRequest(ctx, tx, contributionsdb.AdvanceDirtySourceFirstRequestParams{
+		RunID: d.Run.ID, InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision})
 }
 
 // RetireDirtySource publishes a deleted source empty in the caller's scoring transaction, or only drops its run if a newer revision landed.
@@ -158,12 +163,13 @@ func RetireDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource) (generati
 
 // FailDirtySource deletes the claimed unpublished run and backs off or quarantines only the claimed revision.
 // A newer revision that arrived meanwhile keeps its own clean failure state and stays eligible.
-func FailDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine bool) error {
+// It returns the retry time it wrote, nil for a quarantine or when the run was already gone.
+func FailDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine bool) (*time.Time, error) {
 	return failDirtySource(ctx, tx, d, code, quarantine, false)
 }
 
-// BackOffDirtySource starts a source's backoff after failed attempts that kept its run for resumption.
-func BackOffDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string) error {
+// BackOffDirtySource starts a source's backoff after failed attempts that kept its run for resumption, returning the retry time it wrote.
+func BackOffDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string) (*time.Time, error) {
 	return failDirtySource(ctx, tx, d, code, false, true)
 }
 
@@ -180,15 +186,18 @@ func dropDirtyRun(ctx context.Context, tx pgx.Tx, d *DirtySource) (bool, error) 
 }
 
 // failDirtySource penalizes the row only if its exact run was open; a row recreated after a transfer can reuse the revision.
-func failDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine, restart bool) error {
+func failDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, code string, quarantine, restart bool) (*time.Time, error) {
 	dropped, err := dropDirtyRun(ctx, tx, d)
 	if err != nil || !dropped {
-		return err
+		return nil, err
 	}
-	_, err = queries.FailDirtySource(ctx, tx, contributionsdb.FailDirtySourceParams{
+	retryAt, err := queries.FailDirtySource(ctx, tx, contributionsdb.FailDirtySourceParams{
 		InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision,
 		Code: code, Quarantine: quarantine, Restart: restart})
-	return err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return retryAt, err
 }
 
 // NoteDirtySourceAttempt counts a failed attempt that keeps its run; 0 means a newer revision landed or the run is gone.
@@ -238,7 +247,7 @@ func ReclassifyDirtySource(ctx context.Context, tx pgx.Tx, d *DirtySource, targe
 		if !covered {
 			return fmt.Errorf("contributions: %s is not pending for repository %d", target, d.RepositoryID)
 		}
-		if err := queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
+		if _, err := queries.AcknowledgeDirtySource(ctx, tx, contributionsdb.AcknowledgeDirtySourceParams{
 			InstallationID: d.InstallationID, RepositoryID: d.RepositoryID, SourceScope: d.SourceScope, Revision: d.Revision}); err != nil {
 			return err
 		}

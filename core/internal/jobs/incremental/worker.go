@@ -35,16 +35,25 @@ func (w *Worker) Timeout(*river.Job[queue.IngestIncremental]) time.Duration {
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncremental]) error {
 	id := job.Args.InstallationID
 	last := job.JobRow != nil && job.Attempt >= job.MaxAttempts
-	return execution.WithSessionLock(ctx, w.Pool, ingest.LockKey, id, func(conn *pgxpool.Conn) error {
+	yield := func(conn *pgxpool.Conn, by time.Time) (bool, error) {
+		return execution.IncrementalWaiting(ctx, conn, id, by)
+	}
+	return execution.WithSessionLockOrYield(ctx, w.Pool, ingest.LockKey, id, yield, func(conn *pgxpool.Conn) error {
 		err := w.ingest(ctx, conn, id, last)
+		if err == nil {
+			// The drain finished, so a failure that an earlier drain recorded no longer holds.
+			return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+				return contributions.ClearIncrementalFailure(ctx, tx, id)
+			})
+		}
 		var snooze *river.JobSnoozeError
-		if err == nil || errors.As(err, &snooze) || ctx.Err() != nil {
+		if errors.As(err, &snooze) || ctx.Err() != nil {
 			return err
 		}
 		failureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if ferr := execution.WithWorkerConn(failureCtx, conn, id, func(tx pgx.Tx) error {
-			return contributions.RecordIngestionFailure(failureCtx, tx, id, execution.GitHubFailureCode(err))
+			return contributions.RecordIncrementalFailure(failureCtx, tx, id, execution.GitHubFailureCode(err))
 		}); ferr != nil {
 			return errors.Join(err, ferr)
 		}

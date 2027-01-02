@@ -2,13 +2,34 @@ package maintenance
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
 // IngestionCheckpointStall is longer than a transient request or normal retry jitter.
 const IngestionCheckpointStall = 15 * time.Minute
+
+// IngestionRunStall bounds an open run without progress whatever its job state: retries, backoff or no job at all.
+const IngestionRunStall = 6 * time.Hour
+
+// QuarantineReasons are the failure codes a quarantine records; any other code is reported as other.
+var QuarantineReasons = []string{"invalid_object"}
+
+// Sample parts are queried independently, so one failing query leaves the others current.
+const (
+	SampleQueue     = "queue"
+	SampleIngestion = "ingestion"
+	SampleIdleRuns  = "idle_runs"
+	SampleDirty     = "dirty_sources"
+	SampleSync      = "installation_sync"
+)
+
+// SampleParts lists every part of a job metrics sample.
+var SampleParts = []string{SampleQueue, SampleIngestion, SampleIdleRuns, SampleDirty, SampleSync}
 
 // AvailableJobs is a bounded kind/queue aggregate, never an individual job.
 type AvailableJobs struct {
@@ -31,11 +52,75 @@ type JobMetricsSnapshot struct {
 	NeverSynced            int64
 	OldestIngestCheckpoint *time.Time
 	StalledIngestions      int64
+	IdleRuns               int64
+	DirtySources           DirtySourceBacklog
+	// Failed names the parts whose query failed; their fields are empty, not measured.
+	Failed []string
 }
 
-// jobMetrics is global worker maintenance, not a tenant-facing read.
+// DirtySourceBacklog counts dirty sources of active installations by bounded state, never by source.
+type DirtySourceBacklog struct {
+	Pending     int64
+	Backoff     int64
+	Quarantined map[string]int64
+	// OldestPending and OldestBackoff are the earliest first requests of sources due now and of sources waiting for a retry.
+	OldestPending *time.Time
+	OldestBackoff *time.Time
+}
+
+// jobMetrics is global worker maintenance, not a tenant-facing read. Each part runs on its own, so a failing
+// query marks only its part failed; the joined error reports every failure.
 func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobMetricsSnapshot, error) {
 	var result JobMetricsSnapshot
+	var errs []error
+	run := func(part string, read func() error) {
+		if err := read(); err != nil {
+			result.Failed = append(result.Failed, part)
+			errs = append(errs, fmt.Errorf("%s: %w", part, err))
+		}
+	}
+	run(SampleQueue, func() error {
+		var err error
+		result.Available, result.Due, err = queuePressure(ctx, q, kinds, queues)
+		if err != nil {
+			result.Available, result.Due = nil, nil
+		}
+		return err
+	})
+	run(SampleIngestion, func() error {
+		err := checkpointStall(ctx, q, &result)
+		if err != nil {
+			result.OldestIngestCheckpoint, result.StalledIngestions = nil, 0
+		}
+		return err
+	})
+	run(SampleIdleRuns, func() error {
+		var err error
+		result.IdleRuns, err = idleRuns(ctx, q)
+		return err
+	})
+	run(SampleDirty, func() error {
+		var err error
+		result.DirtySources, err = dirtySourceBacklog(ctx, q)
+		return err
+	})
+	run(SampleSync, func() error {
+		freshness, err := queries.InstallationSyncFreshness(ctx, q)
+		if err != nil {
+			return err
+		}
+		// sqlc types aggregate timestamps as interface{}; pgx yields time.Time or nil.
+		result.OldestSyncSuccess = nullableTime(freshness.OldestSuccess)
+		result.OldestSyncAnchor = nullableTime(freshness.OldestAnchor)
+		result.NeverSynced = freshness.NeverSynced
+		return nil
+	})
+	return result, errors.Join(errs...)
+}
+
+func queuePressure(ctx context.Context, q store.DBTX, kinds, queues []string) ([]AvailableJobs, []DueQueue, error) {
+	var available []AvailableJobs
+	var due []DueQueue
 	// sqlc cannot express: river_job tables are not in the migrations schema
 	rows, err := q.Query(ctx, `
 		SELECT CASE WHEN kind = ANY($1::text[]) THEN kind ELSE 'other' END AS metric_kind,
@@ -45,18 +130,18 @@ func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobM
 		 WHERE state = 'available'
 		 GROUP BY 1, 2`, kinds, queues)
 	if err != nil {
-		return result, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var item AvailableJobs
 		if err := rows.Scan(&item.Kind, &item.Queue, &item.Count); err != nil {
-			return result, err
+			return nil, nil, err
 		}
-		result.Available = append(result.Available, item)
+		available = append(available, item)
 	}
 	if err := rows.Err(); err != nil {
-		return result, err
+		return nil, nil, err
 	}
 	rows.Close()
 	// sqlc cannot express: river_job tables are not in the migrations schema
@@ -67,22 +152,23 @@ func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobM
 		 WHERE state IN ('available', 'retryable', 'scheduled') AND scheduled_at <= statement_timestamp()
 		 GROUP BY 1`, queues)
 	if err != nil {
-		return result, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var item DueQueue
 		if err := rows.Scan(&item.Queue, &item.ScheduledAt); err != nil {
-			return result, err
+			return nil, nil, err
 		}
-		result.Due = append(result.Due, item)
+		due = append(due, item)
 	}
-	if err := rows.Err(); err != nil {
-		return result, err
-	}
-	rows.Close()
+	return available, due, rows.Err()
+}
+
+// checkpointStall judges running attempts by checkpoint progress; it is what gitorgasm_ingestions_stalled reports.
+func checkpointStall(ctx context.Context, q store.DBTX, result *JobMetricsSnapshot) error {
 	// sqlc cannot express: river_job tables are not in the migrations schema
-	err = q.QueryRow(ctx, `
+	return q.QueryRow(ctx, `
 		WITH running AS (
 			SELECT j.args->>'installation_id' AS installation_id, j.kind, min(j.attempted_at) AS started
 			FROM river_job j
@@ -115,18 +201,53 @@ func jobMetrics(ctx context.Context, q store.DBTX, kinds, queues []string) (JobM
 		)
 		SELECT min(anchor), count(*) FILTER (WHERE anchor <= statement_timestamp() - make_interval(secs => $1::float8))
 		FROM anchors`, IngestionCheckpointStall.Seconds()).Scan(&result.OldestIngestCheckpoint, &result.StalledIngestions)
+}
+
+// idleRuns counts each open current-version run of an active installation that made no progress for
+// IngestionRunStall while no ingestion job of its installation runs: retrying, backed off, discarded or never queued.
+func idleRuns(ctx context.Context, q store.DBTX) (int64, error) {
+	var count int64
+	// sqlc cannot express: river_job tables are not in the migrations schema
+	err := q.QueryRow(ctx, `
+		SELECT count(*) FROM contribution_runs r
+		JOIN installations i ON i.github_id = r.installation_id
+		WHERE r.completed_at IS NULL AND r.input_version = $2::smallint AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+		AND GREATEST(r.started_at, (SELECT max(GREATEST(rr.collection_started_at, rr.checkpoint_at))
+			FROM contribution_run_repositories rr WHERE rr.run_id = r.id)) <= statement_timestamp() - make_interval(secs => $1::float8)
+		AND NOT EXISTS (SELECT FROM river_job j WHERE j.state = 'running'
+			AND j.kind IN ('ingest_contributions', 'ingest_incremental', 'ingest_repository')
+			AND j.args->>'installation_id' = r.installation_id::text)`,
+		IngestionRunStall.Seconds(), contributions.InputVersion).Scan(&count)
+	return count, err
+}
+
+func dirtySourceBacklog(ctx context.Context, q store.DBTX) (DirtySourceBacklog, error) {
+	out := DirtySourceBacklog{Quarantined: make(map[string]int64)}
+	rows, err := queries.DirtySourceBacklog(ctx, q, QuarantineReasons)
 	if err != nil {
-		return result, err
+		return DirtySourceBacklog{}, err
 	}
-	freshness, err := queries.InstallationSyncFreshness(ctx, q)
-	if err != nil {
-		return result, err
+	for _, row := range rows {
+		at := nullableTime(row.OldestRequested)
+		switch row.State {
+		case "quarantined":
+			out.Quarantined[row.Reason] += row.Sources
+		case "backoff":
+			out.Backoff += row.Sources
+			out.OldestBackoff = earliest(out.OldestBackoff, at)
+		default:
+			out.Pending += row.Sources
+			out.OldestPending = earliest(out.OldestPending, at)
+		}
 	}
-	// sqlc types aggregate timestamps as interface{}; pgx yields time.Time or nil.
-	result.OldestSyncSuccess = nullableTime(freshness.OldestSuccess)
-	result.OldestSyncAnchor = nullableTime(freshness.OldestAnchor)
-	result.NeverSynced = freshness.NeverSynced
-	return result, nil
+	return out, nil
+}
+
+func earliest(a, b *time.Time) *time.Time {
+	if a == nil || (b != nil && b.Before(*a)) {
+		return b
+	}
+	return a
 }
 
 func nullableTime(v any) *time.Time {

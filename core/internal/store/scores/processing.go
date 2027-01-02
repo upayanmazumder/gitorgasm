@@ -72,6 +72,7 @@ func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, user
 	return out, nil
 }
 
+// A queued drain that only wakes backed-off sources is a retry after failure; with no live job any dirty source fails ingestion.
 // River's 1h rescue window is not a retry schedule. Running rows stay recovering after the worker timeout
 // until River reschedules or finalizes them. A scheduled checkpoint is not a failed attempt.
 // The oldest run the worker would resume owns ingestion (GetPendingRunKind). The other job kind snoozes until it finishes.
@@ -92,7 +93,7 @@ const processingStatusSQL = `WITH tenant AS (
 	) owner ON true
 	WHERE i.github_id = $1 AND i.deleted_at IS NULL
 ), live_jobs AS (
-	SELECT j.kind IN ($7, $10) AS scoring,
+	SELECT j.kind IN ($7, $10) AS scoring, j.kind,
 		CASE WHEN j.state = 'running' THEN CASE
 			WHEN j.attempted_at > now() - make_interval(secs => CASE WHEN j.kind IN ($7, $10) THEN $4::float8 ELSE $3::float8 END)
 				THEN 'running'
@@ -119,22 +120,19 @@ const processingStatusSQL = `WITH tenant AS (
 				AND j.args->>'bucket' = to_char(t.provisional_bucket AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 		)))
 ), current_jobs AS (
-	SELECT DISTINCT ON (scoring) scoring, state, retry_at FROM live_jobs
+	SELECT DISTINCT ON (scoring) scoring, kind, state, retry_at FROM live_jobs
 	ORDER BY scoring,
 		CASE WHEN state = 'running' THEN 0 WHEN state = 'recovering' THEN 1 ELSE 2 END,
 		retry_at NULLS FIRST, (state = 'queued') DESC
 )
-SELECT COALESCE(ingestion.state, CASE
+SELECT COALESCE(CASE WHEN ingestion.state = 'queued' AND ingestion.kind = $6 AND t.active_run_id IS NULL
+		AND NOT dirty.due AND dirty.next_retry_at IS NOT NULL THEN 'retrying' ELSE ingestion.state END, CASE
 		WHEN t.last_failed_at IS NOT NULL OR EXISTS (
 			SELECT FROM contribution_runs cr
 			WHERE cr.installation_id = t.github_id AND cr.completed_at IS NULL AND (cr.source_scope IS NULL OR EXISTS (
 				SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id
 					AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
-		) OR EXISTS (
-			SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id
-				AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
-			WHERE ds.installation_id = t.github_id
-		) THEN 'failed'
+		) OR dirty.unresolved THEN 'failed'
 		WHEN t.last_ingested_at IS NOT NULL THEN 'complete' ELSE 'idle' END), ingestion.retry_at,
 	COALESCE(scoring.state, CASE WHEN t.generation > t.scored_generation THEN 'failed'
 		WHEN t.scored_generation > 0 THEN 'complete' ELSE 'idle' END), scoring.retry_at,
@@ -148,6 +146,14 @@ LEFT JOIN LATERAL (
 		AND cr.input_version = $8 AND cr.started_at >= $11
 	ORDER BY cr.id DESC LIMIT 1
 ) full_run ON true
+CROSS JOIN LATERAL (
+	SELECT count(*) > 0 AS unresolved,
+		COALESCE(bool_or(ds.quarantined_at IS NULL AND (ds.retry_at IS NULL OR ds.retry_at <= now())), false) AS due,
+		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
+	FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id
+		AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+	WHERE ds.installation_id = t.github_id
+) dirty
 CROSS JOIN LATERAL (
 	SELECT count(*) FILTER (WHERE rr.phase IN ('done', 'skipped')) AS completed, count(*) AS total
 	FROM repositories r LEFT JOIN contribution_run_repositories rr

@@ -33,6 +33,7 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '302': { description: Session created and grants refreshed; redirect to APP_ORIGIN return target }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/auth/install:
@@ -58,6 +59,7 @@
       default: { $ref: '../components/common.yaml#/responses/Error' }
       '204': { description: Signed out }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/me:
   get:
     summary: Current user
@@ -69,3 +71,5 @@
           application/json:
             schema: { $ref: '../components/auth.yaml#/schemas/User' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }

@@ -13,7 +13,8 @@ import (
 func (f fixture) fail(t *testing.T, d *contributions.DirtySource, quarantine bool) {
 	t.Helper()
 	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
-		return contributions.FailDirtySource(t.Context(), tx, d, "internal_error", quarantine)
+		_, err := contributions.FailDirtySource(t.Context(), tx, d, "internal_error", quarantine)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +137,11 @@ func TestFailureOfAVanishedRunLeavesARecreatedRowClean(t *testing.T) {
 		if attempts, err := contributions.NoteDirtySourceAttempt(t.Context(), tx, claimed, "github_unavailable"); err != nil || attempts != 0 {
 			t.Errorf("attempt of a vanished run counted: %d, %v", attempts, err)
 		}
-		if err := contributions.FailDirtySource(t.Context(), tx, claimed, "github_not_found", false); err != nil {
+		if _, err := contributions.FailDirtySource(t.Context(), tx, claimed, "github_not_found", false); err != nil {
 			return err
 		}
-		return contributions.FailDirtySource(t.Context(), tx, claimed, "invalid_object", true)
+		_, err := contributions.FailDirtySource(t.Context(), tx, claimed, "invalid_object", true)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -211,10 +213,13 @@ func TestReclassifyIntoACoveringPullKeepsTheOlderQueueAge(t *testing.T) {
 				want = pull.First
 			}
 			before := f.dirtyRow(t, "pull:40")
+			// The claim goes by first request, so an older pull waits out this claim to let the issue be reclassified.
+			f.exec(t, `UPDATE contribution_dirty_sources SET retry_at = now() + interval '1 hour' WHERE source_scope = 'pull:40'`)
 			claimed := f.dirty(t, hint.Add(2*time.Hour))
 			if claimed == nil || claimed.SourceScope != "issue:40" {
 				t.Fatalf("claimed %+v, want issue:40", claimed)
 			}
+			f.exec(t, `UPDATE contribution_dirty_sources SET retry_at = NULL WHERE source_scope = 'pull:40'`)
 			if err := f.reclassify(t, claimed, "pull:40"); err != nil {
 				t.Fatal(err)
 			}

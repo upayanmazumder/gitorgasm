@@ -77,8 +77,15 @@ func ReadOverview(ctx context.Context, q store.DBTX, installationID, userID, vie
 // LastActivity returns 00:00 UTC of the latest day with visible activity, optionally for one
 // contributor (contributorID 0 means everyone), or nil when nothing was recorded.
 func LastActivity(ctx context.Context, q store.DBTX, installationID, userID, contributorID int64) (*time.Time, error) {
-	day, err := queries.LastActivityDay(ctx, q, analyticsdb.LastActivityDayParams{
-		UserID: userID, InstallationID: installationID, ContributorID: contributorID})
+	var day time.Time
+	var err error
+	if contributorID == 0 {
+		day, err = queries.OrganizationLastActivityDay(ctx, q, analyticsdb.OrganizationLastActivityDayParams{
+			UserID: userID, InstallationID: installationID})
+	} else {
+		day, err = queries.ContributorLastActivityDay(ctx, q, analyticsdb.ContributorLastActivityDayParams{
+			UserID: userID, InstallationID: installationID, ContributorID: contributorID})
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -100,10 +107,22 @@ func ContributorLogin(ctx context.Context, q store.DBTX, installationID, userID,
 }
 
 // ReadTotals preserves exact intraday half-open bounds rather than rounding to rollup days.
+// contributorID 0 reads the whole organization.
 func ReadTotals(ctx context.Context, q store.DBTX, installationID, userID, contributorID int64, from, to time.Time) (Totals, error) {
 	out := Totals{Counts: EmptyCounts()}
-	rows, err := queries.ReadTotals(ctx, q, analyticsdb.ReadTotalsParams{
-		UserID: userID, InstallationID: installationID, ContributorID: contributorID, FromAt: eventBound(from), ToAt: eventBound(to)})
+	var rows []analyticsdb.ReadOrganizationTotalsRow
+	var err error
+	if contributorID == 0 {
+		rows, err = queries.ReadOrganizationTotals(ctx, q, analyticsdb.ReadOrganizationTotalsParams{
+			UserID: userID, InstallationID: installationID, FromAt: eventBound(from), ToAt: eventBound(to)})
+	} else {
+		var contributorRows []analyticsdb.ReadContributorTotalsRow
+		contributorRows, err = queries.ReadContributorTotals(ctx, q, analyticsdb.ReadContributorTotalsParams{
+			UserID: userID, InstallationID: installationID, ContributorID: contributorID, FromAt: eventBound(from), ToAt: eventBound(to)})
+		for _, row := range contributorRows {
+			rows = append(rows, analyticsdb.ReadOrganizationTotalsRow(row))
+		}
+	}
 	if err != nil {
 		return out, err
 	}

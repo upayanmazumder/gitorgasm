@@ -23,20 +23,60 @@ func LockQueuedIngestionJob(ctx context.Context, tx pgx.Tx, installationID int64
 	return queued, err
 }
 
-// LockQueuedIngestionJobBy is LockQueuedIngestionJob limited to jobs that become runnable no later than by.
+// LockQueuedIngestionJobBy is LockQueuedIngestionJob limited to jobs that become runnable no later than by
+// and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
+// The lock lasts until commit, so call it last in a short transaction.
 func LockQueuedIngestionJobBy(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) (bool, error) {
 	var queued bool
 	// sqlc cannot express: river_job tables are not in the migrations schema.
+	// River stamps an immediate job with its inserting transaction's now(), which precedes this statement.
+	// A job whose next attempt is its last is discarded by one more failure, so it is not counted.
+	// River's scheduler locks due scheduled and retryable rows without SKIP LOCKED, so prefer a row it does not move.
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT FROM river_job WHERE kind = $2 AND queue = $3
 		AND args @> jsonb_build_object('installation_id', $1::bigint)
-		AND state IN ('available', 'scheduled', 'retryable') AND scheduled_at <= $4
+		AND state IN ('available', 'scheduled', 'retryable')
+		AND scheduled_at <= greatest($4::timestamptz, statement_timestamp())
+		AND attempt < max_attempts - 1
+		ORDER BY CASE WHEN state = 'available' THEN 0 WHEN scheduled_at > statement_timestamp() THEN 1 ELSE 2 END
 		LIMIT 1 FOR UPDATE SKIP LOCKED
 	)`, installationID, kind, queueName, by).Scan(&queued)
 	return queued, err
 }
 
+// wakeIdleTimeout ends a producer that stalls before commit, so the job row it locked is not held for long.
+const wakeIdleTimeout = "2s"
+
+// LockIngestionWakes serializes, until the transaction ends, producers that may queue one kind of ingestion
+// job for an installation, so each sees the job another committed. The transaction must commit right after.
+func LockIngestionWakes(ctx context.Context, tx pgx.Tx, installationID int64, kind string) error {
+	// sqlc cannot express: set_config and pg_advisory_xact_lock are function calls with no table to type.
+	if _, err := tx.Exec(ctx, `SELECT set_config('idle_in_transaction_session_timeout', $1, true)`, wakeIdleTimeout); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('gitorgasm:wake:' || $2::text || ':' || $1::bigint::text, 0))`,
+		installationID, kind)
+	return err
+}
+
 // HasDirtySources reports durable incremental work that is due or backed off, including rows the drain must prune.
 func HasDirtySources(ctx context.Context, q store.DBTX, installationID int64) (bool, error) {
 	return queries.HasDirtySources(ctx, q, installationID)
+}
+
+// HasClaimableDirtySource reports a source the drain would claim now.
+func HasClaimableDirtySource(ctx context.Context, q store.DBTX, installationID int64) (bool, error) {
+	return queries.HasClaimableDirtySource(ctx, q, installationID)
+}
+
+// LiveIngestionJob reports a job of one kind that is queued or running for the installation.
+func LiveIngestionJob(ctx context.Context, q store.DBTX, installationID int64, kind, queueName string) (bool, error) {
+	var live bool
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	err := q.QueryRow(ctx, `SELECT EXISTS (
+		SELECT FROM river_job WHERE kind = $2 AND queue = $3
+		AND args @> jsonb_build_object('installation_id', $1::bigint)
+		AND state IN ('available', 'scheduled', 'retryable', 'running')
+	)`, installationID, kind, queueName).Scan(&live)
+	return live, err
 }

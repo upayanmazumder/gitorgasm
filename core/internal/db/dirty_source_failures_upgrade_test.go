@@ -97,7 +97,7 @@ func requireClaimIndex(t *testing.T, pool *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	const want = "CREATE INDEX contribution_dirty_sources_claim_idx ON public.contribution_dirty_sources USING btree " +
-		"(installation_id, requested_at, repository_id, source_scope) WHERE (quarantined_at IS NULL)"
+		"(installation_id, first_requested_at, repository_id, source_scope) WHERE (quarantined_at IS NULL)"
 	if !ok || def != want {
 		t.Fatalf("claim index valid=%v definition %q", ok, def)
 	}

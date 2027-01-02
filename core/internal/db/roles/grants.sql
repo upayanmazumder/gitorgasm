@@ -50,9 +50,14 @@ GRANT SELECT, INSERT, UPDATE ON public.users, public.accounts, public.installati
     public.scoring_presets, public.sync_state TO gitorgasm_system;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.user_installations,
     public.webhook_deliveries TO gitorgasm_system;
-GRANT SELECT (id, installation_id, completed_at, source_scope) ON public.contribution_runs TO gitorgasm_system;
+GRANT SELECT (id, installation_id, completed_at, source_scope, started_at, input_version)
+    ON public.contribution_runs TO gitorgasm_system;
 GRANT SELECT (run_id, repository_id, phase, checkpoint_at, river_job_id, collection_started_at)
     ON public.contribution_run_repositories TO gitorgasm_system;
+-- Backlog gauges aggregate dirty sources of live repositories without reading source identities.
+GRANT SELECT (installation_id, repository_id, first_requested_at, last_error_code, retry_at, quarantined_at)
+    ON public.contribution_dirty_sources TO gitorgasm_system;
+GRANT SELECT (github_id, installation_id, deleted_at) ON public.repositories TO gitorgasm_system;
 GRANT SELECT, INSERT, UPDATE ON public.installation_request_budgets, public.installation_graphql_budgets
     TO gitorgasm_system;
 GRANT INSERT ON public.audit_events TO gitorgasm_system;
@@ -72,6 +77,8 @@ GRANT SELECT (installation_id, last_started_at, last_succeeded_at, last_finished
 GRANT SELECT (installation_id, repository_id, day, kind, is_bot, event_count)
     ON public.contribution_daily_rollups
     TO gitorgasm_system;
+-- and counts only repositories still in the installation.
+GRANT SELECT (github_id, installation_id, deleted_at) ON public.repositories TO gitorgasm_system;
 
 -- River's queue is deliberately outside tenant RLS; runtime roles may not migrate it.
 GRANT SELECT, INSERT, UPDATE ON public.river_job TO gitorgasm_api, gitorgasm_system;

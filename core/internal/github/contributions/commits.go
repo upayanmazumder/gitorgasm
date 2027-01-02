@@ -13,8 +13,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
-// listCommits uses repos/list-commits on the default branch; a first-page 409 that says the repository is
-// empty ends the phase. A fork with an
+// listCommits uses repos/list-commits on the default branch; in a full pass a first-page 409 that says the
+// repository is empty ends the phase. A fork with an
 // accessible parent lists only commits ahead of the parent through repos/compare-commits-with-basehead.
 func (p *contributionPass) listCommits(ctx context.Context) error {
 	since := p.window.CommitsSince
@@ -75,9 +75,10 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 		}
 		return true, p.finishCommits()
 	})
-	if (fresh && emptyRepository(err)) ||
+	// Only a full pass may read these answers as no commits; a source run returns them so its published commits stay.
+	if p.scope == "" && ((fresh && emptyRepository(err)) ||
 		hasStatus(err, http.StatusNotFound, "repos/compare-commits-with-basehead") ||
-		hasStatus(err, http.StatusUnprocessableEntity, "repos/compare-commits-with-basehead") {
+		hasStatus(err, http.StatusUnprocessableEntity, "repos/compare-commits-with-basehead")) {
 		return p.finishCommits()
 	}
 	return err
@@ -87,7 +88,7 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 // repository is unavailable, so only the empty message counts; any other 409 fails like other refusals.
 func emptyRepository(err error) bool {
 	var apiErr *github.APIError
-	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Operation == "repos/list-commits" &&
+	return hasStatus(err, http.StatusConflict, "repos/list-commits") && errors.As(err, &apiErr) &&
 		strings.Contains(strings.ToLower(apiErr.Message), "repository is empty")
 }
 

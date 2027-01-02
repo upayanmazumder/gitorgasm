@@ -8,7 +8,31 @@ package contributionsdb
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const acknowledgeCoveredQuarantinedSources = `-- name: AcknowledgeCoveredQuarantinedSources :exec
+DELETE FROM contribution_dirty_sources d USING contribution_run_repositories rr, contribution_runs cr
+WHERE rr.run_id = $1 AND cr.id = rr.run_id AND cr.installation_id = $2 AND cr.source_scope IS NULL
+AND rr.repository_id = ANY($3::bigint[]) AND rr.phase = 'done'
+AND d.installation_id = $2 AND d.repository_id = rr.repository_id
+AND d.quarantined_at IS NOT NULL AND d.source_scope = ANY(rr.completed_scopes)
+AND d.requested_at < COALESCE(rr.collection_started_at, cr.started_at)
+`
+
+type AcknowledgeCoveredQuarantinedSourcesParams struct {
+	RunID          int64
+	InstallationID int64
+	RepositoryIds  []int64
+}
+
+// A published repository of a full pass read each completed scope after its collection began, so a quarantined
+// revision requested before then is covered; a revision requested later stays.
+func (q *Queries) AcknowledgeCoveredQuarantinedSources(ctx context.Context, db DBTX, arg AcknowledgeCoveredQuarantinedSourcesParams) error {
+	_, err := db.Exec(ctx, acknowledgeCoveredQuarantinedSources, arg.RunID, arg.InstallationID, arg.RepositoryIds)
+	return err
+}
 
 const advanceIngestState = `-- name: AdvanceIngestState :exec
 INSERT INTO repository_ingest_state (repository_id, ingested_until)
@@ -44,12 +68,14 @@ func (q *Queries) AdvanceProvisionalBucket(ctx context.Context, db DBTX, arg Adv
 	return result.RowsAffected(), nil
 }
 
-const deleteReplacedEvents = `-- name: DeleteReplacedEvents :exec
+const deleteReplacedEvents = `-- name: DeleteReplacedEvents :many
 DELETE FROM contribution_events e USING contribution_run_repositories rr
 WHERE rr.run_id = $1 AND e.installation_id = $2 AND e.repository_id = rr.repository_id
 AND rr.repository_id = ANY($3::bigint[])
 AND ($4::boolean OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $5::timestamptz)
      OR e.source_scope = ANY(rr.completed_scopes) OR e.kind = ANY(rr.completed_kinds))
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = rr.run_id AND s.repository_id = e.repository_id AND s.event_id = e.event_id)
+RETURNING e.repository_id, e.user_id, (e.occurred_at AT TIME ZONE 'UTC')::date AS day, e.kind, e.is_bot
 `
 
 type DeleteReplacedEventsParams struct {
@@ -60,15 +86,46 @@ type DeleteReplacedEventsParams struct {
 	Until          time.Time
 }
 
-func (q *Queries) DeleteReplacedEvents(ctx context.Context, db DBTX, arg DeleteReplacedEventsParams) error {
-	_, err := db.Exec(ctx, deleteReplacedEvents,
+type DeleteReplacedEventsRow struct {
+	RepositoryID int64
+	UserID       int64
+	Day          pgtype.Date
+	Kind         string
+	IsBot        bool
+}
+
+// Deletes covered events the pass did not return and returns their rollup buckets; InsertStagedEvents updates the rest in place.
+// The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
+func (q *Queries) DeleteReplacedEvents(ctx context.Context, db DBTX, arg DeleteReplacedEventsParams) ([]DeleteReplacedEventsRow, error) {
+	rows, err := db.Query(ctx, deleteReplacedEvents,
 		arg.RunID,
 		arg.InstallationID,
 		arg.RepositoryIds,
 		arg.FullHistory,
 		arg.Until,
 	)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteReplacedEventsRow{}
+	for rows.Next() {
+		var i DeleteReplacedEventsRow
+		if err := rows.Scan(
+			&i.RepositoryID,
+			&i.UserID,
+			&i.Day,
+			&i.Kind,
+			&i.IsBot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteStagedRepositories = `-- name: DeleteStagedRepositories :exec
