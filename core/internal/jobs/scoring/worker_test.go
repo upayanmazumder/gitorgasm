@@ -1,8 +1,12 @@
 package scoring_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,5 +172,54 @@ func TestScoresNotificationOnlyWhenBoardsChange(t *testing.T) {
 	}
 	if got := score(4); got != 2 {
 		t.Fatalf("final scores matching the provisional board queued %d notifications in total, want 2", got)
+	}
+}
+
+func TestUnscorableActiveRulesCancelScoringJobs(t *testing.T) {
+	owner, worker := newProvisionalFixture(t)
+	ctx := t.Context()
+	asOf := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	bucket := queue.ProvisionalScoreBucketEnd(time.Now()).Add(-time.Hour)
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_state (installation_id, generation, data_as_of, input_version, input_provisional, provisional_bucket)
+		VALUES (11, 1, $1, $2, true, $3)`, asOf, contributions.InputVersion, bucket); err != nil {
+		t.Fatal(err)
+	}
+	// Rules stored before the size limit existed are still active.
+	huge := `{"rules":{"basePoints":[{"type":"commit","points":1e308}],"multipliers":[],"reviewStateWeights":[],"dailyQuotas":[],` +
+		`"diminishingReturns":{"weeklyThreshold":100,"decayFactor":0,"floorFraction":1},"zeroPointConditions":[],"spamPenalty":0,"prClosedNoMergePenalty":0}}`
+	if _, err := owner.Exec(ctx, `INSERT INTO scoring_presets (installation_id, name, query, is_active) VALUES (11, 'private-name', $1::jsonb, true)`, huge); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO contribution_events
+		(installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, source_scope)
+		VALUES (11, 101, 'c', 500, 'actor', 'commit', $1, false, 'commits')`, asOf.AddDate(0, 0, -5)); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	runner := scorer.New(os.Getenv("SCORING_BIN"), 1, time.Minute)
+	requireCancelled := func(name string, err error) {
+		t.Helper()
+		if _, ok := errors.AsType[*river.JobCancelError](err); !ok {
+			t.Fatalf("%s job = %v, want a cancelled job", name, err)
+		}
+		if strings.Contains(err.Error(), "private-name") || strings.Contains(err.Error(), "1e308") {
+			t.Fatalf("%s job error carries rule details: %v", name, err)
+		}
+	}
+	provisional := scoring.ProvisionalWorker{Pool: worker, Scorer: runner, Log: log}
+	requireCancelled("provisional", provisional.Work(ctx, &river.Job[queue.ScoreProvisional]{Args: queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}}))
+	if _, err := owner.Exec(ctx, `UPDATE scoring_state SET input_provisional = false WHERE installation_id = 11`); err != nil {
+		t.Fatal(err)
+	}
+	final := scoring.Worker{Pool: worker, Scorer: runner, Log: log}
+	requireCancelled("final", final.Work(ctx, &river.Job[queue.ScoreOrganization]{Args: queue.ScoreOrganization{InstallationID: installationID, Generation: 1}}))
+	if n := strings.Count(logs.String(), "the active scoring rules cannot be scored"); n != 2 || !strings.Contains(logs.String(), "installation_id=11") ||
+		strings.Contains(logs.String(), "private-name") {
+		t.Fatalf("logs = %q", logs.String())
+	}
+	var snapshots int
+	if err := owner.QueryRow(ctx, `SELECT count(*) FROM score_snapshots WHERE installation_id = 11`).Scan(&snapshots); err != nil || snapshots != 0 {
+		t.Fatalf("snapshots = %d, %v", snapshots, err)
 	}
 }

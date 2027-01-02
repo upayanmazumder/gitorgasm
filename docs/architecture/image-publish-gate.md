@@ -8,6 +8,14 @@ Finding: a same-repository pull request can request package write access and rep
 - `.github/workflows/ci.yml` job `image-publish` calls `image-publish.yml`. It is the only job with `packages: write`. Its `if` requires `github.event_name == 'push'` and `github.ref == 'refs/heads/main'`. `image-publish.yml` repeats the same condition on its job, so a different caller cannot push from another ref or event.
 - The publish job sets `environment: image-publish`. GitHub documents that the job that calls a reusable workflow cannot use `environment`; the job inside the reusable workflow can ([Reuse workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)). That is why the environment is in `image-publish.yml`.
 - The `github` context inside a called workflow is the caller's, so the condition sees the real event and ref (same page). The called workflow can only keep or reduce the caller's `GITHUB_TOKEN` permissions.
+- `image-publish` runs only after `core`, `image` and, when scoring is selected, every `scoring` job succeeded. A scoring job may be skipped only when the change did not select scoring.
+
+## Publication order
+
+- On a push to `main`, the `changes` job reads the revision label of the current `latest` image and selects the core and scoring stages for every change since that revision, not only since the previous push. A later docs-only push therefore still publishes an earlier backend change whose run was replaced while it waited.
+- `image-publish.yml` pushes the image under its `sha-<commit>` tag, signs and attests that digest, and only then moves `latest` to the same digest with `skopeo copy --preserve-digests`. It checks afterwards that `latest` has that digest.
+- Before building and again before moving `latest`, `scripts/image-promotion.sh order` compares the commit with the published revision. The same commit publishes nothing. An older commit, or one that does not descend from the published revision, fails the job, so a rerun of an old run cannot move `latest` back. To publish an older revision on purpose, revert on `main` instead.
+- `node --test scripts/image-promotion.test.mjs` (`pnpm run test:ci`) covers these cases with local repositories.
 
 ## The limit of file-level controls
 

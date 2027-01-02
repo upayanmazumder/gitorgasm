@@ -118,7 +118,7 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 		return
 	}
 	if err != nil {
-		response.InternalError(s.Log, w, r, err)
+		s.syncStatusError(w, r, err)
 		return
 	}
 	response.JSON(w, http.StatusAccepted, res)

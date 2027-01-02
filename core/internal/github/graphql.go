@@ -42,7 +42,7 @@ func (c *Client) QueryInstallationPartial(ctx context.Context, installationID in
 	for attempt := 0; ; attempt++ {
 		token, err := c.installationToken(ctx, installationID)
 		if err != nil {
-			return err
+			return credentialFailure(ctx, err)
 		}
 		req, err := c.newRequest(ctx, http.MethodPost, "/graphql", bytes.NewReader(body))
 		if err != nil {
@@ -87,7 +87,7 @@ func decodeGraphQLData(operation string, response graphQLResponse, data any) err
 		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "graphql response missing data"}
 	}
 	if err := json.Unmarshal(response.Data, data); err != nil {
-		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "decode: " + err.Error()}
+		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "invalid response data", Err: err}
 	}
 	return nil
 }

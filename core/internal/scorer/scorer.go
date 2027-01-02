@@ -179,6 +179,7 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 	ctx, cancel := context.WithTimeout(ctx, validateTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.bin, "--validate-query") //nolint:gosec // binary path comes from validated config
+	cmd.Env = childEnv()
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = bytes.NewReader(query)
 	stderr := &truncWriter{max: maxStderrBytes}
@@ -196,6 +197,7 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(childCtx, r.bin) //nolint:gosec // binary path comes from validated config
+	cmd.Env = childEnv()
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = input.file
 	stdout := &limitedBuffer{limit: r.maxOutput, onExceed: cancel}
@@ -217,6 +219,9 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	}
 	return json.RawMessage(output), nil
 }
+
+// childEnv is the score process environment: empty, because the binary reads only its arguments and stdin.
+func childEnv() []string { return []string{} }
 
 // exitError keeps only the first line of stderr, bounded, so logs never carry input payloads.
 func exitError(op string, err error, stderr *truncWriter) error {

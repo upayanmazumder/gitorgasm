@@ -9,8 +9,23 @@ import (
 	"context"
 )
 
+const hasClaimableDirtySource = `-- name: HasClaimableDirtySource :one
+SELECT EXISTS (SELECT FROM contribution_dirty_sources d
+JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+JOIN repositories r ON r.github_id = d.repository_id AND r.installation_id = d.installation_id AND r.deleted_at IS NULL
+WHERE d.installation_id = $1 AND d.quarantined_at IS NULL AND (d.retry_at IS NULL OR d.retry_at <= now()))::boolean
+`
+
+// Matches the claim's filter: a runnable source of a live repository whose retry, if any, is due.
+func (q *Queries) HasClaimableDirtySource(ctx context.Context, db DBTX, installationID int64) (bool, error) {
+	row := db.QueryRow(ctx, hasClaimableDirtySource, installationID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const hasDirtySources = `-- name: HasDirtySources :one
-SELECT EXISTS (SELECT FROM contribution_dirty_sources WHERE installation_id = $1)::boolean
+SELECT EXISTS (SELECT FROM contribution_dirty_sources WHERE installation_id = $1 AND quarantined_at IS NULL)::boolean
 `
 
 func (q *Queries) HasDirtySources(ctx context.Context, db DBTX, installationID int64) (bool, error) {

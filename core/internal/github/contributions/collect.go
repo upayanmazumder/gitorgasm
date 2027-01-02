@@ -39,7 +39,7 @@ func Collect(ctx context.Context, api API, repoID int64, owner, repo string, w m
 		case models.PhaseDone:
 			return nil
 		default:
-			return fmt.Errorf("github contributions: invalid phase")
+			return checkpointf("github contributions: invalid phase")
 		}
 		if err != nil {
 			return err
@@ -71,7 +71,7 @@ func CollectSource(ctx context.Context, api API, repoID int64, owner, repo strin
 	kind, ref, ok := strings.Cut(sourceScope, ":")
 	id, parseErr := strconv.ParseInt(ref, 10, 64)
 	if !ok || parseErr != nil || id <= 0 || number(id) != ref {
-		return fmt.Errorf("github contributions: invalid source scope")
+		return invalidf("github contributions: invalid source scope")
 	}
 	switch kind {
 	case "pull":
@@ -110,7 +110,7 @@ func CollectSource(ctx context.Context, api API, repoID int64, owner, repo strin
 			return err
 		}
 	default:
-		return fmt.Errorf("github contributions: invalid source scope")
+		return invalidf("github contributions: invalid source scope")
 	}
 	return p.advance(models.PhaseDone)
 }
@@ -127,7 +127,7 @@ func newPass(api API, repoID int64, owner, repo string, w models.ContributionWin
 	}
 	if len(from.NestedState) != 0 {
 		if string(from.NestedState) == "null" || json.Unmarshal(from.NestedState, &p.state) != nil {
-			return nil, fmt.Errorf("github contributions: invalid nested state")
+			return nil, checkpointf("github contributions: invalid nested state")
 		}
 	}
 	p.floor = historyFloor(w)

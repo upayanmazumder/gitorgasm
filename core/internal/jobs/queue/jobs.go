@@ -44,7 +44,8 @@ type IngestIncremental struct {
 
 func (IngestIncremental) Kind() string { return "ingest_incremental" }
 
-// Dirty revisions coalesce work; job deduplication could lose a request racing worker exit.
+// Producers coalesce through execution.EnsureIncrementalWake. River uniqueness would count a running job,
+// which can lose a request racing its last claim.
 func (IngestIncremental) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8}
 }

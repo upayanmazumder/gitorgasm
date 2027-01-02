@@ -51,8 +51,9 @@ func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []
 }
 
 // PublishOAuth atomically publishes identity, grants, sealed session, audit, and sync jobs.
+// It retires the browser's previous session (previousHash, may be nil) when it belongs to the same user.
 // seal receives only the resolved user ID, never a privileged transaction.
-func (s *System) PublishOAuth(ctx context.Context, user *models.User, installations []models.Installation, requestID string, jobs *river.Client[pgx.Tx], seal func(int64) NewSession) error {
+func (s *System) PublishOAuth(ctx context.Context, user *models.User, installations []models.Installation, previousHash []byte, requestID string, jobs *river.Client[pgx.Tx], seal func(int64) NewSession) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		userID, err := UpsertUser(ctx, tx, user)
 		if err != nil {
@@ -72,6 +73,11 @@ func (s *System) PublishOAuth(ctx context.Context, user *models.User, installati
 		session.UserID = userID
 		if err := CreateSession(ctx, tx, session); err != nil {
 			return err
+		}
+		if previousHash != nil {
+			if err := deleteUserSession(ctx, tx, previousHash, userID); err != nil {
+				return err
+			}
 		}
 		for _, id := range ids {
 			if _, _, err := tenancy.EnqueueSync(ctx, tx, jobs, queue.SyncInstallation{InstallationID: id}); err != nil {

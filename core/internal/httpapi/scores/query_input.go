@@ -3,8 +3,10 @@ package scores
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"time"
 
@@ -17,15 +19,24 @@ const maxScoreQueryBytes = 16 << 10
 type scoreQuery map[string]any
 
 func readScoreQuery(w http.ResponseWriter, r *http.Request) (scoreQuery, bool) {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		response.Error(w, r, http.StatusUnsupportedMediaType, "invalid_request", "the request must use application/json")
+		return nil, false
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxScoreQueryBytes))
 	if err != nil {
-		response.Error(w, r, http.StatusBadRequest, "invalid_query", "query exceeds the size limit or cannot be read")
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			response.Error(w, r, http.StatusRequestEntityTooLarge, "request_too_large", "the query must not exceed 16 KiB")
+		} else {
+			response.Error(w, r, http.StatusBadRequest, "invalid_query", "the query could not be read")
+		}
 		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var query scoreQuery
-	if err := dec.Decode(&query); err != nil || query == nil || dec.More() {
+	if err := dec.Decode(&query); err != nil || query == nil || !errors.Is(dec.Decode(new(json.RawMessage)), io.EOF) {
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "query must be one JSON object")
 		return nil, false
 	}
@@ -33,6 +44,12 @@ func readScoreQuery(w http.ResponseWriter, r *http.Request) (scoreQuery, bool) {
 		if key != "period" && key != "filter" && key != "rules" {
 			response.Error(w, r, http.StatusBadRequest, "invalid_query", "query contains an unknown field")
 			return nil, false
+		}
+	}
+	// A null as_of means the relative preset, so it gets the same request key as an omitted one.
+	if period, ok := query["period"].(map[string]any); ok && period["kind"] == "preset" {
+		if asOf, present := period["as_of"]; present && asOf == nil {
+			delete(period, "as_of")
 		}
 	}
 	return query, true

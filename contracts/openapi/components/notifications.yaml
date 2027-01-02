@@ -22,7 +22,7 @@ schemas:
       organization:
         type: string
         nullable: true
-        description: Organization login, or null for a global category or an organization the caller can no longer access.
+        description: Organization login, or null for a global category. Notifications of an organization the caller can no longer access are not listed, counted or markable.
       title: { type: string }
       body: { type: string }
       url: { type: string, description: 'An in-app path, or an absolute https URL for a release.' }

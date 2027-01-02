@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -23,6 +25,7 @@ type Worker struct {
 	river.WorkerDefaults[queue.ScoreOrganization]
 	Pool   *pgxpool.Pool
 	Scorer *scorer.Runner
+	Log    *slog.Logger
 }
 
 const scoreJobStatementTimeout = 5 * time.Minute
@@ -30,7 +33,17 @@ const scoreJobStatementTimeout = 5 * time.Minute
 var (
 	errAlreadyScored    = errors.New("generation already scored or not eligible for this job")
 	errProvisionalInput = errors.New("scoring input is currently provisional")
+	errRulesUnscorable  = errors.New("active scoring rules cannot be scored")
 )
+
+// cancelUnscorable ends a job whose active rules the scorer rejects; retries cannot succeed, and a rules change starts a new generation.
+func cancelUnscorable(ctx context.Context, log *slog.Logger, id int64) error {
+	if log == nil {
+		log = slog.Default()
+	}
+	log.WarnContext(ctx, "scoring stopped: the active scoring rules cannot be scored", "installation_id", id)
+	return river.JobCancel(errRulesUnscorable)
+}
 
 func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration {
 	return queue.ScoringTimeout
@@ -89,12 +102,18 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		return err
 	}
 	result, err = w.Scorer.Calculate(ctx, input)
+	if errors.Is(err, scorer.ErrInvalidQuery) {
+		return cancelUnscorable(ctx, w.Log, id)
+	}
 	if err != nil {
 		return err
 	}
-	public, err := w.publicBoard(ctx, id, generation, login, query)
+	public, err := w.publicBoard(ctx, id, generation, dataAsOf, login, query)
 	if errors.Is(err, scores.ErrStaleGeneration) {
 		return w.ensureCurrent(ctx, id)
+	}
+	if errors.Is(err, scorer.ErrInvalidQuery) {
+		return cancelUnscorable(ctx, w.Log, id)
 	}
 	if err != nil {
 		return err
@@ -161,9 +180,11 @@ func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (str
 }
 
 // publicBoard scores the same query over public repositories only. It runs after
-// the default calculation because the worker scorer has one slot.
-func (w *Worker) publicBoard(ctx context.Context, id, generation int64, login string, query json.RawMessage) (json.RawMessage, error) {
+// the default calculation because the worker scorer has one slot. The board carries the
+// public activity read in its input transaction.
+func (w *Worker) publicBoard(ctx context.Context, id, generation int64, asOf time.Time, login string, query json.RawMessage) (json.RawMessage, error) {
 	var input *scorer.Input
+	var activity analytics.PublicActivity
 	defer func() {
 		if input != nil {
 			_ = input.Close()
@@ -177,13 +198,21 @@ func (w *Worker) publicBoard(ctx context.Context, id, generation int64, login st
 		if state.Generation != generation {
 			return scores.ErrStaleGeneration
 		}
+		from, to := analytics.PublicActivityWindow(asOf)
+		if activity, err = analytics.ReadPublicActivity(ctx, tx, id, from, to); err != nil {
+			return err
+		}
 		input, err = w.Scorer.PrepareWorkerPublicInput(ctx, tx, id, login, query)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return w.Scorer.Calculate(ctx, input)
+	board, err := w.Scorer.Calculate(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	return scores.WithPublicActivity(board, activity)
 }
 
 func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {

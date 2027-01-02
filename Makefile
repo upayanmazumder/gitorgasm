@@ -118,6 +118,7 @@ test: test-go ## Run all tests
 	cd $(SCORING) && cargo test --locked
 	cd $(WEB) && SKIP_ENV_VALIDATION=true pnpm test
 	node --test .husky/*.test.mjs
+	node --test scripts/image-promotion.test.mjs
 	node --test tests/development-reset/reset.test.mjs
 
 .PHONY: build

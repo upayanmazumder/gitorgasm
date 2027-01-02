@@ -88,6 +88,14 @@ func (c *Client) mintInstallationToken(ctx context.Context, id int64) (string, e
 	return out.Token, nil
 }
 
+// credentialFailure marks a failed token mint unless the caller's context ended it.
+func credentialFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return &CredentialError{Err: err}
+}
+
 // forgetToken drops a cached token GitHub rejected, unless a newer token already replaced it.
 func (c *Client) forgetToken(id int64, token string) {
 	c.mu.Lock()

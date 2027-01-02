@@ -72,7 +72,8 @@ func TestReclassifyIssueSourceKeepsThePullSourcePending(t *testing.T) {
 				f.markAt(t, "pull:40", *tc.pullAt)
 			}
 			f.markAt(t, "issue:40", hint)
-			f.exec(t, `UPDATE contribution_dirty_sources SET requested_at = requested_at - interval '1 day' WHERE source_scope = 'issue:40'`)
+			f.exec(t, `UPDATE contribution_dirty_sources SET requested_at = requested_at - interval '1 day',
+				first_requested_at = first_requested_at - interval '1 day' WHERE source_scope = 'issue:40'`)
 			claimed := f.dirty(t, hint.Add(2*time.Hour))
 			if claimed == nil || claimed.SourceScope != "issue:40" {
 				t.Fatalf("claimed %+v, want issue:40", claimed)

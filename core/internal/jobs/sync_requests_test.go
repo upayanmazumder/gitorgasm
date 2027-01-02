@@ -297,7 +297,7 @@ func TestSignInDuringRunningSyncQueuesSuccessor(t *testing.T) {
 		seal := func(int64) identity.NewSession {
 			return identity.NewSession{IDHash: secure.Hash("session-" + strconv.Itoa(n)), KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}
 		}
-		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, "request", client, seal); err != nil {
+		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, nil, "request", client, seal); err != nil {
 			t.Fatal(err)
 		}
 	}
