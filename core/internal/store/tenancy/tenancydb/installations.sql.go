@@ -49,6 +49,17 @@ func (q *Queries) GetAccessibleInstallationID(ctx context.Context, db DBTX, arg 
 	return github_id, err
 }
 
+const getInstallationAccount = `-- name: GetInstallationAccount :one
+SELECT account_id FROM installations WHERE github_id = $1::bigint
+`
+
+func (q *Queries) GetInstallationAccount(ctx context.Context, db DBTX, installationID int64) (int64, error) {
+	row := db.QueryRow(ctx, getInstallationAccount, installationID)
+	var account_id int64
+	err := row.Scan(&account_id)
+	return account_id, err
+}
+
 const getInstallationLogin = `-- name: GetInstallationLogin :one
 SELECT a.login FROM installations i
 JOIN accounts a ON a.github_id = i.account_id

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -114,11 +115,11 @@ func ClearIncrementalFailure(ctx context.Context, q store.DBTX, installationID i
 		InstallationID: installationID, Prefix: incrementalFailure})
 }
 
-// ContributionRows is an API-authorized deterministic stream; workers use WorkerContributionRows.
-func ContributionRows(ctx context.Context, q store.DBTX, installationID, userID int64) (pgx.Rows, error) {
+// ContributionRows is an API-authorized deterministic stream within window; workers use WorkerContributionRows.
+func ContributionRows(ctx context.Context, q store.DBTX, installationID, userID int64, window ScoreInputWindow) (pgx.Rows, error) {
 	// sqlc cannot express: the scorer streams pgx.Rows, while generated :many methods buffer a slice.
-	return q.Query(ctx, contributionColumns+` JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $2
-		WHERE e.installation_id = $1 AND r.deleted_at IS NULL ORDER BY e.occurred_at, e.repository_id, e.event_id`, installationID, userID)
+	return windowedContributionRows(ctx, q, contributionColumns+` JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $2
+		WHERE e.installation_id = $1 AND r.deleted_at IS NULL`, window, installationID, userID)
 }
 
 // ScoreInputWindow is a padded, half-open prefilter; its zero value is unbounded.
@@ -165,17 +166,20 @@ func workerContributionRows(ctx context.Context, q store.DBTX, installationID in
 	if public {
 		query += ` AND NOT r.private`
 	}
-	const order = ` ORDER BY e.occurred_at, e.repository_id, e.event_id`
-	switch {
-	case window.start != nil && window.end != nil:
-		return q.Query(ctx, query+` AND e.occurred_at >= $2 AND e.occurred_at < $3`+order, installationID, window.start, window.end)
-	case window.start != nil:
-		return q.Query(ctx, query+` AND e.occurred_at >= $2`+order, installationID, window.start)
-	case window.end != nil:
-		return q.Query(ctx, query+` AND e.occurred_at < $2`+order, installationID, window.end)
-	default:
-		return q.Query(ctx, query+order, installationID)
+	return windowedContributionRows(ctx, q, query, window, installationID)
+}
+
+// windowedContributionRows adds window's bounds after args and the stream's deterministic order.
+func windowedContributionRows(ctx context.Context, q store.DBTX, query string, window ScoreInputWindow, args ...any) (pgx.Rows, error) {
+	if window.start != nil {
+		args = append(args, window.start)
+		query += ` AND e.occurred_at >= $` + strconv.Itoa(len(args))
 	}
+	if window.end != nil {
+		args = append(args, window.end)
+		query += ` AND e.occurred_at < $` + strconv.Itoa(len(args))
+	}
+	return q.Query(ctx, query+` ORDER BY e.occurred_at, e.repository_id, e.event_id`, args...)
 }
 
 const contributionColumns = `SELECT e.user_id, e.user_login, e.kind, r.full_name, e.occurred_at,

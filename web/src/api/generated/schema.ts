@@ -658,6 +658,8 @@ export interface paths {
          *     a cached result is never charged. Send `Content-Type: application/json` (415 otherwise)
          *     and one valid JSON query object (400 otherwise), at most 16 KiB (413 `request_too_large`
          *     otherwise). The same body rules apply to scores/export and saving a preset.
+         *     422 `period_too_large` means the period holds more activity than one calculation can read
+         *     or return; the same request fails the same way, so choose a shorter period instead of retrying.
          */
         post: {
             parameters: {
@@ -703,6 +705,7 @@ export interface paths {
                 409: components["responses"]["Error"];
                 413: components["responses"]["Error"];
                 415: components["responses"]["Error"];
+                422: components["responses"]["Error"];
                 429: components["responses"]["TooManyRequests"];
                 500: components["responses"]["Error"];
                 503: components["responses"]["TemporarilyUnavailable"];
@@ -734,7 +737,8 @@ export interface paths {
          *     Category columns are breakdown points, not event counts. No silent row cap.
          *     The teams board omits secret teams unless the caller is a member of the team or an organization owner.
          *     429 `score_rate_limited` with `Retry-After` means this user or organization spent its allowance
-         *     of new calculations; a cached result is never charged.
+         *     of new calculations; a cached result is never charged. 422 `period_too_large` has the same
+         *     meaning as for scores/query.
          */
         post: operations["exportOrganizationScores"];
         delete?: never;
@@ -3194,6 +3198,7 @@ export interface operations {
             409: components["responses"]["Error"];
             413: components["responses"]["Error"];
             415: components["responses"]["Error"];
+            422: components["responses"]["Error"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["Error"];
             503: components["responses"]["TemporarilyUnavailable"];

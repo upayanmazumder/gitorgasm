@@ -270,7 +270,7 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 	if got := f.dirtyScopes(t); !reflect.DeepEqual(got, []string{"11/101/comment:9"}) {
 		t.Fatalf("unlisted comment was not queued for its own read: %v", got)
 	}
-	rows, err := contributions.ContributionRows(ctx, f.pool, 11, f.userID)
+	rows, err := contributions.ContributionRows(ctx, f.pool, 11, f.userID, contributions.ScoreInputWindow{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 	if !reflect.DeepEqual(kinds, []string{"comment", "issue_open", "commit", "review_comment"}) {
 		t.Fatalf("unstable equal-time event order: %v", kinds)
 	}
-	rows, err = contributions.ContributionRows(ctx, f.pool, 11, 0)
+	rows, err = contributions.ContributionRows(ctx, f.pool, 11, 0, contributions.ScoreInputWindow{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,6 +308,24 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 		t.Fatal("user zero bypassed API grant")
 	}
 	rows.Close()
+	future := time.Now().AddDate(1, 0, 0)
+	for _, window := range []struct {
+		window contributions.ScoreInputWindow
+		want   int
+	}{{contributions.NewScoreInputWindow(&future, nil), 0}, {contributions.NewScoreInputWindow(nil, &future), 4}} {
+		rows, err := contributions.ContributionRows(ctx, f.pool, 11, f.userID, window.window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for rows.Next() {
+			n++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil || n != window.want {
+			t.Fatalf("one-sided window streamed %d rows (%v), want %d", n, err, window.want)
+		}
+	}
 	var removed, count, adds, dels int64
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'review'), COALESCE(sum(event_count),0), COALESCE(sum(additions),0), COALESCE(sum(deletions),0)
 		FROM contribution_daily_rollups WHERE installation_id = 11`).Scan(&removed, &count, &adds, &dels); err != nil {

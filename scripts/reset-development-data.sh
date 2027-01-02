@@ -64,7 +64,7 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DO $reset$
 DECLARE
-  -- App migrations 1..32 and 36; River v0.51.1 main migrations 1..8.
+  -- App migrations 1..33 and 36; River v0.51.1 main migrations 1..8.
   -- River migration 7 dropped river_client / river_client_queue.
   data_tables constant text[] := ARRAY[
     'accounts', 'administration_operations', 'administration_targets', 'announcements', 'audit_events',
@@ -85,7 +85,7 @@ DECLARE
     'notifications_id_seq', 'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq',
     'users_id_seq'
   ];
-  helper_hashes constant jsonb := '{"app_installation_allowed":"d4a8b75030be9965ff305c1e98a5f410","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"e888f38961f474fbdcfad432db65d724","app_administration_has_capacity":"7ecf8db107c30969d7ef86c4db0c7a55","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"6b1bd993fee4d748cb931adffaf4664c","app_installation_actors":"5a743f3b19cf4b8114b8e702f04f1822"}';
+  helper_hashes constant jsonb := '{"app_installation_allowed":"d4a8b75030be9965ff305c1e98a5f410","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"e888f38961f474fbdcfad432db65d724","app_administration_has_capacity":"7ecf8db107c30969d7ef86c4db0c7a55","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"6b1bd993fee4d748cb931adffaf4664c","app_transferred_repository_holders":"e20f0fbe3357d84517ff5c8cb5e44d75","app_release_confirmed_transfers":"7bda64f9ea9bf6736256e721156d636b","app_installation_actors":"5a743f3b19cf4b8114b8e702f04f1822"}';
   trigger_hashes constant jsonb := '{
     "staged_contributions.count_staged_checkpoint_events":"fa9c0d0a8a7f156449eedac9ca1fbe1e",
     "score_snapshots.require_provisional_snapshot":"0d54a577e59596576aa12878698750ad",
@@ -406,6 +406,45 @@ BEGIN
                 )
             )
             OR (
+                p.oid = to_regprocedure('public.app_transferred_repository_holders(bigint,bigint[])')
+                AND md5(p.prosrc) = helper_hashes->>p.proname
+                AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'gitorgasm')
+                AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+                AND p.provolatile = 's' AND p.prosecdef AND NOT p.proleakproof
+                AND p.proretset AND NOT p.proisstrict AND p.prokind = 'f'
+                AND p.proparallel = 'u' AND p.prorettype = 'record'::regtype
+                AND p.proargmodes = ARRAY['i','i','t','t','t']::"char"[]
+                AND p.pronargdefaults = 0 AND p.prosqlbody IS NULL
+                AND p.proargnames IS NOT DISTINCT FROM ARRAY['target_installation','repo_ids','repository_id','holder_installation','same_account']
+                AND p.proconfig = ARRAY['search_path=pg_catalog, public, pg_temp']
+                AND (SELECT count(DISTINCT acl.grantee) FROM aclexplode(p.proacl) acl) = 2
+                AND NOT EXISTS (
+                    SELECT FROM aclexplode(p.proacl) acl
+                    WHERE acl.grantor <> p.proowner OR acl.is_grantable OR acl.privilege_type <> 'EXECUTE'
+                       OR acl.grantee NOT IN (SELECT oid FROM pg_roles
+                           WHERE rolname IN ('gitorgasm', 'gitorgasm_worker'))
+                )
+            )
+            OR (
+                p.oid = to_regprocedure('public.app_release_confirmed_transfers(bigint,bigint[],bigint[])')
+                AND md5(p.prosrc) = helper_hashes->>p.proname
+                AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'gitorgasm')
+                AND p.prolang = (SELECT oid FROM pg_language WHERE lanname = 'plpgsql')
+                AND p.provolatile = 'v' AND p.prosecdef AND NOT p.proleakproof
+                AND NOT p.proretset AND NOT p.proisstrict AND p.prokind = 'f'
+                AND p.proparallel = 'u' AND p.prorettype = 'bigint[]'::regtype
+                AND p.proargmodes IS NULL AND p.pronargdefaults = 0 AND p.prosqlbody IS NULL
+                AND p.proargnames IS NOT DISTINCT FROM ARRAY['target_installation','repo_ids','holder_installations']
+                AND p.proconfig = ARRAY['search_path=pg_catalog, public, pg_temp']
+                AND (SELECT count(DISTINCT acl.grantee) FROM aclexplode(p.proacl) acl) = 2
+                AND NOT EXISTS (
+                    SELECT FROM aclexplode(p.proacl) acl
+                    WHERE acl.grantor <> p.proowner OR acl.is_grantable OR acl.privilege_type <> 'EXECUTE'
+                       OR acl.grantee NOT IN (SELECT oid FROM pg_roles
+                           WHERE rolname IN ('gitorgasm', 'gitorgasm_worker'))
+                )
+            )
+            OR (
                 p.oid = to_regprocedure('public.app_installation_actors(bigint)')
                 AND md5(p.prosrc) = helper_hashes->>p.proname
                 AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = 'gitorgasm')
@@ -434,7 +473,9 @@ BEGIN
         to_regprocedure('public.app_administration_has_capacity(bigint,bigint,text)'),
         to_regprocedure('public.app_public_installation_allowed(bigint)'),
         to_regprocedure('public.app_release_transferred_repositories(bigint,bigint[])'),
-        to_regprocedure('public.app_installation_actors(bigint)')])) <> 7 THEN
+        to_regprocedure('public.app_transferred_repository_holders(bigint,bigint[])'),
+        to_regprocedure('public.app_release_confirmed_transfers(bigint,bigint[],bigint[])'),
+        to_regprocedure('public.app_installation_actors(bigint)')])) <> 9 THEN
     RAISE EXCEPTION 'Reset refused: missing tenant isolation helper';
   END IF;
   IF EXISTS (
@@ -466,7 +507,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Reset refused: missing, modified, or unexpected tenant isolation policy';
   END IF;
-  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,36]::bigint[]
+  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,36]::bigint[]
      OR EXISTS (SELECT FROM public.goose_db_version WHERE NOT is_applied)
      OR (SELECT array_agg(version ORDER BY version) FROM public.river_migration WHERE line = 'main') IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8]::bigint[]
      OR EXISTS (SELECT FROM public.river_migration WHERE line <> 'main') THEN
