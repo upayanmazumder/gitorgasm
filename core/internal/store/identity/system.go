@@ -31,9 +31,16 @@ func (s *System) DeleteSession(ctx context.Context, hash []byte) error {
 }
 
 // RefreshGrants atomically bootstraps metadata and publishes upstream-verified grants.
+// It returns store.ErrNotFound and writes nothing when the session ended during the GitHub read.
 func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []byte, installations []models.Installation) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := store.BindUser(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := queries.LockUser(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := MarkGrantsVerified(ctx, tx, sessionHash); err != nil {
 			return err
 		}
 		ids := make([]int64, 0, len(installations))
@@ -43,10 +50,7 @@ func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []
 			}
 			ids = append(ids, installations[i].ID)
 		}
-		if err := tenancy.ReplaceUserInstallations(ctx, tx, userID, ids); err != nil {
-			return err
-		}
-		return MarkGrantsVerified(ctx, tx, sessionHash)
+		return tenancy.ReplaceUserInstallations(ctx, tx, userID, ids)
 	})
 }
 

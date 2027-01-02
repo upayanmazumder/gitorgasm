@@ -74,5 +74,9 @@ func deleteUserSession(ctx context.Context, q store.DBTX, idHash []byte, userID 
 
 // MarkGrantsVerified records that GitHub just confirmed the grants for this session.
 func MarkGrantsVerified(ctx context.Context, q store.DBTX, idHash []byte) error {
-	return queries.MarkGrantsVerified(ctx, q, idHash)
+	n, err := queries.MarkGrantsVerified(ctx, q, idHash)
+	if err == nil && n == 0 {
+		return store.ErrNotFound
+	}
+	return err
 }

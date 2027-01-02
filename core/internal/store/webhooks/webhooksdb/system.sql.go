@@ -91,6 +91,15 @@ func (q *Queries) InsertInstallationIfAbsent(ctx context.Context, db DBTX, arg I
 	return result.RowsAffected(), nil
 }
 
+const lockGitHubUser = `-- name: LockGitHubUser :exec
+SELECT id FROM users WHERE github_id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockGitHubUser(ctx context.Context, db DBTX, githubID int64) error {
+	_, err := db.Exec(ctx, lockGitHubUser, githubID)
+	return err
+}
+
 const lockWebhookDelivery = `-- name: LockWebhookDelivery :one
 SELECT (processed_at IS NOT NULL)::boolean AS processed FROM webhook_deliveries
  WHERE delivery_id = $1 FOR UPDATE

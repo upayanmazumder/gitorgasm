@@ -58,6 +58,10 @@ func (s *System) RevokeGitHubUser(ctx context.Context, deliveryID string, github
 		if err != nil || processed {
 			return err
 		}
+		// The user row lock orders this after or before a whole grant refresh or sign-in.
+		if err := queries.LockGitHubUser(ctx, tx, githubID); err != nil {
+			return err
+		}
 		if err := queries.DeleteUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}

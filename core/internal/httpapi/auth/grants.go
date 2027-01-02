@@ -10,6 +10,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 )
 
@@ -98,6 +99,12 @@ func (s *Handler) reverifyGrants(w http.ResponseWriter, r *http.Request, u *iden
 		return false
 	}
 	err = s.Identity.RefreshGrants(ctx, u.UserID, u.SessionHash, insts)
+	if errors.Is(err, store.ErrNotFound) {
+		// The session ended during the GitHub read, for example by a revoked authorization.
+		s.clearCookie(w, sessionCookie)
+		response.Error(w, r, http.StatusUnauthorized, "unauthenticated", "session expired")
+		return false
+	}
 	if err != nil {
 		response.InternalError(s.Log, w, r, err)
 		return false
