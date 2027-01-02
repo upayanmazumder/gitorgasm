@@ -54,13 +54,18 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - A contributor's analytics page loads faster in large organizations, because its totals and last
   activity read only that contributor's events.
 - The default 30-day score boards read recent activity instead of the organization's full history.
+- Score queries and exports with a period read only activity within a day of that period, instead of
+  the organization's full history. Their scores stay the same. A query for all time still reads
+  everything.
 - Score board pages in rank order load faster in large organizations, because each page reads
   only its own rows instead of sorting the whole board.
 
 ### Fixed
 
 - Background score updates and public organization reports stop without retrying if their scoring
-  input exceeds the worker's size limit.
+  input or result exceeds the worker's size limit.
+- A score query or export whose period holds more activity than one calculation can read or return
+  now says so and asks for a shorter period. Before, it failed with an internal error.
 - The API contract now lists the headers of redirects and of `304`, `429` and `503` responses. It
   also explains score period and rules requirements, a contributor search of only whitespace, and
   webhook delivery limits.
@@ -80,6 +85,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
   GitHub last listed it and a sync succeeds. The repository comes back when GitHub lists it again.
   After a few retries, a repository that GitHub keeps failing to answer for no longer holds back the
   removal of the others.
+- A repository that moved to another organization no longer moves back when an older sync of the
+  first organization still lists it. Gitorgasm asks GitHub who owns the repository before it moves
+  it between organizations.
 - Requests with a JSON body for notification settings, push subscriptions or announcements now
   reject stray closing brackets and braces.
 - A repository, member or team change that GitHub reports while a sync is running is no longer
@@ -114,6 +122,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - An administration result for a team or an invitation that GitHub cannot find names the team or
   the invitation, not a user. A team change that GitHub rejects as invalid no longer says the name
   conflicts with another team.
+- Adding a person to a team or removing them from it, when GitHub cannot find the team or the
+  person, now says that GitHub could not find the team or the user. Before, it said the user could
+  not be found.
 - A score query with a date you chose, and the same query that uses the latest data, each keep
   showing their last result while new scores are prepared. Before, one of them could say scores
   were not ready.

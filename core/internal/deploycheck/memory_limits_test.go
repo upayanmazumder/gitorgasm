@@ -51,7 +51,7 @@ func TestAPIAndWorkerReadTheirMemoryLimitAndGoTarget(t *testing.T) {
 				fromLimit = env.Value == nil && ref != nil && ref.ResourceFieldRef != nil &&
 					ref.ResourceFieldRef.Resource == "limits.memory" &&
 					(ref.ResourceFieldRef.ContainerName == "" || ref.ResourceFieldRef.ContainerName == want.container) &&
-					(ref.ResourceFieldRef.Divisor == "" || ref.ResourceFieldRef.Divisor == "1")
+					ref.ResourceFieldRef.Divisor == "1" // unset keeps Argo CD out of sync: Kubernetes stores "0"
 			}
 		}
 		if goLimit == nil || *goLimit != want.goLimit {
@@ -62,7 +62,7 @@ func TestAPIAndWorkerReadTheirMemoryLimitAndGoTarget(t *testing.T) {
 			t.Errorf("%s GOMEMLIMIT = %s, want %s", want.container, got, want.goLimit)
 		}
 		if !fromLimit {
-			t.Errorf("%s must read %s in bytes from its own limits.memory", want.container, want.limitVar)
+			t.Errorf("%s must read %s in bytes from its own limits.memory, with divisor \"1\"", want.container, want.limitVar)
 		}
 	}
 }

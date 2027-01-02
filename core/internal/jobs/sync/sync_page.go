@@ -19,10 +19,18 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
-func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, seen *int, delta *tenancy.RepositorySyncDelta, page []models.Repository) error {
+func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, seen *int, delta *tenancy.RepositorySyncDelta, checks *moveChecks, page []models.Repository) error {
+	page, release, err := w.confirmMoves(ctx, conn, id, page, checks)
+	if err != nil {
+		return err
+	}
+	// Count only what the page writes: a first sync compares this with the repositories it added.
 	*seen += len(page)
+	if len(page) == 0 {
+		return nil
+	}
 	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		pageDelta, err := tenancy.SyncRepositoriesPage(ctx, tx, id, page, started)
+		pageDelta, err := tenancy.SyncRepositoriesPage(ctx, tx, id, page, started, release)
 		if err != nil {
 			return err
 		}

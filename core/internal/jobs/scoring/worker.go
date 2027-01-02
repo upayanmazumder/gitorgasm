@@ -39,7 +39,7 @@ var (
 
 func scoreFailure(ctx context.Context, log *slog.Logger, id int64, err error) error {
 	switch {
-	case errors.Is(err, scorer.ErrInputTooLarge):
+	case errors.Is(err, scorer.ErrInputTooLarge), errors.Is(err, scorer.ErrOutputTooLarge):
 		return river.JobCancel(err)
 	case errors.Is(err, scorer.ErrInvalidQuery):
 		if log == nil {

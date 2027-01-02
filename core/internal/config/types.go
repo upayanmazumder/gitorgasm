@@ -50,6 +50,7 @@ type Config struct {
 	OTLPEndpoint       string // empty disables trace export
 	WorkerCount        int
 	WorkerMemoryLimit  int64 // container budget (bytes), used to size scorer inputs
+	APIMemoryLimit     int64 // container budget (bytes), used to size scorer inputs
 	ReconcileEvery     time.Duration
 	ShutdownTimeout    time.Duration
 	ScoringBin         string  // Rust score binary run by the api and worker

@@ -170,8 +170,9 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 		return err
 	}
 	var delta tenancy.RepositorySyncDelta
+	checks := newMoveChecks(attempt)
 	complete, err := w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
-		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, page)
+		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, checks, page)
 	})
 	var keep []int64
 	if err == nil {
@@ -179,7 +180,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 			// GitHub can count repositories it does not list; confirmRemovals keeps only those the lookup still reports.
 			w.log().WarnContext(ctx, "repository list shorter than its total", "installation_id", id, "listed", seen)
 		}
-		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta)
+		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta, checks)
 	}
 	if err != nil {
 		code = execution.GitHubFailureCode(err)

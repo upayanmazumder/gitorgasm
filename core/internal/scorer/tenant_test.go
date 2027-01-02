@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
 // fakeBinary blocks every invocation whose stdin contains "hold" until the returned release func runs.
@@ -221,7 +223,7 @@ func TestTryReserveNeverWaits(t *testing.T) {
 
 func TestPrepareUserInputRequiresReservation(t *testing.T) {
 	r := New("unused", 1, time.Second)
-	if _, err := r.PrepareUserInput(t.Context(), nil, nil, 10, 1, "acme", fast); err == nil {
+	if _, err := r.PrepareUserInput(t.Context(), nil, nil, 10, 1, "acme", fast, contributions.ScoreInputWindow{}); err == nil {
 		t.Fatal("input prepared without a reservation")
 	}
 }

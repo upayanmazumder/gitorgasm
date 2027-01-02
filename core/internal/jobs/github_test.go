@@ -51,6 +51,9 @@ type fakeGitHub struct {
 	lookups        atomic.Int32    // calls to GET /repos/{owner}/{repo}/installation
 	listings       atomic.Int32    // repository listings started (first-page requests)
 	duringRead     func()          // runs while the installation read is in flight
+	// repoAnswer answers GET /repos/{owner}/{repo} for a full name with a status and a JSON body; see handler when nil.
+	repoAnswer func(fullName string) (status int, body string)
+	repoGets   atomic.Int32 // calls to GET /repos/{owner}/{repo}
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -194,17 +197,28 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		}
 		_, _ = fmt.Fprintf(w, `{"id":%d,"repository_selection":"selected","account":{"id":100,"login":"acme","type":"Organization"}}`, installed)
 	})
-	if f.contributions {
-		// repos/get answers each listed repository with its listing ID.
-		mux.HandleFunc("GET /repos/{owner}/{repo}", func(w http.ResponseWriter, r *http.Request) {
-			id, ok := map[string]int{"api": 100, "web": 101, "infra": 200}[r.PathValue("repo")]
-			if r.PathValue("owner") != "acme" || !ok {
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	// repos/get answers with repoAnswer when set, else with the listing ID of a contribution fixture, else 404.
+	mux.HandleFunc("GET /repos/{owner}/{repo}", func(w http.ResponseWriter, r *http.Request) {
+		f.repoGets.Add(1)
+		if f.repoAnswer != nil {
+			if r.Header.Get("Authorization") != "Bearer ghs_test" {
+				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"id":%d,"name":%q,"full_name":"acme/%s","has_issues":true}`, id, r.PathValue("repo"), r.PathValue("repo"))
-		})
+			status, body := f.repoAnswer(r.PathValue("owner") + "/" + r.PathValue("repo"))
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		id, ok := map[string]int{"api": 100, "web": 101, "infra": 200}[r.PathValue("repo")]
+		if !f.contributions || r.PathValue("owner") != "acme" || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%d,"name":%q,"full_name":"acme/%s","has_issues":true}`, id, r.PathValue("repo"), r.PathValue("repo"))
+	})
+	if f.contributions {
 		mux.HandleFunc("GET /repos/{owner}/{repo}/commits", func(w http.ResponseWriter, r *http.Request) {
 			repo := r.PathValue("repo")
 			f.mu.Lock()
