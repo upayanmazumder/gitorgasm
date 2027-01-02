@@ -38,7 +38,8 @@ FROM contribution_dirty_sources d JOIN installations i ON i.github_id = d.instal
 JOIN repositories r ON r.github_id = d.repository_id AND r.installation_id = d.installation_id
 WHERE d.installation_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
 AND d.quarantined_at IS NULL AND (d.retry_at IS NULL OR d.retry_at <= now())
-ORDER BY d.requested_at, d.repository_id, d.source_scope LIMIT 1 FOR UPDATE OF d;
+-- The first request orders the queue: a re-mark moves requested_at, so a busy source would otherwise never get its turn.
+ORDER BY d.first_requested_at, d.repository_id, d.source_scope LIMIT 1 FOR UPDATE OF d;
 
 -- name: InsertDirtyRun :one
 INSERT INTO contribution_runs
