@@ -229,7 +229,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Installation removals, suspensions and app authorization revocations are now recorded and reported consistently.
 - Access to an organization now comes only from the sign-in that GitHub confirmed it for.
 - After this update, each signed-in browser checks its access again on its next request.
-- A revocation on GitHub that Gitorgasm receives late no longer ends a sign-in made after it.
+- A revocation from GitHub that Gitorgasm handles late no longer ends a sign-in made after
+  Gitorgasm received it.
 - Gitorgasm now deletes the contents of processed GitHub events 3 days after they arrive, instead
   of keeping them for 14 days.
 - Each server process now receives only the configuration values it reads.
