@@ -21,7 +21,7 @@ func assertInvalidPages(h *harness, path, session string) {
 		sep = "&"
 	}
 	for _, query := range []string{"per_page=7", "page=0", "page=x", "page=1000001"} {
-		rec := h.do(http.MethodGet, path+sep+query, session, nil, nil)
+		rec := h.doInvalid(http.MethodGet, path+sep+query, session, nil, nil)
 		if rec.Code != http.StatusBadRequest || decode[adminError](h.t, rec).Error.Code != "invalid_page" {
 			h.t.Fatalf("%s%s%s = %d %s", path, sep, query, rec.Code, rec.Body)
 		}

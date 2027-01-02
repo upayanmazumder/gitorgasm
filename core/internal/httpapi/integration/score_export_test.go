@@ -83,8 +83,8 @@ func TestScoreCSVUsesSameQueryAndNeutralizesTextNotNumbers(t *testing.T) {
 			t.Fatalf("tenant export=%d %s", rec.Code, rec.Body)
 		}
 	}
-	for _, query := range []string{"view=unknown", "view=", "view=teams&view=contributors", "extra=true"} {
-		if rec := h.do("POST", "/v1/organizations/acme/scores/export?"+query, alice, []byte(`{}`), map[string]string{"Origin": appOrigin}); rec.Code != http.StatusBadRequest {
+	for query, byContract := range map[string]bool{"view=unknown": true, "view=": true, "view=teams&view=contributors": false, "extra=true": false} {
+		if rec := h.sendInvalid(byContract)("POST", "/v1/organizations/acme/scores/export?"+query, alice, []byte(`{}`), map[string]string{"Origin": appOrigin}); rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid export query=%d %s", rec.Code, rec.Body)
 		}
 	}

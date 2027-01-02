@@ -30,7 +30,9 @@ func TestWebhookIngestion(t *testing.T) {
 		t.Fatalf("tampered body = %d, want 401", rec.Code)
 	}
 	first := decode[map[string]any](t, h.do("POST", "/webhooks/github", "", body, hdr(sign(body))))
-	second := decode[map[string]any](t, h.do("POST", "/webhooks/github", "", body, hdr(sign(body))))
+	foreignOrigin := hdr(sign(body))
+	foreignOrigin["Origin"] = "https://github.example.test"
+	second := decode[map[string]any](t, h.do("POST", "/webhooks/github", "", body, foreignOrigin))
 	if first["duplicate"] != false || second["duplicate"] != true {
 		t.Fatalf("first=%v second=%v", first, second)
 	}
