@@ -13,6 +13,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,6 +98,31 @@ func fakeSecretValues(t *testing.T) map[string]string {
 	}
 }
 
+// configVariableNames lists every quoted upper-case name in the config loader's sources, a superset of what it reads.
+func configVariableNames(t *testing.T) []string {
+	t.Helper()
+	sources, err := filepath.Glob(filepath.Join(repoRoot(t), "core/internal/config/*.go"))
+	if err != nil || len(sources) == 0 {
+		t.Fatal("cannot list config sources")
+	}
+	seen := map[string]bool{"DATABASE_URL": true}
+	for _, name := range sources {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		body, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("cannot read %s", name)
+		}
+		for _, match := range variableName.FindAllStringSubmatch(string(body), -1) {
+			seen[match[1]] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+var variableName = regexp.MustCompile(`"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"`)
+
 // Each runtime container must start with exactly the production ConfigMap, its own plain values, and its Secret
 // references, with and without its optional keys. A key removed from a manifest while the loader still needs it fails here.
 func TestRuntimeContainersStartWithTheirManifestEnvironment(t *testing.T) {
@@ -103,6 +130,7 @@ func TestRuntimeContainersStartWithTheirManifestEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	loaderVariables := configVariableNames(t)
 	secrets := fakeSecretValues(t)
 	configMap := productionConfigMap(t)
 	modes := map[string]config.Mode{"api/api": config.ModeAPI, "worker/worker": config.ModeWorker}
@@ -142,15 +170,12 @@ func TestRuntimeContainersStartWithTheirManifestEnvironment(t *testing.T) {
 						}
 					}
 					if !withOptional {
-						// Without the optional VAPID keys Web Push is off, which also needs no subject.
+						// Production sets VAPID_SUBJECT next to the VAPID keys; this pass models a Secret without push.
 						delete(env, "VAPID_SUBJECT")
 					}
 					env["SCORING_BIN"] = binary
-					// Clear every variable the runtimes may read, so only the manifest's values count.
-					for key := range secrets {
-						t.Setenv(key, "")
-					}
-					for _, key := range []string{"GITHUB_OAUTH_CALLBACK_URL", "VAPID_SUBJECT", "PUBLIC_REPORTS_ENABLED", "DB_MAX_CONNS", "WORKER_MEMORY_LIMIT_BYTES"} {
+					// Clear every variable the loader names, so only this pass's manifest values count.
+					for _, key := range loaderVariables {
 						t.Setenv(key, "")
 					}
 					for key, value := range env {
