@@ -27,7 +27,6 @@ func newBoardFixture(t testing.TB, n int, teams string) (*pgxpool.Pool, int64) {
 	if _, err := owner.Exec(ctx, `INSERT INTO accounts (github_id, login, type) VALUES (1, 'acme', 'Organization');
 		INSERT INTO installations (github_id, account_id, repository_selection) VALUES (11, 1, 'all');
 		INSERT INTO users (github_id, login) VALUES (9, 'viewer'), (8, 'owner');
-		INSERT INTO user_installations (user_id, installation_id) SELECT id, 11 FROM users;
 		INSERT INTO organization_members (installation_id, github_user_id, login, role) VALUES
 			(11, 9, 'viewer', 'member'), (11, 8, 'owner', 'admin');
 		INSERT INTO teams (installation_id, github_id, slug, name, privacy) VALUES
@@ -64,6 +63,13 @@ func newBoardFixture(t testing.TB, n int, teams string) (*pgxpool.Pool, int64) {
 	if err := owner.QueryRow(ctx, `SELECT id FROM users WHERE github_id = $1`, boardViewer).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
+	// Each user's grant belongs to a session; the statements run here without row security.
+	var ownerID int64
+	if err := owner.QueryRow(ctx, `SELECT id FROM users WHERE github_id = 8`).Scan(&ownerID); err != nil {
+		t.Fatal(err)
+	}
+	testdb.Session(t, owner, userID, boardInstallation)
+	testdb.Session(t, owner, ownerID, boardInstallation)
 	return owner, userID
 }
 

@@ -132,7 +132,7 @@ Not in one transaction (**Verified**, `jobs/sync` `Worker.Work`):
 
 Rules for new code (**Decision**):
 
-1. Every org-scoped query takes an installation id that came from `AccessibleInstallation` or joins `session_installations` itself. A statement that only the API runs checks that grant itself, not only through row security.
+1. Every org-scoped query takes an installation id that came from `AccessibleInstallation` or joins `session_installations` itself. A statement that only the API runs also matches the grant row of the bound session itself, not only through row security.
 2. Workers act on an installation id from a job argument. Workers never act on a user request directly.
 3. Code review rejects a new store function that reads tenant data without one of the two patterns above.
 

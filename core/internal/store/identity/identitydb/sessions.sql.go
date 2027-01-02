@@ -210,7 +210,9 @@ WITH removed AS (
      AND NOT (installation_id = ANY(coalesce($3::bigint[], '{}'::bigint[])))
 )
 INSERT INTO session_installations (session_id_hash, user_id, installation_id)
-SELECT $1, $2::bigint, unnest(coalesce($3::bigint[], '{}'::bigint[]))
+SELECT $1, $2::bigint, ids.id
+FROM unnest(coalesce($3::bigint[], '{}'::bigint[])) AS ids(id)
+WHERE NOT EXISTS (SELECT FROM installations i WHERE i.github_id = ids.id AND i.deleted_at IS NOT NULL)
 ON CONFLICT (session_id_hash, installation_id) DO UPDATE SET verified_at = now()
 `
 
@@ -220,6 +222,7 @@ type ReplaceSessionInstallationsParams struct {
 	InstallationIds []int64
 }
 
+// A removed installation gets no new grant, as in the user-wide set.
 func (q *Queries) ReplaceSessionInstallations(ctx context.Context, db DBTX, arg ReplaceSessionInstallationsParams) error {
 	_, err := db.Exec(ctx, replaceSessionInstallations, arg.IDHash, arg.UserID, arg.InstallationIds)
 	return err

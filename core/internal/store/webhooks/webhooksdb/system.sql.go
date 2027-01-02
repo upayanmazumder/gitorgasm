@@ -109,6 +109,29 @@ func (q *Queries) LockGitHubUser(ctx context.Context, db DBTX, githubID int64) e
 	return err
 }
 
+const lockSessionInstallationsByGitHubUser = `-- name: LockSessionInstallationsByGitHubUser :exec
+SELECT FROM session_installations
+ WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
+ ORDER BY session_id_hash, installation_id FOR UPDATE
+`
+
+// Session grants in session order, the order of an installation removal.
+func (q *Queries) LockSessionInstallationsByGitHubUser(ctx context.Context, db DBTX, githubID int64) error {
+	_, err := db.Exec(ctx, lockSessionInstallationsByGitHubUser, githubID)
+	return err
+}
+
+const lockSessionInstallationsByInstallation = `-- name: LockSessionInstallationsByInstallation :exec
+SELECT FROM session_installations WHERE installation_id = $1
+ ORDER BY session_id_hash FOR UPDATE
+`
+
+// Session grants in session order, the order of a user revocation.
+func (q *Queries) LockSessionInstallationsByInstallation(ctx context.Context, db DBTX, installationID int64) error {
+	_, err := db.Exec(ctx, lockSessionInstallationsByInstallation, installationID)
+	return err
+}
+
 const lockUserInstallationsByGitHubUser = `-- name: LockUserInstallationsByGitHubUser :exec
 SELECT FROM user_installations
  WHERE user_id = (SELECT id FROM users WHERE github_id = $1)

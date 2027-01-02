@@ -20,6 +20,12 @@ SELECT FROM user_installations
  WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id))
  ORDER BY installation_id FOR UPDATE;
 
+-- name: LockSessionInstallationsByGitHubUser :exec
+-- Session grants in session order, the order of an installation removal.
+SELECT FROM session_installations
+ WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id))
+ ORDER BY session_id_hash, installation_id FOR UPDATE;
+
 -- name: DeleteSessionsReadBefore :exec
 -- A session whose grants were read after the revocation comes from a later authorization.
 DELETE FROM sessions
@@ -54,6 +60,11 @@ UPDATE installations SET deleted_at = now(), updated_at = now()
 
 -- name: DeleteUserInstallationsByInstallation :exec
 DELETE FROM user_installations WHERE installation_id = sqlc.arg(installation_id);
+
+-- name: LockSessionInstallationsByInstallation :exec
+-- Session grants in session order, the order of a user revocation.
+SELECT FROM session_installations WHERE installation_id = sqlc.arg(installation_id)
+ ORDER BY session_id_hash FOR UPDATE;
 
 -- name: DeleteSessionInstallationsByInstallation :exec
 DELETE FROM session_installations WHERE installation_id = sqlc.arg(installation_id);

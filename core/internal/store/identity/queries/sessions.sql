@@ -62,8 +62,11 @@ WITH removed AS (
    WHERE session_id_hash = sqlc.arg(id_hash)
      AND NOT (installation_id = ANY(coalesce(sqlc.arg(installation_ids)::bigint[], '{}'::bigint[])))
 )
+-- A removed installation gets no new grant, as in the user-wide set.
 INSERT INTO session_installations (session_id_hash, user_id, installation_id)
-SELECT sqlc.arg(id_hash), sqlc.arg(user_id)::bigint, unnest(coalesce(sqlc.arg(installation_ids)::bigint[], '{}'::bigint[]))
+SELECT sqlc.arg(id_hash), sqlc.arg(user_id)::bigint, ids.id
+FROM unnest(coalesce(sqlc.arg(installation_ids)::bigint[], '{}'::bigint[])) AS ids(id)
+WHERE NOT EXISTS (SELECT FROM installations i WHERE i.github_id = ids.id AND i.deleted_at IS NOT NULL)
 ON CONFLICT (session_id_hash, installation_id) DO UPDATE SET verified_at = now();
 
 -- name: MarkGrantsVerified :execrows

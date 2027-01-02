@@ -76,6 +76,9 @@ func (s *System) RevokeGitHubUser(ctx context.Context, deliveryID string, github
 		if err := queries.LockUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
+		if err := queries.LockSessionInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
+			return err
+		}
 		if err := queries.DeleteSessionsReadBefore(ctx, tx, webhooksdb.DeleteSessionsReadBeforeParams{GithubID: githubID, RevokedAt: *revokedAt}); err != nil {
 			return err
 		}
@@ -138,6 +141,9 @@ func (s *System) RevokeInstallation(ctx context.Context, installationID int64) e
 			return err
 		}
 		if err := queries.DeleteUserInstallationsByInstallation(ctx, tx, installationID); err != nil {
+			return err
+		}
+		if err := queries.LockSessionInstallationsByInstallation(ctx, tx, installationID); err != nil {
 			return err
 		}
 		return queries.DeleteSessionInstallationsByInstallation(ctx, tx, installationID)
