@@ -19,7 +19,7 @@ suspended_at = CASE WHEN i.suspended_at IS NOT DISTINCT FROM $4::timestamptz
 permissions_checked_at = now(), updated_at = now()
 FROM user_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = $6::bigint
 AND i.github_id = $7::bigint AND i.account_id = $8::bigint AND i.deleted_at IS NULL
-RETURNING i.permissions_checked_at
+RETURNING i.permissions_checked_at, i.suspended_at
 `
 
 type StoreLiveAccessParams struct {
@@ -33,8 +33,13 @@ type StoreLiveAccessParams struct {
 	AccountID           int64
 }
 
+type StoreLiveAccessRow struct {
+	PermissionsCheckedAt *time.Time
+	SuspendedAt          *time.Time
+}
+
 // Only the suspension read before the GitHub request may be lifted; a newer one stays, and the later of two wins.
-func (q *Queries) StoreLiveAccess(ctx context.Context, db DBTX, arg StoreLiveAccessParams) (*time.Time, error) {
+func (q *Queries) StoreLiveAccess(ctx context.Context, db DBTX, arg StoreLiveAccessParams) (StoreLiveAccessRow, error) {
 	row := db.QueryRow(ctx, storeLiveAccess,
 		arg.Permissions,
 		arg.Events,
@@ -45,7 +50,7 @@ func (q *Queries) StoreLiveAccess(ctx context.Context, db DBTX, arg StoreLiveAcc
 		arg.InstallationID,
 		arg.AccountID,
 	)
-	var permissions_checked_at *time.Time
-	err := row.Scan(&permissions_checked_at)
-	return permissions_checked_at, err
+	var i StoreLiveAccessRow
+	err := row.Scan(&i.PermissionsCheckedAt, &i.SuspendedAt)
+	return i, err
 }

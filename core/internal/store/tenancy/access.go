@@ -15,10 +15,16 @@ import (
 
 var queries = tenancydb.New()
 
+// LiveAccess is what a live access check stored: when it ran and the suspension kept afterwards.
+type LiveAccess struct {
+	CheckedAt   time.Time
+	SuspendedAt *time.Time
+}
+
 // StoreLiveAccess never changes the account identity resolved before the upstream request.
 // seenSuspendedAt is the suspension read before that request; only it may be lifted.
-func StoreLiveAccess(ctx context.Context, q store.DBTX, userID int64, inst *models.Installation, seenSuspendedAt *time.Time) (time.Time, error) {
-	var checked time.Time
+func StoreLiveAccess(ctx context.Context, q store.DBTX, userID int64, inst *models.Installation, seenSuspendedAt *time.Time) (LiveAccess, error) {
+	var checked LiveAccess
 	perms := inst.Permissions
 	if perms == nil {
 		perms = map[string]string{}
@@ -35,7 +41,7 @@ func StoreLiveAccess(ctx context.Context, q store.DBTX, userID int64, inst *mode
 	if err != nil {
 		return checked, err
 	}
-	checkedAt, err := queries.StoreLiveAccess(ctx, q, tenancydb.StoreLiveAccessParams{
+	row, err := queries.StoreLiveAccess(ctx, q, tenancydb.StoreLiveAccessParams{
 		UserID: userID, InstallationID: inst.ID, AccountID: inst.Account.ID,
 		Permissions: permissionsJSON, Events: eventsJSON,
 		RepositorySelection: inst.RepositorySelection, SuspendedAt: inst.SuspendedAt, SeenSuspendedAt: seenSuspendedAt,
@@ -46,8 +52,9 @@ func StoreLiveAccess(ctx context.Context, q store.DBTX, userID int64, inst *mode
 	if err != nil {
 		return checked, err
 	}
-	if checkedAt != nil {
-		checked = *checkedAt
+	checked.SuspendedAt = row.SuspendedAt
+	if row.PermissionsCheckedAt != nil {
+		checked.CheckedAt = *row.PermissionsCheckedAt
 	}
 	return checked, nil
 }

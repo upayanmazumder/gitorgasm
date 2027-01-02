@@ -7,4 +7,4 @@ suspended_at = CASE WHEN i.suspended_at IS NOT DISTINCT FROM sqlc.narg(seen_susp
 permissions_checked_at = now(), updated_at = now()
 FROM user_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
 AND i.github_id = sqlc.arg(installation_id)::bigint AND i.account_id = sqlc.arg(account_id)::bigint AND i.deleted_at IS NULL
-RETURNING i.permissions_checked_at;
+RETURNING i.permissions_checked_at, i.suspended_at;
