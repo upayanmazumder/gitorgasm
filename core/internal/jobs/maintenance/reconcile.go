@@ -17,8 +17,8 @@ import (
 )
 
 // ReconcileWorker enqueues a refresh sync for every active installation whose store.SyncGap is over,
-// a drain for claimable dirty sources without a job, and a status check for every suspended one. Each installation is judged on its own sync and
-// collection history, inside its own transaction.
+// a drain for claimable dirty sources without a job, and a status check for every suspended one.
+// Each installation is judged on its own sync and collection history, inside its own transactions.
 type ReconcileWorker struct {
 	river.WorkerDefaults[queue.Reconcile]
 	Pool        *pgxpool.Pool
