@@ -64,6 +64,11 @@ Rules that `node scripts/changelog.mjs check` enforces:
   Before, those changes could wait until more activity arrived.
 - An organization's sync status shows a waiting activity collection as queued. Before, an old,
   abandoned collection could make it show failed or finished, with that collection's progress.
+- Asking for a sync of an organization you lost access to a moment ago says the organization was
+  not found. Before, it showed an internal error.
+- An administration result for a team or an invitation that GitHub cannot find names the team or
+  the invitation, not a user. A team change that GitHub rejects as invalid no longer says the name
+  conflicts with another team.
 - A score query with a date you chose, and the same query that uses the latest data, each keep
   showing their last result while new scores are prepared. Before, one of them could say scores
   were not ready.
