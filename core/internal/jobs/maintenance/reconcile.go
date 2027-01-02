@@ -50,7 +50,7 @@ func (w *ReconcileWorker) Work(ctx context.Context, _ *river.Job[queue.Reconcile
 			return err
 		}
 		if err := store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
-			// A pass that is queued or running covers this one. River's own uniqueness lasts one minute.
+			// A pass that is queued or running covers this one; sync_installation has no River uniqueness.
 			if _, live, err := tenancy.LiveSyncJobID(ctx, tx, id); err != nil || live {
 				return err
 			}

@@ -87,7 +87,7 @@ Logins cost the **user** budget (5,000 req/h per user, shared with other apps th
 Each delivery creates one `webhook_deliveries` row and one River job row in one transaction.
 One `process_webhook` job then runs. **Verified**: `httpapi/webhook/deliveries.go` and `internal/jobs/webhook`.
 
-| Burst                                            | GitHub cost (1-minute dedupe) | DB writes                                | Bottleneck                                                                                                          |
+| Burst                                            | GitHub cost (joined sync)     | DB writes                                | Bottleneck                                                                                                          |
 | ------------------------------------------------ | ----------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | 100 `repository` events in 1 min, 1,000-repo org | 1–2 syncs = 10–20 req         | ~200 rows inserted, ~100 job completions | none                                                                                                                |
 | 1,000 events in 1 min, 10,000-repo org           | 1–2 syncs = 100–200 req       | ~2,000 rows                              | Webhook worker throughput (4 workers per replica, `default` queue). **Estimate**: hundreds of jobs/s. Not measured. |
@@ -165,7 +165,7 @@ Row sizes are **Assumption** (column widths in `core/internal/db/migrations/` pl
 | 100 repos, ~10 orgs           | Cluster memory headroom                                                                | Requests ~512Mi of ~1,508Mi free request headroom (cluster-audit.md §2). |
 | 1,000 repos                   | GitHub secondary limits during bulk operations and ingest                              | Content creation 80/min and invitation caps.                             |
 | 10,000+ repos                 | GitHub primary budget for ingest (GraphQL points); Postgres disk and I/O for `signals` | Section 3.3 and section 4.                                               |
-| Any scale with webhook bursts | Sync dedupe window                                                                     | Section 1.3. One pass per installation per minute of burst.              |
+| Any scale with webhook bursts | Sync passes per installation                                                           | Section 1.3. A burst during a pass costs about one more pass.            |
 
 CPU is not a bottleneck at any listed scale (**Verified** micro-benchmarks in `tests/performance/lang-bench/RESULTS.md`; extrapolation is an **Assumption**).
 

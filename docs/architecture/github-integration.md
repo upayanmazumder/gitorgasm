@@ -191,10 +191,14 @@ transaction. This is how the comments of a deleted issue stop counting, since
 GitHub sends no event for them, and a wrong retirement is undone by the next pass
 that lists the comment. Once a week per
 repository, a daily pass also lists every issue by creation date; a stored issue
-it does not list becomes an `issue:<number>` source, retired only when
-`issues/get` answers 410 (deleted) after the repository check on two attempts at
-least one hour apart; the first keeps the events and retries in an hour with
-`gone_pending`, and a different answer in between starts over. One inventory checks
+it does not list becomes an `issue:<number>` source (a quarantined one is read
+once more). Its events are retired by the publication of that inventory when the
+issue's own reads failed at least twice in a row, the last with 404, before the
+inventory began and nothing requested it since; a 404 alone or the listing alone
+keeps them. The source is also retired when `issues/get` answers 410 (deleted)
+after the repository check on two attempts at least one hour apart; the first
+keeps the events and retries in an hour with `gone_pending`, and a different
+answer in between starts over. One inventory checks
 at most 5000 stored issues; a larger repository is checked in turn, week by week.
 A comment read on its own must belong to an issue or pull request of this
 repository (`issue_url`, `pull_request_url`), since GitHub follows a transferred
@@ -227,17 +231,21 @@ stored hint ten minutes or more ahead (written uncapped by an earlier release) i
 collected at once and logged once, so a wrong timestamp cannot hold a source back. PR and
 issue scopes collect complete history, so delayed delivery does not miss old
 activity. A source's events are removed only by an exact signed comment
-tombstone, an issue's 410 on two attempts an hour apart while the repository
-has issues turned on, or a
+tombstone, a comment's 404 that a later complete pass confirms, an issue's
+repeated 404 that a later complete weekly inventory confirms, an issue's 410 on
+two attempts an hour apart while the repository has issues turned on, or a
 comment or issue moved to another repository (shown by that repository's ID,
 or hidden while this repository answers under its own ID and another name),
 each after a
-repository-access/identity check. A 404, a permission loss or any other
+repository-access/identity check. A single 404, a permission loss or any other
 uncertain answer keeps the events.
 Claimed revision acknowledgement is compare-and-swap, leaving arrivals during
-collection pending. Daily and scoped passes share an installation lock and defer
-behind an unfinished run of the other type, preventing an older paused pass from
-overwriting newer scoped publication. Repository reconciliation re-enqueues dirty
+collection pending. Daily and scoped passes share an installation lock. A scoped
+drain waits behind an unfinished daily pass. A daily pass that is due or already
+open ends every unpublished scoped attempt in the transaction that begins or
+resumes it; their dirty revisions stay pending, and a scoped attempt older than
+the newest daily run never resumes, so an older scoped cursor cannot publish
+after a newer daily pass. Repository reconciliation re-enqueues dirty
 work as well as the daily pass.
 
 Publication rebuilds affected repository rollups from final events, advances the
