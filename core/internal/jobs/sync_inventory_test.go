@@ -453,6 +453,45 @@ func TestSyncRetriesWhenLookupIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestSyncSettlingPassChecksPastFailingLookups(t *testing.T) {
+	api := listedRepo{100, "api"}
+	failing, slow := listedRepo{200, "failing"}, listedRepo{201, "slow"}
+	gone, moved, kept := listedRepo{300, "gone"}, listedRepo{301, "moved"}, listedRepo{302, "kept"}
+	for name, tc := range map[string]struct {
+		total int
+		want  string
+	}{
+		// A short listing keeps what no lookup confirmed as gone; a complete one decides alone.
+		"short":    {6, "api,failing,kept,slow"},
+		"complete": {1, "api"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeGitHub{
+				lookupStatus: map[string]int{"acme/failing": 502},
+				lookupHang:   map[string]bool{"acme/slow": true},
+				installedAt:  map[string]int64{"acme/moved": 77, "acme/kept": instID},
+			}
+			f.listing = func(int32, int) (string, bool) { return repoPage(t, tc.total, api), false }
+			pool, gh := setup(t, f)
+			seedLive(t, pool, api, failing, slow, gone, moved, kept)
+			w := syncWorker(t, pool, gh)
+			w.LookupTimeout = 200 * time.Millisecond
+			if err := workAttempt(t, w, 4); err != nil {
+				t.Fatalf("settling attempt: %v", err)
+			}
+			if got := activeRepos(t, pool); strings.Join(got, ",") != tc.want {
+				t.Fatalf("active repos = %v, want %s", got, tc.want)
+			}
+			if code := lastSyncError(t, pool); code != "" {
+				t.Fatalf("last_error_code = %q, want none", code)
+			}
+			if got := f.lookups.Load(); name == "short" && got != 5 {
+				t.Fatalf("lookups = %d, want every candidate checked", got)
+			}
+		})
+	}
+}
+
 // unlistSince moves a stored repository's last listing back by age.
 func unlistSince(t *testing.T, pool *pgxpool.Pool, id int64, age time.Duration) {
 	t.Helper()

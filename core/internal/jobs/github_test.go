@@ -44,9 +44,10 @@ type fakeGitHub struct {
 	// lookupStatus answers the lookup of a full name with this status; lookupRedirect redirects it there.
 	lookupStatus   map[string]int
 	lookupRedirect map[string]string
-	lookups        atomic.Int32 // calls to GET /repos/{owner}/{repo}/installation
-	listings       atomic.Int32 // repository listings started (first-page requests)
-	duringRead     func()       // runs while the installation read is in flight
+	lookupHang     map[string]bool // the lookup of a full name answers only when the request is cancelled
+	lookups        atomic.Int32    // calls to GET /repos/{owner}/{repo}/installation
+	listings       atomic.Int32    // repository listings started (first-page requests)
+	duringRead     func()          // runs while the installation read is in flight
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -159,7 +160,12 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		f.mu.Lock()
 		installed, ok := f.installedAt[fullName]
 		status, redirect := f.lookupStatus[fullName], f.lookupRedirect[fullName]
+		hang := f.lookupHang[fullName]
 		f.mu.Unlock()
+		if hang {
+			<-r.Context().Done()
+			return
+		}
 		if redirect != "" {
 			http.Redirect(w, r, redirect, http.StatusMovedPermanently)
 			return

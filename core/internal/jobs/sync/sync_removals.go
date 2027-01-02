@@ -25,6 +25,13 @@ const maxSettleChecks = 100
 // removalSettleAttempt is the first attempt on which a complete listing overrules a lookup that still reports a repository.
 const removalSettleAttempt = 4
 
+// removalLookupTimeout bounds one lookup, retries included: a healthy answer takes well under a second,
+// and ten seconds keeps a settling pass whose lookups all hang within a few minutes of its 15-minute limit.
+const removalLookupTimeout = 10 * time.Second
+
+// maxLookupFailures stops a settling pass's lookups after this many retryable failures in a row.
+const maxLookupFailures = 5
+
 // unlistedKeepWindow bounds how long a short listing keeps a repository that it has not listed since.
 // A listing that lags a change catches up within minutes; a day leaves room for a failing pass to
 // retry, and still lets a deselected repository leave by the next daily pass.
@@ -44,7 +51,7 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 	}
 	// unresolved maps each candidate the listing decides to whether the lookup reported this installation.
 	unresolved := make(map[int64]bool)
-	budget := 0
+	budget, failures := 0, 0
 	if len(candidates) <= maxRemovalChecks {
 		budget = len(candidates)
 	}
@@ -57,7 +64,14 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 			unresolved[c.ID] = false
 			continue
 		}
-		inst, err := w.GitHub.GetRepositoryInstallation(ctx, owner, name)
+		if failures >= maxLookupFailures {
+			unresolved[c.ID] = false
+			continue
+		}
+		inst, err := w.lookupRepositoryInstallation(ctx, owner, name)
+		if err == nil || !retryableLookup(err) {
+			failures = 0
+		}
 		switch {
 		case err == nil && inst.ID == id:
 			unresolved[c.ID] = true
@@ -66,7 +80,15 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 		case github.IsKind(err, github.KindNotFound):
 			// Deleted, or no longer visible to the app.
 		case retryableLookup(err):
-			return nil, err
+			if attempt < removalSettleAttempt || ctx.Err() != nil {
+				return nil, err
+			}
+			// From removalSettleAttempt on, a lookup that keeps failing leaves the repository to the listing.
+			unresolved[c.ID] = false
+			failures++
+			if github.IsKind(err, github.KindRateLimited) {
+				failures = maxLookupFailures
+			}
 		default:
 			// 401, 403, another 4xx, a refused redirect or an unreadable answer: the listing decides.
 			unresolved[c.ID] = false
@@ -136,6 +158,17 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 		w.log().WarnContext(ctx, "repository sync kept unconfirmed removals", "installation_id", id, "kept", len(keep))
 	}
 	return keep, nil
+}
+
+// lookupRepositoryInstallation looks up which installation a repository belongs to within the lookup timeout.
+func (w *Worker) lookupRepositoryInstallation(ctx context.Context, owner, name string) (*models.Installation, error) {
+	timeout := w.LookupTimeout
+	if timeout <= 0 {
+		timeout = removalLookupTimeout
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return w.GitHub.GetRepositoryInstallation(lookupCtx, owner, name)
 }
 
 // retryableLookup reports a lookup failure that a later attempt can resolve, such as a network error or a rate limit.

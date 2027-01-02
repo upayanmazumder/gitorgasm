@@ -28,6 +28,8 @@ type Worker struct {
 	}
 	Now func() time.Time
 	Log *slog.Logger
+	// LookupTimeout bounds one repository installation lookup; zero means removalLookupTimeout.
+	LookupTimeout time.Duration
 }
 
 func (w *Worker) log() *slog.Logger {
