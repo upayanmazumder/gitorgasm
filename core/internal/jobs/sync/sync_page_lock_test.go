@@ -49,7 +49,7 @@ func TestSyncPageTakesTheWakeLockAfterScoringState(t *testing.T) {
 	go func() {
 		var seen int
 		var delta tenancy.RepositorySyncDelta
-		done <- (&Worker{Pool: worker, Now: time.Now}).persistPage(ctx, conn, 11, client, time.Now(), &seen, &delta, page)
+		done <- (&Worker{Pool: worker, Now: time.Now}).persistPage(ctx, conn, 11, client, time.Now(), &seen, &delta, newMoveChecks(1), page)
 	}()
 	waitBlockedBy(t, owner, publication)
 	// The publication's next step takes the wake lock; the page must not hold it while it waits for scoring_state.
