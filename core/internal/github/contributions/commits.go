@@ -39,8 +39,12 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 	pagePath := path
 	var saved []models.ContributionCommit
 	var savedNext string
+	var savedFacts map[string]commitFacts
 	if p.state.Parent != nil {
 		saved, savedNext = p.state.Parent.Commits, p.state.Parent.Next
+		if saved != nil {
+			savedFacts = p.state.Parent.CommitFacts
+		}
 	}
 	pages := contributionParentPages[models.ContributionCommit]
 	if compare != nil {
@@ -49,18 +53,23 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 	err := pages(ctx, p.api, path, operation, saved, savedNext, func(commits []models.ContributionCommit, next string) (bool, error) {
 		fresh = false
 		p.cursor.Next = pagePath
-		p.state.Parent = &parentPage{Commits: commits, Next: next}
+		// Only the checkpointed page carries answers from an earlier slice.
+		p.facts, savedFacts = savedFacts, nil
+		if p.facts == nil {
+			p.facts = map[string]commitFacts{}
+		}
+		p.state.Parent = &parentPage{Commits: commits, Next: next, CommitFacts: p.facts}
 		start, err := resumeIndex(commits, p.cursor, func(c models.ContributionCommit) string { return c.SHA })
 		if err != nil {
-			return false, err
-		}
-		if err := p.loadCommitFacts(ctx, commits[start:], since); err != nil {
 			return false, err
 		}
 		if err := p.loadStoredDetails(ctx, commits[start:], since); err != nil {
 			return false, err
 		}
-		for _, commit := range commits[start:] {
+		for i, commit := range commits[start:] {
+			if err := p.loadCommitFacts(ctx, commits[start+i:], since); err != nil {
+				return false, err
+			}
 			if p.cursor.ItemID != commit.SHA || p.cursor.NestedStep == "" {
 				p.resetItem()
 				p.cursor.ItemID = commit.SHA
@@ -215,6 +224,8 @@ func (p *contributionPass) finishCommit(commit models.ContributionCommit, detail
 		return err
 	}
 	p.resetItem()
+	// A consumed answer leaves the checkpoint that finishes its commit, so the snapshot holds at most one batch.
+	delete(p.facts, commit.SHA)
 	if err := p.checkpoint(events, details, nil, nil); err != nil {
 		return err
 	}

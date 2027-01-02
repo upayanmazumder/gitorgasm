@@ -8,7 +8,7 @@ import (
 )
 
 // loadStoredDetails reads the stored statistics of a page's in-window commits that are not in memory with
-// one call, before any of them is collected. It reads the same commits as loadCommitFacts.
+// one call, before any of them is collected. It covers every commit that loadCommitFacts queries batch by batch.
 func (p *contributionPass) loadStoredDetails(ctx context.Context, commits []models.ContributionCommit, since time.Time) error {
 	p.stored = nil
 	if p.options.CommitDetails == nil {
