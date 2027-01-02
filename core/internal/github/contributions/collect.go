@@ -73,6 +73,10 @@ func CollectSource(ctx context.Context, api API, repoID int64, owner, repo strin
 		return nil
 	}
 	if sourceScope == "commits" {
+		// Commits are listed by the stored name, which another repository can own after a rename.
+		if err := p.ownName(ctx, sourceScope); err != nil {
+			return err
+		}
 		p.cursor.Phase = models.PhaseCommits
 		if err := p.listCommits(ctx); err != nil {
 			return err

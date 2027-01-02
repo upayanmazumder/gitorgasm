@@ -93,6 +93,8 @@ func TestCollectSeparatesImmutableStatsFromMutableAssociations(t *testing.T) {
 		switch r.URL.Path {
 		case "/repos/org/repo/commits":
 			_, _ = fmt.Fprint(w, "["+commitA+"]")
+		case "/repos/org/repo":
+			_, _ = fmt.Fprint(w, `{"id":99}`)
 		case "/graphql":
 			graphQLRequests.Add(1)
 			// The list continues on a REST page, so the mutable association list is read again on every pass.
@@ -203,7 +205,13 @@ func TestCollectRefreshesOldCommitAssociationsOnceAfterUpdatedPulls(t *testing.T
 }
 
 func TestCollectFullCommitSourceMarksReplacement(t *testing.T) {
-	c, _ := contributionClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, `[]`) })
+	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/org/repo" {
+			_, _ = fmt.Fprint(w, `{"id":99}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `[]`)
+	})
 	window := testWindow(t)
 	window.CommitsSince = models.HistoryStart
 	complete := false

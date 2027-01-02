@@ -86,6 +86,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
   missed. Gitorgasm syncs again after the running sync.
 - An unreadable teams or members list from GitHub no longer removes teams from member views and
   scores. The people sync retries instead.
+- A people sync that waits to continue keeps the pages it already read when a new member or team
+  change arrives. The change gets its own sync after it. Before, the waiting sync started over.
 - Score boards show a renamed repository's new name even when the sync that saw the rename failed
   on a later page.
 - Your organization access stays in place when GitHub returns an incomplete list of your
@@ -132,6 +134,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - An issue that GitHub repeatedly answers as not found, as it does for an issue moved to a
   repository that Gitorgasm cannot read, now stops counting once a later weekly check does not list
   it either. Before, it kept counting forever. An issue that the weekly check lists keeps counting.
+  GitHub must answer "not found" twice; earlier failures of another kind do not count.
 - An issue that Gitorgasm could not read because of invalid data from GitHub is read again when the
   weekly check does not list it, at most once for each check. Before, it was never read again.
 - A full rebuild keeps an issue that it did not see in GitHub's list, which can happen when issues
@@ -149,7 +152,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
   next update, instead of being retried every minute without a visible error.
 - An issue moved to another repository that GitHub shows, and its comments, no longer count for the
   old repository, also when the new repository is not shared with Gitorgasm. When GitHub does not show
-  the new place, they keep counting.
+  the new place, they keep counting. Before, the comments of such an issue stopped counting.
 - An issue moved to another repository of your organization no longer counts in both repositories.
   Its credit moves to the new repository.
 - An issue turned into a pull request counts once, as the pull request.
@@ -158,7 +161,10 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - When a repository is renamed and a new repository takes its old name, an update that arrives before
   Gitorgasm sees the rename no longer replaces the renamed repository's issues or pull requests with
   the new repository's. They are read again once the rename is recorded. The daily update of such a
-  repository also collects nothing by the old name and keeps the earlier counts until then.
+  repository also collects nothing by the old name and keeps the earlier counts until then. This now
+  holds for commits too.
+- A daily update that stopped because GitHub refused the organization's access for a moment now goes
+  on within minutes. Before, it waited for the next day's update.
 - Scores no longer stay marked as updating because of an issue or comment that GitHub does not show
   right now, whose new place GitHub does not show, or whose deletion GitHub has not yet confirmed. It
   keeps counting and is checked again later.

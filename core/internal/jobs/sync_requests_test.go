@@ -228,7 +228,7 @@ func TestPeopleEventDuringRunningPassIsNotAbsorbed(t *testing.T) {
 	}
 }
 
-func TestPeopleEventsJoinRetryingPassAndRestartIt(t *testing.T) {
+func TestPeopleEventsJoinWaitingPassAndKeepItsPages(t *testing.T) {
 	pool, worker, f := setupPeople(t, "Organization")
 	ctx := t.Context()
 	// A pass stages the first pages and stops, leaving them to resume.
@@ -250,10 +250,10 @@ func TestPeopleEventsJoinRetryingPassAndRestartIt(t *testing.T) {
 			t.Fatalf("after an event while %s: people jobs = %v, want one", state, got)
 		}
 	}
-	jobArgs := func() queue.SyncPeople {
+	jobArgs := func(id int64) queue.SyncPeople {
 		t.Helper()
 		var encoded []byte
-		if err := pool.QueryRow(ctx, `SELECT args FROM river_job WHERE id = $1`, ids[0]).Scan(&encoded); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT args FROM river_job WHERE id = $1`, id).Scan(&encoded); err != nil {
 			t.Fatal(err)
 		}
 		var args queue.SyncPeople
@@ -262,25 +262,43 @@ func TestPeopleEventsJoinRetryingPassAndRestartIt(t *testing.T) {
 		}
 		return args
 	}
-	// The job's failed attempt stages a newer run; an event after it must keep the job from resuming that run.
+	// The job's failed attempt stages a newer run. An event after it queues a second pass, because joining
+	// the first would make it delete that run's pages.
+	waiting := jobArgs(ids[0])
 	f.fail.Store(502)
-	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: jobArgs()}); err == nil {
+	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: waiting}); err == nil {
 		t.Fatal("want the failing page to stop the pass")
 	}
 	f.fail.Store(0)
 	deliver("e8", "team", `{"action":"edited","installation":{"id":10}}`)
-	args := jobArgs()
-	before := f.count("/orgs/acme/teams::1")
-	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: args}); err != nil {
-		t.Fatalf("joined pass: %v", err)
+	got := jobIDs(t, pool, "sync_people")
+	if len(got) != 2 || jobArgs(got[0]) != waiting {
+		t.Fatalf("people jobs = %v, first %+v; want the waiting pass unchanged and a second one", got, jobArgs(got[0]))
 	}
-	if got := f.count("/orgs/acme/teams::1"); got != before+1 {
-		t.Fatalf("teams page reads = %d, want %d: the joined pass resumed pages staged before the event", got, before+1)
-	}
-	setJobState(t, pool, ids[0], "retryable_last")
+	// A later event joins the second pass, which has staged nothing yet.
 	deliver("e9", "team", `{"action":"edited","installation":{"id":10}}`)
-	if got := jobIDs(t, pool, "sync_people"); len(got) != 2 {
-		t.Fatalf("people jobs = %v, want a new pass beside the job on its last attempt", got)
+	if again := jobIDs(t, pool, "sync_people"); len(again) != 2 {
+		t.Fatalf("people jobs = %v, want the event to join the second pass", again)
+	}
+	// The first pass resumes its own pages; the second reads the directory again from the first page.
+	before := f.count("/orgs/acme/teams::1")
+	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: waiting}); err != nil {
+		t.Fatalf("resumed pass: %v", err)
+	}
+	if reads := f.count("/orgs/acme/teams::1"); reads != before {
+		t.Fatalf("teams page reads = %d, want %d: the waiting pass lost its staged pages", reads, before)
+	}
+	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: jobArgs(got[1])}); err != nil {
+		t.Fatalf("second pass: %v", err)
+	}
+	if reads := f.count("/orgs/acme/teams::1"); reads != before+1 {
+		t.Fatalf("teams page reads = %d, want %d: the second pass resumed pages staged before the event", reads, before+1)
+	}
+	setJobState(t, pool, got[1], "retryable_last")
+	setJobState(t, pool, got[0], "completed")
+	deliver("e10", "team", `{"action":"edited","installation":{"id":10}}`)
+	if last := jobIDs(t, pool, "sync_people"); len(last) != 3 {
+		t.Fatalf("people jobs = %v, want a new pass beside the job on its last attempt", last)
 	}
 }
 

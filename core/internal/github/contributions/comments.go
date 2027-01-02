@@ -135,7 +135,7 @@ func (p *contributionPass) ownHidden(ctx context.Context, scope, repoPath string
 	if own.ID != p.repoID || own.FullName == "" || strings.EqualFold("/repos/"+own.FullName, repoPath) {
 		return unknown
 	}
-	return &ParentRepositoryError{Scope: scope, Moved: true}
+	return &ParentRepositoryError{Scope: scope, Moved: true, Hidden: true}
 }
 
 // passThrough reports a credential or budget failure, which keeps its own job retry.

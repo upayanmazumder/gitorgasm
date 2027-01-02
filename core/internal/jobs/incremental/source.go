@@ -131,6 +131,10 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 			}
 			return nil, w.preserveSource(ctx, conn, source, code)
 		}
+		if parent.Hidden {
+			// As for an issue moved to a place GitHub does not show, the events keep counting until a read shows it.
+			return nil, w.preserveSource(ctx, conn, source, "moved_outside_installation")
+		}
 		// The source now belongs to another repository, verified by ID; this repository no longer has it.
 		if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
 			return nil, w.accessFailure(ctx, conn, source, fetchCtx, err)

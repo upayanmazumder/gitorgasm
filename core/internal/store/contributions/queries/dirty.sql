@@ -135,12 +135,16 @@ AND event_time >= sqlc.arg(event_time)::timestamptz AND quarantined_at IS NULL):
 -- An object that stays missing, of unverified ownership or moved to a place GitHub does not show keeps its events,
 -- so after 14 failures it is read weekly.
 -- restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
+-- A first github_not_found restarts the count the same way: publication retires an issue only after two of them,
+-- and earlier failures of another kind must not stand in for the second.
 -- hold retries after exactly one hour, for an answer that counts only if a read an hour later repeats it.
-UPDATE contribution_dirty_sources SET attempts = CASE WHEN sqlc.arg(restart)::boolean THEN 1 ELSE attempts + 1 END,
+UPDATE contribution_dirty_sources SET attempts = CASE WHEN sqlc.arg(restart)::boolean
+	OR (sqlc.arg(code)::text = 'github_not_found' AND last_error_code IS DISTINCT FROM 'github_not_found') THEN 1 ELSE attempts + 1 END,
 last_attempt_at = now(), last_error_code = sqlc.arg(code)::text,
 retry_at = CASE WHEN sqlc.arg(quarantine)::boolean THEN NULL
 	WHEN sqlc.arg(hold)::boolean THEN now() + interval '1 hour'
-	WHEN sqlc.arg(restart)::boolean THEN now() + interval '1 minute'
+	WHEN sqlc.arg(restart)::boolean
+		OR (sqlc.arg(code)::text = 'github_not_found' AND last_error_code IS DISTINCT FROM 'github_not_found') THEN now() + interval '1 minute'
 	WHEN attempts + 1 > 14 AND sqlc.arg(code)::text IN (
 		'github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled',
 		'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation')

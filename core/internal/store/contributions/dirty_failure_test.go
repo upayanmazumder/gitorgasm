@@ -317,7 +317,7 @@ func TestLastingMissingSourceBacksOffWeekly(t *testing.T) {
 		f := newFixture(t)
 		f.markAt(t, "issue:40", sourceTime)
 		for attempts, wantAt := range map[int]time.Duration{14: 24 * time.Hour, 15: want} {
-			f.exec(t, `UPDATE contribution_dirty_sources SET attempts = $1, retry_at = NULL`, attempts-1)
+			f.exec(t, `UPDATE contribution_dirty_sources SET attempts = $1, retry_at = NULL, last_error_code = $2`, attempts-1, code)
 			claimed := f.dirty(t, sourceTime.Add(time.Duration(attempts)*time.Hour))
 			if claimed == nil {
 				t.Fatalf("%s: nothing to claim at attempt %d", code, attempts)
@@ -335,6 +335,49 @@ func TestLastingMissingSourceBacksOffWeekly(t *testing.T) {
 			}
 			if wait != wantAt {
 				t.Fatalf("%s after %d failures waits %v, want %v", code, attempts, wait, wantAt)
+			}
+		}
+	}
+}
+
+// Publication retires an issue only after two not-found answers. Earlier failures of another kind do not count
+// toward them: the first not-found answer starts the count again and is read again within a minute.
+func TestFirstNotFoundAnswerStartsTheCountAgain(t *testing.T) {
+	f := newFixture(t)
+	f.markAt(t, "issue:40", sourceTime)
+	state := func() (attempts int, wait time.Duration) {
+		t.Helper()
+		if err := f.pool.QueryRow(t.Context(), `SELECT attempts, extract(epoch FROM retry_at - last_attempt_at)::bigint * 1000000000
+			FROM contribution_dirty_sources WHERE source_scope = 'issue:40'`).Scan(&attempts, &wait); err != nil {
+			t.Fatal(err)
+		}
+		return attempts, wait
+	}
+	for i, code := range []string{"github_server_error", "internal_error", "github_not_found", "github_not_found"} {
+		f.exec(t, `UPDATE contribution_dirty_sources SET retry_at = NULL`)
+		claimed := f.dirty(t, sourceTime.Add(time.Duration(i+1)*time.Hour))
+		if claimed == nil {
+			t.Fatalf("nothing to claim before failure %d", i+1)
+		}
+		if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
+			_, err := contributions.FailDirtySource(t.Context(), tx, claimed, code, false)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		attempts, wait := state()
+		switch i {
+		case 1:
+			if attempts != 2 {
+				t.Fatalf("after two other failures: attempts = %d", attempts)
+			}
+		case 2:
+			if attempts != 1 || wait != time.Minute {
+				t.Fatalf("after the first not-found answer: attempts = %d, retry after %v; want 1 and a minute", attempts, wait)
+			}
+		case 3:
+			if attempts != 2 {
+				t.Fatalf("after the second not-found answer: attempts = %d, want 2", attempts)
 			}
 		}
 	}

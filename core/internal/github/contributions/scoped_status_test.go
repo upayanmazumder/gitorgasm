@@ -22,6 +22,10 @@ func TestScopedCommitSourceReturnsListRefusals(t *testing.T) {
 	}{{"list 409", http.StatusConflict, false}, {"compare 404", http.StatusNotFound, true}, {"compare 422", http.StatusUnprocessableEntity, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/repos/org/repo" {
+					_, _ = fmt.Fprint(w, `{"id":99}`)
+					return
+				}
 				if r.URL.Path == "/repos/org/repo/commits" || strings.Contains(r.URL.Path, "/compare/") {
 					w.WriteHeader(tc.status)
 					_, _ = fmt.Fprint(w, `{"message":"refused"}`)
