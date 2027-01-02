@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/administration/administrationdb"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
@@ -50,6 +51,9 @@ func TestAPIStatementsNeedTheSessionGrant(t *testing.T) {
 		return len(rows)
 	}
 	err := pgx.BeginFunc(ctx, owner, func(tx pgx.Tx) error {
+		if err := store.BindInstallation(ctx, tx, store.Principal{UserID: actor, SessionHash: hash[:]}, 10); err != nil {
+			return err
+		}
 		if got := read(tx); got != 1 {
 			t.Fatalf("read with the grant = %d rows, want 1", got)
 		}

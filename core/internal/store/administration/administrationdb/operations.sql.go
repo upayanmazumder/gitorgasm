@@ -34,7 +34,7 @@ SELECT EXISTS (
 	JOIN installations i ON i.github_id = o.installation_id
 		AND i.account_id = o.account_id AND i.deleted_at IS NULL
 	JOIN session_installations ui ON ui.installation_id = o.installation_id
-		AND ui.user_id = o.actor_user_id
+		AND ui.user_id = o.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 	WHERE o.actor_user_id = $1::bigint AND o.installation_id = $2::bigint
 		AND o.idempotency_key = $3::text
 ) AS found
@@ -63,7 +63,7 @@ SELECT $1::text, i.github_id, i.account_id, ui.user_id, $2::bytea, $3::text,
 	CASE WHEN $5::text = 'organization_role' THEN $7::text ELSE NULL END,
 	$8::int, $9::text, $10::text, $11::jsonb
 FROM installations i
-JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $12::bigint
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $12::bigint AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 WHERE i.github_id = $13::bigint AND i.account_id = $14::bigint AND i.deleted_at IS NULL
 ON CONFLICT (actor_user_id, installation_id, idempotency_key) DO NOTHING
 RETURNING id
@@ -112,7 +112,7 @@ const insertTarget = `-- name: InsertTarget :execrows
 INSERT INTO administration_targets (operation_id, position, target_kind, target_ref, login)
 SELECT o.id, $1::int, $2, $3, $4
 FROM administration_operations o
-JOIN session_installations ui ON ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 WHERE o.id = $5 AND o.actor_user_id = $6::bigint
 `
 
@@ -146,7 +146,7 @@ SELECT o.id, o.fingerprint FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
 JOIN session_installations ui ON ui.installation_id = o.installation_id
-	AND ui.user_id = o.actor_user_id
+	AND ui.user_id = o.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 WHERE o.actor_user_id = $1::bigint AND o.installation_id = $2::bigint
 	AND o.idempotency_key = $3::text AND o.account_id = $4::bigint FOR UPDATE OF o
 `
@@ -274,7 +274,7 @@ SELECT o.id, o.kind, o.status, o.team_slug, o.role,
 	t.predicted_status, t.predicted_code, t.result_id, t.result_slug
 FROM administration_operations o
 JOIN administration_targets t ON t.operation_id = o.id
-JOIN session_installations ui ON ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 WHERE o.id = $1
 	AND o.actor_user_id = $2::bigint
 	AND o.installation_id = $3::bigint
@@ -361,7 +361,7 @@ UPDATE administration_operations o SET river_job_id = $1::bigint
 WHERE o.id = $2 AND o.actor_user_id = $3::bigint AND o.status = 'queued'
 	AND (o.river_job_id IS NULL OR o.river_job_id = $1::bigint)
 	AND EXISTS (SELECT FROM session_installations ui
-		WHERE ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id)
+		WHERE ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex'))
 `
 
 type SetJobIDParams struct {

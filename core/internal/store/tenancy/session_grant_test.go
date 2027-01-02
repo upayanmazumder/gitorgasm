@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy/tenancydb"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
@@ -26,9 +27,12 @@ func TestSessionSyncRequestNeedsTheSessionGrant(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	testdb.Session(t, owner, userID, 10)
+	p := testdb.Session(t, owner, userID, 10)
 	rollback := errors.New("rollback")
 	err := pgx.BeginFunc(ctx, owner, func(tx pgx.Tx) error {
+		if err := store.BindInstallation(ctx, tx, p, 10); err != nil {
+			return err
+		}
 		params := tenancydb.RequestSessionSyncParams{InstallationID: 10, UserID: userID}
 		if n, err := queries.RequestSessionSync(ctx, tx, params); err != nil || n != 1 {
 			t.Fatalf("request with the grant = %d %v", n, err)

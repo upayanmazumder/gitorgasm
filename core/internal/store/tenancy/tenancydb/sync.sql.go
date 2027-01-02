@@ -13,7 +13,7 @@ const requestSessionSync = `-- name: RequestSessionSync :execrows
 INSERT INTO sync_state (installation_id, requested_at)
 SELECT ui.installation_id, now() FROM session_installations ui
 JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
-WHERE ui.installation_id = $1::bigint AND ui.user_id = $2::bigint
+WHERE ui.installation_id = $1::bigint AND ui.user_id = $2::bigint AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 ON CONFLICT (installation_id) DO UPDATE SET requested_at = EXCLUDED.requested_at
 `
 

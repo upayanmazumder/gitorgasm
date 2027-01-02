@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores/scoresdb"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
@@ -30,11 +31,14 @@ func TestRulesGenerationBumpNeedsTheSessionGrant(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	testdb.Session(t, owner, userID, 10)
+	p := testdb.Session(t, owner, userID, 10)
 	// Rules that differ from the active preset's.
 	params := scoresdb.BumpChangedRulesGenerationParams{InstallationID: 10, UserID: userID, Before: json.RawMessage(`{"changed":true}`)}
 	rollback := errors.New("rollback")
 	err := pgx.BeginFunc(ctx, owner, func(tx pgx.Tx) error {
+		if err := store.BindInstallation(ctx, tx, p, 10); err != nil {
+			return err
+		}
 		if _, err := queries.BumpChangedRulesGeneration(ctx, tx, params); err != nil {
 			t.Fatalf("bump with the grant = %v", err)
 		}

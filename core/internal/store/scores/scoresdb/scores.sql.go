@@ -51,7 +51,7 @@ const bumpChangedRulesGeneration = `-- name: BumpChangedRulesGeneration :one
 UPDATE scoring_state AS st SET generation = st.generation + 1
 WHERE st.installation_id = $1 AND st.generation > 0
 	AND EXISTS (SELECT FROM session_installations ui
-		WHERE ui.installation_id = st.installation_id AND ui.user_id = $2)
+		WHERE ui.installation_id = st.installation_id AND ui.user_id = $2 AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex'))
 	AND $3::jsonb IS DISTINCT FROM (SELECT NULLIF(p.query->'rules', 'null'::jsonb)
 		FROM scoring_presets p WHERE p.installation_id = $1 AND p.is_active)
 RETURNING generation

@@ -703,6 +703,9 @@ func TestAdministrationDurableCancellationBetweenTargets(t *testing.T) {
 	}
 	f.onWrite = func(string) {
 		err := pgx.BeginFunc(t.Context(), a.pool, func(tx pgx.Tx) error {
+			if err := store.BindInstallation(t.Context(), tx, a.principal(), instID); err != nil {
+				return err
+			}
 			_, err := adminstore.CancelOperation(t.Context(), tx, a.userID, instID, id, "cancel-fixture")
 			return err
 		})

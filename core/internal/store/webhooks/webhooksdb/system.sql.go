@@ -109,6 +109,18 @@ func (q *Queries) LockGitHubUser(ctx context.Context, db DBTX, githubID int64) e
 	return err
 }
 
+const lockUserInstallationsByGitHubUser = `-- name: LockUserInstallationsByGitHubUser :exec
+SELECT FROM user_installations
+ WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
+ ORDER BY installation_id FOR UPDATE
+`
+
+// User-wide grants before session grants, the order of an installation removal.
+func (q *Queries) LockUserInstallationsByGitHubUser(ctx context.Context, db DBTX, githubID int64) error {
+	_, err := db.Exec(ctx, lockUserInstallationsByGitHubUser, githubID)
+	return err
+}
+
 const lockWebhookDelivery = `-- name: LockWebhookDelivery :one
 SELECT (processed_at IS NOT NULL)::boolean AS processed FROM webhook_deliveries
  WHERE delivery_id = $1 FOR UPDATE

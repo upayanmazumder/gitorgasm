@@ -72,6 +72,10 @@ func (s *System) RevokeGitHubUser(ctx context.Context, deliveryID string, github
 		if err := queries.LockGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
+		// User-wide grants before session grants, in the order of an installation removal.
+		if err := queries.LockUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
+			return err
+		}
 		if err := queries.DeleteSessionsReadBefore(ctx, tx, webhooksdb.DeleteSessionsReadBeforeParams{GithubID: githubID, RevokedAt: *revokedAt}); err != nil {
 			return err
 		}

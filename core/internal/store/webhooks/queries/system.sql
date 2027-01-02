@@ -14,6 +14,12 @@ ON CONFLICT (github_id) DO UPDATE
    SET revoked_at = greatest(github_user_revocations.revoked_at, EXCLUDED.revoked_at)
 RETURNING revoked_at;
 
+-- name: LockUserInstallationsByGitHubUser :exec
+-- User-wide grants before session grants, the order of an installation removal.
+SELECT FROM user_installations
+ WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id))
+ ORDER BY installation_id FOR UPDATE;
+
 -- name: DeleteSessionsReadBefore :exec
 -- A session whose grants were read after the revocation comes from a later authorization.
 DELETE FROM sessions

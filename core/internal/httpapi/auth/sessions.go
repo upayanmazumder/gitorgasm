@@ -77,6 +77,11 @@ func (s *Handler) RequireSession(next func(http.ResponseWriter, *http.Request, *
 			}
 			orgID = id
 		}
+		// Without GitHub stale grants can never be confirmed, whatever state the token is in.
+		if u.GrantsStale && s.GitHub == nil {
+			response.Error(w, r, http.StatusServiceUnavailable, "github_not_configured", "The GitHub App is not configured on this deployment.")
+			return
+		}
 		if _, err := s.tokenManager().Valid(r.Context(), u.UserID, sessionHash); err != nil {
 			s.tokenFailure(w, r, err)
 			return
