@@ -149,16 +149,19 @@ func (w *Worker) wakeForRetry(ctx context.Context, conn *pgxpool.Conn, id int64)
 	})
 }
 
-// wakeForRetryTx books the earliest retry; mid-drain (due false) a due retry is the running job's, covered on a crash by River's retry or the last-attempt continuation.
+// wakeForRetryTx books the earliest retry, a future one within a minute after it; mid-drain (due false) a due retry is the running job's, covered on a crash by River's retry or the last-attempt continuation.
 func (w *Worker) wakeForRetryTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, due bool) error {
 	next, err := contributions.NextDirtyRetry(ctx, tx, id)
 	if err != nil || next == nil {
 		return err
 	}
-	if !due && !next.After(w.Now().UTC()) {
-		return nil
+	if !next.After(w.Now().UTC()) {
+		if !due {
+			return nil
+		}
+		return w.wakeBy(ctx, client, tx, id, *next)
 	}
-	return w.wakeBy(ctx, client, tx, id, *next)
+	return execution.EnsureIncrementalWakeNear(ctx, tx, client, id, *next)
 }
 
 // wakeBy queues a job for at, or now if at has passed, unless a queued job (not the running one) runs by then.

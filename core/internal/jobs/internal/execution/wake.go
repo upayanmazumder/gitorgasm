@@ -17,27 +17,49 @@ import (
 // a locked due job also holds up River's scheduler. A running job, one queued to start after at, or one on its
 // last attempt is not counted, because it may already have made its last claim or may be discarded.
 func EnsureIncrementalWake(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], installationID int64, at time.Time) error {
-	return ensureIncrementalWake(ctx, tx, client, installationID, time.Time{}, at)
+	return ensureIncrementalWake(ctx, tx, client, installationID, time.Time{}, at, at)
 }
 
-// deadlineSlack lets retry times written within one second share a wake.
-const deadlineSlack = time.Second
+const (
+	// deadlineSlack lets a wake that starts up to one second before a retry time count for it.
+	deadlineSlack = time.Second
+	// deadlineLate lets a wake that starts up to a minute after a retry time count for it.
+	deadlineLate = time.Minute
+)
 
-// EnsureIncrementalWakeAt is EnsureIncrementalWake for a future deadline: a job that starts earlier than the slack
-// does not count, since it may snooze past the deadline and leave it without a wake.
+// EnsureIncrementalWakeAt is EnsureIncrementalWake for a future deadline: a queued job counts only if it starts
+// between one second before and one minute after it, since an earlier one may snooze past the deadline. After a job
+// queued within the minute before, a new one starts a minute after that job, so a burst of retries queues one per minute.
 func EnsureIncrementalWakeAt(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], installationID int64, at time.Time) error {
-	return ensureIncrementalWake(ctx, tx, client, installationID, at.Add(-deadlineSlack), at)
+	return ensureIncrementalWake(ctx, tx, client, installationID, at.Add(-deadlineSlack), at.Add(deadlineLate), at)
 }
 
-func ensureIncrementalWake(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], installationID int64, from, at time.Time) error {
+// EnsureIncrementalWakeNear is EnsureIncrementalWake for a future time that also counts a job starting up to a
+// minute after it.
+func EnsureIncrementalWakeNear(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], installationID int64, at time.Time) error {
+	return ensureIncrementalWake(ctx, tx, client, installationID, time.Time{}, at.Add(deadlineLate), at)
+}
+
+// ensureIncrementalWake locks a queued job that starts between from and by, or queues one to start at at, or a minute
+// after the latest job queued between a minute before at and from, if that is later.
+func ensureIncrementalWake(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], installationID int64, from, by, at time.Time) error {
 	job := queue.IngestIncremental{InstallationID: installationID}
 	if err := contributions.LockIngestionWakes(ctx, tx, installationID, job.Kind()); err != nil {
 		return err
 	}
 	// The queued job stays locked until commit, so River cannot start it before this transaction's work is visible.
-	queued, err := contributions.LockQueuedIngestionJobBetween(ctx, tx, installationID, job.Kind(), queue.GitHub, from, at)
+	queued, err := contributions.LockQueuedIngestionJobBetween(ctx, tx, installationID, job.Kind(), queue.GitHub, from, by)
 	if err != nil || queued {
 		return err
+	}
+	if earlier := at.Add(-deadlineLate); from.After(earlier) {
+		latest, err := contributions.LatestQueuedIngestionJobBetween(ctx, tx, installationID, job.Kind(), queue.GitHub, earlier, from)
+		if err != nil {
+			return err
+		}
+		if latest != nil && latest.Add(deadlineLate).After(at) {
+			at = latest.Add(deadlineLate)
+		}
 	}
 	opts := job.InsertOpts()
 	opts.ScheduledAt = at

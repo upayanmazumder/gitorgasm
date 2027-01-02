@@ -470,7 +470,8 @@ func TestIncrementalGoneIssueNeedsIssuesOnAroundItsAnswer(t *testing.T) {
 	}
 }
 
-// A queued job that starts before a written retry time may snooze past it, so the retry time keeps a wake of its own.
+// A queued job that starts before a written retry time may snooze past it, so the retry time keeps a wake of its own,
+// at most a minute late.
 func TestIncrementalBackoffBesideAnEarlierQueuedJobKeepsAWakeAtItsDeadline(t *testing.T) {
 	fx := newFailureFixture(t)
 	fx.issue5 = answer(http.StatusForbidden, `{"message":"Resource not accessible by integration"}`)
@@ -486,9 +487,10 @@ func TestIncrementalBackoffBesideAnEarlierQueuedJobKeepsAWakeAtItsDeadline(t *te
 	if s == nil || s.RetryAt == nil || !s.RetryAt.After(time.Now().Add(10*time.Second)) {
 		t.Fatalf("inaccessible source state = %+v", s)
 	}
+	// The earlier job is within a minute before, so the new one starts a minute after it, still within a minute of the deadline.
 	wakes := fx.queuedWakes(t)
-	if len(wakes) != 2 || wakes[1].Sub(*s.RetryAt).Abs() > time.Second {
-		t.Fatalf("wakes = %v, want the earlier job and one at %v", wakes, *s.RetryAt)
+	if len(wakes) != 2 || wakes[1].Before(s.RetryAt.Add(-time.Second)) || wakes[1].After(s.RetryAt.Add(time.Minute)) {
+		t.Fatalf("wakes = %v, want the earlier job and one within a minute after %v", wakes, *s.RetryAt)
 	}
 }
 

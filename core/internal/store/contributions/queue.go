@@ -49,6 +49,19 @@ func LockQueuedIngestionJobBetween(ctx context.Context, tx pgx.Tx, installationI
 	return queued, err
 }
 
+// LatestQueuedIngestionJobBetween returns the start of the latest job that LockQueuedIngestionJobBetween would count
+// between from and by, without locking it, or nil. Call it under LockIngestionWakes.
+func LatestQueuedIngestionJobBetween(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, from, by time.Time) (*time.Time, error) {
+	var latest *time.Time
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	err := tx.QueryRow(ctx, `SELECT max(scheduled_at) FROM river_job WHERE kind = $2 AND queue = $3
+		AND args @> jsonb_build_object('installation_id', $1::bigint)
+		AND state IN ('available', 'scheduled', 'retryable')
+		AND scheduled_at <= $4::timestamptz AND scheduled_at >= $5::timestamptz
+		AND attempt < max_attempts - 1`, installationID, kind, queueName, by, from).Scan(&latest)
+	return latest, err
+}
+
 // OtherRunningIngestionJob reports a running job of the kind for the installation other than self.
 func OtherRunningIngestionJob(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, self int64) (bool, error) {
 	var running bool
