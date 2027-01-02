@@ -518,7 +518,7 @@ func TestSyncShortListingDropsRepositoryUnlistedPastWindow(t *testing.T) {
 }
 
 func TestSyncSettlesManyRemovalsOnShortListing(t *testing.T) {
-	for _, n := range []int{31, 120} {
+	for _, n := range []int{31, 120, 600} {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			api := listedRepo{100, "api"}
 			stale := make([]listedRepo, 0, n)
@@ -543,11 +543,11 @@ func TestSyncSettlesManyRemovalsOnShortListing(t *testing.T) {
 			if err := workAttempt(t, w, 4); err != nil {
 				t.Fatalf("settling attempt: %v", err)
 			}
-			if got, want := f.lookups.Load(), int32(min(n, 100)); got != want {
+			if got, want := f.lookups.Load(), int32(min(n, 500)); got != want {
 				t.Fatalf("lookups = %d, want %d", got, want)
 			}
 			// Confirmed removals go; candidates beyond the lookup bound stay within the window.
-			if got, want := len(activeRepos(t, pool)), 1+max(0, n-100); got != want {
+			if got, want := len(activeRepos(t, pool)), 1+max(0, n-500); got != want {
 				t.Fatalf("active repos = %d, want %d", got, want)
 			}
 			if code := lastSyncError(t, pool); code != "" {
@@ -562,22 +562,31 @@ func TestSyncSettlesManyRemovalsOnShortListing(t *testing.T) {
 
 // With 500 repositories, the checks for missing ones add at most one listing and a bounded number of lookups.
 func TestSyncRemovalChecksStayBounded(t *testing.T) {
-	for _, tc := range []struct{ missing, attempt, lookups int }{
-		{0, 1, 0}, {1, 1, 1}, {31, 1, 0}, {100, 1, 0},
-		{0, 4, 0}, {1, 4, 1}, {31, 4, 31}, {100, 4, 100},
+	for _, tc := range []struct {
+		missing, attempt, lookups int
+		short                     bool
+	}{
+		{0, 1, 0, false}, {1, 1, 1, false}, {31, 1, 0, false}, {100, 1, 0, false}, {500, 1, 0, false},
+		{0, 4, 0, false}, {1, 4, 0, false}, {31, 4, 0, false}, {100, 4, 0, false}, {500, 4, 0, false},
+		// A short listing leaves each missing repository to one lookup on a settling attempt.
+		{31, 4, 31, true}, {500, 4, 500, true},
 	} {
-		t.Run(fmt.Sprintf("missing=%d/attempt=%d", tc.missing, tc.attempt), func(t *testing.T) {
+		t.Run(fmt.Sprintf("missing=%d/attempt=%d/short=%t", tc.missing, tc.attempt, tc.short), func(t *testing.T) {
 			all := make([]listedRepo, 500)
 			for i := range all {
 				all[i] = listedRepo{int64(1000 + i), "repo-" + strconv.Itoa(i)}
 			}
 			listed := all[tc.missing:]
+			total := len(listed)
+			if tc.short {
+				total = len(all)
+			}
 			var pages atomic.Int32
 			f := &fakeGitHub{}
 			f.listing = func(_ int32, page int) (string, bool) {
 				pages.Add(1)
 				lo, hi := min((page-1)*100, len(listed)), min(page*100, len(listed))
-				return repoPage(t, len(listed), listed[lo:hi]...), hi < len(listed)
+				return repoPage(t, total, listed[lo:hi]...), hi < len(listed)
 			}
 			pool, gh := setup(t, f)
 			seedLive(t, pool, all...)
@@ -585,7 +594,7 @@ func TestSyncRemovalChecksStayBounded(t *testing.T) {
 				t.Fatalf("sync: %v", err)
 			}
 			// One listing of 100-repository pages, and a second one with a fresh token when any repository is missing.
-			wantPages, wantMints := int32((len(listed)+99)/100), int32(1)
+			wantPages, wantMints := int32(max(1, (len(listed)+99)/100)), int32(1)
 			if tc.missing > 0 {
 				wantPages, wantMints = 2*wantPages, 2
 			}
