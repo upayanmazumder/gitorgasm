@@ -264,6 +264,9 @@ Default reads retain the last successful snapshot while newer work is pending.
 The background member and public boards stream events within one day of either
 side of their 30-day period. The Rust engine still selects the scored events;
 cross-event facts such as linked issues are already carried on the scored event.
+Score queries and exports from the API stream the same padded window around their
+resolved period, with the same helper. A period without bounds (all time) stays
+unbounded.
 
 Every installation gets an idempotently seeded active `Default` JSON `ScoreQuery`;
 existing Default content and an existing active choice are preserved. Active

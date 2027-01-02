@@ -54,6 +54,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - A contributor's analytics page loads faster in large organizations, because its totals and last
   activity read only that contributor's events.
 - The default 30-day score boards read recent activity instead of the organization's full history.
+- Score queries and exports with a period read only activity within a day of that period, instead of
+  the organization's full history. Their scores stay the same. A query for all time still reads
+  everything.
 
 ### Fixed
 

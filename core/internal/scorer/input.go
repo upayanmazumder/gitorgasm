@@ -27,7 +27,7 @@ func writeInput(ctx context.Context, w io.Writer, q store.DBTX, installationID, 
 	case worker:
 		rows, err = contributions.WorkerContributionRows(ctx, q, installationID, window)
 	default:
-		rows, err = contributions.ContributionRows(ctx, q, installationID, userID)
+		rows, err = contributions.ContributionRows(ctx, q, installationID, userID, window)
 	}
 	if err != nil {
 		return err
@@ -104,16 +104,16 @@ func newInput(release func()) (*Input, error) {
 	return input, nil
 }
 
-// PrepareUserInput captures a granted user's inputs within the caller's snapshot. The input takes
-// over res, which the caller reserved before opening tx.
-func (r *Runner) PrepareUserInput(ctx context.Context, tx pgx.Tx, res *Reservation, installationID, userID int64, organization string, query json.RawMessage) (*Input, error) {
+// PrepareUserInput captures a granted user's inputs within window in the caller's snapshot. The
+// input takes over res, which the caller reserved before opening tx.
+func (r *Runner) PrepareUserInput(ctx context.Context, tx pgx.Tx, res *Reservation, installationID, userID int64, organization string, query json.RawMessage, window contributions.ScoreInputWindow) (*Input, error) {
 	if userID <= 0 || installationID <= 0 {
 		return nil, errors.New("scoring input requires positive user and installation IDs")
 	}
 	if res == nil || res.release == nil {
 		return nil, errors.New("scoring input requires a scorer reservation")
 	}
-	return r.writeInputFile(ctx, tx, res.take(), installationID, userID, false, false, organization, query, contributions.ScoreInputWindow{})
+	return r.writeInputFile(ctx, tx, res.take(), installationID, userID, false, false, organization, query, window)
 }
 
 // PrepareWorkerInput captures the bound worker installation's inputs.
