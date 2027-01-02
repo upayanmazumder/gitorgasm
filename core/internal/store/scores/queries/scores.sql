@@ -208,28 +208,6 @@ SELECT last.generation, last.query_key, last.provisional, last.data_as_of::times
 WHERE last.data_as_of IS NOT NULL
 ORDER BY last.generation DESC LIMIT 1;
 
--- name: LoadSnapshot :one
-WITH snap AS (
-	SELECT ss.result FROM score_snapshots ss
-	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
-	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key)
-), visible_teams AS (
-	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
-	SELECT to_jsonb(t.github_id) AS team_id FROM teams t
-	WHERE t.installation_id = sqlc.arg(installation_id) AND (t.privacy <> 'secret'
-		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
-			AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
-		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
-			AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin'))
-)
-SELECT jsonb_set(snap.result, '{teams}', COALESCE((
-	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).
-	SELECT jsonb_agg(jsonb_set(v.value - 'teamId', '{rank}', to_jsonb(v.visible_rank)) ORDER BY v.ord) FROM (
-		SELECT t.value, t.ord, rank() OVER (ORDER BY (t.value->>'rank')::numeric) AS visible_rank
-		FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS t(value, ord)
-		WHERE t.value->'teamId' IN (SELECT team_id FROM visible_teams)) v), '[]'::jsonb))::jsonb AS result
-FROM snap;
-
 -- name: LoadSnapshotBoard :one
 SELECT CASE WHEN sqlc.arg(view)::text = 'teams' THEN COALESCE((
 	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).

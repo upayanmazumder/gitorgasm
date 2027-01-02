@@ -230,19 +230,6 @@ func TestTeamRanksCountOnlyVisibleTeams(t *testing.T) {
 		// The owner sees every team, so the stored ranks stay.
 		{"owner", ownerID, 8, "hidden:1,open:2,tied:2,mine:4"},
 	} {
-		full, err := scores.LoadSnapshot(ctx, owner, boardInstallation, 1, tc.userID, tc.githubID, "default")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var snapshot struct {
-			Teams json.RawMessage `json:"teams"`
-		}
-		if err := json.Unmarshal(full, &snapshot); err != nil {
-			t.Fatal(err)
-		}
-		if got := ranks(snapshot.Teams); got != tc.want {
-			t.Fatalf("%s snapshot ranks = %s, want %s", tc.name, got, tc.want)
-		}
 		board, err := scores.LoadSnapshotBoard(ctx, owner, boardInstallation, 1, tc.userID, tc.githubID, "default", scores.ViewTeams)
 		if err != nil {
 			t.Fatal(err)

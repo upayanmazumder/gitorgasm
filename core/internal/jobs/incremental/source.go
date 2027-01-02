@@ -93,15 +93,14 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 		return &retirement{}, nil
 	}
 	options := githubcontributions.Options{
-		CommitDetail: func(ctx context.Context, sha string) (models.ContributionCommitDetail, bool, error) {
-			var detail models.ContributionCommitDetail
-			var found bool
+		CommitDetails: func(ctx context.Context, shas []string) (map[string]models.ContributionCommitDetail, error) {
+			var details map[string]models.ContributionCommitDetail
 			err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
 				var err error
-				detail, found, err = contributions.CommitDetail(ctx, tx, source.InstallationID, source.RepositoryID, sha)
+				details, err = contributions.CommitDetails(ctx, tx, source.InstallationID, source.RepositoryID, shas)
 				return err
 			})
-			return detail, found, err
+			return details, err
 		},
 	}
 	err = githubcontributions.CollectSource(fetchCtx, w.GitHub.Installation(source.InstallationID), source.RepositoryID, owner, name,

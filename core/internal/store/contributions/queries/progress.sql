@@ -73,9 +73,9 @@ completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || s
 completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || sqlc.arg(completed_kinds)::text[]) kind ORDER BY kind)
 WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
 
--- name: GetCommitDetail :one
+-- name: GetCommitDetails :many
 SELECT sha, additions, deletions FROM contribution_commit_details
-WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id) AND sha = sqlc.arg(sha);
+WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id) AND sha = ANY(sqlc.arg(shas)::text[]);
 
 -- name: ResetRunRepository :exec
 UPDATE contribution_run_repositories SET phase = 'skipped', next_url = '',

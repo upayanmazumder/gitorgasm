@@ -21,7 +21,7 @@ schemas:
         type: integer
         format: int64
         minimum: 0
-        description: Changed objects that failed and wait for a later retry. They keep pending_work true.
+        description: Changed objects that failed and wait for a later retry. An object that waits after a read failure keeps pending_work true. An object parked until GitHub shows a change, for example one GitHub does not show, one whose place could not be confirmed or one whose issues are turned off, does not.
       next_retry_at:
         type: string
         format: date-time

@@ -161,8 +161,8 @@ func TestCollectPreservesCacheFailure(t *testing.T) {
 		}
 	})
 	failure := errors.New("cache unavailable")
-	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{CommitDetail: func(context.Context, string) (models.ContributionCommitDetail, bool, error) {
-		return models.ContributionCommitDetail{}, false, failure
+	err := Collect(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, Options{CommitDetails: func(context.Context, []string) (map[string]models.ContributionCommitDetail, error) {
+		return nil, failure
 	}}, func(models.ContributionPage) error { t.Error("staged failed fact"); return nil })
 	if !errors.Is(err, failure) {
 		t.Fatalf("cache error swallowed: %v", err)

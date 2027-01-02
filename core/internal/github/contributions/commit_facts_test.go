@@ -450,7 +450,8 @@ func TestCollectCommitFactsUsesDurableDetail(t *testing.T) {
 	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/org/repo/commits":
-			_, _ = fmt.Fprint(w, "["+commitJSON(known, "2026-10-26T01:00:00Z")+","+commitJSON(fresh, "2026-10-26T02:00:00Z")+"]")
+			_, _ = fmt.Fprint(w, "["+commitJSON(known, "2026-10-26T01:00:00Z")+","+commitJSON(fresh, "2026-10-26T02:00:00Z")+","+
+				commitJSON(repeatSHA('3'), contributionUntil)+"]")
 		case "/graphql":
 			_, _ = fmt.Fprint(w, graphQLCommitFacts(t, r, map[string]string{
 				known: commitFactsJSON(known, 99, 99, false),
@@ -460,16 +461,22 @@ func TestCollectCommitFactsUsesDurableDetail(t *testing.T) {
 			emptyPhase(t, w, r)
 		}
 	})
-	options := Options{CommitDetail: func(_ context.Context, sha string) (models.ContributionCommitDetail, bool, error) {
-		if sha == known {
-			return models.ContributionCommitDetail{SHA: known, Additions: 4, Deletions: 1}, true, nil
+	var reads queryLog
+	options := Options{CommitDetails: func(_ context.Context, shas []string) (map[string]models.ContributionCommitDetail, error) {
+		reads.add(shas)
+		details := map[string]models.ContributionCommitDetail{}
+		if slices.Contains(shas, known) {
+			details[known] = models.ContributionCommitDetail{SHA: known, Additions: 4, Deletions: 1}
 		}
-		return models.ContributionCommitDetail{}, false, nil
+		return details, nil
 	}}
 	before := commitMetricSnapshot(t)
 	var recorder commitRecorder
 	if err := recorder.collect(t, c, options); err != nil {
 		t.Fatal(err)
+	}
+	if got := reads.all(); !slices.EqualFunc(got, [][]string{{known, fresh}}, slices.Equal) {
+		t.Errorf("stored statistics reads = %v, want one read for the page's in-window commits", got)
 	}
 	requireCommitStats(t, &recorder, known, 4, 1, false)
 	requireCommitStats(t, &recorder, fresh, 6, 1, false)
