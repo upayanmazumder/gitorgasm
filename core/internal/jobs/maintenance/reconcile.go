@@ -84,7 +84,8 @@ func recheckSuspension(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.
 
 // recoverCollection queues a full pass for an installation that has none of the current input version.
 // Only a new pass rebuilds it, and the sync gap must not delay that, so this runs apart from the sync
-// decision. The pass has its own gate and queued passes coalesce.
+// decision. The pass has its own gate. It coalesces only with a queued pass that is already due, so a
+// coordinator queued hours ahead to resume a blocked run does not delay the rebuild.
 func recoverCollection(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64) error {
 	synced, err := tenancy.HasSynced(ctx, tx, id)
 	if err != nil || !synced {
@@ -95,7 +96,8 @@ func recoverCollection(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.
 		return err
 	}
 	full := queue.IngestContributions{InstallationID: id}
-	queued, err := contributions.LockQueuedIngestionJob(ctx, tx, id, full.Kind(), queue.GitHub)
+	// A zero bound counts jobs due by the statement's own time.
+	queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, full.Kind(), queue.GitHub, time.Time{})
 	if err != nil || queued {
 		return err
 	}

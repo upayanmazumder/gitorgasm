@@ -9,22 +9,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
-// LockQueuedIngestionJob holds runnable work until the requesting transaction commits.
-func LockQueuedIngestionJob(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string) (bool, error) {
-	var queued bool
-	// sqlc cannot express: river_job tables are not in the migrations schema.
-	// Skip rows River may already be claiming. Pending jobs require external activation.
-	err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT FROM river_job WHERE kind = $2 AND queue = $3
-		AND args @> jsonb_build_object('installation_id', $1::bigint)
-		AND state IN ('available', 'scheduled', 'retryable')
-		LIMIT 1 FOR UPDATE SKIP LOCKED
-	)`, installationID, kind, queueName).Scan(&queued)
-	return queued, err
-}
-
-// LockQueuedIngestionJobBy is LockQueuedIngestionJob limited to jobs that become runnable no later than by
-// and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
+// LockQueuedIngestionJobBy holds a queued job of kind for the installation until the requesting transaction
+// commits. It counts only jobs that become runnable no later than by and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
 // The lock lasts until commit, so call it last in a short transaction.
 func LockQueuedIngestionJobBy(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) (bool, error) {
 	return LockQueuedIngestionJobBetween(ctx, tx, installationID, kind, queueName, time.Time{}, by)
