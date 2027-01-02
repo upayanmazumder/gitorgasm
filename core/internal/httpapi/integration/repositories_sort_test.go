@@ -59,16 +59,19 @@ func TestRepositorySortAndFilters(t *testing.T) {
 func TestRepositorySortAndFilterValidation(t *testing.T) {
 	h := newHarness(t)
 	session := h.seedTenant(1, "acme", 100, 10, "api")
-	for _, tc := range []struct{ query, code string }{
-		{"sort=stargazers", "invalid_sort"},
-		{"sort=", "invalid_sort"},
-		{"order=up", "invalid_sort"},
-		{"visibility=internal", "invalid_filter"},
-		{"kind=template", "invalid_filter"},
-		{"sort=name&sort=stars", "invalid_query"},
-		{"kind=fork&kind=source", "invalid_query"},
+	for _, tc := range []struct {
+		query, code string
+		byContract  bool
+	}{
+		{"sort=stargazers", "invalid_sort", true},
+		{"sort=", "invalid_sort", true},
+		{"order=up", "invalid_sort", true},
+		{"visibility=internal", "invalid_filter", true},
+		{"kind=template", "invalid_filter", true},
+		{"sort=name&sort=stars", "invalid_query", false},
+		{"kind=fork&kind=source", "invalid_query", false},
 	} {
-		rec := h.do("GET", "/v1/organizations/acme/repositories?"+tc.query, session, nil, nil)
+		rec := h.sendInvalid(tc.byContract)("GET", "/v1/organizations/acme/repositories?"+tc.query, session, nil, nil)
 		if rec.Code != 400 || decode[adminError](t, rec).Error.Code != tc.code {
 			t.Errorf("%q = %d %s, want 400 %s", tc.query, rec.Code, rec.Body, tc.code)
 		}

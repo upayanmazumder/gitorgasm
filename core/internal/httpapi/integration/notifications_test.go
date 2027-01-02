@@ -69,7 +69,15 @@ func TestNotificationPreferencesRequireOneJSONValue(t *testing.T) {
 		{"trailing whitespace", " \n\t", "application/json; charset=utf-8", http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := h.with(t).do(http.MethodPut, "/v1/notifications/preferences", session, []byte(body+tc.suffix),
+			h := h.with(t)
+			send := h.do
+			switch {
+			case tc.mediaType == "text/plain":
+				send = h.doInvalid
+			case tc.status != http.StatusOK:
+				send = h.doRefused
+			}
+			rec := send(http.MethodPut, "/v1/notifications/preferences", session, []byte(body+tc.suffix),
 				map[string]string{"Origin": appOrigin, "Content-Type": tc.mediaType})
 			if rec.Code != tc.status || tc.status != http.StatusOK && decode[apiError](t, rec).Error.Code != "invalid_request" {
 				t.Fatalf("save preferences = %d %s, want %d", rec.Code, rec.Body, tc.status)

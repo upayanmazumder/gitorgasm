@@ -13,16 +13,28 @@ import (
 	"time"
 )
 
-var githubKeys = []string{
-	"GITHUB_APP_ID", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_PRIVATE_KEY",
-	"GITHUB_WEBHOOK_SECRET", "GITHUB_OAUTH_CALLBACK_URL", "GITHUB_APP_SLUG",
+// githubSharedKeys are read by the api and the worker: App tokens, and the OAuth client for user-token refresh.
+var githubSharedKeys = []string{"GITHUB_APP_ID", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_PRIVATE_KEY"}
+
+// githubAPIKeys are read only by the api: webhook signatures, the OAuth callback, and the install link.
+var githubAPIKeys = []string{"GITHUB_WEBHOOK_SECRET", "GITHUB_OAUTH_CALLBACK_URL", "GITHUB_APP_SLUG"}
+
+// githubKeys lists every GitHub App variable of any role.
+var githubKeys = append(append([]string{}, githubSharedKeys...), githubAPIKeys...)
+
+// githubRoleKeys lists the GitHub App variables that mode reads. Other roles' variables may be set or missing.
+func githubRoleKeys(mode Mode) []string {
+	if mode == ModeAPI {
+		return githubKeys
+	}
+	return githubSharedKeys
 }
 
-// loadGitHub returns nil when no GitHub variable is set. Partial configuration is an error.
+// loadGitHub returns nil when no GitHub variable of the role is set. Partial configuration is an error.
 // In production both base URLs must use https, because requests to them carry the client secret and tokens.
-func loadGitHub(get func(string, string) string, production bool) (*GitHub, []error) {
+func loadGitHub(get func(string, string) string, production bool, mode Mode) (*GitHub, []error) {
 	var set, missing []string
-	for _, k := range githubKeys {
+	for _, k := range githubRoleKeys(mode) {
 		if get(k, "") != "" {
 			set = append(set, k)
 		} else {
@@ -60,18 +72,22 @@ func loadGitHub(get func(string, string) string, production bool) (*GitHub, []er
 			errs = append(errs, fmt.Errorf("%s must use https when GITORGASM_ENV=production", name))
 		}
 	}
-	return &GitHub{
+	gh := &GitHub{
 		AppID:          appID,
 		ClientID:       get("GITHUB_CLIENT_ID", ""),
 		ClientSecret:   get("GITHUB_CLIENT_SECRET", ""),
 		PrivateKey:     pk,
-		WebhookSecret:  []byte(get("GITHUB_WEBHOOK_SECRET", "")),
 		APIBaseURL:     api,
 		WebBaseURL:     web,
-		OAuthCallback:  get("GITHUB_OAUTH_CALLBACK_URL", ""),
-		InstallURL:     web + "/apps/" + get("GITHUB_APP_SLUG", "") + "/installations/new",
 		RequestTimeout: timeout,
-	}, errs
+	}
+	// Other roles leave the api-only fields empty, even when an older manifest still passes them.
+	if mode == ModeAPI {
+		gh.WebhookSecret = []byte(get("GITHUB_WEBHOOK_SECRET", ""))
+		gh.OAuthCallback = get("GITHUB_OAUTH_CALLBACK_URL", "")
+		gh.InstallURL = web + "/apps/" + get("GITHUB_APP_SLUG", "") + "/installations/new"
+	}
+	return gh, errs
 }
 
 // parsePrivateKey accepts PEM text, PEM with literal "\n" escapes, or base64-encoded PEM.

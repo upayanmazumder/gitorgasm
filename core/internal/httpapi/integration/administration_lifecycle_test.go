@@ -134,17 +134,17 @@ func TestAdministrationConfirmationRequiresReadyLiveExactActorAndCurrentSession(
 	}
 	for _, body := range [][]byte{[]byte(`{}`), []byte(" "), []byte(`null`)} {
 		for _, endpoint := range []string{path, administrationOperations + "/" + plan.ID + "/cancel"} {
-			if rec := h.do("POST", endpoint, alice, body, headers); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_request" {
+			if rec := h.doInvalid("POST", endpoint, alice, body, headers); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_request" {
 				t.Fatalf("unexpected body = %d %s", rec.Code, rec.Body)
 			}
 		}
 	}
 	for _, endpoint := range []string{path, administrationOperations + "/" + plan.ID + "/cancel"} {
-		if rec := h.do("POST", endpoint+"?extra=1", alice, nil, headers); rec.Code != http.StatusBadRequest {
+		if rec := h.doRefused("POST", endpoint+"?extra=1", alice, nil, headers); rec.Code != http.StatusBadRequest {
 			t.Fatalf("unexpected query = %d %s", rec.Code, rec.Body)
 		}
 	}
-	if rec := h.do("POST", path, alice, nil, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_idempotency_key" {
+	if rec := h.doInvalid("POST", path, alice, nil, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_idempotency_key" {
 		t.Fatalf("confirmation without key = %d %s", rec.Code, rec.Body)
 	}
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"] = "member" })

@@ -58,8 +58,9 @@ func TestRepositorySearchQueryValidation(t *testing.T) {
 	h := newHarness(t)
 	session := h.seedTenant(1, "acme", 100, 10, "api")
 	for _, tc := range []struct {
-		name  string
-		query string
+		name       string
+		query      string
+		byContract bool
 	}{
 		{name: "unknown", query: "unknown=value"},
 		{name: "repeated search", query: "q=api&q=api"},
@@ -67,8 +68,8 @@ func TestRepositorySearchQueryValidation(t *testing.T) {
 		{name: "repeated per_page", query: "per_page=10&per_page=25"},
 		{name: "legacy cursor", query: "cursor=e30"},
 		{name: "legacy limit", query: "limit=10"},
-		{name: "too long", query: "q=" + strings.Repeat("a", 101)},
-		{name: "too many Unicode characters", query: "q=" + url.QueryEscape(strings.Repeat("界", 101))},
+		{name: "too long", query: "q=" + strings.Repeat("a", 101), byContract: true},
+		{name: "too many Unicode characters", query: "q=" + url.QueryEscape(strings.Repeat("界", 101)), byContract: true},
 		{name: "embedded control", query: "q=a%00b"},
 		{name: "trimmed control", query: "q=%0Aapi"},
 		{name: "Unicode control", query: "q=" + url.QueryEscape("a\u0085b")},
@@ -79,7 +80,7 @@ func TestRepositorySearchQueryValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := h.with(t)
-			rec := h.do("GET", "/v1/organizations/acme/repositories?"+tc.query, session, nil, nil)
+			rec := h.sendInvalid(tc.byContract)("GET", "/v1/organizations/acme/repositories?"+tc.query, session, nil, nil)
 			if rec.Code != 400 || decode[adminError](t, rec).Error.Code != "invalid_query" {
 				t.Fatalf("invalid query = %d %s, want 400 invalid_query", rec.Code, rec.Body)
 			}

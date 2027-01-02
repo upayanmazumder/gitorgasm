@@ -24,7 +24,41 @@ parameters:
     in: query
     schema: { type: string, enum: [rank, name, commits, pull_requests, reviews, issues, lines], default: rank }
     description: Board column to sort by; `name` sorts by login, repository name or team name. `order` defaults to asc for rank and name, desc otherwise. Other values return 400 invalid_sort.
+headers:
+  ETag:
+    description: Weak validator for the current representation.
+    required: true
+    schema: { type: string, minLength: 1 }
+  Location:
+    description: The redirect target or the relative URL of the operation receipt.
+    required: true
+    schema: { type: string, minLength: 1 }
 responses:
+  NotModified:
+    description: Not modified; no response body.
+    headers:
+      ETag: { $ref: '#/headers/ETag' }
+      Cache-Control: { required: true, schema: { type: string } }
+      Vary: { required: true, schema: { type: string } }
+  TooManyRequests:
+    description: Too many requests; retry after the indicated delay.
+    headers:
+      Retry-After:
+        description: Seconds before retrying.
+        required: true
+        schema: { type: integer, minimum: 1 }
+    content:
+      application/json:
+        schema: { $ref: '#/schemas/Error' }
+  TemporarilyUnavailable:
+    description: Service temporarily unavailable.
+    headers:
+      Retry-After:
+        description: Seconds before retrying, when the server supplies a delay.
+        schema: { type: integer, minimum: 1 }
+    content:
+      application/json:
+        schema: { $ref: '#/schemas/Error' }
   Error:
     description: Error
     content:

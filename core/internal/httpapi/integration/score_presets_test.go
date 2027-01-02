@@ -233,16 +233,20 @@ func TestPresetMutationsRecheckLiveOwnerAndHideOtherTenants(t *testing.T) {
 	}
 	// Rechecking the same owner's exact token catches ownership loss, even on unchanged saves.
 	fixture.set(func(f *adminGitHub) { f.roles["owner-token"] = "member" })
+	mutations := []struct {
+		method, path string
+		body         []byte
+	}{
+		{"PUT", "/v1/organizations/acme/scores/presets/saved", []byte(`{}`)},
+		{"DELETE", "/v1/organizations/acme/scores/presets/saved", nil},
+		{"PUT", "/v1/organizations/acme/scores/presets/saved/active", nil},
+	}
 	for _, session := range []string{owner, member} {
 		if rec := h.do("GET", "/v1/organizations/acme/scores/presets", session, nil, nil); rec.Code != 200 {
 			t.Fatalf("member preset read = %d %s", rec.Code, rec.Body)
 		}
-		for _, request := range []struct{ method, path string }{
-			{"PUT", "/v1/organizations/acme/scores/presets/saved"},
-			{"DELETE", "/v1/organizations/acme/scores/presets/saved"},
-			{"PUT", "/v1/organizations/acme/scores/presets/saved/active"},
-		} {
-			rec := h.do(request.method, request.path, session, []byte(`{}`), headers)
+		for _, request := range mutations {
+			rec := h.do(request.method, request.path, session, request.body, headers)
 			if rec.Code != 403 || decode[adminError](t, rec).Error.Code != "not_owner" {
 				t.Fatalf("nonowner mutation = %d %s", rec.Code, rec.Body)
 			}
@@ -251,12 +255,8 @@ func TestPresetMutationsRecheckLiveOwnerAndHideOtherTenants(t *testing.T) {
 	fixture.set(func(f *adminGitHub) { f.roles["owner-token"] = "admin" })
 	h.dropGrants(`user_id = $1`, h.userID(1))
 	calls, _, _, _ := fixture.snapshot()
-	for _, request := range []struct{ method, path string }{
-		{"PUT", "/v1/organizations/acme/scores/presets/saved"},
-		{"DELETE", "/v1/organizations/acme/scores/presets/saved"},
-		{"PUT", "/v1/organizations/acme/scores/presets/saved/active"},
-	} {
-		if rec := h.do(request.method, request.path, owner, []byte(`{}`), headers); rec.Code != http.StatusNotFound {
+	for _, request := range mutations {
+		if rec := h.do(request.method, request.path, owner, request.body, headers); rec.Code != http.StatusNotFound {
 			t.Fatalf("revoked tenant = %d %s", rec.Code, rec.Body)
 		}
 	}
