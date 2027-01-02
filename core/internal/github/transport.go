@@ -109,11 +109,12 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body io.Re
 	case strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//"):
 		raw = c.cfg.APIBaseURL + path
 	default:
-		return nil, fmt.Errorf("refusing invalid API path %q", path)
+		// Callers pass absolute paths, so any other target comes from a Link header.
+		return nil, fmt.Errorf("refusing invalid API path %q: %w", path, ErrInvalidLink)
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != base.Scheme || parsed.Host != base.Host {
-		return nil, fmt.Errorf("refusing to follow link outside %s", c.cfg.APIBaseURL)
+		return nil, fmt.Errorf("refusing to follow link outside %s: %w", c.cfg.APIBaseURL, ErrInvalidLink)
 	}
 	return http.NewRequestWithContext(ctx, method, raw, body)
 }

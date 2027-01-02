@@ -125,14 +125,15 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 		// A validation or constraint failure of this repository's own data repeats on every read.
 		return skipRepository(ctx, conn, key)
 	}
+	if errors.Is(err, github.ErrInvalidLink) || errors.Is(err, github.ErrNullPage) {
+		// A page that cannot be followed repeats from the same checkpoint: it retries in this run with its own
+		// code and never blocks the coordinator, and the repository is skipped once it repeats for the window.
+		return retryOrSkipRepository(ctx, conn, key, "invalid_pagination")
+	}
 	if apiErr, ok := errors.AsType[*github.APIError](err); ok {
 		switch {
 		case apiErr.Kind == github.KindRateLimited:
 			return deferRepository(ctx, conn, key, max(time.Second, apiErr.RetryAfter), "")
-		case errors.Is(err, github.ErrInvalidLink):
-			// A Link header that cannot be read repeats for the same page, so it is a recorded repository failure:
-			// this coordinator stops dispatching the repository, and a later pass retries it from its checkpoint.
-			return deferRepository(ctx, conn, key, contributions.RepositoryFailureCooldown, "invalid_pagination")
 		case apiErr.Kind == github.KindTransient || apiErr.Malformed:
 			// A 5xx, a network error, or an undecodable body retries within the same run.
 			return deferRepository(ctx, conn, key, contributions.RepositoryFailureCooldown, "")

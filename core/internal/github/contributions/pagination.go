@@ -2,7 +2,9 @@ package contributions
 
 import (
 	"context"
-	"fmt"
+	"net/http"
+
+	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 )
 
 // contributionPages rejects null or cyclic pages; visit may stop before the next page.
@@ -10,7 +12,7 @@ func contributionPages[T any](ctx context.Context, api API, path, operation stri
 	seen := make(map[string]struct{})
 	for path != "" {
 		if _, ok := seen[path]; ok {
-			return fmt.Errorf("github %s: pagination loop", operation)
+			return &github.APIError{Operation: operation, Status: http.StatusOK, Kind: github.KindInvalid, Message: "pagination loop", Err: github.ErrInvalidLink}
 		}
 		seen[path] = struct{}{}
 		var page []T
@@ -19,7 +21,7 @@ func contributionPages[T any](ctx context.Context, api API, path, operation stri
 			return err
 		}
 		if page == nil {
-			return fmt.Errorf("github %s: null page", operation)
+			return &github.APIError{Operation: operation, Status: http.StatusOK, Kind: github.KindInvalid, Message: "null page", Err: github.ErrNullPage, Malformed: true}
 		}
 		stop, err := visit(page, next)
 		if err != nil || stop {
