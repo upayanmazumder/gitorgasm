@@ -2,12 +2,14 @@ package obs
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -112,7 +114,7 @@ func observeJobs(ctx context.Context, client jobSubscriber, sample func(context.
 			if err == nil {
 				metrics.lastSuccess.Set(float64(now.Unix()))
 			} else {
-				log.WarnContext(ctx, "job metrics sample failed", "failed_parts", failed, "error", err)
+				log.WarnContext(ctx, "job metrics sample failed", append([]any{"failed_parts", failed}, sampleErrorAttrs(err)...)...)
 			}
 			if !slices.Contains(failed, maintenance.SampleIngestion) {
 				if snapshot.StalledIngestions == 0 {
@@ -252,5 +254,20 @@ func (m *jobMetrics) sampleDirty(dirty maintenance.DirtySourceBacklog, now time.
 		if at != nil {
 			m.dirtyAge.WithLabelValues(state).Set(max(0, now.Sub(*at).Seconds()))
 		}
+	}
+}
+
+// sampleErrorAttrs names a failed sample with a fixed class and the SQLSTATE; a database message can carry names and values.
+func sampleErrorAttrs(err error) []any {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return []any{"error_class", "database_error", "sqlstate", pgErr.Code}
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return []any{"error_class", "timeout"}
+	case errors.Is(err, context.Canceled):
+		return []any{"error_class", "interrupted"}
+	default:
+		return []any{"error_class", "internal_error"}
 	}
 }

@@ -1,8 +1,10 @@
 package obs
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	io_prometheus_client "github.com/prometheus/client_model/go"
@@ -360,4 +363,60 @@ func TestObserveJobsSamplingAndCancellation(t *testing.T) {
 			t.Fatalf("sampler continued after stop: %d", got)
 		}
 	})
+}
+
+// A failed sample logs a fixed class and the SQLSTATE, never the database's message.
+func TestObserveJobsLogsNoDatabaseText(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{"database", &pgconn.PgError{Code: "42501", Message: "permission denied for table secret_name"}, []string{"error_class=database_error", "sqlstate=42501"}},
+		{"timeout", fmt.Errorf("dirty sources: %w", context.DeadlineExceeded), []string{"error_class=timeout"}},
+		{"other", errors.New("dial tcp 10.1.2.3:5432: connection refused"), []string{"error_class=internal_error"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var out bytes.Buffer
+				var mu sync.Mutex
+				log := slog.New(slog.NewTextHandler(&lockedWriter{w: &out, mu: &mu}, nil))
+				stop, err := observeJobs(ctx, &testSubscription{events: make(chan *river.Event)}, func(context.Context) (maintenance.JobMetricsSnapshot, error) {
+					return maintenance.JobMetricsSnapshot{Failed: []string{maintenance.SampleDirty}}, tc.err
+				}, log, prometheus.NewRegistry())
+				if err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				cancel()
+				stop()
+				mu.Lock()
+				text := out.String()
+				mu.Unlock()
+				for _, want := range tc.want {
+					if !strings.Contains(text, want) {
+						t.Errorf("log %q lacks %q", text, want)
+					}
+				}
+				for _, secret := range []string{"secret_name", "10.1.2.3", "permission denied", "connection refused"} {
+					if strings.Contains(text, secret) {
+						t.Errorf("log %q carries the raw error", text)
+					}
+				}
+			})
+		})
+	}
+}
+
+type lockedWriter struct {
+	w  *bytes.Buffer
+	mu *sync.Mutex
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
