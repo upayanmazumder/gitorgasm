@@ -53,5 +53,13 @@ func DeferRepositoryCollection(ctx context.Context, tx pgx.Tx, key RepositoryCol
 	return nil
 }
 
+// MarkRepositoryStatusFailure starts the repository's failure clock if it is not running and returns how
+// long the repository has been failing without cursor progress. The caller holds LockRepositoryCollection.
+func MarkRepositoryStatusFailure(ctx context.Context, tx pgx.Tx, key RepositoryCollectionKey) (time.Duration, error) {
+	secs, err := queries.MarkRepositoryStatusFailure(ctx, tx, contributionsdb.MarkRepositoryStatusFailureParams{
+		RunID: key.RunID, RepositoryID: key.RepositoryID, JobID: key.JobID, InstallationID: key.InstallationID})
+	return time.Duration(secs * float64(time.Second)), err
+}
+
 // RepositoryFailureCooldown is the minimum time before another coordinator can resume a failed collection.
 const RepositoryFailureCooldown = time.Minute

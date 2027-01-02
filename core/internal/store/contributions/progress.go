@@ -278,8 +278,8 @@ func ResumeCutoff(now time.Time) time.Time {
 	return now.Add(-runResumeLimit)
 }
 
-// PendingRunKind prevents a newer scoped pass from overtaking a paused full pass, or vice versa.
-// Callers inspect this while holding the shared installation ingestion session lock.
+// PendingRunKind keeps scoped passes behind a paused full pass. A scoped attempt older than any full run
+// is not pending: the full pass discards it. Callers hold the exclusive installation ingestion session lock.
 func PendingRunKind(ctx context.Context, q store.DBTX, installationID int64, now time.Time) (string, error) {
 	kind, err := queries.GetPendingRunKind(ctx, q, contributionsdb.GetPendingRunKindParams{
 		InstallationID: installationID, InputVersion: InputVersion, ResumeCutoff: ResumeCutoff(now)})
@@ -287,6 +287,12 @@ func PendingRunKind(ctx context.Context, q store.DBTX, installationID int64, now
 		return "", nil
 	}
 	return kind, err
+}
+
+// AbandonScopedRuns deletes unpublished scoped attempts and their staging; their dirty revisions stay pending.
+// The caller holds the exclusive installation ingestion lock, so no scoped writer is running.
+func AbandonScopedRuns(ctx context.Context, q store.DBTX, installationID int64) error {
+	return queries.AbandonScopedRuns(ctx, q, installationID)
 }
 
 // HasStagedRepositoryEvents reports whether the run staged any event of the repository.

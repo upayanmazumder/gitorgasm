@@ -159,3 +159,32 @@ func (q *Queries) LockRepositoryCollection(ctx context.Context, db DBTX, arg Loc
 	err := row.Scan(&valid)
 	return valid, err
 }
+
+const markRepositoryStatusFailure = `-- name: MarkRepositoryStatusFailure :one
+UPDATE contribution_run_repositories rr SET failure_started_at = COALESCE(rr.failure_started_at, statement_timestamp())
+FROM contribution_runs cr
+WHERE rr.run_id = $1 AND rr.repository_id = $2 AND rr.river_job_id = $3::bigint
+AND cr.id = rr.run_id AND cr.installation_id = $4
+RETURNING EXTRACT(EPOCH FROM statement_timestamp() - rr.failure_started_at)::double precision AS failing_secs
+`
+
+type MarkRepositoryStatusFailureParams struct {
+	RunID          int64
+	RepositoryID   int64
+	JobID          int64
+	InstallationID int64
+}
+
+// Starts the repository's failure clock unless it is already running, and returns seconds since it started.
+// Cursor progress and a skip clear the clock in stamp_repository_checkpoint.
+func (q *Queries) MarkRepositoryStatusFailure(ctx context.Context, db DBTX, arg MarkRepositoryStatusFailureParams) (float64, error) {
+	row := db.QueryRow(ctx, markRepositoryStatusFailure,
+		arg.RunID,
+		arg.RepositoryID,
+		arg.JobID,
+		arg.InstallationID,
+	)
+	var failing_secs float64
+	err := row.Scan(&failing_secs)
+	return failing_secs, err
+}

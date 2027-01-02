@@ -166,6 +166,7 @@ type ContributionRunRepository struct {
 	DispatchNotBefore     *time.Time
 	DispatchFailedAt      *time.Time
 	CollectionStartedAt   *time.Time
+	FailureStartedAt      *time.Time
 }
 
 type Installation struct {

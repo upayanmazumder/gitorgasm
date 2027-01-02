@@ -35,7 +35,7 @@ func TestLinksStayUnderAPIBasePath(t *testing.T) {
 	for _, tc := range cases {
 		c := New(&config.GitHub{APIBaseURL: tc.base, RequestTimeout: time.Second})
 		_, err := c.newRequest(t.Context(), http.MethodGet, tc.link, nil)
-		if (err == nil) != tc.ok {
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrInvalidLink)) {
 			t.Errorf("base %q, link %q: err = %v, want followed = %v", tc.base, tc.link, err, tc.ok)
 		}
 	}

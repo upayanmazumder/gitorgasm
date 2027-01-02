@@ -186,3 +186,31 @@ func TestCollectTreatsOnlyList409AsEmptyRepository(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectKeepsCommitsWhenA409IsNotAnEmptyRepository(t *testing.T) {
+	for _, tc := range []struct{ name, message string }{
+		{"unavailable", `{"message":"Repository is unavailable."}`},
+		{"second page", `{"message":"Git Repository is empty."}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/repos/org/repo/commits" && tc.name == "second page" && r.URL.Query().Get("page") == "":
+					w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=2>; rel="next"`, r.Host, r.URL.Path))
+					_, _ = fmt.Fprint(w, "["+commitA+"]")
+				case r.URL.Path == "/repos/org/repo/commits":
+					w.WriteHeader(http.StatusConflict)
+					_, _ = fmt.Fprint(w, tc.message)
+				case r.URL.Path == "/graphql":
+					_, _ = fmt.Fprint(w, graphQLCommitFacts(t, r, map[string]string{"a": commitFactsJSON("a", 1, 0, true)}))
+				default:
+					_, _ = fmt.Fprint(w, `[]`)
+				}
+			})
+			_, cursors, err := collect(t, c, models.ContributionCursor{})
+			if !hasStatus(err, http.StatusConflict, "repos/list-commits") {
+				t.Fatalf("409 ended the commit phase as empty: err=%v cursors=%v", err, cursors)
+			}
+		})
+	}
+}

@@ -88,6 +88,10 @@ WHERE cr.installation_id = sqlc.arg(installation_id) AND cr.input_version = sqlc
   AND (cr.source_repository_id IS NULL OR EXISTS (
       SELECT 1 FROM repositories r
       WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
+  -- A scoped attempt older than any full run never resumes; the full pass discards it.
+  AND (cr.source_scope IS NULL OR NOT EXISTS (
+      SELECT 1 FROM contribution_runs f
+      WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id))
 ORDER BY cr.id LIMIT 1;
 
 -- name: MarkRevalidatedSources :exec
@@ -105,6 +109,10 @@ ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING;
 SELECT DISTINCT substr(source_scope, 7)::bigint AS number FROM contribution_events
 WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
 AND kind IN ('issue_open', 'issue_close') AND source_scope ~ '^issue:[1-9][0-9]*$' ORDER BY number;
+
+-- name: AbandonScopedRuns :exec
+-- Unpublished scoped attempts only; their dirty revisions stay pending.
+DELETE FROM contribution_runs WHERE installation_id = sqlc.arg(installation_id) AND source_scope IS NOT NULL AND completed_at IS NULL;
 
 -- name: HasStagedRepositoryEvents :one
 SELECT EXISTS (SELECT FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id))::boolean;
