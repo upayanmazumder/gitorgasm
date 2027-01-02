@@ -109,9 +109,16 @@ func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
 		t.Helper()
 		var data json.RawMessage
 		err := store.WithInstallation(ctx, api, userID, installationID, func(tx pgx.Tx) error {
+			boards := make([]json.RawMessage, 0, 3)
+			for _, view := range []string{scores.ViewContributors, scores.ViewRepositories, scores.ViewTeams} {
+				board, err := scores.LoadSnapshotBoard(ctx, tx, installationID, generation, userID, 0, "default", view)
+				if err != nil || board == nil {
+					return errors.Join(errors.New("missing "+view+" board"), err)
+				}
+				boards = append(boards, board)
+			}
 			var err error
-			data, err = scores.LoadSnapshot(ctx, tx, installationID, generation, userID, 0, "default")
-			if err != nil {
+			if data, err = json.Marshal(boards); err != nil {
 				return err
 			}
 			page, found, err := scores.LoadSnapshotPage(ctx, tx, installationID, generation, userID, 0,
@@ -142,10 +149,8 @@ func TestProvisionalScoringCoalescesAndMatchesFinalData(t *testing.T) {
 		t.Fatal(err)
 	}
 	finalData := load(finalGeneration, false)
-	var board struct {
-		Repositories []json.RawMessage `json:"repositories"`
-	}
-	if err := json.Unmarshal(finalData, &board); err != nil || len(board.Repositories) != 2 || !bytes.Equal(finalData, partialData) {
+	var boards [3][]json.RawMessage
+	if err := json.Unmarshal(finalData, &boards); err != nil || len(boards[1]) != 2 || !bytes.Equal(finalData, partialData) {
 		t.Fatalf("same input scored differently: partial=%s final=%s err=%v", partialData, finalData, err)
 	}
 }

@@ -46,7 +46,7 @@ func scoreFailure(ctx context.Context, log *slog.Logger, id int64, err error) er
 			log = slog.Default()
 		}
 		log.WarnContext(ctx, "scoring stopped: the active scoring rules cannot be scored", "installation_id", id)
-		return river.JobCancel(errRulesUnscorable)
+		return execution.LoggedCancel(errRulesUnscorable)
 	default:
 		return err
 	}

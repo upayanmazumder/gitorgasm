@@ -13,7 +13,8 @@ import (
 
 var vapidKeys = []string{"VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"}
 
-// loadVAPID returns nil when no VAPID variable is set, which turns Web Push off. Partial configuration is an error.
+// loadVAPID returns nil when neither VAPID key is set, which turns Web Push off; VAPID_SUBJECT alone is a plain
+// setting and does not turn push on. A key without the other key or the subject is an error.
 // The api only serves the public key to browsers, so it reads VAPID_PUBLIC_KEY alone and ignores the others.
 func loadVAPID(get func(string, string) string, mode Mode) (*VAPID, []error) {
 	if mode == ModeAPI {
@@ -26,16 +27,14 @@ func loadVAPID(get func(string, string) string, mode Mode) (*VAPID, []error) {
 		}
 		return &VAPID{PublicKey: public}, nil
 	}
-	var set, missing []string
+	if get("VAPID_PUBLIC_KEY", "") == "" && get("VAPID_PRIVATE_KEY", "") == "" {
+		return nil, nil
+	}
+	var missing []string
 	for _, k := range vapidKeys {
-		if get(k, "") != "" {
-			set = append(set, k)
-		} else {
+		if get(k, "") == "" {
 			missing = append(missing, k)
 		}
-	}
-	if len(set) == 0 {
-		return nil, nil
 	}
 	if len(missing) > 0 {
 		return nil, []error{fmt.Errorf("VAPID configuration is partial; missing %s", strings.Join(missing, ", "))}

@@ -169,10 +169,6 @@ func TestRuntimeContainersStartWithTheirManifestEnvironment(t *testing.T) {
 							env[e.Name] = secrets[e.ValueFrom.Secret.Key]
 						}
 					}
-					if !withOptional {
-						// Production sets VAPID_SUBJECT next to the VAPID keys; this pass models a Secret without push.
-						delete(env, "VAPID_SUBJECT")
-					}
 					env["SCORING_BIN"] = binary
 					// Clear every variable the loader names, so only this pass's manifest values count.
 					for _, key := range loaderVariables {

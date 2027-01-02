@@ -29,7 +29,8 @@ type ScoringState struct {
 	PendingWork      bool       `json:"pending_work"`
 	// QuarantinedSources wait for a new delivery; their data is missing, which IngestionFailed reports.
 	QuarantinedSources int64 `json:"quarantined_sources"`
-	// DeferredSources back off after failures and keep PendingWork set until NextRetryAt.
+	// DeferredSources back off after failures. Those that wait after a read failure keep PendingWork set until their retry;
+	// parked ones (not shown or not confirmed on GitHub, see GetScoringState) do not.
 	DeferredSources   int64      `json:"deferred_sources"`
 	NextRetryAt       *time.Time `json:"next_retry_at"`
 	InputProvisional  bool       `json:"-"`
@@ -219,16 +220,6 @@ func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation in
 			InstallationID: installationID, Generation: generation, Provisional: provisional})
 	}
 	return queries.TrimQuerySnapshots(ctx, tx, scoresdb.TrimQuerySnapshotsParams{InstallationID: installationID, Keep: MaxQuerySnapshots})
-}
-
-// LoadSnapshot returns a full authorized snapshot, or nil when it does not exist.
-func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey string) (json.RawMessage, error) {
-	data, err := queries.LoadSnapshot(ctx, q, scoresdb.LoadSnapshotParams{
-		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey, ViewerGithubID: viewerGitHubID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	return data, err
 }
 
 // LoadSnapshotBoard returns one complete authorized board, or nil when its snapshot does not exist.
