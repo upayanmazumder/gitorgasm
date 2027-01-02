@@ -122,6 +122,21 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	if jobFailure(err) {
 		return nil, err
 	}
+	if parent, ok := errors.AsType[*githubcontributions.ParentRepositoryError](err); ok {
+		if !parent.Moved {
+			// Ownership is unknown, so the source's events stay until a later read settles it.
+			code := "comment_parent_unverified"
+			if strings.HasPrefix(source.SourceScope, "issue:") {
+				code = "issue_repository_unverified"
+			}
+			return nil, w.preserveSource(ctx, conn, source, code)
+		}
+		// The source now belongs to another repository, verified by ID; this repository no longer has it.
+		if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
+			return nil, w.accessFailure(ctx, conn, source, fetchCtx, err)
+		}
+		return &retirement{}, nil
+	}
 	apiErr, ok := errors.AsType[*github.APIError](err)
 	if ok && missingStatus(apiErr.Status) && apiErr.Operation != directSourceOperation(source.SourceScope) {
 		if !childOperation(source.SourceScope, apiErr.Operation) {
@@ -245,19 +260,22 @@ type retirement struct {
 }
 
 // verifyMove accepts GitHub's redirect of an issue to another repository as a transfer only when repos/get
-// still proves the source repository and the destination is a live repository of this same installation.
-// Anything less keeps the published facts and backs the source off.
+// still proves the source repository. A destination that is a live repository of this same installation is
+// queued with the retirement; any other destination only ends the source here.
 func (w *Worker) verifyMove(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fetchCtx context.Context,
 	owner, name string, moved *githubcontributions.MovedError) (*retirement, error) {
 	if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
 		return nil, w.accessFailure(ctx, conn, source, fetchCtx, err)
+	}
+	if moved.RepositoryID <= 0 || moved.Number <= 0 {
+		return &retirement{}, nil
 	}
 	err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
 		_, err := contributions.DirtyRepository(ctx, tx, source.InstallationID, moved.RepositoryID)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, w.preserveSource(ctx, conn, source, "moved_outside_installation")
+		return &retirement{}, nil
 	}
 	if err != nil {
 		return nil, err

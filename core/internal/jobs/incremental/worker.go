@@ -3,6 +3,7 @@ package incremental
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,7 @@ type Worker struct {
 	Pool   *pgxpool.Pool
 	GitHub *github.Client
 	Now    func() time.Time
+	Log    *slog.Logger // optional
 }
 
 const attemptBudget = 40 * time.Minute
@@ -108,15 +110,21 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last 
 			return river.JobSnooze(time.Second)
 		}
 		var source *contributions.DirtySource
+		claimedAt := w.Now().UTC()
 		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 			var err error
-			source, err = contributions.ClaimDirtySource(ctx, tx, id, w.Now().UTC())
+			source, err = contributions.ClaimDirtySource(ctx, tx, id, claimedAt)
 			return err
 		}); err != nil {
 			return err
 		}
 		if source == nil {
-			return w.wakeForRetry(ctx, conn, id)
+			return w.wakeForRetry(ctx, conn, id, claimedAt)
+		}
+		if source.HintLead > 0 && w.Log != nil {
+			// Logged once per claimed revision: the source is collected now rather than woken again.
+			w.Log.WarnContext(ctx, "contribution hint is far ahead of the worker clock", "installation_id", id,
+				"repository_id", source.RepositoryID, "lead", source.HintLead.String())
 		}
 		retire, err := w.collectSource(ctx, conn, source, deadline)
 		if err != nil {

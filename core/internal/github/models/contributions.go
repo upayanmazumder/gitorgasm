@@ -86,4 +86,6 @@ type ContributionPage struct {
 	CompletedKinds  []string
 	// KeptScopes are sources this pass could not read; their published facts stay and their own source retries them.
 	KeptScopes []string
+	// RevalidateScopes are stored sources the pass could not find; each is confirmed by its own read.
+	RevalidateScopes []string
 }

@@ -222,3 +222,61 @@ func TestIncrementalSuccessfulRetryClearsOnlyItsOwnFailure(t *testing.T) {
 		t.Fatalf("a failed then successful drain cleared a full pass failure: state %+v, last_error %v", v.state, code)
 	}
 }
+
+// A source that GitHub cannot show, or whose deletion it did not confirm or has yet to repeat, keeps its events and its retry, but while it waits it is not pending work,
+// so the scores turn fresh and ingestion completes; once its retry is due it counts again.
+func TestParkedMissingSourceDoesNotKeepScoresPending(t *testing.T) {
+	fx := newFailureFixture(t)
+	ctx := t.Context()
+	var userID int64
+	if err := fx.pool.QueryRow(ctx, `WITH added AS (INSERT INTO users (github_id, login) VALUES (7, 'alice') RETURNING id)
+		INSERT INTO user_installations (user_id, installation_id) SELECT id, $1 FROM added RETURNING user_id`, instID).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	fx.markQueued(t)
+	fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.pool.Exec(ctx, `UPDATE scoring_state SET last_failed_at = NULL, last_ingested_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{"github_not_found", "comment_parent_unverified", "issue_repository_unverified", "issues_disabled", "gone_unconfirmed", "gone_pending"} {
+		if _, err := fx.pool.Exec(ctx, `UPDATE contribution_dirty_sources SET last_error_code = $1 WHERE source_scope = 'issue:5'`, code); err != nil {
+			t.Fatal(err)
+		}
+		s := fx.state(t, "issue:5")
+		if s == nil || s.RetryAt == nil || !s.RetryAt.After(time.Now()) || len(fx.queuedWakes(t)) == 0 {
+			t.Fatalf("%s: source %+v, wakes %v, want a kept row with a booked retry", code, s, fx.queuedWakes(t))
+		}
+		v := fx.freshness(t, userID)
+		if v.state.PendingWork || v.state.IngestionFailed || v.state.DeferredSources != 1 {
+			t.Fatalf("%s: scoring state %+v, want no pending work and one deferred source", code, v.state)
+		}
+		if got := v.processing.Ingestion; got.State != "complete" || got.RetryAt != nil {
+			t.Fatalf("%s: ingestion %+v, want complete", code, got)
+		}
+	}
+	// Any other backed-off failure stays pending work.
+	for _, code := range []string{"github_unavailable"} {
+		if _, err := fx.pool.Exec(ctx, `UPDATE contribution_dirty_sources SET last_error_code = $1 WHERE source_scope = 'issue:5'`, code); err != nil {
+			t.Fatal(err)
+		}
+		if v := fx.freshness(t, userID); !v.state.PendingWork || v.processing.Ingestion.State != "retrying" {
+			t.Fatalf("%s: state %+v, ingestion %+v, want pending and retrying", code, v.state, v.processing.Ingestion)
+		}
+	}
+	// A parked source whose retry is due is work again.
+	if _, err := fx.pool.Exec(ctx, `UPDATE contribution_dirty_sources SET last_error_code = 'github_not_found', retry_at = now() - interval '1 second' WHERE source_scope = 'issue:5'`); err != nil {
+		t.Fatal(err)
+	}
+	if v := fx.freshness(t, userID); !v.state.PendingWork || v.processing.Ingestion.State == "complete" {
+		t.Fatalf("due retry: state %+v, ingestion %+v, want pending", v.state, v.processing.Ingestion)
+	}
+	if !fx.published(t, "issue:8") {
+		t.Fatal("the healthy source was not published")
+	}
+}

@@ -77,9 +77,9 @@ func TestIncrementalRetiresAMovedIssueAndQueuesItsDestination(t *testing.T) {
 	}
 }
 
-// A destination outside the installation cannot be verified with this installation's token, so the move is
-// not certain: the published facts stay, the source backs off with its reason, and nothing is queued elsewhere.
-func TestIncrementalMovedIssueOutsideTheInstallationKeepsFacts(t *testing.T) {
+// A destination outside the installation is still another repository by GitHub's own ID, so the old scope is
+// published empty, but nothing is queued or read for the other installation.
+func TestIncrementalMovedIssueOutsideTheInstallationRetiresWithoutQueueing(t *testing.T) {
 	fx := newFailureFixture(t)
 	ctx := t.Context()
 	other := &models.Installation{ID: 20, RepositorySelection: "all", Account: &models.Account{ID: 200, Login: "globex", Type: "Organization"}}
@@ -96,12 +96,8 @@ func TestIncrementalMovedIssueOutsideTheInstallationKeepsFacts(t *testing.T) {
 	if err := fx.work(t); err != nil {
 		t.Fatalf("drain: %v", err)
 	}
-	s := fx.state(t, "issue:5")
-	if s == nil || s.Quarantined || s.RetryAt == nil || s.OpenRun || s.Code == nil || *s.Code != "moved_outside_installation" {
-		t.Fatalf("source state = %+v, want a backoff with its reason", s)
-	}
-	if fx.eventsOf(t, apiRepoID, "issue:5") != 1 || !fx.published(t, "issue:8") {
-		t.Fatal("the facts must be kept and the queue drained")
+	if fx.state(t, "issue:5") != nil || fx.eventsOf(t, apiRepoID, "issue:5") != 0 || !fx.published(t, "issue:8") {
+		t.Fatal("the moved issue's old scope must be published empty and the queue drained")
 	}
 	var dirty, jobs int
 	if err := fx.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM contribution_dirty_sources WHERE repository_id = 555 OR installation_id = 20),
@@ -113,27 +109,21 @@ func TestIncrementalMovedIssueOutsideTheInstallationKeepsFacts(t *testing.T) {
 	}
 }
 
-// An issue list omits an issue moved to another organization, so a full-history replacement must keep the events
-// of a scope whose own source still retries; a scope with no open source is still replaced.
-func TestFullHistoryKeepsTheEventsOfAnIssueMovedOutsideTheInstallation(t *testing.T) {
+// An issue list omits a moved issue, so a full-history replacement must keep the events of a scope whose own
+// source still retries, here after a redirect that does not show where the issue went; a scope with no open
+// source is still replaced.
+func TestFullHistoryKeepsTheEventsOfAnIssueWhoseMoveIsUnproven(t *testing.T) {
 	fx := newFailureFixture(t)
 	ctx := t.Context()
-	other := &models.Installation{ID: 20, RepositorySelection: "all", Account: &models.Account{ID: 200, Login: "globex", Type: "Organization"}}
-	if err := tenancy.UpsertInstallation(ctx, fx.pool, other); err != nil {
-		t.Fatal(err)
-	}
-	if err := tenancy.UpsertRepositories(ctx, fx.pool, 20, []models.Repository{{ID: 555, Name: "site", FullName: "globex/site", Owner: models.Owner{ID: 200}}}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
 	var followed atomic.Int32
-	fx.redirect5("/repositories/555/issues/3", &followed)
+	fx.redirect5("/somewhere/else", &followed)
 	fx.seedEvent(t, apiRepoID, "old-open", "issue_open", "issue:5")
 	fx.seedEvent(t, apiRepoID, "gone-open", "issue_open", "issue:6")
 	fx.markQueued(t)
 	if err := fx.work(t); err != nil {
 		t.Fatalf("drain: %v", err)
 	}
-	if s := fx.state(t, "issue:5"); s == nil || s.Code == nil || *s.Code != "moved_outside_installation" {
+	if s := fx.state(t, "issue:5"); s == nil || s.Code == nil || *s.Code != "unverified_redirect" {
 		t.Fatalf("source state = %+v, want the move kept with its reason", s)
 	}
 	err := store.WithWorker(ctx, fx.worker, instID, func(tx pgx.Tx) error {
@@ -147,7 +137,7 @@ func TestFullHistoryKeepsTheEventsOfAnIssueMovedOutsideTheInstallation(t *testin
 		if _, err := contributions.ClaimRunRepository(ctx, tx, run, apiRepoID); err != nil {
 			return err
 		}
-		// The pass lists neither issue: one moved out of the installation, the other has no source at all.
+		// The pass lists neither issue: one moved to an unknown place, the other has no source at all.
 		if err := contributions.StageContributionPage(ctx, tx, run.ID, apiRepoID, models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}}); err != nil {
 			return err
 		}
@@ -348,7 +338,7 @@ func TestIncrementalPullPublicationRetiresTheIssueAlias(t *testing.T) {
 // A named target that repos/get refuses does not show where the issue is: the published facts stay and the
 // source backs off on the normal finite schedule with that reason, never quarantined.
 func TestIncrementalRefusedRedirectTargetKeepsFactsAndBacksOff(t *testing.T) {
-	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+	for _, status := range []int{http.StatusForbidden, http.StatusUnprocessableEntity} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			fx := newFailureFixture(t)
 			var followed atomic.Int32
@@ -374,6 +364,29 @@ func TestIncrementalRefusedRedirectTargetKeepsFactsAndBacksOff(t *testing.T) {
 				t.Fatal("the facts must be kept, the target not read, and the queue drained")
 			}
 		})
+	}
+}
+
+// A target hidden from this installation is another repository when this one still answers under its own ID
+// and its own name, so the old scope is published empty with nothing queued elsewhere.
+func TestIncrementalRedirectToAHiddenRepositoryRetiresTheSource(t *testing.T) {
+	fx := newFailureFixture(t)
+	var followed atomic.Int32
+	fx.redirect5("/repos/globex/hidden/issues/3", &followed)
+	fx.routes["/repos/globex/hidden"] = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+	}
+	fx.seedEvent(t, apiRepoID, "old-open", "issue_open", "issue:5")
+	fx.markQueued(t)
+	if err := fx.work(t); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if fx.state(t, "issue:5") != nil || fx.eventsOf(t, apiRepoID, "issue:5") != 0 || followed.Load() != 0 || !fx.published(t, "issue:8") {
+		t.Fatal("the moved issue's old scope must be published empty, its target not read, and the queue drained")
+	}
+	if wakes := fx.queuedWakes(t); len(wakes) != 0 {
+		t.Fatalf("wakes = %v, want none for an unknown destination", wakes)
 	}
 }
 

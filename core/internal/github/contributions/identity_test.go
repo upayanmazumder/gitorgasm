@@ -178,7 +178,8 @@ func TestCollectSourceDoesNotTrustAnUnverifiedRedirect(t *testing.T) {
 	}
 }
 
-// A named target that repos/get refuses is reported as such: the refusal does not show where the issue is.
+// A named target that repos/get refuses is reported as such: the refusal does not show where the issue is. A
+// hidden target stays unknown while this repository's own repos/get is refused too.
 func TestCollectSourceReportsARefusedRedirectTarget(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
@@ -188,6 +189,9 @@ func TestCollectSourceReportsARefusedRedirectTarget(t *testing.T) {
 					redirectTo(w, "/repos/acme/hidden/issues/3")
 				case "/repos/acme/hidden":
 					w.WriteHeader(status)
+					_, _ = fmt.Fprint(w, `{"message":"refused"}`)
+				case "/repos/org/repo":
+					w.WriteHeader(http.StatusForbidden)
 					_, _ = fmt.Fprint(w, `{"message":"refused"}`)
 				default:
 					t.Errorf("unexpected request %s", r.URL)
@@ -238,7 +242,7 @@ func TestCollectIssuePhaseKeepsAnIssueItCannotLocate(t *testing.T) {
 				case "/repos/org/repo/issues/7":
 					redirectTo(w, tc.location)
 					return
-				case "/repos/acme/hidden":
+				case "/repos/acme/hidden", "/repos/org/repo":
 					w.WriteHeader(http.StatusNotFound)
 					return
 				case "/repos/org/repo/issues/6":

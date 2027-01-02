@@ -14,7 +14,8 @@ import (
 // maxIssueRedirects bounds how many same-repository redirects one issues/get read follows.
 const maxIssueRedirects = 3
 
-// MovedError reports an issue source that GitHub redirects to an issue of another repository.
+// MovedError reports an issue source that GitHub redirects to an issue of another repository; a repository hidden
+// from this installation leaves RepositoryID and Number zero.
 // https://docs.github.com/en/rest/issues/issues#get-an-issue answers 301 for a transferred issue.
 type MovedError struct {
 	Scope        string
@@ -23,6 +24,9 @@ type MovedError struct {
 }
 
 func (e *MovedError) Error() string {
+	if e.RepositoryID == 0 {
+		return "github contributions: source " + e.Scope + " moved to a hidden repository"
+	}
 	return "github contributions: source " + e.Scope + " moved to repository " + number(e.RepositoryID)
 }
 
@@ -84,6 +88,9 @@ func (p *contributionPass) getIssue(ctx context.Context, id int64, issue *models
 		switch {
 		case err != nil:
 			return false, err
+		case target.repositoryID < 0:
+			// Hidden from this installation, so neither its ID nor the new number is known.
+			return false, &MovedError{Scope: scope}
 		case target.repositoryID == 0 || target.number == 0:
 			return false, &UnverifiedRedirectError{Scope: scope}
 		case target.repositoryID != p.repoID:
@@ -110,13 +117,25 @@ func (p *contributionPass) issueTarget(ctx context.Context, scope, path string) 
 		var repo struct {
 			ID int64 `json:"id"`
 		}
-		if _, err := p.api.GetPage(ctx, "/repos/"+segments[1]+"/"+segments[2], "repos/get", &repo); err != nil {
+		repoPath := "/repos/" + segments[1] + "/" + segments[2]
+		if _, err := p.api.GetPage(ctx, repoPath, "repos/get", &repo); err != nil {
 			// A refusal is GitHub's answer about the target, not proof about the issue; anything else is the job's to retry.
 			apiErr, ok := errors.AsType[*github.APIError](err)
-			if ok && apiErr.Status > 0 && !github.IsKind(err, github.KindRateLimited) && !github.IsKind(err, github.KindTransient) {
-				return issueTarget{}, &RedirectTargetUnavailableError{Scope: scope, Status: apiErr.Status}
+			if !ok || apiErr.Status <= 0 || github.IsKind(err, github.KindRateLimited) || github.IsKind(err, github.KindTransient) {
+				return issueTarget{}, err
 			}
-			return issueTarget{}, err
+			if github.IsKind(err, github.KindNotFound) && !passThrough(err) {
+				// A hidden target is another repository when this one answers under its own ID and another name.
+				herr := p.ownHidden(ctx, scope, repoPath)
+				parent, ok := errors.AsType[*ParentRepositoryError](herr)
+				if ok && parent.Moved {
+					return issueTarget{repositoryID: -1}, nil
+				}
+				if !ok {
+					return issueTarget{}, herr
+				}
+			}
+			return issueTarget{}, &RedirectTargetUnavailableError{Scope: scope, Status: apiErr.Status}
 		}
 		target.repositoryID = max(repo.ID, 0)
 	default:

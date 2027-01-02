@@ -11,6 +11,9 @@ import (
 
 // listIssues uses issues/list-for-repo and excludes its pull-request objects.
 func (p *contributionPass) listIssues(ctx context.Context) error {
+	if p.state.IssueInventory {
+		return p.issueInventory(ctx)
+	}
 	q := url.Values{"state": {"all"}, "sort": {"updated"}, "direction": {"desc"}, "per_page": {"100"}, "since": {sinceParam(p.window.ActivitySince)}}
 	path := p.cursor.Next
 	if path == "" {
@@ -65,6 +68,9 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 			pagePath = next
 			return false, p.checkpoint(nil, nil, nil, nil)
 		}
+		if p.options.StoredIssues != nil && p.scope == "" {
+			return true, p.startIssueInventory(ctx)
+		}
 		return true, p.advance(models.PhaseComments)
 	})
 }
@@ -113,7 +119,20 @@ func (p *contributionPass) collectIssue(ctx context.Context, id int64) error {
 		if err != nil {
 			return err
 		}
-		if issue.PullRequest != nil && issue.ID > 0 && issue.Number == id && (byID || p.ownRepositoryURL(issue.RepositoryURL)) {
+		own := byID || p.ownRepositoryURL(issue.RepositoryURL)
+		if !own && p.scope != "" && issue.RepositoryURL != "" {
+			// getIssue settled any redirect; a direct answer naming another repository path is settled by that path's ID.
+			scope := "issue:" + number(id)
+			repoPath, ok := repositoryPath(issue.RepositoryURL)
+			if !ok {
+				return &ParentRepositoryError{Scope: scope}
+			}
+			if err := p.parentRepository(ctx, scope, repoPath); err != nil {
+				return err
+			}
+			own = true
+		}
+		if issue.PullRequest != nil && issue.ID > 0 && issue.Number == id && own {
 			return &WrongKindError{Scope: "issue:" + number(id), Equivalent: "pull:" + number(id)}
 		}
 		if issue.ID <= 0 || issue.Number != id || issue.CreatedAt.IsZero() || issue.UpdatedAt.IsZero() || issue.PullRequest != nil {

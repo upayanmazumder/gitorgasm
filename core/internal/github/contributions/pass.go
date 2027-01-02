@@ -23,6 +23,9 @@ type nestedState struct {
 	Merged         bool                             `json:"merged,omitempty"`
 	RefreshCommits bool                             `json:"refresh_commits,omitempty"`
 	CommitRefresh  bool                             `json:"commit_refresh,omitempty"`
+	// IssueInventory marks the issue phase's complete listing; UnseenIssues are the stored issues it has not listed yet.
+	IssueInventory bool    `json:"issue_inventory,omitempty"`
+	UnseenIssues   []int64 `json:"unseen_issues,omitempty"`
 }
 
 // Parent snapshots prevent page movement or deletion from stranding a nested cursor.

@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
@@ -25,6 +27,9 @@ func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, 
 			return err
 		}
 		delta.Added += pageDelta.Added
+		if err := refreshBranchHistory(ctx, tx, client, id, pageDelta.BranchChanged, started); err != nil {
+			return err
+		}
 		if !pageDelta.ScoreAffected && !pageDelta.PublicExposed {
 			return nil
 		}
@@ -43,6 +48,26 @@ func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, 
 		return err
 	}
 	return w.resolveForkParents(ctx, conn, id, page)
+}
+
+// refreshBranchHistory recollects the whole commit history of a repository whose default branch changed,
+// since commits reachable from only one of the two branches may be older than the ordinary lookback.
+func refreshBranchHistory(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, repositories []int64, at time.Time) error {
+	marked := false
+	for _, repositoryID := range repositories {
+		err := contributions.MarkDirtySource(ctx, tx, id, repositoryID, "commits", at, false, true)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		marked = true
+	}
+	if !marked {
+		return nil
+	}
+	return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 }
 
 // resolveForkParents looks up each newly seen fork's parent once; an inaccessible parent is stored as "".

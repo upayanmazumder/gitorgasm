@@ -109,8 +109,15 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		if err != nil {
 			return err
 		}
-		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)
-		return err
+		if _, err := client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil); err != nil {
+			return err
+		}
+		// Sources the pass asked to confirm one by one, and any that waited behind it, drain now.
+		dirty, err := contributions.HasDirtySources(ctx, tx, id)
+		if err != nil || !dirty {
+			return err
+		}
+		return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 	})
 	if err != nil {
 		return fmt.Errorf("ingest: dispatch repositories: %w", err)

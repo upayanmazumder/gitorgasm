@@ -33,6 +33,8 @@ type fakeGitHub struct {
 	repositoryLists    atomic.Int32 // calls to list the installation's repositories
 	tokenMints         atomic.Int32
 	contributions      bool
+	splitLink          atomic.Bool  // page 1 sends its last and its unquoted next relation in separate Link fields
+	defaultBranch      atomic.Value // string; "main" when unset
 	failEvents         atomic.Bool
 	mu                 sync.Mutex
 	repoStatus         map[string]int // per repository commits status override, for example 404 or 403
@@ -135,18 +137,27 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
 			return
 		}
+		branch, _ := f.defaultBranch.Load().(string)
+		if branch == "" {
+			branch = "main"
+		}
 		pages := map[int][]string{1: {"api", "web"}, 2: {"infra"}}
 		var repos []map[string]any
 		for i, n := range pages[pageNo] {
 			repos = append(repos, map[string]any{
 				"id": pageNo*100 + i, "name": n, "full_name": "acme/" + n, "owner": map[string]any{"id": 100, "login": "acme"},
-				"private": true, "fork": false, "archived": false, "visibility": "private", "default_branch": "main",
+				"private": true, "fork": false, "archived": false, "visibility": "private", "default_branch": branch,
 				"stargazers_count": 3, "pushed_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-02T00:00:00Z",
 			})
 		}
 		if pageNo == 1 {
 			next := "http://" + r.Host + "/installation/repositories?per_page=100&page=2"
-			w.Header().Set("Link", `<`+next+`>; rel="next", <`+next+`>; rel="last"`)
+			if f.splitLink.Load() {
+				w.Header().Add("Link", `<`+next+`>; rel="last"`)
+				w.Header().Add("Link", `<`+next+`>; rel=next`)
+			} else {
+				w.Header().Set("Link", `<`+next+`>; rel="next", <`+next+`>; rel="last"`)
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 3, "repository_selection": "all", "repositories": repos})
 	})

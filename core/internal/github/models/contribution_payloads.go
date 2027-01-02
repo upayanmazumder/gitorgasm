@@ -87,4 +87,7 @@ type ContributionComment struct {
 	User      *ContributionUser `json:"user"`
 	CreatedAt time.Time         `json:"created_at"`
 	UpdatedAt time.Time         `json:"updated_at"`
+	// IssueURL and PullRequestURL name the object the comment belongs to, after a transfer too.
+	IssueURL       string `json:"issue_url"`
+	PullRequestURL string `json:"pull_request_url"`
 }
