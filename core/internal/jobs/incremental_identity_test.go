@@ -305,7 +305,7 @@ func TestIncrementalPullPublicationRetiresTheIssueAlias(t *testing.T) {
 		name    string
 		base    int64
 		retired bool
-	}{{"same repository", apiRepoID, true}, {"unconfirmed repository", 555, false}} {
+	}{{"same repository", apiRepoID, true}, {"no base repository", 0, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newFailureFixture(t)
 			at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second).Format(time.RFC3339)
@@ -332,6 +332,35 @@ func TestIncrementalPullPublicationRetiresTheIssueAlias(t *testing.T) {
 				t.Fatalf("issue:5 events = %d; retired should be %v", got, tc.retired)
 			}
 		})
+	}
+}
+
+// The stored name now belongs to another repository, whose pull request of the same number answers: its base
+// repository ID shows that, so this source's events stay and it backs off until the rename is recorded.
+func TestIncrementalKeepsPullFactsWhenTheStoredNameNowNamesAnotherRepository(t *testing.T) {
+	fx := newFailureFixture(t)
+	const otherRepoID = 777
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second).Format(time.RFC3339)
+	fx.routes = map[string]http.HandlerFunc{
+		"/repos/acme/api/pulls/5": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"id":9050,"number":5,"user":{"id":8,"login":"bob","type":"User"},"created_at":%q,"updated_at":%q,"state":"open","base":{"repo":{"id":%d}}}`, at, at, otherRepoID)
+		},
+		"/repos/acme/api/pulls/5/reviews": func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, `[]`) },
+	}
+	fx.seedEvent(t, apiRepoID, "kept-pull", "pr_open", "pull:5")
+	fx.seedEvent(t, apiRepoID, "issue-open", "issue_open", "issue:5")
+	if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, "pull:5", time.Now().UTC(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if !fx.hasEvent(t, "kept-pull") || fx.eventsOf(t, apiRepoID, "pull:5") != 1 || fx.eventsOf(t, apiRepoID, "issue:5") != 1 {
+		t.Fatal("the other repository's pull request replaced this source's events")
+	}
+	s := fx.state(t, "pull:5")
+	if s == nil || s.Quarantined || s.RetryAt == nil || s.OpenRun || s.Code == nil || *s.Code != "repository_reassigned" {
+		t.Fatalf("source state = %+v, want a backoff with its reason", s)
 	}
 }
 

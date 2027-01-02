@@ -129,7 +129,7 @@ func TestRepositoryPassPublicationRetiresTheIssueAlias(t *testing.T) {
 		name    string
 		base    int64
 		retired bool
-	}{{"same repository", 30, true}, {"unconfirmed repository", 555, false}} {
+	}{{"same repository", 30, true}, {"no base repository", 0, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRepositoryFixture(t, models.Repository{ID: 30, Name: "repo", FullName: "org/repo"})
 			// A windowed pass deletes only what it replaced, so the alias is what removes the issue scope.

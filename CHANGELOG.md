@@ -131,8 +131,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - When GitHub does not show where a moved issue went, its credit stays where it was, also during a
   full rebuild, and the issue is checked again later.
 - When a repository is renamed and a new repository takes its old name, an update that arrives before
-  Gitorgasm sees the rename no longer replaces the renamed repository's issues with the new
-  repository's. The issue is read again once the rename is recorded.
+  Gitorgasm sees the rename no longer replaces the renamed repository's issues or pull requests with
+  the new repository's. They are read again once the rename is recorded.
 - Scores no longer stay marked as updating because of an issue or comment that GitHub does not show
   right now, or whose deletion GitHub has not yet confirmed. It keeps counting and is checked again
   later.

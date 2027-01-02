@@ -272,7 +272,8 @@ func TestCollectIssuePhaseKeepsAnIssueItCannotLocate(t *testing.T) {
 	}
 }
 
-// A pull request whose base repository is this one retires the issue scope of its number; another base does not.
+// A pull request whose base repository is this one retires the issue scope of its number. Another base is
+// another repository's pull request, read by a name that repository took, so nothing is completed.
 func TestCollectSourcePullRetiresTheIssueAliasOfTheSameRepository(t *testing.T) {
 	for _, tc := range []struct {
 		name, base string
@@ -294,6 +295,13 @@ func TestCollectSourcePullRetiresTheIssueAliasOfTheSameRepository(t *testing.T) 
 			var scopes []string
 			err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "pull:4", Options{},
 				func(p models.ContributionPage) error { scopes = append(scopes, p.CompletedScopes...); return nil })
+			if tc.name == "other repository" {
+				reassigned, ok := errors.AsType[*RepositoryReassignedError](err)
+				if !ok || reassigned.Scope != "pull:4" || reassigned.RepositoryID != 555 || len(scopes) != 0 {
+					t.Fatalf("CollectSource = %v, completed %v; want the reassigned name refused", err, scopes)
+				}
+				return
+			}
 			if err != nil || !slices.Contains(scopes, "pull:4") || slices.Contains(scopes, "issue:4") != tc.retired {
 				t.Fatalf("CollectSource = %v, completed %v; issue:4 retired should be %v", err, scopes, tc.retired)
 			}
