@@ -30,9 +30,6 @@ type Worker struct {
 	Log *slog.Logger
 	// LookupTimeout bounds one repository installation lookup; zero means removalLookupTimeout.
 	LookupTimeout time.Duration
-	// ParentRecheckDays is the rotation in days over which stored fork parents are looked up again; zero means
-	// parentRecheckEvery.
-	ParentRecheckDays int
 }
 
 func (w *Worker) log() *slog.Logger {
@@ -174,7 +171,7 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 	}
 	var delta tenancy.RepositorySyncDelta
 	checks := newMoveChecks(attempt)
-	lookups := newParentLookups(started, w.ParentRecheckDays)
+	lookups := newParentLookups(started)
 	complete, err := w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
 		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, checks, lookups, page)
 	})
@@ -189,16 +186,11 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 	if err == nil {
 		err = w.recheckForkParents(ctx, conn, id, client, lookups)
 	}
-	if errors.Is(err, errParentLookupsDeferred) {
-		// The pass goes on after the delay, so it records no end: the forks it looked up keep their parents.
-		finished = true
-		return river.JobSnooze(parentLookupDelay)
-	}
 	if err != nil {
 		code = execution.GitHubFailureCode(err)
 		return execution.RetryDecision(err)
 	}
-	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen, keep)
+	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen, keep, lookups.deferred)
 	finished = result == nil
 	return result
 }
@@ -209,10 +201,14 @@ func (w *Worker) recheckAfterRun(ctx context.Context, tx pgx.Tx, id int64) error
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	if w.Now != nil {
-		now = w.Now()
-	}
-	_, err = client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, &river.InsertOpts{ScheduledAt: now.Add(time.Minute)})
+	_, err = client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, &river.InsertOpts{ScheduledAt: w.clock().Add(time.Minute)})
 	return err
+}
+
+// clock returns the current time, from Now when it is set.
+func (w *Worker) clock() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
 }

@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	gosync "sync"
 	"testing"
@@ -53,10 +56,14 @@ type forksGitHub struct {
 	shared bool
 	// answer returns the status of the n-th fork read since the last reset, or 0 to serve it.
 	answer func(n int) int
+	// shareAnswer returns the status of the n-th read of up/shared, or 0 to serve it.
+	shareAnswer func(n int) int
 	// onRead runs before a fork read is answered.
 	onRead func()
-	reads  []int64 // fork IDs in the order they were read
-	shares int     // reads of up/shared
+	// pageSize splits the listing into pages of this many repositories when it is set.
+	pageSize int
+	reads    []int64 // fork IDs in the order they were read
+	shares   int     // reads of up/shared
 }
 
 func (f *forksGitHub) reset() ([]int64, int) {
@@ -84,17 +91,35 @@ func (f *forksGitHub) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		repositories := make([]any, 0, len(f.ids))
-		for _, id := range f.ids {
+		ids, size := f.ids, f.pageSize
+		f.mu.Unlock()
+		if size == 0 {
+			size = len(ids) + 1
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		page = max(page, 1)
+		repositories := []any{}
+		for _, id := range ids[min((page-1)*size, len(ids)):min(page*size, len(ids))] {
 			repositories = append(repositories, repo(id))
 		}
-		f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(repositories), "repository_selection": "all", "repositories": repositories})
+		if page*size < len(ids) {
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s/installation/repositories?per_page=%d&page=%d>; rel="next"`, r.Host, size, page+1))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(ids), "repository_selection": "all", "repositories": repositories})
 	})
 	mux.HandleFunc("GET /repos/up/shared", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.shares++
+		n, answer := f.shares, f.shareAnswer
 		f.mu.Unlock()
+		if answer != nil {
+			if status := answer(n); status != 0 {
+				w.Header().Set("Retry-After", "60")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"message":"failed"}`))
+				return
+			}
+		}
 		_, _ = w.Write([]byte(`{"id":500,"name":"shared","full_name":"up/shared","owner":{"id":500,"login":"up"},"private":true,"default_branch":"main"}`))
 	})
 	mux.HandleFunc("GET /repos/acme/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -177,9 +202,20 @@ func snoozed(err error) bool {
 	return ok
 }
 
+// queuedSyncs counts the queued syncs of the installation and clears them.
+func queuedSyncs(t *testing.T, pool *pgxpool.Pool) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `WITH gone AS (DELETE FROM river_job WHERE kind = 'sync_installation' RETURNING 1)
+		SELECT count(*) FROM gone`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // A sync reads at most parentLimit repositories for fork parents. Forks without a stored parent come first, and one
-// past the limit ends the sync before it queues a collection; stored parents are checked again over parentRotation
-// days, each sync within the limit.
+// past the limit leaves the collection to the next sync, which it queues; stored parents are checked again over
+// parentRotation days, each sync within the limit.
 func TestForkParentLookupsStayWithinTheLimit(t *testing.T) {
 	f := &forksGitHub{ids: forkIDs(1000, 150)}
 	pool, gh := forksSetup(t, f)
@@ -188,8 +224,9 @@ func TestForkParentLookupsStayWithinTheLimit(t *testing.T) {
 
 	err := work(t, syncer)
 	reads, _ := f.reset()
-	if !snoozed(err) || len(reads) > parentLimit || unresolvedForks(t, pool) != 150-len(reads) || queuedCollections(t, pool) != 0 {
-		t.Fatalf("first sync of 150 new forks = %v after %d reads, %d unresolved; want a snooze within %d reads and no collection",
+	if err != nil || len(reads) > parentLimit || unresolvedForks(t, pool) != 150-len(reads) || queuedCollections(t, pool) != 0 ||
+		queuedSyncs(t, pool) != 1 {
+		t.Fatalf("first sync of 150 new forks = %v after %d reads, %d unresolved; want the next sync within %d reads and no collection",
 			err, len(reads), unresolvedForks(t, pool), parentLimit)
 	}
 	if err := work(t, syncer); err != nil {
@@ -289,5 +326,57 @@ func TestSharedPrivateParentIsReadOncePerSync(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM repositories WHERE fork AND parent_full_name = 'up/shared'
 		AND parent_default_branch = 'main'`).Scan(&stored); err != nil || stored != 3 {
 		t.Fatalf("forks stored with up/shared@main = %d (%v), want 3", stored, err)
+	}
+}
+
+// Forks left past the limit do not change what the sync that listed them reports: it counts every repository it
+// added and removed, queues one next sync, and the collection waits until the last fork has its parent.
+func TestDeferredParentLookupsKeepTheSyncDelta(t *testing.T) {
+	f := &forksGitHub{ids: forkIDs(1000, 250), pageSize: 100}
+	pool, gh := forksSetup(t, f)
+	at := dueAt(0)
+	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh, Now: func() time.Time { return at }}
+	collections := 0
+	for i := 0; collections == 0; i++ {
+		if i == 5 {
+			t.Fatalf("no collection after %d syncs, %d forks unresolved", i, unresolvedForks(t, pool))
+		}
+		if err := work(t, syncer); err != nil && !snoozed(err) {
+			t.Fatal(err)
+		}
+		f.reset()
+		collections = queuedCollections(t, pool)
+		if collections > 0 && unresolvedForks(t, pool) != 0 {
+			t.Fatalf("sync %d queued a collection with %d forks unresolved", i, unresolvedForks(t, pool))
+		}
+		at = at.Add(2 * time.Minute)
+	}
+	if collections != 1 {
+		t.Fatalf("queued %d collections, want 1", collections)
+	}
+	// Each sync that left forks queued the next one, and the second joined the first's.
+	if n := queuedSyncs(t, pool); n != 1 {
+		t.Fatalf("queued %d syncs, want 1", n)
+	}
+	notes := notifyJobs(t, pool, "org_repositories_changed")
+	bodies := slices.Collect(maps.Values(notes))
+	if len(bodies) != 1 || bodies[0] != "250 repositories added, 1 removed." {
+		t.Fatalf("repository change notices = %q, want one with 250 added and 1 removed", bodies)
+	}
+}
+
+// A rate limit stops the lookups of the forks without a stored parent that come after it on the page.
+func TestRateLimitedPrivateParentStopsLaterLookups(t *testing.T) {
+	f := &forksGitHub{ids: forkIDs(1000, 2), shared: true, shareAnswer: func(n int) int {
+		if n == 1 {
+			return http.StatusTooManyRequests
+		}
+		return 0
+	}}
+	pool, gh := forksSetup(t, f)
+	err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh})
+	if reads, _ := f.reset(); !snoozed(err) || len(reads) != 1 || queuedCollections(t, pool) != 0 {
+		t.Fatalf("sync after a rate-limited parent read = %v after %d fork reads, want the rate limit after one and no collection",
+			err, len(reads))
 	}
 }

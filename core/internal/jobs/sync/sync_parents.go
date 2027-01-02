@@ -25,42 +25,37 @@ const maxParentLookups = 100
 // parentRecheckEvery spreads the lookups of forks with a stored parent over this many days, by repository ID.
 const parentRecheckEvery = 7
 
-// parentLookupDelay is how long a sync waits before it looks up the forks that did not fit in maxParentLookups.
+// parentLookupDelay is how long after a sync the next one looks up the forks that did not fit in maxParentLookups.
 const parentLookupDelay = time.Minute
 
-// errParentLookupsDeferred ends a sync before a fork without a stored parent is looked up past maxParentLookups.
-// Such a fork would otherwise be collected as if it were no fork, so the sync resumes after parentLookupDelay
-// instead of queueing the collection.
-var errParentLookupsDeferred = errors.New("fork parent lookups deferred to the next attempt")
+// errParentLookupsDeferred reports that maxParentLookups is spent, so the fork is left for the next sync.
+var errParentLookupsDeferred = errors.New("fork parent lookups deferred to the next sync")
 
 // parentLookups is one sync's state of its parent lookups.
 type parentLookups struct {
 	// at is the sync's start; its day picks the stored parents that this sync checks again.
 	at time.Time
-	// every is the rotation in days; zero means parentRecheckEvery.
-	every int
 	// reads counts the repository reads spent on parents.
 	reads int
 	// paused is the rate limit that stopped the lookups; forks with a stored parent keep it.
 	paused error
+	// deferred reports a fork without a stored parent left past maxParentLookups: such a fork would be collected
+	// as if it were no fork, so the sync queues the next sync instead of a collection.
+	deferred bool
 	// due holds the forks with a stored parent that this sync checks again after the listing.
 	due map[int64]tenancy.Fork
 	// parents caches the reads of private parents by full name: the branch, or "" when the parent cannot be read.
 	parents map[string]string
 }
 
-func newParentLookups(at time.Time, every int) *parentLookups {
-	return &parentLookups{at: at, every: every, due: map[int64]tenancy.Fork{}, parents: map[string]string{}}
+func newParentLookups(at time.Time) *parentLookups {
+	return &parentLookups{at: at, due: map[int64]tenancy.Fork{}, parents: map[string]string{}}
 }
 
 // recheckDue reports whether this sync's day is the one in the rotation on which a stored parent is checked again.
 func (l *parentLookups) recheckDue(repositoryID int64) bool {
-	every := int64(l.every)
-	if every <= 0 {
-		every = parentRecheckEvery
-	}
 	day := l.at.Unix() / int64(24*time.Hour/time.Second)
-	return (day+repositoryID)%every == 0
+	return (day+repositoryID)%parentRecheckEvery == 0
 }
 
 // rateLimited reports whether a rate limit stopped this sync's lookups.
@@ -77,8 +72,8 @@ func (l *parentLookups) spend() bool {
 
 // resolveForkParents looks up the parent of every fork on the page that has no stored parent, and keeps the forks
 // with a stored parent whose day in the rotation has come for recheckForkParents. A private parent is read with the
-// same installation: one it cannot read is stored by name without a branch. A fork without a stored parent is never
-// left for later in a sync that succeeds: past the budget or after a rate limit the sync ends with an error.
+// same installation: one it cannot read is stored by name without a branch. A fork without a stored parent is left
+// for the next sync past the budget, and after a rate limit it ends the sync with the rate limit's error.
 func (w *Worker) resolveForkParents(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], lookups *parentLookups, page []models.Repository) error {
 	ids := make([]int64, 0, len(page))
 	for _, r := range page {
@@ -144,10 +139,8 @@ func (w *Worker) checkForkParent(ctx context.Context, conn *pgxpool.Conn, id int
 	}
 	parentName, parentBranch, err := w.lookUpParent(ctx, id, owner, name, lookups)
 	if errors.Is(err, errParentLookupsDeferred) {
-		if fork.Resolved {
-			return nil
-		}
-		return err
+		lookups.deferred = lookups.deferred || !fork.Resolved
+		return nil
 	}
 	if err != nil {
 		if github.IsKind(err, github.KindRateLimited) {
