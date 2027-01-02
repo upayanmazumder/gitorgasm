@@ -89,6 +89,12 @@ func TestNextLinkRejectsMalformedOrAmbiguousContinuation(t *testing.T) {
 		{`<https://api.github.com/x?page=2>; ="next"`},
 		{`<https://api.github.com/x?page=2>; rel="next", garbage`},
 		{`<https://api.github.com/x?page=2>; rel="next"`, `<https://api.github.com/x?page=3>; rel="next"`},
+		{`<https://api.github.com/x?page=2>; rel`},
+		{`<https://api.github.com/x?page=2>; rel=""`},
+		{`<https://api.github.com/x?page=2>; rel=" "`},
+		{`<https://api.github.com/x?page=2>`},
+		{`<https://api.github.com/x?page=2>; title="next"`},
+		{`<https://api.github.com/x?page=5>; rel="last", <https://api.github.com/x?page=2>`},
 	} {
 		if got, err := nextLink(fields); err == nil {
 			t.Errorf("nextLink(%q) = %q, want an error", fields, got)

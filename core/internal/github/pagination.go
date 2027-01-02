@@ -78,10 +78,17 @@ func parseLinks(s string) ([]link, error) {
 			// Only the first rel parameter counts; relation types are case-insensitive.
 			if strings.EqualFold(name, "rel") && !relSeen {
 				relSeen = true
+				// A rel with no relation type, like a link with no rel, cannot be read as a last page.
+				if strings.TrimSpace(value) == "" {
+					return nil, ErrInvalidLink
+				}
 				for rel := range strings.FieldsSeq(value) {
 					l.next = l.next || strings.EqualFold(rel, "next")
 				}
 			}
+		}
+		if !relSeen {
+			return nil, ErrInvalidLink
 		}
 		out = append(out, l)
 	}
