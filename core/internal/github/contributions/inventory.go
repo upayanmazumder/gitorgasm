@@ -56,6 +56,6 @@ func (p *contributionPass) issueInventory(ctx context.Context) error {
 			return false, err
 		}
 		p.cursor.NestedState = state
-		return true, p.emit(models.ContributionPage{Next: p.cursor, RevalidateScopes: scopes})
+		return true, p.emit(models.ContributionPage{Next: p.cursor, RevalidateScopes: scopes, UnlistedIssues: scopes})
 	})
 }

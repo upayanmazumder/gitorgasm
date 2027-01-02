@@ -72,6 +72,8 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 	}
 	deadline := time.Now().Add(repositorySlice)
 	options := githubcontributions.Options{
+		// Every slice reads by the stored name, which another repository may have taken since the last one.
+		VerifyRepository: true,
 		CommitDetail: func(ctx context.Context, sha string) (models.ContributionCommitDetail, bool, error) {
 			var detail models.ContributionCommitDetail
 			var found bool
@@ -128,6 +130,11 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 	if execution.InstallationFailure(err) {
 		// The token or the request budget failed, not this repository: it keeps its cursor for the next attempt.
 		return deferRepository(ctx, conn, key, contributions.RepositoryFailureCooldown, installationFailureCode(err))
+	}
+	if _, ok := errors.AsType[*githubcontributions.RepositoryReassignedError](err); ok {
+		// The stored name names another repository until the next metadata sync records the rename: nothing of this
+		// slice was staged, the published events stay, and the repository retries like any status failure.
+		return retryOrSkipRepository(ctx, conn, key, "repository_reassigned")
 	}
 	if repositoryDataFailure(err) {
 		// A validation or constraint failure of this repository's own data repeats on every read.

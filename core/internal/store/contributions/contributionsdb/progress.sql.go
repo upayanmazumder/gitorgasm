@@ -368,6 +368,28 @@ func (q *Queries) MarkRevalidatedSources(ctx context.Context, db DBTX, arg MarkR
 	return err
 }
 
+const reopenUnlistedQuarantinedSources = `-- name: ReopenUnlistedQuarantinedSources :exec
+UPDATE contribution_dirty_sources d SET revision = d.revision + 1, requested_at = now()
+FROM contribution_runs cr
+JOIN contribution_run_repositories rr ON rr.run_id = cr.id AND rr.repository_id = $3::bigint
+WHERE cr.id = $1 AND cr.completed_at IS NULL AND d.installation_id = cr.installation_id
+AND d.repository_id = rr.repository_id AND d.source_scope = ANY($2::text[])
+AND d.quarantined_at IS NOT NULL AND d.quarantined_at < COALESCE(rr.collection_started_at, cr.started_at)
+`
+
+type ReopenUnlistedQuarantinedSourcesParams struct {
+	RunID        int64
+	Scopes       []string
+	RepositoryID int64
+}
+
+// A quarantined source that a complete listing did not find waits for a delivery that may never come, so a new revision
+// reads it once more; a row quarantined after this repository's collection began is not reopened by the same listing.
+func (q *Queries) ReopenUnlistedQuarantinedSources(ctx context.Context, db DBTX, arg ReopenUnlistedQuarantinedSourcesParams) error {
+	_, err := db.Exec(ctx, reopenUnlistedQuarantinedSources, arg.RunID, arg.Scopes, arg.RepositoryID)
+	return err
+}
+
 const resetRunRepository = `-- name: ResetRunRepository :exec
 UPDATE contribution_run_repositories SET phase = 'skipped', next_url = '',
 item_id = '', nested_step = '', nested_url = '', nested_state = '{}', completed_scopes = '{}', completed_kinds = '{}'
@@ -387,11 +409,15 @@ func (q *Queries) ResetRunRepository(ctx context.Context, db DBTX, arg ResetRunR
 const saveRunRepositoryProgress = `-- name: SaveRunRepositoryProgress :exec
 UPDATE contribution_run_repositories SET phase = $1::text, next_url = $2::text,
 item_id = $3::text, nested_step = $4::text, nested_url = $5::text,
-nested_state = ($6::jsonb - 'kept_scopes') || CASE WHEN nested_state->'kept_scopes' IS NULL AND COALESCE(cardinality($7::text[]), 0) = 0 THEN '{}'::jsonb
-	ELSE jsonb_build_object('kept_scopes', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(ARRAY(SELECT jsonb_array_elements_text(nested_state->'kept_scopes')) || $7::text[]) scope ORDER BY scope))) END,
-completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || $8::text[]) scope ORDER BY scope),
-completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || $9::text[]) kind ORDER BY kind)
-WHERE run_id = $10 AND repository_id = $11
+nested_state = ($6::jsonb - 'kept_scopes' - 'unlisted_issues') || CASE WHEN nested_state->'kept_scopes' IS NULL AND COALESCE(cardinality($7::text[]), 0) = 0 THEN '{}'::jsonb
+	ELSE jsonb_build_object('kept_scopes', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(ARRAY(SELECT jsonb_array_elements_text(nested_state->'kept_scopes')) || $7::text[]) scope ORDER BY scope))) END
+	|| CASE WHEN COALESCE(cardinality($8::text[]), 0) > 0
+		THEN jsonb_build_object('unlisted_issues', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest($8::text[]) scope ORDER BY scope)))
+	WHEN jsonb_typeof(nested_state->'unlisted_issues') = 'array' THEN jsonb_build_object('unlisted_issues', nested_state->'unlisted_issues')
+	ELSE '{}'::jsonb END,
+completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || $9::text[]) scope ORDER BY scope),
+completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || $10::text[]) kind ORDER BY kind)
+WHERE run_id = $11 AND repository_id = $12
 `
 
 type SaveRunRepositoryProgressParams struct {
@@ -402,6 +428,7 @@ type SaveRunRepositoryProgressParams struct {
 	NestedUrl       string
 	NestedState     json.RawMessage
 	KeptScopes      []string
+	UnlistedIssues  []string
 	CompletedScopes []string
 	CompletedKinds  []string
 	RunID           int64
@@ -409,6 +436,7 @@ type SaveRunRepositoryProgressParams struct {
 }
 
 // kept_scopes lives beside the pass's own nested state and accumulates until the repository's run is reset.
+// unlisted_issues, the issues the run's complete inventory did not list, is kept the same way until publication reads it.
 func (q *Queries) SaveRunRepositoryProgress(ctx context.Context, db DBTX, arg SaveRunRepositoryProgressParams) error {
 	_, err := db.Exec(ctx, saveRunRepositoryProgress,
 		arg.Phase,
@@ -418,6 +446,7 @@ func (q *Queries) SaveRunRepositoryProgress(ctx context.Context, db DBTX, arg Sa
 		arg.NestedUrl,
 		arg.NestedState,
 		arg.KeptScopes,
+		arg.UnlistedIssues,
 		arg.CompletedScopes,
 		arg.CompletedKinds,
 		arg.RunID,

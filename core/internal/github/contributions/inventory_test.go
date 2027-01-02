@@ -78,6 +78,14 @@ func TestIssueInventoryNamesOnlyUnlistedStoredIssues(t *testing.T) {
 	if got := revalidated(pages); !slices.Equal(got, []string{"issue:5", "issue:9"}) {
 		t.Fatalf("revalidated = %v, want the deleted issue and the stored pull request", got)
 	}
+	// The same list is what publication may retire, together with an earlier 404 of each issue's own read.
+	var unlisted []string
+	for _, p := range pages {
+		unlisted = append(unlisted, p.UnlistedIssues...)
+	}
+	if !slices.Equal(unlisted, []string{"issue:5", "issue:9"}) {
+		t.Fatalf("unlisted issues = %v, want the issues the complete inventory did not list", unlisted)
+	}
 	if last := pages[len(pages)-1].Next; last.Phase != models.PhaseDone || reads.Load() != 2 {
 		t.Fatalf("final cursor = %+v after %d inventory reads", last, reads.Load())
 	}
