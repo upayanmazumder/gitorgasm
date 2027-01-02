@@ -54,13 +54,18 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - A contributor's analytics page loads faster in large organizations, because its totals and last
   activity read only that contributor's events.
 - The default 30-day score boards read recent activity instead of the organization's full history.
+- Score queries and exports with a period read only activity within a day of that period, instead of
+  the organization's full history. Their scores stay the same. A query for all time still reads
+  everything.
 - Score board pages in rank order load faster in large organizations, because each page reads
   only its own rows instead of sorting the whole board.
 
 ### Fixed
 
 - Background score updates and public organization reports stop without retrying if their scoring
-  input exceeds the worker's size limit.
+  input or result exceeds the worker's size limit.
+- A score query or export whose period holds more activity than one calculation can read or return
+  now says so and asks for a shorter period. Before, it failed with an internal error.
 - The API contract now lists the headers of redirects and of `304`, `429` and `503` responses. It
   also explains score period and rules requirements, a contributor search of only whitespace, and
   webhook delivery limits.
