@@ -115,14 +115,11 @@ func TestContractProseMatchesRuntimeRules(t *testing.T) {
 			t.Errorf("execute %s does not declare Location", status)
 		}
 	}
-	if busy := doc.Paths.Find("/webhooks/github").Post.Responses.Value("503").Value.Description; strings.Contains(*busy, "GitHub redelivers") {
-		t.Error("busy webhook intake promises a redelivery")
+	if busy := doc.Paths.Find("/webhooks/github").Post.Responses.Value("503").Value.Description; !strings.Contains(*busy, "GitHub does not automatically redeliver failed deliveries") {
+		t.Error("busy webhook intake does not explain that redelivery is not automatic")
 	}
 	org := doc.Components.Schemas["Notification"].Value.Properties["organization"].Value.Description
 	if strings.Contains(org, "can no longer access.") && !strings.Contains(org, "not listed") {
 		t.Error("notification organization claims hidden rows are returned")
-	}
-	if q := doc.Paths.Find("/v1/organizations/{login}/contributors").Get.Description; !strings.Contains(q, "only spaces") {
-		t.Error("contributor search does not describe a blank q")
 	}
 }

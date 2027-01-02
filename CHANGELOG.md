@@ -59,6 +59,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 
 - Background score updates and public organization reports stop without retrying if their scoring
   input exceeds the worker's size limit.
+- The API contract now lists the headers of redirects and of `304`, `429` and `503` responses. It
+  also explains score period and rules requirements, a contributor search of only whitespace, and
+  webhook delivery limits.
 - While new scores are being prepared, the default score query shows the last complete scores,
   marked as not current, instead of saying that no scores are ready.
 - The period shown with an organization's score board now matches the activity it counts. Before,
