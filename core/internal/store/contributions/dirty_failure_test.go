@@ -213,10 +213,13 @@ func TestReclassifyIntoACoveringPullKeepsTheOlderQueueAge(t *testing.T) {
 				want = pull.First
 			}
 			before := f.dirtyRow(t, "pull:40")
+			// The claim goes by first request, so an older pull waits out this claim to let the issue be reclassified.
+			f.exec(t, `UPDATE contribution_dirty_sources SET retry_at = now() + interval '1 hour' WHERE source_scope = 'pull:40'`)
 			claimed := f.dirty(t, hint.Add(2*time.Hour))
 			if claimed == nil || claimed.SourceScope != "issue:40" {
 				t.Fatalf("claimed %+v, want issue:40", claimed)
 			}
+			f.exec(t, `UPDATE contribution_dirty_sources SET retry_at = NULL WHERE source_scope = 'pull:40'`)
 			if err := f.reclassify(t, claimed, "pull:40"); err != nil {
 				t.Fatal(err)
 			}
