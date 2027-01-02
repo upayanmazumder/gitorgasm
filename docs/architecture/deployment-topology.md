@@ -15,12 +15,12 @@ flowchart TB
   gh[(GitHub<br/>api.github.com)] -->|webhooks POST /webhooks/github| cf[Cloudflare proxy<br/>DNS + Origin CA *.upayan.dev]
   cf -->|:443| traefik[Traefik<br/>kube-system, entrypoint websecure]
   subgraph node["Node vps (k3s, single node)"]
-    traefik -->|Ingress api: /v1, /v2 and /webhooks/github only| svcapi
+    traefik -->|Ingress api: /v1 and /v2, Ingress webhook: /webhooks/github| svcapi
     subgraph ns["namespace gitorgasm (PSA restricted enforce)"]
       svcapi[Service api :80 → http 8080] --> api
       api[Deployment api<br/>gitorgasm api :8080, metrics :9090<br/>initContainer migrate]
       worker[Deployment worker<br/>gitorgasm worker, metrics + probes :9090<br/>initContainer migrate]
-      svcpg[Service postgres :5432 headless] --> pg[StatefulSet postgres<br/>postgres:18.6-alpine]
+      svcpg[Service postgres :5432 headless] --> pg[StatefulSet postgres<br/>postgres:18.7-alpine]
       api --> svcpg
       worker --> svcpg
       np{{NetworkPolicies<br/>default deny ingress + egress}}
@@ -49,16 +49,18 @@ flowchart TB
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Deployment `api`                                               | HTTP API, OAuth, webhooks                                                                      | `/gitorgasm api`       | 8080 `http`, 9090 `metrics` | startup `GET /healthz` (2 s × 30), liveness `GET /healthz` (20 s), readiness `GET /readyz` (5 s, 2 failures) |
 | initContainer `migrate` on `api` and `worker`                  | goose + River migrations                                                                       | `/gitorgasm migrate`   | none                        | none                                                                                                         |
-| Deployment `worker`                                            | River jobs (sync, webhooks, reconcile)                                                         | `/gitorgasm worker`    | 9090 `metrics`              | liveness `GET /healthz :9090` (20 s), readiness `GET /readyz :9090` (10 s)                                   |
-| StatefulSet `postgres`                                         | only stateful store                                                                            | `postgres:18.6-alpine` | 5432                        | startup, readiness and liveness `pg_isready -U gitorgasm -d gitorgasm`                                       |
+| Deployment `worker`                                            | River jobs (sync, webhooks, reconcile)                                                         | `/gitorgasm worker`    | 9090 `metrics`              | startup `GET /readyz :9090` (5 s × 24), liveness `GET /healthz :9090` (20 s), readiness `GET /readyz :9090` (10 s) |
+| StatefulSet `postgres`                                         | only stateful store                                                                            | `postgres:18.7-alpine` | 5432                        | startup, readiness and liveness `pg_isready -U gitorgasm -d gitorgasm`                                       |
+| Deployment `pgbouncer`                                         | transaction pooling for api runtime connections (ADR 0015)                                     | PgBouncer              | 6432                        | readiness and liveness TCP on 6432                                                                           |
 | Service `api`                                                  | ClusterIP                                                                                      | n/a                    | 80 → `http`                 | n/a                                                                                                          |
 | Service `postgres`                                             | headless                                                                                       | n/a                    | 5432                        | n/a                                                                                                          |
-| Ingress `api` (production overlay)                             | host `api-gitorgasm.upayan.dev`, paths `/v1` (Prefix) and `/webhooks/github` (Exact)           | n/a                    | 443 → Service `api` `http`  | n/a                                                                                                          |
+| Ingress `api` (production overlay)                             | host `api-gitorgasm.upayan.dev`, paths `/v1` and `/v2` (Prefix)                                | n/a                    | 443 → Service `api` `http`  | n/a                                                                                                          |
+| Ingress `webhook` (production overlay)                         | same host, path `/webhooks/github` (Exact), Traefik buffers the whole body first (25 MiB cap)  | n/a                    | 443 → Service `api` `http`  | n/a                                                                                                          |
 | PersistentVolume `gitorgasm-postgres-vps` (production overlay) | 2Gi, `Retain`, hostPath `/srv/data/gitorgasm-postgres` (type `Directory`), node affinity `vps` | n/a                    | n/a                         | n/a                                                                                                          |
 
 **Verified** (code): one image serves all roles (`core/cmd/gitorgasm/main.go`, `core/Dockerfile`, `ENTRYPOINT ["/gitorgasm"]`). The image is distroless static and runs as UID 65532. The worker refuses to start without the `GITHUB_*` configuration. The API starts without it and returns 503 `github_not_configured` on auth, sync, and webhook routes.
 
-**Verified**: the Ingress exposes only `/v1` and `/webhooks/github`. `/healthz`, `/readyz`, and port 9090 are not reachable from the internet. Prometheus scrapes port 9090 directly by pod annotation.
+**Verified**: the two Ingresses expose only `/v1`, `/v2`, and `/webhooks/github`. `/healthz`, `/readyz`, and port 9090 are not reachable from the internet. Prometheus scrapes port 9090 directly by pod annotation.
 
 **Verified** (pod hardening): `runAsNonRoot`, fixed UID/GID (65532 for api and worker, 70 for postgres), `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false`, `enableServiceLinks: false` on api and worker. Postgres writes only to its data volume and two `emptyDir` volumes (`/var/run/postgresql`, `/tmp`). The production overlay pins every Deployment and the StatefulSet with `nodeSelector: kubernetes.io/hostname: vps` (`pin-node.yaml`). No pod sets `priorityClassName` (preemption of Postgres breaks the API, `cluster-audit.md` §8).
 
@@ -75,7 +77,7 @@ flowchart TB
 | `api-ingress`      | `api`           | ingress TCP 8080 from pods `app.kubernetes.io/name=traefik` in `kube-system`                                                                           |
 | `metrics-ingress`  | `api`, `worker` | ingress TCP 9090 from namespace `monitoring`                                                                                                           |
 | `core-egress`      | `api`, `worker` | egress TCP 5432 to `postgres`. Egress TCP 443 to `0.0.0.0/0` except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16` |
-| `postgres-ingress` | `postgres`      | ingress TCP 5432 from `api` (includes the `migrate` initContainer) and `worker`                                                                        |
+| `postgres-ingress` | `postgres`      | ingress TCP 5432 from `api`, `worker` (both include their `migrate` initContainer) and `pgbouncer`                                                     |
 
 **Decision**: egress to GitHub uses public IP ranges, not GitHub's published ranges. NetworkPolicy has no FQDN rule, and the GitHub ranges change.
 
@@ -91,7 +93,7 @@ Source for capacity: `docs/architecture/cluster-audit.md` §2 and §8 (**Verifie
 | -------------- | ----------------- | -------- | --------- | --------- | --------- | ------------------------------------------------------------------------------------------------------------- |
 | api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=64MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                           |
 | migrate (init) | per pod start     | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` or `worker` starts; lower than app requests, adds nothing to the pod sum      |
-| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=64MiB`, config default pool 15, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi             |
+| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=64MiB`, config default pool 16, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi             |
 | pgbouncer      | 1                 | 10m      | 250m      | 16Mi      | 64Mi      | transaction pooling for the api pool only (ADR 0015), `default_pool_size=20`                                  |
 | postgres       | 1                 | 100m     | 1000m     | 256Mi     | 512Mi     | `shared_buffers=64MB`, `max_connections=80`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `updateStrategy: OnDelete` |
 | **Total**      |                   | **210m** | 2250m     | **656Mi** | 1280Mi    |                                                                                                               |
@@ -105,19 +107,19 @@ Fit (**Verified** inputs, arithmetic here):
 
 **Decision**: memory is the binding constraint. Do not add replicas, Redis, or NATS. Reclaim memory from other apps first if requests stay above 85% (`cluster-audit.md` §8 Proposal).
 
-Connection budget (repository configuration, not a live deployment check): the API runtime pool has 8 connections and worker has 15. Each process has a separate system pool capped at 2; never duplicate `DB_MAX_CONNS` for the privileged pool.
-The worker minimum is `2 * WORKER_CONCURRENCY + 7`. It covers both ordinary queues, scoring, administration authorization and its lock, and River.
+Connection budget (repository configuration, not a live deployment check): the API runtime pool has 8 connections and worker has 16. Each process has a separate system pool capped at 2; never duplicate `DB_MAX_CONNS` for the privileged pool.
+The worker minimum is `WORKER_CONCURRENCY + max(2, WORKER_CONCURRENCY) + 8`. It covers both ordinary queues, scoring, administration authorization and its lock, and River.
 The worker rejects a smaller pool. Sync jobs use their advisory-lock connection for SQL. River shares the worker pool.
 Once `API_DATABASE_URL` points at `pgbouncer:6432`, api runtime connections share PgBouncer's 20 server connections however many api pods run.
 
 | Mode                                                 | Calculation                   | Connection ceiling |
 | ---------------------------------------------------- | ----------------------------- | ------------------ |
-| Steady state, api direct                             | `(8 + 2) + (15 + 2)`          | 27                 |
-| api surge pod with migration, api direct             | `2 * (8 + 2) + (15 + 2) + 2`  | 39                 |
-| api surge pod with migration, api through PgBouncer  | `20 + 2 * 2 + (15 + 2) + 2`   | 43                 |
+| Steady state, api direct                             | `(8 + 2) + (16 + 2)`          | 28                 |
+| api surge pod with migration, api direct             | `2 * (8 + 2) + (16 + 2) + 3`  | 41                 |
+| api surge pod with migration, api through PgBouncer  | `20 + 2 * 2 + (16 + 2) + 3`   | 45                 |
 | PostgreSQL limit                                     | `max_connections`             | 80                 |
 
-The worst case leaves at least 37 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`, and writes no statement parameter values to its log (`log_parameter_max_length=0` and `log_parameter_max_length_on_error=0`). `core/internal/deploycheck` pins the memory and pool settings to the 512Mi limit.
+The migration pool has 3 connections. The worst case leaves at least 35 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`, and writes no statement parameter values to its log (`log_parameter_max_length=0` and `log_parameter_max_length_on_error=0`). `core/internal/deploycheck` pins the memory and pool settings to the 512Mi limit.
 
 ## 4. Argo CD and change path
 
@@ -158,7 +160,7 @@ Staging cost note: a second copy of the budget costs 200m CPU and 512Mi memory r
 3. Argo CD Image Updater tracks the digest of `latest` with write-back method `argocd`. It sets the kustomize image override on the Application and makes no git commit. A push to `main` rolls api and worker in approximately 2 minutes.
 4. Sigstore policy-controller verifies the signed publication attestation before core workloads start. The exact signer, repository, ref, and subject digest must match. Unsigned core images are rejected. The webhook covers namespace `gitorgasm` only and fails closed.
 
-Postgres is outside the core-image policy. Its desired image uses the canonical registry name and digest because the admission mutator normalizes all container images. The pinned digest matches the existing PostgreSQL 18.6 image and prevents repeated Argo CD drift.
+Postgres is outside the core-image policy. Its desired image uses the canonical registry name and digest because the admission mutator normalizes all container images. The pinned digest matches the PostgreSQL 18.7 image and prevents repeated Argo CD drift.
 
 The cluster needs pull access to GHCR. If package visibility changes to private, add a SOPS-encrypted image pull secret in `deploy/argocd` and reference it in both Deployments before a rollout; otherwise image pulls fail. Risk R20 in `risk-register.md` tracks availability. Settings that files cannot enforce (environment branch rule, GHCR package access, workflow review, provenance at deploy time) are listed in `image-publish-gate.md`.
 
@@ -221,7 +223,7 @@ reached) and 248 MiB (team definitions only) of 320 MiB; the API peaked at
 
 **Verified**: the `migrate` role applies goose migrations and then River migrations, and exits (`main.go` `runMigrate`, `internal/db/db.go`). One session advisory lock covers the whole run, so a second pod waits up to 10 minutes for the first (`data-architecture.md` §2). It opens a pool of 3 connections.
 
-**Verified** (`base/api.yaml`, `base/worker.yaml`): `migrate` runs as an initContainer on the `api` and `worker` Deployments. Each app container starts only after migrations succeed. If a migration fails, the new pod stays in `Init:Error`. For `api`, the old ReplicaSet keeps serving because its rollout uses `maxUnavailable: 0`. The migration lock makes overlapping pods during a rollout safe.
+**Verified** (`base/api.yaml`, `base/worker.yaml`): `migrate` runs as an initContainer on the `api` and `worker` Deployments. Each app container starts only after migrations succeed. If a migration fails, the new pod stays in `Init:Error`. For `api`, the old ReplicaSet keeps serving because its rollout uses `maxUnavailable: 0`. For `worker`, the old pod has already stopped (`Recreate`), so no worker runs until a release whose migration succeeds (see Worker ordering below). The migration lock makes overlapping pods during a rollout safe.
 
 **Alternative considered**: an Argo CD `PreSync` hook Job. Rejected for now. The hook runs on every sync, also when only the worker changes, and failed hook Jobs need manual cleanup. Revisit if migrations become long-running.
 

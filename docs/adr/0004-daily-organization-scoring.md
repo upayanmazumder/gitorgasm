@@ -22,7 +22,7 @@ Keep Go, River, PostgreSQL, and the Rust scoring crate. Do not add another servi
 
 - The worker runs the Rust `score` binary as a local process on the `scoring` queue with one slot. It stores the default scores only if the generation is unchanged.
 - The API runs at most two score processes and waits two seconds for a free slot. A custom query must finish in 25 seconds. It reads events in a read-only transaction with a 20 second statement timeout.
-- The binary exits with code 2 for an invalid query or input. The API maps that to 400. Other exits are server errors. Only the first line of stderr, up to 300 bytes, reaches logs.
+- The binary exits with code 2 for an invalid query or input, which the API maps to 400 `invalid_query`, and with code 3 when the input exceeds the byte limit it was given. The API maps exit 3, an input over the runner's own limit and a result over its output limit to 422 `period_too_large`. Other exits are server errors. Only the first line of stderr, up to 300 bytes, reaches logs.
 - Custom results are cached per generation and canonical query. At most 200 cached queries are kept per generation. A new generation removes older entries.
 - Named periods without `as_of` resolve against the latest ingest time. Saved presets never store `as_of`. An organization keeps at most 50 presets.
 

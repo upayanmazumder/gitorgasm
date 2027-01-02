@@ -195,7 +195,7 @@ After pacing and read-only prechecks, revalidate the exact session, grant,
 installation identity/permissions and live Owner immediately before each write.
 Claim once and persist a target as running **before** its external call.
 Restart/duplicate jobs never replay an uncertain write; plans never enter this boundary.
-The worker pool minimum is `2 * WORKER_CONCURRENCY + 7` connections (15 at default
+The worker pool minimum is `WORKER_CONCURRENCY + max(2, WORKER_CONCURRENCY) + 8` connections (16 at default
 concurrency 4), including the extra administration worker and lock headroom.
 
 - Invitations resolve a stable user ID and leave active members and existing
