@@ -32,6 +32,18 @@ func (q *Queries) ClearProcessedWebhookPayloads(ctx context.Context, db DBTX, ar
 	return result.RowsAffected(), nil
 }
 
+const deleteSessions = `-- name: DeleteSessions :execrows
+DELETE FROM sessions WHERE id_hash = ANY($1::bytea[])
+`
+
+func (q *Queries) DeleteSessions(ctx context.Context, db DBTX, idHashes [][]byte) (int64, error) {
+	result, err := db.Exec(ctx, deleteSessions, idHashes)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const installationSyncFreshness = `-- name: InstallationSyncFreshness :one
 SELECT min(s.last_succeeded_at) AS oldest_success,
        min(coalesce(s.last_succeeded_at, i.created_at)) AS oldest_anchor,
@@ -85,24 +97,46 @@ func (q *Queries) LiveInstallations(ctx context.Context, db DBTX) ([]LiveInstall
 	return items, nil
 }
 
-const purgeExpiredSessions = `-- name: PurgeExpiredSessions :execrows
-DELETE FROM sessions WHERE id_hash IN (
-  SELECT id_hash FROM sessions WHERE expires_at < $1::timestamptz
-   ORDER BY id_hash LIMIT $2::bigint FOR UPDATE)
+const lockExpiredSessions = `-- name: LockExpiredSessions :many
+SELECT id_hash FROM sessions WHERE expires_at < $1::timestamptz
+ ORDER BY id_hash LIMIT $2::bigint FOR UPDATE
 `
 
-type PurgeExpiredSessionsParams struct {
+type LockExpiredSessionsParams struct {
 	Before time.Time
 	Batch  int64
 }
 
-// Sessions are locked in id order, as a revocation locks them, before the cascade reaches their grants.
-func (q *Queries) PurgeExpiredSessions(ctx context.Context, db DBTX, arg PurgeExpiredSessionsParams) (int64, error) {
-	result, err := db.Exec(ctx, purgeExpiredSessions, arg.Before, arg.Batch)
+// A batch locks its sessions in id order, then their grants in session order, as a revocation
+// and an installation removal do, before the cascade deletes the grants.
+func (q *Queries) LockExpiredSessions(ctx context.Context, db DBTX, arg LockExpiredSessionsParams) ([][]byte, error) {
+	rows, err := db.Query(ctx, lockExpiredSessions, arg.Before, arg.Batch)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var id_hash []byte
+		if err := rows.Scan(&id_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, id_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSessionInstallationsOf = `-- name: LockSessionInstallationsOf :exec
+SELECT FROM session_installations WHERE session_id_hash = ANY($1::bytea[])
+ ORDER BY session_id_hash, installation_id FOR UPDATE
+`
+
+func (q *Queries) LockSessionInstallationsOf(ctx context.Context, db DBTX, idHashes [][]byte) error {
+	_, err := db.Exec(ctx, lockSessionInstallationsOf, idHashes)
+	return err
 }
 
 const purgeStalePublicReports = `-- name: PurgeStalePublicReports :execrows

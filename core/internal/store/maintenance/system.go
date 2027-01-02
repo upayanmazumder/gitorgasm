@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -15,7 +16,13 @@ type System struct {
 func NewSystem(pool *pgxpool.Pool) *System { return &System{pool: pool} }
 
 func (s *System) PurgeExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
-	return purgeExpiredSessions(ctx, s.pool, now)
+	return purge(ctx, func(ctx context.Context) (n int64, err error) {
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			n, err = purgeExpiredSessionBatch(ctx, tx, now)
+			return err
+		})
+		return n, err
+	})
 }
 
 func (s *System) PurgeWebhookDeliveries(ctx context.Context, processedBefore, unprocessedBefore time.Time) (int64, error) {

@@ -28,11 +28,17 @@ func purge(ctx context.Context, batch func(context.Context) (int64, error)) (int
 	}
 }
 
-// purgeExpiredSessions deletes sessions that expired before now and returns the row count.
-func purgeExpiredSessions(ctx context.Context, q store.DBTX, now time.Time) (int64, error) {
-	return purge(ctx, func(ctx context.Context) (int64, error) {
-		return queries.PurgeExpiredSessions(ctx, q, maintenancedb.PurgeExpiredSessionsParams{Before: now, Batch: purgeBatch})
-	})
+// purgeExpiredSessionBatch deletes up to one batch of sessions that expired before now and returns
+// the row count. q must be a transaction, so the locks hold until the delete.
+func purgeExpiredSessionBatch(ctx context.Context, q store.DBTX, now time.Time) (int64, error) {
+	ids, err := queries.LockExpiredSessions(ctx, q, maintenancedb.LockExpiredSessionsParams{Before: now, Batch: purgeBatch})
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	if err := queries.LockSessionInstallationsOf(ctx, q, ids); err != nil {
+		return 0, err
+	}
+	return queries.DeleteSessions(ctx, q, ids)
 }
 
 // purgeWebhookDeliveries returns the count of old processed and unprocessed deliveries removed.
