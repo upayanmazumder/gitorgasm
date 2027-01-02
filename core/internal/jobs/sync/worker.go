@@ -30,6 +30,9 @@ type Worker struct {
 	Log *slog.Logger
 	// LookupTimeout bounds one repository installation lookup; zero means removalLookupTimeout.
 	LookupTimeout time.Duration
+	// ParentRecheckDays is the rotation in days over which stored fork parents are looked up again; zero means
+	// parentRecheckEvery.
+	ParentRecheckDays int
 }
 
 func (w *Worker) log() *slog.Logger {
@@ -171,9 +174,9 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 	}
 	var delta tenancy.RepositorySyncDelta
 	checks := newMoveChecks(attempt)
-	var lookups parentLookups
+	lookups := newParentLookups(started, w.ParentRecheckDays)
 	complete, err := w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
-		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, checks, &lookups, page)
+		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, checks, lookups, page)
 	})
 	var keep []int64
 	if err == nil {
@@ -181,7 +184,15 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 			// GitHub can count repositories it does not list; confirmRemovals keeps only those the lookup still reports.
 			w.log().WarnContext(ctx, "repository list shorter than its total", "installation_id", id, "listed", seen)
 		}
-		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta, checks, &lookups)
+		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta, checks, lookups)
+	}
+	if err == nil {
+		err = w.recheckForkParents(ctx, conn, id, client, lookups)
+	}
+	if errors.Is(err, errParentLookupsDeferred) {
+		// The pass goes on after the delay, so it records no end: the forks it looked up keep their parents.
+		finished = true
+		return river.JobSnooze(parentLookupDelay)
 	}
 	if err != nil {
 		code = execution.GitHubFailureCode(err)

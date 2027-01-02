@@ -70,7 +70,7 @@ func (f *forkGitHub) handler(t *testing.T) http.Handler {
 		"private": false, "fork": true, "archived": false, "visibility": "public", "default_branch": "dev",
 		"created_at": "2020-01-01T00:00:00Z", "pushed_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-02T00:00:00Z"}
 	other := maps.Clone(fork)
-	other["id"], other["name"], other["full_name"] = forkRepoID+1, "other", "acme/other"
+	other["id"], other["name"], other["full_name"] = forkRepoID+parentRotation, "other", "acme/other"
 	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		repositories := []any{fork}
@@ -249,7 +249,7 @@ func TestPrivateForkParentReadability(t *testing.T) {
 func TestForkParentChangeRecountsCommitsOnce(t *testing.T) {
 	f := &forkGitHub{parent: privateParent}
 	pool, gh := forkTestSetup(t, f)
-	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+	syncer := forkSyncer(t, pool, gh)
 	step := func(status, want int) {
 		t.Helper()
 		f.set(func(f *forkGitHub) { f.parentStatus = status })
@@ -276,7 +276,7 @@ func TestResolvedForkKeepsParentWhenLookupFails(t *testing.T) {
 			t.Run(failing+"/"+strconv.Itoa(status), func(t *testing.T) {
 				f := &forkGitHub{parent: privateParent}
 				pool, gh := forkTestSetup(t, f)
-				syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+				syncer := forkSyncer(t, pool, gh)
 				if err := work(t, syncer); err != nil {
 					t.Fatal(err)
 				}
@@ -303,7 +303,7 @@ func TestResolvedForkKeepsParentWhenLookupFails(t *testing.T) {
 func TestRateLimitSkipsRemainingParentLookups(t *testing.T) {
 	f := &forkGitHub{parent: `{"full_name":"up/fork","default_branch":"main"}`, other: true}
 	pool, gh := forkTestSetup(t, f)
-	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+	syncer := forkSyncer(t, pool, gh)
 	if err := work(t, syncer); err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestRateLimitSkipsRemainingParentLookups(t *testing.T) {
 func TestForkParentIsResolvedAgainOnLaterSync(t *testing.T) {
 	f := &forkGitHub{}
 	pool, gh := forkTestSetup(t, f)
-	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+	syncer := forkSyncer(t, pool, gh)
 	parent := func() string { t.Helper(); return forkParent(t, pool) }
 	if err := work(t, syncer); err != nil {
 		t.Fatal(err)
@@ -455,7 +455,7 @@ func TestHiddenForkKeepsStoredParent(t *testing.T) {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			f := &forkGitHub{parent: `{"full_name":"up/fork","default_branch":"main"}`}
 			pool, gh := forkTestSetup(t, f)
-			syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+			syncer := forkSyncer(t, pool, gh)
 			if err := work(t, syncer); err != nil {
 				t.Fatal(err)
 			}
@@ -482,7 +482,7 @@ func TestHiddenForkKeepsStoredParent(t *testing.T) {
 func TestUnchangedForkParentIsNotRewritten(t *testing.T) {
 	f := &forkGitHub{parent: `{"full_name":"up/fork","default_branch":"main"}`}
 	pool, gh := forkTestSetup(t, f)
-	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+	syncer := forkSyncer(t, pool, gh)
 	if err := work(t, syncer); err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestUnchangedForkParentIsNotRewritten(t *testing.T) {
 func TestNewForkStoresNamedParentWhenParentReadFails(t *testing.T) {
 	f := &forkGitHub{parent: privateParent, parentStatus: http.StatusBadGateway}
 	pool, gh := forkTestSetup(t, f)
-	syncer := &sync.Worker{Pool: testdb.Worker(t, pool), GitHub: gh}
+	syncer := forkSyncer(t, pool, gh)
 	if err := work(t, syncer); err != nil {
 		t.Fatalf("first sync with a failed parent read = %v, want nil", err)
 	}
