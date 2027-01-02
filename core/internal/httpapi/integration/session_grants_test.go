@@ -219,3 +219,29 @@ func TestOrganizationNotificationsFollowTheSessionsOwnGrants(t *testing.T) {
 		t.Fatalf("narrow session notifications = %+v", got)
 	}
 }
+
+// A session that sees fewer organizations saves only what it sees: overrides that another
+// session of the same user set for an organization outside its grants stay as they were.
+func TestNarrowSessionPreferencesKeepOtherSessionsOverrides(t *testing.T) {
+	h, _, narrow, wide := newSessionGrantHarness(t)
+	orgLogins(t, h, narrow)
+	orgLogins(t, h, wide)
+	override := []byte(`{"defaults":[{"category":"product_update","push":true,"inbox":true}],
+		"organizations":[{"login":"globex","overrides":[{"category":"org_scores_ready","push":false,"inbox":false}]}]}`)
+	if rec := h.do("PUT", "/v1/notifications/preferences", wide, override, jsonHeaders()); rec.Code != http.StatusOK {
+		t.Fatalf("wide save = %d %s", rec.Code, rec.Body)
+	}
+	defaults := []byte(`{"defaults":[{"category":"product_update","push":false,"inbox":true}],"organizations":[]}`)
+	rec := h.do("PUT", "/v1/notifications/preferences", narrow, defaults, jsonHeaders())
+	if got := decode[notificationPreferences](t, rec); rec.Code != http.StatusOK || len(got.Organizations) != 0 {
+		t.Fatalf("narrow save = %d %s", rec.Code, rec.Body)
+	}
+	got := decode[notificationPreferences](t, h.do("GET", "/v1/notifications/preferences", wide, nil, nil))
+	if len(got.Organizations) != 1 || got.Organizations[0].Login != "globex" || len(got.Organizations[0].Overrides) != 1 ||
+		got.Organizations[0].Overrides[0].Category != "org_scores_ready" || got.Organizations[0].Overrides[0].Push {
+		t.Fatalf("wide session preferences after the narrow save = %+v, want the globex override", got)
+	}
+	if got.Defaults[0].Category != "product_update" || got.Defaults[0].Push {
+		t.Fatalf("wide session defaults = %+v, want the narrow session's product update default", got.Defaults)
+	}
+}

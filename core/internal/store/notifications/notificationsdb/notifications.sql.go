@@ -48,9 +48,17 @@ func (q *Queries) CountUnread(ctx context.Context, db DBTX, userID int64) (int64
 }
 
 const deletePreferences = `-- name: DeletePreferences :exec
-DELETE FROM notification_preferences WHERE user_id = $1::bigint
+DELETE FROM notification_preferences p
+WHERE p.user_id = $1::bigint
+	AND (p.installation_id IS NULL OR EXISTS (
+		SELECT FROM session_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = p.user_id AND ui.installation_id = p.installation_id
+			AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')))
 `
 
+// Only the rows ListPreferences shows to this session: overrides for organizations outside its
+// grants belong to the user's other sessions and stay.
 func (q *Queries) DeletePreferences(ctx context.Context, db DBTX, userID int64) error {
 	_, err := db.Exec(ctx, deletePreferences, userID)
 	return err

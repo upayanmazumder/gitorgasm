@@ -59,7 +59,15 @@ WHERE p.user_id = sqlc.arg(user_id)::bigint
 ORDER BY lower(a.login) NULLS FIRST, p.installation_id NULLS FIRST, p.category;
 
 -- name: DeletePreferences :exec
-DELETE FROM notification_preferences WHERE user_id = sqlc.arg(user_id)::bigint;
+-- Only the rows ListPreferences shows to this session: overrides for organizations outside its
+-- grants belong to the user's other sessions and stay.
+DELETE FROM notification_preferences p
+WHERE p.user_id = sqlc.arg(user_id)::bigint
+	AND (p.installation_id IS NULL OR EXISTS (
+		SELECT FROM session_installations ui
+		JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+		WHERE ui.user_id = p.user_id AND ui.installation_id = p.installation_id
+			AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')));
 
 -- name: InsertPreferences :exec
 -- installation_ids uses 0 for an account default. The four arrays have equal length, so the
