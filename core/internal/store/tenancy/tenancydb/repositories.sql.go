@@ -57,33 +57,34 @@ func (q *Queries) FinishSync(ctx context.Context, db DBTX, arg FinishSyncParams)
 	return err
 }
 
-const listForksWithoutParent = `-- name: ListForksWithoutParent :many
-SELECT github_id, full_name FROM repositories
+const listForks = `-- name: ListForks :many
+SELECT github_id, full_name, (parent_full_name IS NOT NULL)::boolean AS resolved FROM repositories
 WHERE installation_id = $1::bigint AND github_id = ANY($2::bigint[])
-AND fork AND parent_full_name IS NULL
+AND fork
 ORDER BY github_id
 `
 
-type ListForksWithoutParentParams struct {
+type ListForksParams struct {
 	InstallationID int64
 	Ids            []int64
 }
 
-type ListForksWithoutParentRow struct {
+type ListForksRow struct {
 	GithubID int64
 	FullName string
+	Resolved bool
 }
 
-func (q *Queries) ListForksWithoutParent(ctx context.Context, db DBTX, arg ListForksWithoutParentParams) ([]ListForksWithoutParentRow, error) {
-	rows, err := db.Query(ctx, listForksWithoutParent, arg.InstallationID, arg.Ids)
+func (q *Queries) ListForks(ctx context.Context, db DBTX, arg ListForksParams) ([]ListForksRow, error) {
+	rows, err := db.Query(ctx, listForks, arg.InstallationID, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListForksWithoutParentRow{}
+	items := []ListForksRow{}
 	for rows.Next() {
-		var i ListForksWithoutParentRow
-		if err := rows.Scan(&i.GithubID, &i.FullName); err != nil {
+		var i ListForksRow
+		if err := rows.Scan(&i.GithubID, &i.FullName, &i.Resolved); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -313,10 +314,12 @@ func (q *Queries) ListUserRepositories(ctx context.Context, db DBTX, arg ListUse
 	return items, nil
 }
 
-const setRepositoryParent = `-- name: SetRepositoryParent :exec
+const setRepositoryParent = `-- name: SetRepositoryParent :execrows
 UPDATE repositories SET parent_full_name = $1::text,
-	parent_default_branch = NULLIF($2::text, '')
+	parent_default_branch = CASE WHEN $1::text = '' THEN NULL ELSE $2::text END
 WHERE installation_id = $3::bigint AND github_id = $4::bigint
+AND (parent_full_name IS DISTINCT FROM $1::text
+	OR parent_default_branch IS DISTINCT FROM CASE WHEN $1::text = '' THEN NULL ELSE $2::text END)
 `
 
 type SetRepositoryParentParams struct {
@@ -326,14 +329,19 @@ type SetRepositoryParentParams struct {
 	RepositoryID        int64
 }
 
-func (q *Queries) SetRepositoryParent(ctx context.Context, db DBTX, arg SetRepositoryParentParams) error {
-	_, err := db.Exec(ctx, setRepositoryParent,
+// An empty parent name stores no branch. A named parent with an empty branch is one the installation cannot read;
+// the empty string, not NULL, keeps an earlier release comparing with it, which fails as it did before.
+func (q *Queries) SetRepositoryParent(ctx context.Context, db DBTX, arg SetRepositoryParentParams) (int64, error) {
+	result, err := db.Exec(ctx, setRepositoryParent,
 		arg.ParentFullName,
 		arg.ParentDefaultBranch,
 		arg.InstallationID,
 		arg.RepositoryID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const startSync = `-- name: StartSync :exec

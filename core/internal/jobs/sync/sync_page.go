@@ -3,14 +3,12 @@ package sync
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
-	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
@@ -19,7 +17,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
-func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, seen *int, delta *tenancy.RepositorySyncDelta, checks *moveChecks, page []models.Repository) error {
+func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, seen *int, delta *tenancy.RepositorySyncDelta, checks *moveChecks, lookups *parentLookups, page []models.Repository) error {
 	page, release, err := w.confirmMoves(ctx, conn, id, page, checks)
 	if err != nil {
 		return err
@@ -55,7 +53,7 @@ func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, 
 	}); err != nil {
 		return err
 	}
-	return w.resolveForkParents(ctx, conn, id, page)
+	return w.resolveForkParents(ctx, conn, id, client, lookups, page)
 }
 
 // refreshBranchHistory recollects the whole commit history of a repository whose default branch changed,
@@ -76,46 +74,4 @@ func refreshBranchHistory(ctx context.Context, tx pgx.Tx, client *river.Client[p
 		return nil
 	}
 	return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
-}
-
-// resolveForkParents looks up each newly seen fork's parent once; an inaccessible parent is stored as "".
-func (w *Worker) resolveForkParents(ctx context.Context, conn *pgxpool.Conn, id int64, page []models.Repository) error {
-	ids := make([]int64, 0, len(page))
-	for _, r := range page {
-		if r.Fork {
-			ids = append(ids, r.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	var forks []tenancy.ForkWithoutParent
-	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		var err error
-		forks, err = tenancy.ForksWithoutParent(ctx, tx, id, ids)
-		return err
-	}); err != nil {
-		return err
-	}
-	for _, fork := range forks {
-		owner, name, ok := strings.Cut(fork.FullName, "/")
-		if !ok {
-			continue
-		}
-		parentName, parentBranch := "", ""
-		repo, err := w.GitHub.GetRepository(ctx, id, owner, name)
-		switch {
-		case github.IsKind(err, github.KindNotFound), github.IsKind(err, github.KindForbidden):
-		case err != nil:
-			return err
-		case repo.Parent != nil:
-			parentName, parentBranch = repo.Parent.FullName, repo.Parent.DefaultBranch
-		}
-		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-			return tenancy.SetRepositoryParent(ctx, tx, id, fork.ID, parentName, parentBranch)
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

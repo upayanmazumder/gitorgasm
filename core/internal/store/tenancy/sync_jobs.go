@@ -3,6 +3,7 @@ package tenancy
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
@@ -40,4 +41,23 @@ func EnqueueSync(ctx context.Context, tx pgx.Tx, jobs *river.Client[pgx.Tx], arg
 		return 0, false, err
 	}
 	return res.Job.ID, false, nil
+}
+
+// EnqueueFollowUpSync queues a pass that runs at at, to finish work that the caller's pass left, unless an event's
+// pass that has not started yet runs by then. It records no request: nothing changed at GitHub. The caller's
+// transaction must have written the installation's sync_state row, which serializes it with EnqueueSync.
+func EnqueueFollowUpSync(ctx context.Context, tx pgx.Tx, jobs *river.Client[pgx.Tx], installationID int64, at time.Time) error {
+	args := queue.SyncInstallation{InstallationID: installationID}
+	var id int64
+	// sqlc cannot express: river_job is not in the migrations schema. A refresh may skip itself, so it is no cover.
+	err := tx.QueryRow(ctx, `SELECT id FROM river_job WHERE kind = $1
+		AND args @> jsonb_build_object('installation_id', $2::bigint)
+		AND state IN ('available', 'scheduled', 'retryable') AND attempt < max_attempts - 1
+		AND NOT COALESCE((args->>'refresh')::boolean, false) AND scheduled_at <= $3
+		ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, args.Kind(), installationID, at).Scan(&id)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	_, err = jobs.InsertTx(ctx, tx, args, &river.InsertOpts{ScheduledAt: at})
+	return err
 }

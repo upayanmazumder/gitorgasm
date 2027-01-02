@@ -50,6 +50,16 @@ type ContributionWindow struct {
 	HistoryFloor time.Time
 	// ForkCompare lists only commits ahead of the parent; nil for non-forks.
 	ForkCompare *ForkCompare
+	// ForkOwnCommits lists a fork's own branch when its parent cannot be read; nil otherwise.
+	ForkOwnCommits *ForkOwnCommits
+}
+
+// ForkOwnCommits counts only commits of the fork's merged pull requests: a commit counts when one of
+// its pull requests merged into Branch of this repository from this repository or from an owner other
+// than ParentOwner. Direct pushes and commits pulled from the parent do not count.
+type ForkOwnCommits struct {
+	ParentOwner string
+	Branch      string
 }
 
 // ForkCompare is a cross-network compare basehead: Base "parentOwner:parentBranch", Head "forkOwner:forkBranch".
@@ -84,6 +94,8 @@ type ContributionPage struct {
 	CommitDetails   []ContributionCommitDetail
 	CompletedScopes []string
 	CompletedKinds  []string
+	// ResetCommits drops the commits staged so far, before this page's facts are staged.
+	ResetCommits bool
 	// KeptScopes are sources this pass could not read; their published facts stay and their own source retries them.
 	KeptScopes []string
 	// RevalidateScopes are stored sources the pass could not find; each is confirmed by its own read.

@@ -27,7 +27,7 @@ func LoadRepositoryCollection(ctx context.Context, tx pgx.Tx, key RepositoryColl
 		ActivitySince: row.ActivitySince, HistoryFloor: row.HistoryFloor}
 	progress.Cursor = models.ContributionCursor{Phase: row.Phase, Next: row.NextUrl, ItemID: row.ItemID,
 		NestedStep: row.NestedStep, NestedURL: row.NestedUrl, NestedState: row.NestedState}
-	forkFacts{compare: row.ForkCompare, parent: row.ParentFullName, parentBranch: row.ParentDefaultBranch,
+	forkFacts{compare: row.ForkCompare, own: row.ForkOwnCommits, parent: row.ParentFullName, parentBranch: row.ParentDefaultBranch,
 		branch: row.DefaultBranch, ownerKey: row.OwnerKey}.apply(&progress.Window)
 	return row.Name, row.FullName, progress, err
 }

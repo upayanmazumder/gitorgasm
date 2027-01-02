@@ -171,8 +171,9 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 	}
 	var delta tenancy.RepositorySyncDelta
 	checks := newMoveChecks(attempt)
+	lookups := newParentLookups(started)
 	complete, err := w.GitHub.ListInstallationRepositories(ctx, id, func(page []models.Repository) error {
-		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, checks, page)
+		return w.persistPage(ctx, conn, id, client, started, &seen, &delta, checks, lookups, page)
 	})
 	var keep []int64
 	if err == nil {
@@ -180,13 +181,16 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 			// GitHub can count repositories it does not list; confirmRemovals keeps only those the lookup still reports.
 			w.log().WarnContext(ctx, "repository list shorter than its total", "installation_id", id, "listed", seen)
 		}
-		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta, checks)
+		keep, err = w.confirmRemovals(ctx, conn, id, client, started, attempt, &seen, &delta, checks, lookups)
+	}
+	if err == nil {
+		err = w.recheckForkParents(ctx, conn, id, client, lookups)
 	}
 	if err != nil {
 		code = execution.GitHubFailureCode(err)
 		return execution.RetryDecision(err)
 	}
-	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen, keep)
+	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen, keep, lookups.deferred)
 	finished = result == nil
 	return result
 }
@@ -197,10 +201,14 @@ func (w *Worker) recheckAfterRun(ctx context.Context, tx pgx.Tx, id int64) error
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	if w.Now != nil {
-		now = w.Now()
-	}
-	_, err = client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, &river.InsertOpts{ScheduledAt: now.Add(time.Minute)})
+	_, err = client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, &river.InsertOpts{ScheduledAt: w.clock().Add(time.Minute)})
 	return err
+}
+
+// clock returns the current time, from Now when it is set.
+func (w *Worker) clock() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
 }

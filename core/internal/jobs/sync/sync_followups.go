@@ -19,7 +19,9 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
-func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, delta tenancy.RepositorySyncDelta, seen int, keep []int64) error {
+// enqueueFollowups ends a pass that listed every repository. With deferredParents some forks still have no stored
+// parent, and a collection would count them as if they were no fork, so the next sync looks them up and queues it.
+func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, delta tenancy.RepositorySyncDelta, seen int, keep []int64, deferredParents bool) error {
 	return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		tombstoneDelta, err := tenancy.TombstoneUnseenRepositoriesWithDelta(ctx, tx, id, started, keep)
 		if err != nil {
@@ -49,27 +51,13 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 				return err
 			}
 		}
-		full := queue.IngestContributions{InstallationID: id}
-		queued, err := contributions.LockQueuedIngestionJob(ctx, tx, id, full.Kind(), queue.GitHub)
+		if deferredParents {
+			err = tenancy.EnqueueFollowUpSync(ctx, tx, client, id, w.clock().Add(parentLookupDelay))
+		} else {
+			err = enqueueCollection(ctx, tx, client, id, started)
+		}
 		if err != nil {
 			return err
-		}
-		if !queued {
-			// A full pass starts no sooner than store.SyncGap after the last one. Hold it until that time,
-			// whatever the wait: a prior collection that ran late leaves a valid refresh far from it, and
-			// a pass dropped here would not come back. The ingest worker applies the same gate, so an
-			// early pass would only do nothing. Queued passes coalesce, so repeated syncs add no more.
-			last, err := contributions.LastFullCollection(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			var opts *river.InsertOpts
-			if contributions.CollectionWait(last, started) > 0 {
-				opts = &river.InsertOpts{ScheduledAt: last.WindowEnd.Add(store.SyncGap)}
-			}
-			if _, err := client.InsertTx(ctx, tx, full, opts); err != nil {
-				return err
-			}
 		}
 		if err := people.EnqueueSync(ctx, tx, client, id); err != nil {
 			return err
@@ -91,4 +79,27 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 		// Webhooks record dirtiness and wake the drain independently in their own transaction.
 		return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 	})
+}
+
+// enqueueCollection queues the installation's full collection unless one is already queued.
+func enqueueCollection(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, started time.Time) error {
+	full := queue.IngestContributions{InstallationID: id}
+	queued, err := contributions.LockQueuedIngestionJob(ctx, tx, id, full.Kind(), queue.GitHub)
+	if err != nil || queued {
+		return err
+	}
+	// A full pass starts no sooner than store.SyncGap after the last one. Hold it until that time,
+	// whatever the wait: a prior collection that ran late leaves a valid refresh far from it, and
+	// a pass dropped here would not come back. The ingest worker applies the same gate, so an
+	// early pass would only do nothing. Queued passes coalesce, so repeated syncs add no more.
+	last, err := contributions.LastFullCollection(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	var opts *river.InsertOpts
+	if contributions.CollectionWait(last, started) > 0 {
+		opts = &river.InsertOpts{ScheduledAt: last.WindowEnd.Add(store.SyncGap)}
+	}
+	_, err = client.InsertTx(ctx, tx, full, opts)
+	return err
 }
