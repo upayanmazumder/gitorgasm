@@ -51,7 +51,7 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 		return w.fail(ctx, conn, source, "unverified_redirect", false)
 	}
 	if _, ok := errors.AsType[*githubcontributions.RedirectTargetUnavailableError](err); ok {
-		// Not proof that the issue is gone: keep its facts and retry on the normal backoff.
+		// Not proof that the issue is gone: keep its facts; the source is parked and read weekly after 14 failures.
 		return w.fail(ctx, conn, source, "redirect_target_unavailable", false)
 	}
 	if _, ok := errors.AsType[*githubcontributions.RepositoryReassignedError](err); ok {
