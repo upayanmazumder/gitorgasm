@@ -67,6 +67,11 @@ func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installatio
 	if err != nil || len(repositories) == 0 {
 		return 0, err
 	}
+	// Quarantined rows are acknowledged before unseen comments are marked, so an unseen one gets a fresh row and its own read.
+	if err := queries.AcknowledgeCoveredQuarantinedSources(ctx, tx, contributionsdb.AcknowledgeCoveredQuarantinedSourcesParams{
+		RunID: runID, InstallationID: installationID, RepositoryIds: repositories}); err != nil {
+		return 0, err
+	}
 	retired, err := queries.LockRetiredCommentSources(ctx, tx, contributionsdb.LockRetiredCommentSourcesParams{
 		RunID: runID, InstallationID: installationID, RepositoryIds: repositories})
 	if err != nil {
@@ -105,10 +110,6 @@ func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installatio
 	}
 	if err := queries.MarkRepositoriesPublished(ctx, tx, contributionsdb.MarkRepositoriesPublishedParams{
 		RunID: runID, RepositoryIds: repositories}); err != nil {
-		return 0, err
-	}
-	if err := queries.AcknowledgeCoveredQuarantinedSources(ctx, tx, contributionsdb.AcknowledgeCoveredQuarantinedSourcesParams{
-		RunID: runID, InstallationID: installationID, RepositoryIds: repositories}); err != nil {
 		return 0, err
 	}
 	err = queries.DeleteStagedRepositories(ctx, tx, contributionsdb.DeleteStagedRepositoriesParams{RunID: runID, RepositoryIds: repositories})

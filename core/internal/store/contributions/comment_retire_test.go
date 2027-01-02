@@ -226,3 +226,20 @@ func waitForLockWait(t *testing.T, f fixture, done chan error) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// A quarantined comment that a complete scan did not return is not acknowledged without its own read:
+// the pass acknowledges the quarantine first and then marks the comment as a new, runnable row.
+func TestQuarantinedUnseenCommentGetsItsOwnRead(t *testing.T) {
+	f := seedComments(t)
+	f.exec(t, `UPDATE contribution_dirty_sources SET attempts = 1, last_attempt_at = clock_timestamp(),
+		last_error_code = 'invalid_object', quarantined_at = clock_timestamp() WHERE source_scope = 'comment:1'`)
+	f.startCommentPass(t, sourceTime.Add(3*time.Hour)).finish(t, "comment:2")
+	var quarantined bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT quarantined_at IS NOT NULL FROM contribution_dirty_sources
+		WHERE source_scope = 'comment:1'`).Scan(&quarantined); err != nil || quarantined {
+		t.Fatalf("quarantined = %t (%v); want a runnable row that reads the comment", quarantined, err)
+	}
+	if got := f.ids(t); !slices.Equal(got, []string{"101:comment:1", "101:comment:2"}) {
+		t.Fatalf("events = %v, want the comment kept until its read", got)
+	}
+}
