@@ -35,6 +35,15 @@ type ContributionPull struct {
 	MergedAt  *time.Time        `json:"merged_at"`
 	MergedBy  *ContributionUser `json:"merged_by"`
 	State     string            `json:"state"`
+	// Base names the repository that a pulls/get answer belongs to, by its stable ID.
+	Base *ContributionPullBase `json:"base,omitempty"`
+}
+
+// ContributionPullBase keeps only the stable ID of a pull request's base repository.
+type ContributionPullBase struct {
+	Repo *struct {
+		ID int64 `json:"id"`
+	} `json:"repo"`
 }
 
 // ContributionReview decodes pulls/list-reviews.
@@ -78,4 +87,7 @@ type ContributionComment struct {
 	User      *ContributionUser `json:"user"`
 	CreatedAt time.Time         `json:"created_at"`
 	UpdatedAt time.Time         `json:"updated_at"`
+	// IssueURL and PullRequestURL name the object the comment belongs to, after a transfer too.
+	IssueURL       string `json:"issue_url"`
+	PullRequestURL string `json:"pull_request_url"`
 }

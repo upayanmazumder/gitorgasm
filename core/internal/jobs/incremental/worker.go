@@ -3,6 +3,7 @@ package incremental
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,7 @@ type Worker struct {
 	Pool   *pgxpool.Pool
 	GitHub *github.Client
 	Now    func() time.Time
+	Log    *slog.Logger // optional
 }
 
 const attemptBudget = 40 * time.Minute
@@ -35,16 +37,33 @@ func (w *Worker) Timeout(*river.Job[queue.IngestIncremental]) time.Duration {
 func (w *Worker) Work(ctx context.Context, job *river.Job[queue.IngestIncremental]) error {
 	id := job.Args.InstallationID
 	last := job.JobRow != nil && job.Attempt >= job.MaxAttempts
-	return execution.WithSessionLock(ctx, w.Pool, ingest.LockKey, id, func(conn *pgxpool.Conn) error {
+	var self int64
+	if job.JobRow != nil {
+		self = job.ID
+	}
+	handOff := func(conn *pgxpool.Conn, by time.Time) error {
+		client, err := execution.InsertClient(ctx, w.Pool)
+		if err != nil {
+			return err
+		}
+		return execution.IncrementalRetry(ctx, conn, client, id, self, by)
+	}
+	return execution.WithSessionLockOrHandOff(ctx, w.Pool, ingest.LockKey, id, handOff, func(conn *pgxpool.Conn) error {
 		err := w.ingest(ctx, conn, id, last)
+		if err == nil {
+			// The drain finished, so a failure that an earlier drain recorded no longer holds.
+			return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+				return contributions.ClearIncrementalFailure(ctx, tx, id)
+			})
+		}
 		var snooze *river.JobSnoozeError
-		if err == nil || errors.As(err, &snooze) || ctx.Err() != nil {
+		if errors.As(err, &snooze) || ctx.Err() != nil {
 			return err
 		}
 		failureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if ferr := execution.WithWorkerConn(failureCtx, conn, id, func(tx pgx.Tx) error {
-			return contributions.RecordIngestionFailure(failureCtx, tx, id, execution.GitHubFailureCode(err))
+			return contributions.RecordIncrementalFailure(failureCtx, tx, id, execution.GitHubFailureCode(err))
 		}); ferr != nil {
 			return errors.Join(err, ferr)
 		}
@@ -91,15 +110,21 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last 
 			return river.JobSnooze(time.Second)
 		}
 		var source *contributions.DirtySource
+		claimedAt := w.Now().UTC()
 		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 			var err error
-			source, err = contributions.ClaimDirtySource(ctx, tx, id, w.Now().UTC())
+			source, err = contributions.ClaimDirtySource(ctx, tx, id, claimedAt)
 			return err
 		}); err != nil {
 			return err
 		}
 		if source == nil {
-			return w.wakeForRetry(ctx, conn, id)
+			return w.wakeForRetry(ctx, conn, id, claimedAt)
+		}
+		if source.HintLead > 0 && w.Log != nil {
+			// Logged once per claimed revision: the source is collected now rather than woken again.
+			w.Log.WarnContext(ctx, "contribution hint is far ahead of the worker clock", "installation_id", id,
+				"repository_id", source.RepositoryID, "lead", source.HintLead.String())
 		}
 		retire, err := w.collectSource(ctx, conn, source, deadline)
 		if err != nil {
@@ -112,10 +137,14 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last 
 			var generation int64
 			var err error
 			published := true
-			if retire {
+			if retire != nil {
 				generation, published, err = contributions.RetireDirtySource(ctx, tx, source)
 			} else {
 				generation, err = contributions.PublishDirtySource(ctx, tx, source)
+			}
+			if err == nil && retire != nil && retire.destinationScope != "" {
+				// The transferred issue's new source is queued with the retirement, so a crash cannot lose it.
+				err = w.queueDestination(ctx, client, tx, id, retire)
 			}
 			if err != nil || !published {
 				return err

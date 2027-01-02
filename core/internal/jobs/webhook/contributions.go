@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
-	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
@@ -90,6 +90,5 @@ func (w *Worker) dirtyContribution(ctx context.Context, tx pgx.Tx, client *river
 	} else if err != nil {
 		return err
 	}
-	_, err = client.InsertTx(ctx, tx, queue.IngestIncremental{InstallationID: p.Installation.ID}, nil)
-	return err
+	return execution.EnsureIncrementalWake(ctx, tx, client, p.Installation.ID, time.Time{})
 }

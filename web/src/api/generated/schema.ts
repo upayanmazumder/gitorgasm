@@ -168,6 +168,7 @@ export interface paths {
                     content?: never;
                 };
                 400: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 502: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
@@ -253,6 +254,7 @@ export interface paths {
                     content?: never;
                 };
                 403: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -289,6 +291,8 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -329,6 +333,8 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -393,6 +399,8 @@ export interface paths {
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -437,6 +445,7 @@ export interface paths {
                 };
                 401: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 502: components["responses"]["Error"];
                 /** @description GitHub unavailable, unconfigured or rate limited */
                 503: {
@@ -495,6 +504,8 @@ export interface paths {
                 };
                 401: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -537,6 +548,8 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -608,6 +621,7 @@ export interface paths {
                 401: components["responses"]["Error"];
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -634,15 +648,18 @@ export interface paths {
          * @description A named period without `as_of` resolves against the generation's `data_as_of`,
          *     not the last whole-organization coverage time. Active preset rules apply only
          *     when explicit rules are absent; preset periods/filters do not become global.
-         *     Results are cached per generation and effective query. 503 `scores_pending`
-         *     means the latest default generation is not ready; 503 `scores_busy` means the
+         *     Results are cached per generation and effective query. While the latest generation
+         *     is not ready, the last final result of the same query is returned with `stale: true`
+         *     and its own `period`; without one, 503 `scores_pending`. 503 `scores_busy` means the
          *     bounded scorer is busy. Concurrent input publication returns 409 `scores_changed`;
          *     retry against the new generation. The query string selects the returned board
          *     page; `q` filters the snapshot's rows, unlike `filter.search`, which filters
          *     signals before scoring. The teams board and `totals.teams` omit secret teams unless the
          *     caller is a member of the team or an organization owner. 429 `score_rate_limited` with
          *     `Retry-After` means this user or organization spent its allowance of new calculations;
-         *     a cached result is never charged.
+         *     a cached result is never charged. The body must be one `application/json` object
+         *     (415 otherwise) of at most 16 KiB (413 `request_too_large` otherwise); the same holds
+         *     for scores/export and saving a preset.
          */
         post: {
             parameters: {
@@ -686,7 +703,10 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
                 429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -708,8 +728,11 @@ export interface paths {
         put?: never;
         /**
          * Export every row of a validated score query as CSV
-         * @description Uses the same snapshot, readiness, active rules, timeouts and generation guard
-         *     as scores/query. Text formula prefixes are neutralized; numeric scores are not.
+         * @description Uses the same snapshot, active rules, timeouts and generation guard as scores/query,
+         *     but exports only a current snapshot: while scores are pending or a generation is
+         *     replaced it returns 503 `scores_pending` or 409 `scores_changed` and never falls back
+         *     to the last result that scores/query may return with `stale: true`.
+         *     Text formula prefixes are neutralized; numeric scores are not.
          *     Category columns are breakdown points, not event counts. No silent row cap.
          *     The teams board omits secret teams unless the caller is a member of the team or an organization owner.
          *     429 `score_rate_limited` with `Retry-After` means this user or organization spent its allowance
@@ -751,8 +774,8 @@ export interface paths {
         };
         /**
          * Find all-time contributors by login, busiest first
-         * @description Optional q is a non-empty, trimmed case-insensitive literal substring of any login the contributor
-         *     used, at most 100 Unicode characters without controls. Returns at most 20 contributors,
+         * @description Optional q is a trimmed case-insensitive literal substring of any login the contributor
+         *     used, at most 100 Unicode characters without controls. A q of only spaces is the same as no q. Returns at most 20 contributors,
          *     ordered by recorded events, then GitHub ID.
          */
         get: operations["searchContributors"];
@@ -839,6 +862,8 @@ export interface paths {
                 401: components["responses"]["Error"];
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -860,10 +885,13 @@ export interface paths {
         get?: never;
         /**
          * Save scoring options as a current live organization owner (at most 50 presets).
-         * @description Requires the exact session's live owner authorization and App Members write permission.
+         * @description Requires the exact session's live organization owner membership; the App's Members
+         *     permission is not needed.
          *     The name is trimmed. A named period is stored without `as_of`. Active rules apply to
          *     the last-30-days background scores and custom requests without explicit rules; saved period
          *     and filter remain view options. Editing active rules queues scoring atomically.
+         *     503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
          */
         put: {
             parameters: {
@@ -895,12 +923,19 @@ export interface paths {
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
         post?: never;
-        /** Remove inactive saved scoring options as a current live organization owner. */
+        /**
+         * Remove inactive saved scoring options as a current live organization owner.
+         * @description 503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -933,6 +968,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -953,10 +989,12 @@ export interface paths {
         /**
          * Activate a scoring preset as a current live organization owner.
          * @description Resolves the current tenant grant before GitHub authorization. Requires the exact
-         *     session's live owner membership and App Members write permission. Missing presets
+         *     session's live owner membership; the App's Members permission is not needed. Missing presets
          *     return preset_not_found. Validates the saved ScoreQuery with the scoring engine.
          *     Only rules change global scores; period and filter stay saved view options. Repeating
          *     activation of the active preset does not advance the generation or enqueue scoring.
+         *     503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+         *     scoring input is in progress; retry after the advised delay.
          */
         put: {
             parameters: {
@@ -983,6 +1021,7 @@ export interface paths {
                 401: components["responses"]["Error"];
                 403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1296,7 +1335,8 @@ export interface paths {
         };
         /**
          * Read owner-only tenant audit history with exact-action filtering
-         * @description Pages are ordered newest first and scoped to the actor, installation and exact action.
+         * @description Pages are ordered newest first and cover every actor's events of this installation,
+         *     optionally narrowed to one exact action. The caller's own receipts are the operations route.
          *     Historical null-tenant rows are not guessed into an organization. Metadata
          *     contains safe outcome facts, never administration usernames, payloads or tokens.
          */
@@ -1351,7 +1391,11 @@ export interface paths {
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
                 413: components["responses"]["Error"];
-                /** @description Both intake slots are busy (`busy`; GitHub redelivers) or the GitHub App is not configured. */
+                500: components["responses"]["Error"];
+                /**
+                 * @description Both intake slots are busy (`busy`) or the GitHub App is not configured. GitHub does not
+                 *     redeliver a failed delivery by itself; periodic reconciliation picks up the missed change.
+                 */
                 503: {
                     headers: {
                         [name: string]: unknown;
@@ -1412,6 +1456,7 @@ export interface paths {
                     content?: never;
                 };
                 400: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1480,6 +1525,7 @@ export interface paths {
                 403: components["responses"]["Error"];
                 409: components["responses"]["Error"];
                 429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1533,6 +1579,7 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1602,6 +1649,7 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1673,6 +1721,7 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1723,8 +1772,17 @@ export interface paths {
                         "application/json": components["schemas"]["NotificationPage"];
                     };
                 };
+                /** @description Not modified */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1766,7 +1824,10 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1803,6 +1864,9 @@ export interface paths {
                     content?: never;
                 };
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1838,7 +1902,16 @@ export interface paths {
                         "application/json": components["schemas"]["NotificationPreferences"];
                     };
                 };
+                /** @description Not modified */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1873,8 +1946,12 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -1912,6 +1989,7 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -1962,7 +2040,10 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -2005,6 +2086,11 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -2048,7 +2134,9 @@ export interface paths {
                     };
                 };
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 429: components["responses"]["Error"];
+                500: components["responses"]["Error"];
                 503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
@@ -2097,8 +2185,12 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
                 404: components["responses"]["Error"];
                 413: components["responses"]["Error"];
+                415: components["responses"]["Error"];
+                500: components["responses"]["Error"];
+                503: components["responses"]["Error"];
                 default: components["responses"]["Error"];
             };
         };
@@ -2534,6 +2626,21 @@ export interface components {
              */
             data_as_of: string | null;
             pending_work: boolean;
+            /**
+             * Format: int64
+             * @description Changed objects whose data could not be read and that wait for a new change on GitHub. While any remain, ingestion_failed is true and the data is incomplete.
+             */
+            quarantined_sources?: number;
+            /**
+             * Format: int64
+             * @description Changed objects that failed and wait for a later retry. They keep pending_work true.
+             */
+            deferred_sources?: number;
+            /**
+             * Format: date-time
+             * @description Earliest future retry of a deferred object in UTC, or null if none is waiting.
+             */
+            next_retry_at?: string | null;
         };
         InstallationAccess: {
             /** Format: int64 */
@@ -2626,7 +2733,8 @@ export interface components {
         InstallationProcessingStage: {
             /**
              * @description A queued stage can include a scheduled continuation. A retrying stage waits for
-             *     another attempt after a failure. A recovering stage has exceeded its attempt timeout
+             *     another attempt after a failure, including ingestion that waits only for failed
+             *     objects to be retried. A recovering stage has exceeded its attempt timeout
              *     and still awaits queue recovery. Complete means published data is available and no
              *     work for this stage remains outstanding.
              * @enum {string}
@@ -2653,6 +2761,21 @@ export interface components {
             /** Format: date-time */
             data_as_of: string | null;
             pending_work: boolean;
+            /**
+             * Format: int64
+             * @description Changed objects whose data could not be read and that wait for a new change on GitHub. While any remain, ingestion_failed is true and the data is incomplete.
+             */
+            quarantined_sources?: number;
+            /**
+             * Format: int64
+             * @description Changed objects that failed and wait for a later retry. They keep pending_work true.
+             */
+            deferred_sources?: number;
+            /**
+             * Format: date-time
+             * @description Earliest future retry of a deferred object in UTC, or null if none is waiting.
+             */
+            next_retry_at?: string | null;
             fresh: boolean;
             pending: boolean;
         };
@@ -2710,7 +2833,22 @@ export interface components {
             reports_enabled: boolean;
             /** Format: date-time */
             data_as_of: string | null;
-            report: components["schemas"]["PublicReportStatus"] | null;
+            /** @description The last public report request, or null when there is none. */
+            report: {
+                /** @enum {string} */
+                status: "queued" | "collecting" | "ready" | "failed";
+                /** @description Fixed code of the last failed run, for example organization_not_found, collection_failed or public_reports_disabled. */
+                error_code: string | null;
+                /** Format: date-time */
+                requested_at: string;
+                /** Format: date-time */
+                finished_at: string | null;
+                /**
+                 * Format: date-time
+                 * @description End of the window of the last successful run; data survives later failed runs and is null once older than 30 days.
+                 */
+                data_as_of: string | null;
+            } | null;
         };
         PublicOverview: {
             login: string;
@@ -2871,7 +3009,7 @@ export interface components {
             /** Format: int64 */
             id: number;
             category: components["schemas"]["NotificationCategory"];
-            /** @description Organization login, or null for a global category or an organization the caller can no longer access. */
+            /** @description Organization login, or null for a global category. Notifications of an organization the caller can no longer access are not listed, counted or markable. */
             organization: string | null;
             title: string;
             body: string;
@@ -3018,7 +3156,10 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            415: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3056,6 +3197,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -3084,6 +3227,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -3125,6 +3270,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -3162,6 +3309,8 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -3192,6 +3341,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3226,6 +3376,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
@@ -3259,6 +3410,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
@@ -3300,6 +3452,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3334,6 +3487,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3368,6 +3522,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3424,6 +3579,7 @@ export interface operations {
             415: components["responses"]["Error"];
             422: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             502: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
@@ -3455,6 +3611,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3480,6 +3637,8 @@ export interface operations {
             /** @description Existing terminal execution */
             200: {
                 headers: {
+                    /** @description Relative v2 execution receipt URL. */
+                    Location?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3503,6 +3662,7 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             429: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3536,6 +3696,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3566,6 +3727,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
             503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -3604,6 +3766,8 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

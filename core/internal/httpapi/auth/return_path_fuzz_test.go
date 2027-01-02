@@ -9,7 +9,7 @@ import (
 // FuzzValidReturnPath checks that an accepted path always resolves to the app origin and never into the API.
 func FuzzValidReturnPath(f *testing.F) {
 	for _, seed := range []string{"/organizations", "/organizations/acme?tab=scores", "//evil.test", `/\evil.test`,
-		"/api/v1/me", "https://evil.test", "/%2F%2Fevil.test", "/a@b", "", "/" + strings.Repeat("a", maxReturnPath)} {
+		"/api/v1/me", "/api", "/a/../api/v1", "/%2e%2e/api/", "/a%2F..%2Fapi", "https://evil.test", "/%2F%2Fevil.test", "/a@b", "", "/" + strings.Repeat("a", maxReturnPath)} {
 		f.Add(seed)
 	}
 	origin := &url.URL{Scheme: "https", Host: "app.example.test"}
@@ -21,11 +21,14 @@ func FuzzValidReturnPath(f *testing.F) {
 		if len(raw) > maxReturnPath {
 			t.Fatalf("accepted %d bytes", len(raw))
 		}
-		dest := origin.ResolveReference(&url.URL{Path: p.Path, RawQuery: p.RawQuery})
+		dest := origin.ResolveReference(p)
+		if dest.Path != p.Path {
+			t.Fatalf("%q validated %q but redirects to %q", raw, p.Path, dest.Path)
+		}
 		if dest.Scheme != origin.Scheme || dest.Host != origin.Host || dest.User != nil {
 			t.Fatalf("%q redirects to %s", raw, dest)
 		}
-		if strings.HasPrefix(dest.Path, "/api/") {
+		if dest.Path == "/api" || strings.HasPrefix(dest.Path, "/api/") {
 			t.Fatalf("%q redirects into the API: %s", raw, dest)
 		}
 		again, err := url.Parse(dest.String())

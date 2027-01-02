@@ -19,14 +19,19 @@ var ErrStaleGeneration = errors.New("scoring generation changed")
 const MaxQuerySnapshots = 200
 
 type ScoringState struct {
-	Generation        int64      `json:"generation"`
-	ScoredGeneration  int64      `json:"scored_generation"`
-	LastIngestedAt    *time.Time `json:"last_ingested_at"`
-	LastScoredAt      *time.Time `json:"last_scored_at"`
-	IngestionFailed   bool       `json:"ingestion_failed"`
-	InputVersion      int16      `json:"input_version"`
-	DataAsOf          *time.Time `json:"data_as_of"`
-	PendingWork       bool       `json:"pending_work"`
+	Generation       int64      `json:"generation"`
+	ScoredGeneration int64      `json:"scored_generation"`
+	LastIngestedAt   *time.Time `json:"last_ingested_at"`
+	LastScoredAt     *time.Time `json:"last_scored_at"`
+	IngestionFailed  bool       `json:"ingestion_failed"`
+	InputVersion     int16      `json:"input_version"`
+	DataAsOf         *time.Time `json:"data_as_of"`
+	PendingWork      bool       `json:"pending_work"`
+	// QuarantinedSources wait for a new delivery; their data is missing, which IngestionFailed reports.
+	QuarantinedSources int64 `json:"quarantined_sources"`
+	// DeferredSources back off after failures and keep PendingWork set until NextRetryAt.
+	DeferredSources   int64      `json:"deferred_sources"`
+	NextRetryAt       *time.Time `json:"next_retry_at"`
 	InputProvisional  bool       `json:"-"`
 	ProvisionalBucket *time.Time `json:"-"`
 }
@@ -51,12 +56,19 @@ func scoringState(row scoresdb.GetWorkerScoringStateRow, err error) (ScoringStat
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScoringState{}, store.ErrNotFound
 	}
-	return ScoringState{
+	out := ScoringState{
 		Generation: row.Generation, ScoredGeneration: row.ScoredGeneration,
 		LastIngestedAt: row.LastIngestedAt, LastScoredAt: row.LastScoredAt, IngestionFailed: row.IngestionFailed,
 		InputVersion: row.InputVersion, DataAsOf: row.DataAsOf, PendingWork: row.PendingWork,
+		QuarantinedSources: row.QuarantinedSources, DeferredSources: row.DeferredSources,
 		InputProvisional: row.InputProvisional, ProvisionalBucket: row.ProvisionalBucket,
-	}, err
+	}
+	// sqlc types a filtered aggregate timestamp as interface{}; pgx yields time.Time or nil.
+	if at, ok := row.NextRetryAt.(time.Time); ok {
+		at = at.UTC()
+		out.NextRetryAt = &at
+	}
+	return out, err
 }
 
 // QuerySnapshot names a custom result stored for a user request.

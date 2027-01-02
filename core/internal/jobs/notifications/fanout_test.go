@@ -376,10 +376,10 @@ func TestNewReleasesAnnouncesOnlyTheNewestOnFirstRunAndOldestFirstAfter(t *testi
 		}
 		return out
 	}
-	if got := tags(newReleases(all, false, time.Time{})); !slices.Equal(got, []string{"v4"}) {
+	if got := tags(newReleases(all, nil, false, time.Time{})); !slices.Equal(got, []string{"v4"}) {
 		t.Fatalf("first run = %v", got)
 	}
-	if got := tags(newReleases(all, true, *at(2))); !slices.Equal(got, []string{"v2", "v3", "v4"}) {
+	if got := tags(newReleases(all, map[string]bool{"release:v2": true, "release:v1": true}, true, *at(2))); !slices.Equal(got, []string{"v3", "v4"}) {
 		t.Fatalf("after v2 = %v", got)
 	}
 }
@@ -485,6 +485,10 @@ func TestPushOutcomeAppliesOnlyToTheRegistrationThatWasSent(t *testing.T) {
 	deliver("failed", func() {}, unavailable)
 	if got, _ := stored(); got.failures != 1 {
 		t.Fatalf("current failure not counted: %+v", got)
+	}
+	deliver("redirected", func() {}, push.ErrRedirected)
+	if got, _ := stored(); got.failures != 2 || got.sent {
+		t.Fatalf("redirect not counted as a failure: %+v", got)
 	}
 	deliver("sent", func() {}, nil)
 	if got, _ := stored(); got.failures != 0 || !got.sent {

@@ -1,7 +1,9 @@
 package identity
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,28 +33,43 @@ func (s *System) DeleteSession(ctx context.Context, hash []byte) error {
 }
 
 // RefreshGrants atomically bootstraps metadata and publishes upstream-verified grants.
+// It returns store.ErrNotFound and writes nothing when the session ended during the GitHub read.
 func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []byte, installations []models.Installation) error {
+	installations = byInstallationID(installations)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := store.BindUser(ctx, tx, userID); err != nil {
 			return err
 		}
+		if err := queries.LockUser(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := MarkGrantsVerified(ctx, tx, sessionHash); err != nil {
+			return err
+		}
 		ids := make([]int64, 0, len(installations))
 		for i := range installations {
-			if err := tenancy.UpsertInstallation(ctx, tx, &installations[i]); err != nil {
+			if err := tenancy.PublishGrantedInstallation(ctx, tx, &installations[i]); err != nil {
 				return err
 			}
 			ids = append(ids, installations[i].ID)
 		}
-		if err := tenancy.ReplaceUserInstallations(ctx, tx, userID, ids); err != nil {
-			return err
-		}
-		return MarkGrantsVerified(ctx, tx, sessionHash)
+		return tenancy.ReplaceUserInstallations(ctx, tx, userID, ids)
 	})
 }
 
+// byInstallationID returns a copy sorted by ID, so concurrent writers lock installations in one order.
+func byInstallationID(installations []models.Installation) []models.Installation {
+	sorted := slices.Clone(installations)
+	slices.SortFunc(sorted, func(a, b models.Installation) int { return cmp.Compare(a.ID, b.ID) })
+	return sorted
+}
+
 // PublishOAuth atomically publishes identity, grants, sealed session, audit, and sync jobs.
+// It retires the browser's previous session (previousHash, may be nil) when it belongs to the same user.
 // seal receives only the resolved user ID, never a privileged transaction.
-func (s *System) PublishOAuth(ctx context.Context, user *models.User, installations []models.Installation, requestID string, jobs *river.Client[pgx.Tx], seal func(int64) NewSession) error {
+// UpsertUser locks the user row first, as RefreshGrants and revocation do.
+func (s *System) PublishOAuth(ctx context.Context, user *models.User, installations []models.Installation, previousHash []byte, requestID string, jobs *river.Client[pgx.Tx], seal func(int64) NewSession) error {
+	installations = byInstallationID(installations)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		userID, err := UpsertUser(ctx, tx, user)
 		if err != nil {
@@ -60,7 +77,7 @@ func (s *System) PublishOAuth(ctx context.Context, user *models.User, installati
 		}
 		ids := make([]int64, 0, len(installations))
 		for i := range installations {
-			if err := tenancy.UpsertInstallation(ctx, tx, &installations[i]); err != nil {
+			if err := tenancy.PublishGrantedInstallation(ctx, tx, &installations[i]); err != nil {
 				return err
 			}
 			ids = append(ids, installations[i].ID)
@@ -73,11 +90,13 @@ func (s *System) PublishOAuth(ctx context.Context, user *models.User, installati
 		if err := CreateSession(ctx, tx, session); err != nil {
 			return err
 		}
-		for _, id := range ids {
-			if err := tenancy.SyncRequested(ctx, tx, id); err != nil {
+		if previousHash != nil {
+			if err := deleteUserSession(ctx, tx, previousHash, userID); err != nil {
 				return err
 			}
-			if _, err := jobs.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, nil); err != nil {
+		}
+		for _, id := range ids {
+			if _, _, err := tenancy.EnqueueSync(ctx, tx, jobs, queue.SyncInstallation{InstallationID: id}); err != nil {
 				return err
 			}
 		}

@@ -22,14 +22,72 @@ FROM installation
 ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
 	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
 
+-- name: PublishGrantedInstallation :exec
+-- A grant check is not authoritative for lifecycle: it keeps a tombstone and may only add or advance a suspension.
+WITH account AS (
+	INSERT INTO accounts (github_id, login, type, avatar_url)
+	VALUES (sqlc.arg(account_id)::bigint, sqlc.arg(login)::text, sqlc.arg(account_type)::text, sqlc.arg(avatar_url)::text)
+	ON CONFLICT (github_id) DO UPDATE
+	   SET login = EXCLUDED.login, type = EXCLUDED.type, avatar_url = EXCLUDED.avatar_url, updated_at = now()
+	RETURNING github_id
+), installation AS (
+	INSERT INTO installations (github_id, account_id, repository_selection, permissions, suspended_at, events)
+	SELECT sqlc.arg(installation_id)::bigint, account.github_id, sqlc.arg(repository_selection)::text,
+		sqlc.arg(permissions)::jsonb, sqlc.narg(suspended_at)::timestamptz, sqlc.arg(events)::jsonb FROM account
+	ON CONFLICT (github_id) DO UPDATE
+	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
+	       permissions = EXCLUDED.permissions, suspended_at = greatest(installations.suspended_at, EXCLUDED.suspended_at),
+	       events = EXCLUDED.events, updated_at = now()
+	RETURNING github_id
+)
+INSERT INTO scoring_presets (installation_id, name, query, is_active)
+SELECT installation.github_id, 'Default', '{}'::jsonb,
+	NOT EXISTS (SELECT 1 FROM scoring_presets p WHERE p.installation_id = installation.github_id AND p.is_active)
+FROM installation
+ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
+	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
+
+-- name: RefreshSyncedInstallation :exec
+-- A sync only lifts the removal and suspension it saw before its GitHub read; a newer one stays, and the later of two suspensions wins.
+WITH account AS (
+	INSERT INTO accounts (github_id, login, type, avatar_url)
+	VALUES (sqlc.arg(account_id)::bigint, sqlc.arg(login)::text, sqlc.arg(account_type)::text, sqlc.arg(avatar_url)::text)
+	ON CONFLICT (github_id) DO UPDATE
+	   SET login = EXCLUDED.login, type = EXCLUDED.type, avatar_url = EXCLUDED.avatar_url, updated_at = now()
+	RETURNING github_id
+), installation AS (
+	INSERT INTO installations (github_id, account_id, repository_selection, permissions, suspended_at, events)
+	SELECT sqlc.arg(installation_id)::bigint, account.github_id, sqlc.arg(repository_selection)::text,
+		sqlc.arg(permissions)::jsonb, sqlc.narg(suspended_at)::timestamptz, sqlc.arg(events)::jsonb FROM account
+	ON CONFLICT (github_id) DO UPDATE
+	   SET account_id = EXCLUDED.account_id, repository_selection = EXCLUDED.repository_selection,
+	       permissions = EXCLUDED.permissions, events = EXCLUDED.events, updated_at = now(),
+	       suspended_at = CASE WHEN installations.suspended_at IS NOT DISTINCT FROM sqlc.narg(seen_suspended_at)::timestamptz
+	           THEN EXCLUDED.suspended_at ELSE greatest(installations.suspended_at, EXCLUDED.suspended_at) END,
+	       deleted_at = CASE WHEN installations.deleted_at IS NOT DISTINCT FROM sqlc.narg(seen_deleted_at)::timestamptz
+	           THEN NULL ELSE installations.deleted_at END
+	RETURNING github_id
+)
+INSERT INTO scoring_presets (installation_id, name, query, is_active)
+SELECT installation.github_id, 'Default', '{}'::jsonb,
+	NOT EXISTS (SELECT 1 FROM scoring_presets p WHERE p.installation_id = installation.github_id AND p.is_active)
+FROM installation
+ON CONFLICT (installation_id, name) DO UPDATE SET is_active = true
+	WHERE NOT scoring_presets.is_active AND EXCLUDED.is_active;
+
+-- name: GetInstallationRestriction :one
+SELECT deleted_at, suspended_at FROM installations WHERE github_id = sqlc.arg(installation_id)::bigint;
+
 -- name: DeleteStaleUserInstallations :exec
 DELETE FROM user_installations
 WHERE user_id = sqlc.arg(user_id)::bigint
 AND NOT (installation_id = ANY(coalesce(sqlc.arg(installation_ids)::bigint[], '{}'::bigint[])));
 
 -- name: UpsertUserInstallations :exec
+-- A removed installation gets no new grant.
 INSERT INTO user_installations (user_id, installation_id)
-SELECT sqlc.arg(user_id)::bigint, unnest(sqlc.arg(installation_ids)::bigint[])
+SELECT sqlc.arg(user_id)::bigint, ids.id FROM unnest(sqlc.arg(installation_ids)::bigint[]) AS ids(id)
+WHERE NOT EXISTS (SELECT FROM installations i WHERE i.github_id = ids.id AND i.deleted_at IS NOT NULL)
 ON CONFLICT (user_id, installation_id) DO UPDATE SET verified_at = now();
 
 -- name: ListUserOrganizations :many
@@ -56,7 +114,7 @@ FROM accounts a
 JOIN installations i ON i.account_id = a.github_id AND i.deleted_at IS NULL
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
 WHERE lower(a.login) = lower(sqlc.arg(login)::text)
-ORDER BY a.updated_at DESC
+ORDER BY a.updated_at DESC, i.github_id DESC
 LIMIT 1;
 
 -- name: GetInstallationLogin :one
@@ -80,9 +138,12 @@ WHERE i.github_id = sqlc.arg(installation_id)::bigint;
 SELECT i.github_id, a.login FROM accounts a JOIN installations i ON i.account_id = a.github_id
 WHERE lower(a.login) = lower(sqlc.arg(login)::text) AND a.type = 'Organization'
 	AND i.deleted_at IS NULL AND i.suspended_at IS NULL
-ORDER BY i.github_id DESC LIMIT 1;
+ORDER BY a.updated_at DESC, i.github_id DESC LIMIT 1;
 
 -- name: SuspendInstallation :exec
 -- A suspension webhook only narrows access: it never clears deleted_at, and a sync re-reads GitHub for the rest.
-UPDATE installations SET suspended_at = coalesce(suspended_at, sqlc.arg(suspended_at)::timestamptz), updated_at = now()
+UPDATE installations SET suspended_at = greatest(suspended_at, sqlc.arg(suspended_at)::timestamptz), updated_at = now()
 WHERE github_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL;
+
+-- name: GetInstallationAccount :one
+SELECT account_id FROM installations WHERE github_id = sqlc.arg(installation_id)::bigint;

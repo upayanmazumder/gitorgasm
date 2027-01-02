@@ -23,6 +23,9 @@ type nestedState struct {
 	Merged         bool                             `json:"merged,omitempty"`
 	RefreshCommits bool                             `json:"refresh_commits,omitempty"`
 	CommitRefresh  bool                             `json:"commit_refresh,omitempty"`
+	// IssueInventory marks the issue phase's complete listing; UnseenIssues are the stored issues it has not listed yet.
+	IssueInventory bool    `json:"issue_inventory,omitempty"`
+	UnseenIssues   []int64 `json:"unseen_issues,omitempty"`
 }
 
 // Parent snapshots prevent page movement or deletion from stranding a nested cursor.
@@ -75,6 +78,16 @@ func (p *contributionPass) checkpoint(events []models.Contribution, details []mo
 	return p.emit(models.ContributionPage{Events: events, Next: p.cursor, CommitDetails: details, CompletedScopes: scopes, CompletedKinds: kinds})
 }
 
+// emitKept checkpoints a scope whose published facts a full-history replacement must keep.
+func (p *contributionPass) emitKept(scope string) error {
+	state, err := json.Marshal(p.state)
+	if err != nil {
+		return err
+	}
+	p.cursor.NestedState = state
+	return p.emit(models.ContributionPage{Next: p.cursor, KeptScopes: []string{scope}})
+}
+
 func (p *contributionPass) resetItem() {
 	p.state = nestedState{Parent: p.state.Parent, RefreshCommits: p.state.RefreshCommits, CommitRefresh: p.state.CommitRefresh}
 	p.cursor.NestedStep = ""
@@ -92,7 +105,11 @@ func sinceParam(at time.Time) string {
 	return at.UTC().Truncate(time.Second).Add(-time.Second).Format(time.RFC3339)
 }
 
+// hasStatus matches one answer of one operation; an answer whose budget could not be recorded stays a budget failure.
 func hasStatus(err error, status int, operation string) bool {
+	if _, ok := errors.AsType[*github.BudgetError](err); ok {
+		return false
+	}
 	var apiErr *github.APIError
 	return errors.As(err, &apiErr) && apiErr.Status == status && apiErr.Operation == operation
 }

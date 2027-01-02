@@ -13,7 +13,7 @@ pub enum ScoringError {
     /// A score total overflowed to infinity or NaN.
     #[error("a score total is not a finite number")]
     NonFiniteTotal,
-    /// A ruleset value is outside its supported nonnegative range.
+    /// A ruleset value is negative, or large enough that one signal could exceed the supported points.
     #[error("invalid ruleset field {0}")]
     InvalidRule(&'static str),
     /// The requested period has no positive duration or lies outside supported dates.

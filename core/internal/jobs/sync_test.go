@@ -57,6 +57,7 @@ func TestSyncMirrorsRepositoriesAndTombstonesRemoved(t *testing.T) {
 	}
 
 	// A second run is idempotent and reuses the cached installation token.
+	mints := f.tokenMints.Load()
 	if err := work(t, w); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
@@ -66,8 +67,8 @@ func TestSyncMirrorsRepositoriesAndTombstonesRemoved(t *testing.T) {
 	if got := notifyJobs(t, pool, "org_repositories_changed"); len(got) != 1 {
 		t.Fatalf("an unchanged pass notified again: %v", got)
 	}
-	if n := f.tokenMints.Load(); n != 1 {
-		t.Fatalf("token mints = %d, want 1", n)
+	if n := f.tokenMints.Load(); n != mints {
+		t.Fatalf("token mints = %d, want the cached %d", n, mints)
 	}
 }
 
@@ -330,7 +331,7 @@ func TestSyncTransfersRepositoryAcrossTenantsUnderRLS(t *testing.T) {
 			transferErr <- store.WithWorker(ctx, worker, 20, func(tx pgx.Tx) error {
 				_, err := tenancy.SyncRepositoriesPage(ctx, tx, 20, []models.Repository{{
 					ID: 500, Name: "moved", FullName: "target/moved", Owner: models.Owner{ID: 200},
-				}}, time.Now().UTC())
+				}}, time.Now().UTC(), []tenancy.HeldRepository{{RepositoryID: 500, Holder: 10}})
 				return err
 			})
 		}()
@@ -425,5 +426,141 @@ func TestSyncBooksProvisionalScoreAfterFinishedBucket(t *testing.T) {
 	}
 	if generation != 3 || !stored.After(finished) || pending != 1 {
 		t.Fatalf("changed generation %d has no provisional score waiting: bucket=%s pending=%d", generation, stored, pending)
+	}
+}
+
+// An uninstall recorded while the sync's installation read is in flight outlives the read.
+func TestSyncKeepsRemovalRecordedDuringRead(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	revocations := webhooks.NewSystem(testdb.System(t, pool))
+	f.duringRead = func() {
+		if err := revocations.RevokeInstallation(t.Context(), instID); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: revocations, GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var deleted bool
+	if err := pool.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM installations WHERE github_id = $1`, instID).Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted || f.repositoryLists.Load() != 0 {
+		t.Fatalf("deleted=%v repository lists=%d, want the removal kept and no listing", deleted, f.repositoryLists.Load())
+	}
+}
+
+// A suspension recorded while the sync's installation read is in flight outlives the read.
+func TestSyncKeepsSuspensionRecordedDuringRead(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	f.duringRead = func() {
+		if err := tenancy.SuspendInstallation(t.Context(), pool, instID, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var suspended bool
+	if err := pool.QueryRow(t.Context(), `SELECT suspended_at IS NOT NULL FROM installations WHERE github_id = $1`, instID).Scan(&suspended); err != nil {
+		t.Fatal(err)
+	}
+	if !suspended || f.repositoryLists.Load() != 0 {
+		t.Fatalf("suspended=%v repository lists=%d, want the suspension kept and no listing", suspended, f.repositoryLists.Load())
+	}
+}
+
+// A removal and suspension recorded before the read are lifted when GitHub shows the installation live.
+func TestSyncLiftsRestrictionSeenBeforeRead(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	if _, err := pool.Exec(t.Context(), `UPDATE installations SET deleted_at = now() - interval '1 hour',
+		suspended_at = now() - interval '1 hour' WHERE github_id = $1`, instID); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var restricted bool
+	if err := pool.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL OR suspended_at IS NOT NULL FROM installations WHERE github_id = $1`, instID).Scan(&restricted); err != nil {
+		t.Fatal(err)
+	}
+	if restricted || f.repositoryLists.Load() == 0 {
+		t.Fatalf("restricted=%v repository lists=%d, want the installation live and listed", restricted, f.repositoryLists.Load())
+	}
+}
+
+// A newer suspension recorded during the read outlives a sync that started from an older one.
+func TestSyncKeepsNewerSuspensionRecordedDuringRead(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	first := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+	second := first.Add(30 * time.Minute)
+	// The first suspension stays recorded: the unsuspend webhook that follows only enqueues this sync.
+	if err := tenancy.SuspendInstallation(t.Context(), pool, instID, first); err != nil {
+		t.Fatal(err)
+	}
+	f.duringRead = func() {
+		if err := tenancy.SuspendInstallation(t.Context(), pool, instID, second); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var suspendedAt *time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT suspended_at FROM installations WHERE github_id = $1`, instID).Scan(&suspendedAt); err != nil {
+		t.Fatal(err)
+	}
+	if suspendedAt == nil || !suspendedAt.Equal(second) || f.repositoryLists.Load() != 0 {
+		t.Fatalf("suspended_at=%v repository lists=%d, want %v kept and no listing", suspendedAt, f.repositoryLists.Load(), second)
+	}
+}
+
+// A suspension records the newest time it is given and never moves back to an older one.
+func TestSuspendInstallationKeepsNewestTime(t *testing.T) {
+	pool, _ := setup(t, &fakeGitHub{})
+	seedStale(t, pool)
+	first := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+	for _, at := range []time.Time{first, first.Add(time.Minute), first} {
+		if err := tenancy.SuspendInstallation(t.Context(), pool, instID, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var suspendedAt time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT suspended_at FROM installations WHERE github_id = $1`, instID).Scan(&suspendedAt); err != nil {
+		t.Fatal(err)
+	}
+	if !suspendedAt.Equal(first.Add(time.Minute)) {
+		t.Fatalf("suspended_at=%v, want %v", suspendedAt, first.Add(time.Minute))
+	}
+}
+
+// When a suspension recorded during the read is kept over GitHub's live answer, a later pass re-reads it.
+func TestSyncSchedulesRecheckAfterKeepingSuspension(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	f.duringRead = func() {
+		if err := tenancy.SuspendInstallation(t.Context(), pool, instID, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var scheduled bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM river_job WHERE kind = 'sync_installation'
+		AND (args->>'installation_id')::bigint = $1 AND state = 'scheduled' AND scheduled_at > now())`, instID).Scan(&scheduled); err != nil {
+		t.Fatal(err)
+	}
+	if !scheduled {
+		t.Fatal("no later sync was scheduled to re-read the kept suspension")
 	}
 }

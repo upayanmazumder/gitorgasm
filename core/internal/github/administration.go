@@ -66,7 +66,11 @@ func (c *Client) OrganizationTeamsPage(ctx context.Context, token, org string, p
 	if out == nil {
 		return nil, false, &APIError{Operation: op, Kind: KindTransient, Message: "invalid team list response"}
 	}
-	return out, nextLink(hdr.Get("Link")) != "", nil
+	next, err := pageLink(op, hdr)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, next != "", nil
 }
 
 func (c *Client) OrganizationTeam(ctx context.Context, token, org, slug string) (*models.TeamResource, error) {
@@ -173,7 +177,11 @@ func (c *Client) OrganizationInvitationsPage(ctx context.Context, token, org str
 	if out == nil {
 		return nil, false, &APIError{Operation: op, Kind: KindTransient, Message: "invalid invitation list response"}
 	}
-	return out, nextLink(hdr.Get("Link")) != "", nil
+	next, err := pageLink(op, hdr)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, next != "", nil
 }
 
 // RemoveOrganizationMember calls orgs/remove-member (Members write, owner-only).

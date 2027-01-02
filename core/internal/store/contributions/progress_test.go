@@ -219,7 +219,7 @@ func TestScopedAttemptOlderThanAFullRunNeverResumes(t *testing.T) {
 		return got
 	}
 	f.mark(t, "issue:3", false, false)
-	paused := f.dirty(t, sourceTime)
+	paused := f.dirty(t, sourceTime.Add(time.Minute))
 	if paused == nil {
 		t.Fatal("no scoped attempt")
 	}

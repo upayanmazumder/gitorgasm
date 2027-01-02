@@ -3,6 +3,7 @@
 package github
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -14,6 +15,9 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 )
+
+// ErrRedirectRefused marks a redirect the client would not follow, so the redirected request was never sent.
+var ErrRedirectRefused = errors.New("redirect refused")
 
 // Client calls GitHub with App, installation, or user credentials.
 type Client struct {
@@ -37,11 +41,14 @@ func New(cfg *config.GitHub) *Client {
 			Timeout:   cfg.RequestTimeout,
 			Transport: otelhttp.NewTransport(http.DefaultTransport),
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if redirectsRefused(req.Context()) {
+					return http.ErrUseLastResponse
+				}
 				if len(via) >= 10 {
-					return fmt.Errorf("stopped after %d redirects", len(via))
+					return fmt.Errorf("%w: stopped after %d redirects", ErrRedirectRefused, len(via))
 				}
 				if base == nil || req.URL.Scheme != base.Scheme || req.URL.Host != base.Host {
-					return fmt.Errorf("refusing redirect outside %s", cfg.APIBaseURL)
+					return fmt.Errorf("%w: outside %s", ErrRedirectRefused, cfg.APIBaseURL)
 				}
 				return nil
 			},

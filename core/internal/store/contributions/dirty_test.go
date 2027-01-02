@@ -37,6 +37,8 @@ func (f fixture) dirty(t *testing.T, now time.Time) *contributions.DirtySource {
 
 func (f fixture) publishDirty(t *testing.T, dirty *contributions.DirtySource) int64 {
 	t.Helper()
+	// Rollups that matched a full rebuild before a publication must still match one after it.
+	consistent := f.rollupsMatchRebuild(t)
 	var generation int64
 	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
 		var err error
@@ -44,6 +46,9 @@ func (f fixture) publishDirty(t *testing.T, dirty *contributions.DirtySource) in
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if consistent {
+		f.assertRollupsMatchRebuild(t)
 	}
 	return generation
 }
@@ -123,7 +128,7 @@ func TestDirtySourceCompleteReplacementDeletionAndPermissionLoss(t *testing.T) {
 		(11, 101, 'comment', 1001, 'alice', 'comment', $1, false, 'comment:9'),
 		(11, 101, 'commit', 1001, 'alice', 'commit', $1, false, 'commits')`, sourceTime.AddDate(-1, 0, 0))
 	f.mark(t, "pull:8", false, false)
-	d := f.dirty(t, sourceTime)
+	d := f.dirty(t, sourceTime.Add(time.Second))
 	progress := f.claim(t, d.Run, 101)
 	if progress.Window.ActivitySince.Year() != 2008 {
 		t.Fatalf("delayed source refresh truncated history: %+v", progress.Window)
@@ -138,7 +143,8 @@ func TestDirtySourceCompleteReplacementDeletionAndPermissionLoss(t *testing.T) {
 	f.claim(t, d.Run, 101)
 	// Losing repository access cannot acknowledge a signed tombstone or erase history.
 	if err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
-		return contributions.FailDirtySource(ctx, tx, d, "github_forbidden", false)
+		_, err := contributions.FailDirtySource(ctx, tx, d, "github_forbidden", false)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +197,7 @@ func TestDirtyRejectsForeignInactiveRepositoriesAndPrunesSoftDeletes(t *testing.
 	}
 	f.exec(t, `UPDATE installations SET suspended_at = NULL WHERE github_id = 11`)
 	f.mark(t, "commits", false, false)
-	d := f.dirty(t, sourceTime)
+	d := f.dirty(t, sourceTime.Add(time.Second))
 	f.claim(t, d.Run, 101)
 	f.exec(t, `UPDATE repositories SET deleted_at = now() WHERE github_id = 101`)
 	if pending := f.dirty(t, sourceTime.Add(time.Hour)); pending != nil {

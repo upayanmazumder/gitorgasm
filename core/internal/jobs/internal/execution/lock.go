@@ -20,25 +20,38 @@ type sessionLock struct {
 
 const dispatchLockRetry = 2 * time.Second
 
+const sessionLockRetry = 30 * time.Second
+
 // WithSessionLock closes connections whose advisory lock cannot be released.
 func WithSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int64, fn func(*pgxpool.Conn) error) error {
-	return withSessionLocks(ctx, pool, fn, 30*time.Second, sessionLock{key: key, id: id})
+	return withSessionLocks(ctx, pool, fn, sessionLockRetry, nil, sessionLock{key: key, id: id})
+}
+
+// WithSessionLockOrHandOff is WithSessionLock, but a job that finds the lock held calls handOff, which must leave
+// one queued job that starts within the retry interval, and then ends without error, so contenders that start
+// together leave one retry instead of snoozing each. handOff runs on the connection that tried the lock.
+func WithSessionLockOrHandOff(ctx context.Context, pool *pgxpool.Pool, key string, id int64, handOff func(conn *pgxpool.Conn, by time.Time) error, fn func(*pgxpool.Conn) error) error {
+	busy := func(conn *pgxpool.Conn) error {
+		return handOff(conn, time.Now().Add(sessionLockRetry))
+	}
+	return withSessionLocks(ctx, pool, fn, sessionLockRetry, busy, sessionLock{key: key, id: id})
 }
 
 // WithDispatchSessionLock takes the legacy exclusive lock without delaying a released dispatch slot.
 func WithDispatchSessionLock(ctx context.Context, pool *pgxpool.Pool, key string, id int64, fn func(*pgxpool.Conn) error) error {
-	return withSessionLocks(ctx, pool, fn, dispatchLockRetry, sessionLock{key: key, id: id})
+	return withSessionLocks(ctx, pool, fn, dispatchLockRetry, nil, sessionLock{key: key, id: id})
 }
 
 // WithRepositorySessionLock excludes installation-wide work and duplicate repository jobs.
 func WithRepositorySessionLock(ctx context.Context, pool *pgxpool.Pool, installationKey string, installationID, repositoryID int64, fn func(*pgxpool.Conn) error) error {
 	const repositoryKey = `hashtextextended('gitorgasm:ingest_repository:' || $1::bigint::text, 0)`
-	return withSessionLocks(ctx, pool, fn, dispatchLockRetry,
+	return withSessionLocks(ctx, pool, fn, dispatchLockRetry, nil,
 		sessionLock{key: installationKey, id: installationID, shared: true},
 		sessionLock{key: repositoryKey, id: repositoryID})
 }
 
-func withSessionLocks(ctx context.Context, pool *pgxpool.Pool, fn func(*pgxpool.Conn) error, retry time.Duration, locks ...sessionLock) (result error) {
+// busy, if set, decides the result when the first lock is held elsewhere; otherwise the job snoozes for retry.
+func withSessionLocks(ctx context.Context, pool *pgxpool.Pool, fn func(*pgxpool.Conn) error, retry time.Duration, busy func(*pgxpool.Conn) error, locks ...sessionLock) (result error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -85,6 +98,9 @@ func withSessionLocks(ctx context.Context, pool *pgxpool.Pool, fn func(*pgxpool.
 			return err
 		}
 		if !locked {
+			if busy != nil && acquired == 0 {
+				return busy(conn)
+			}
 			return river.JobSnooze(retry)
 		}
 		acquired++

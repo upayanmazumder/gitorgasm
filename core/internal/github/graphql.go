@@ -87,7 +87,7 @@ func decodeGraphQLData(operation string, response graphQLResponse, data any) err
 		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "graphql response missing data", Malformed: true}
 	}
 	if err := json.Unmarshal(response.Data, data); err != nil {
-		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "decode: " + err.Error(), Malformed: true}
+		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "invalid response data", Err: err, Malformed: true}
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,15 +41,15 @@ func eventCount(t *testing.T, pool *pgxpool.Pool) int {
 func assertTransientIngestionFailure(t *testing.T, pool *pgxpool.Pool, err error) {
 	t.Helper()
 	var apiErr *github.APIError
-	if !errors.As(err, &apiErr) || apiErr.Kind != github.KindTransient || apiErr.Status != http.StatusBadGateway || apiErr.Message != privateContributionError {
-		t.Fatalf("worker error = %v, want transient GitHub 502", err)
+	if !errors.As(err, &apiErr) || apiErr.Kind != github.KindTransient || apiErr.Status != http.StatusBadGateway || strings.Contains(err.Error(), privateContributionError) {
+		t.Fatalf("worker error = %v, want transient GitHub 502 without upstream text", err)
 	}
 	var code string
 	if err := pool.QueryRow(t.Context(), `SELECT last_error FROM scoring_state WHERE installation_id = $1`, instID).Scan(&code); err != nil {
 		t.Fatal(err)
 	}
-	if code != "github_unavailable" {
-		t.Errorf("stored failure = %q, want github_unavailable without upstream text", code)
+	if code != "incremental:github_unavailable" {
+		t.Errorf("stored failure = %q, want the drain's github_unavailable without upstream text", code)
 	}
 }
 

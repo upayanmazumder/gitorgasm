@@ -255,15 +255,26 @@ func (q *Queries) GetScoringPresetQuery(ctx context.Context, db DBTX, arg GetSco
 
 const getScoringState = `-- name: GetScoringState :one
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
-	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
+	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL OR dirty.quarantined > 0)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
 	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
 	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	    OR dirty.unresolved > 0)::boolean AS pending_work,
 	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
-	state.provisional_bucket
+	state.provisional_bucket,
+	dirty.quarantined AS quarantined_sources, dirty.deferred AS deferred_sources, dirty.next_retry_at
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
+CROSS JOIN LATERAL (
+	-- A quarantined source is not runnable work, but its data is incomplete; a backed-off source stays pending unless parked (missing, unverified or not confirmed deleted on GitHub).
+	SELECT count(*) FILTER (WHERE ds.quarantined_at IS NULL AND NOT (ds.attempts > 0 AND ds.retry_at > now()
+		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending', 'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation')))::bigint AS unresolved,
+		count(*) FILTER (WHERE ds.quarantined_at IS NOT NULL)::bigint AS quarantined,
+		count(*) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now())::bigint AS deferred,
+		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
+	FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+	WHERE ds.installation_id = i.github_id
+) dirty
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 WHERE i.github_id = $2 AND i.deleted_at IS NULL
 `
@@ -274,16 +285,19 @@ type GetScoringStateParams struct {
 }
 
 type GetScoringStateRow struct {
-	Generation        int64
-	ScoredGeneration  int64
-	LastIngestedAt    *time.Time
-	LastScoredAt      *time.Time
-	IngestionFailed   bool
-	InputVersion      int16
-	DataAsOf          *time.Time
-	PendingWork       bool
-	InputProvisional  bool
-	ProvisionalBucket *time.Time
+	Generation         int64
+	ScoredGeneration   int64
+	LastIngestedAt     *time.Time
+	LastScoredAt       *time.Time
+	IngestionFailed    bool
+	InputVersion       int16
+	DataAsOf           *time.Time
+	PendingWork        bool
+	InputProvisional   bool
+	ProvisionalBucket  *time.Time
+	QuarantinedSources int64
+	DeferredSources    int64
+	NextRetryAt        interface{}
 }
 
 func (q *Queries) GetScoringState(ctx context.Context, db DBTX, arg GetScoringStateParams) (GetScoringStateRow, error) {
@@ -300,6 +314,9 @@ func (q *Queries) GetScoringState(ctx context.Context, db DBTX, arg GetScoringSt
 		&i.PendingWork,
 		&i.InputProvisional,
 		&i.ProvisionalBucket,
+		&i.QuarantinedSources,
+		&i.DeferredSources,
+		&i.NextRetryAt,
 	)
 	return i, err
 }
@@ -318,29 +335,43 @@ func (q *Queries) GetUnpublishedGeneration(ctx context.Context, db DBTX, install
 
 const getWorkerScoringState = `-- name: GetWorkerScoringState :one
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
-	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
+	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL OR dirty.quarantined > 0)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
 	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
 	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	    OR dirty.unresolved > 0)::boolean AS pending_work,
 	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
-	state.provisional_bucket
+	state.provisional_bucket,
+	dirty.quarantined AS quarantined_sources, dirty.deferred AS deferred_sources, dirty.next_retry_at
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
+CROSS JOIN LATERAL (
+	-- A quarantined source is not runnable work, but its data is incomplete; a backed-off source stays pending unless parked (missing, unverified or not confirmed deleted on GitHub).
+	SELECT count(*) FILTER (WHERE ds.quarantined_at IS NULL AND NOT (ds.attempts > 0 AND ds.retry_at > now()
+		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending', 'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation')))::bigint AS unresolved,
+		count(*) FILTER (WHERE ds.quarantined_at IS NOT NULL)::bigint AS quarantined,
+		count(*) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now())::bigint AS deferred,
+		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
+	FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+	WHERE ds.installation_id = i.github_id
+) dirty
 WHERE i.github_id = $1 AND i.deleted_at IS NULL
 `
 
 type GetWorkerScoringStateRow struct {
-	Generation        int64
-	ScoredGeneration  int64
-	LastIngestedAt    *time.Time
-	LastScoredAt      *time.Time
-	IngestionFailed   bool
-	InputVersion      int16
-	DataAsOf          *time.Time
-	PendingWork       bool
-	InputProvisional  bool
-	ProvisionalBucket *time.Time
+	Generation         int64
+	ScoredGeneration   int64
+	LastIngestedAt     *time.Time
+	LastScoredAt       *time.Time
+	IngestionFailed    bool
+	InputVersion       int16
+	DataAsOf           *time.Time
+	PendingWork        bool
+	InputProvisional   bool
+	ProvisionalBucket  *time.Time
+	QuarantinedSources int64
+	DeferredSources    int64
+	NextRetryAt        interface{}
 }
 
 func (q *Queries) GetWorkerScoringState(ctx context.Context, db DBTX, installationID int64) (GetWorkerScoringStateRow, error) {
@@ -357,6 +388,9 @@ func (q *Queries) GetWorkerScoringState(ctx context.Context, db DBTX, installati
 		&i.PendingWork,
 		&i.InputProvisional,
 		&i.ProvisionalBucket,
+		&i.QuarantinedSources,
+		&i.DeferredSources,
+		&i.NextRetryAt,
 	)
 	return i, err
 }

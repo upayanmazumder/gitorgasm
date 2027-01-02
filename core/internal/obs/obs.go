@@ -41,7 +41,8 @@ func (h traceHandler) WithGroup(n string) slog.Handler { return traceHandler{h.H
 
 // InitTracing creates spans even without an OTLP endpoint so trace IDs reach logs and requests.
 func InitTracing(ctx context.Context, component, endpoint string) (func(context.Context) error, error) {
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	// Trace context only: request baggage is not carried into spans or outgoing calls.
+	otel.SetTextMapPropagator(propagation.TraceContext{})
 	res := resource.NewSchemaless(semconv.ServiceName("gitorgasm-" + component))
 	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res)}
 	if endpoint != "" {
@@ -49,7 +50,7 @@ func InitTracing(ctx context.Context, component, endpoint string) (func(context.
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, sdktrace.WithBatcher(exp))
+		opts = append(opts, sdktrace.WithBatcher(SanitizeSpans(exp)))
 	}
 	tp := sdktrace.NewTracerProvider(opts...)
 	otel.SetTracerProvider(tp)

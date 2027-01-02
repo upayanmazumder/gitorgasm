@@ -22,7 +22,7 @@ var concurrentIndexes = []concurrentIndex{
 	{"accounts_login_recent_idx", "CREATE INDEX accounts_login_recent_idx ON public.accounts USING btree (lower(login), updated_at DESC)"},
 	{"webhook_deliveries_received_at_idx", "CREATE INDEX webhook_deliveries_received_at_idx ON public.webhook_deliveries USING btree (received_at)"},
 	{"score_snapshots_request_key_idx", "CREATE INDEX score_snapshots_request_key_idx ON public.score_snapshots USING btree (installation_id, request_key, generation DESC) WHERE (request_key IS NOT NULL)"},
-	{"contribution_dirty_sources_claim_idx", "CREATE INDEX contribution_dirty_sources_claim_idx ON public.contribution_dirty_sources USING btree (installation_id, requested_at, repository_id, source_scope) WHERE (quarantined_at IS NULL)"},
+	{"contribution_dirty_sources_claim_idx", "CREATE INDEX contribution_dirty_sources_claim_idx ON public.contribution_dirty_sources USING btree (installation_id, first_requested_at, repository_id, source_scope) WHERE (quarantined_at IS NULL)"},
 	{"contribution_runs_open_idx", "CREATE INDEX contribution_runs_open_idx ON public.contribution_runs USING btree (installation_id, id) WHERE (completed_at IS NULL)"},
 }
 
@@ -40,6 +40,15 @@ FROM unnest($1::text[]) WITH ORDINALITY AS e(name, ord)
 LEFT JOIN pg_class c ON c.relname = e.name AND c.relnamespace = 'public'::regnamespace AND c.relkind = 'i'
 LEFT JOIN pg_index i ON i.indexrelid = c.oid
 ORDER BY e.ord`
+
+// sameIndexDef compares definitions as pg_get_indexdef prints them, ignoring whitespace and the public
+// schema on the table, which PostgreSQL versions and search paths may print differently.
+func sameIndexDef(got, want string) bool {
+	norm := func(def string) string {
+		return strings.Replace(strings.Join(strings.Fields(def), " "), " ON public.", " ON ", 1)
+	}
+	return norm(got) == norm(want)
+}
 
 // indexBuildWait bounds how long startup waits for another session's index build on a table whose listed
 // index is not usable.
@@ -78,7 +87,7 @@ func ensureIndexes(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, wa
 				return fmt.Errorf("check indexes: %w", err)
 			}
 			switch want := concurrentIndexes[i].def; {
-			case usable && def == want:
+			case usable && sameIndexDef(def, want):
 			case usable:
 				mismatched = append(mismatched, fmt.Sprintf("%s is %q, want %q", name, def, want))
 			case busy:

@@ -83,10 +83,29 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 			return detail, found, err
 		},
 	}
+	if contributions.IssueInventoryDue(progress.Window, key.RepositoryID) {
+		options.StoredIssues = func(ctx context.Context) ([]int64, error) {
+			var numbers []int64
+			err := withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
+				var err error
+				numbers, err = contributions.StoredIssueNumbers(ctx, tx, key.InstallationID, key.RepositoryID, progress.Window)
+				return err
+			})
+			return numbers, err
+		}
+	}
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
 	err = githubcontributions.Collect(ctx, w.GitHub.Installation(key.InstallationID), key.RepositoryID, owner, repo,
 		progress.Window, progress.Cursor, options, func(page models.ContributionPage) error {
 			if err := withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
-				return contributions.StageContributionPage(ctx, tx, key.RunID, key.RepositoryID, page)
+				if err := contributions.StageContributionPage(ctx, tx, key.RunID, key.RepositoryID, page); err != nil || len(page.KeptScopes) == 0 {
+					return err
+				}
+				// The kept sources were just queued, so the drain is woken in the same transaction, as every producer does.
+				return execution.EnsureIncrementalWake(ctx, tx, client, key.InstallationID, time.Time{})
 			}); err != nil {
 				return err
 			}
@@ -113,6 +132,11 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 	if repositoryDataFailure(err) {
 		// A validation or constraint failure of this repository's own data repeats on every read.
 		return skipRepository(ctx, conn, key)
+	}
+	if errors.Is(err, github.ErrInvalidLink) || errors.Is(err, github.ErrNullPage) {
+		// A page that cannot be followed repeats from the same checkpoint: it retries in this run with its own
+		// code and never blocks the coordinator, and the repository is skipped once it repeats for the window.
+		return retryOrSkipRepository(ctx, conn, key, "invalid_pagination")
 	}
 	if apiErr, ok := errors.AsType[*github.APIError](err); ok {
 		switch {

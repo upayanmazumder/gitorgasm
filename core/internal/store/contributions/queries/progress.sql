@@ -59,8 +59,11 @@ JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = cr
 WHERE cr.id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND cr.completed_at IS NULL FOR UPDATE OF rr;
 
 -- name: SaveRunRepositoryProgress :exec
+-- kept_scopes lives beside the pass's own nested state and accumulates until the repository's run is reset.
 UPDATE contribution_run_repositories SET phase = sqlc.arg(phase)::text, next_url = sqlc.arg(next_url)::text,
-item_id = sqlc.arg(item_id)::text, nested_step = sqlc.arg(nested_step)::text, nested_url = sqlc.arg(nested_url)::text, nested_state = sqlc.arg(nested_state)::jsonb,
+item_id = sqlc.arg(item_id)::text, nested_step = sqlc.arg(nested_step)::text, nested_url = sqlc.arg(nested_url)::text,
+nested_state = (sqlc.arg(nested_state)::jsonb - 'kept_scopes') || CASE WHEN nested_state->'kept_scopes' IS NULL AND COALESCE(cardinality(sqlc.arg(kept_scopes)::text[]), 0) = 0 THEN '{}'::jsonb
+	ELSE jsonb_build_object('kept_scopes', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(ARRAY(SELECT jsonb_array_elements_text(nested_state->'kept_scopes')) || sqlc.arg(kept_scopes)::text[]) scope ORDER BY scope))) END,
 completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || sqlc.arg(completed_scopes)::text[]) scope ORDER BY scope),
 completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || sqlc.arg(completed_kinds)::text[]) kind ORDER BY kind)
 WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);
@@ -91,6 +94,25 @@ WHERE cr.installation_id = sqlc.arg(installation_id) AND cr.input_version = sqlc
       WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id))
 ORDER BY cr.id LIMIT 1;
 
+-- name: MarkRevalidatedSources :exec
+-- Stored sources a full pass could not find are read on their own before anything is retired.
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT cr.installation_id, r.github_id, scope, cr.window_end
+FROM contribution_runs cr
+JOIN installations i ON i.github_id = cr.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+JOIN repositories r ON r.installation_id = cr.installation_id AND r.github_id = sqlc.arg(repository_id)::bigint AND r.deleted_at IS NULL
+CROSS JOIN unnest(sqlc.arg(scopes)::text[]) AS scope
+WHERE cr.id = sqlc.arg(run_id) AND cr.completed_at IS NULL AND scope ~ '^(pull|issue|comment|review_comment):[1-9][0-9]*$'
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING;
+
+-- name: ListStoredIssueNumbers :many
+SELECT DISTINCT substr(source_scope, 7)::bigint AS number FROM contribution_events
+WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
+AND kind IN ('issue_open', 'issue_close') AND source_scope ~ '^issue:[1-9][0-9]*$' ORDER BY number;
+
 -- name: AbandonScopedRuns :exec
 -- Unpublished scoped attempts only; their dirty revisions stay pending.
 DELETE FROM contribution_runs WHERE installation_id = sqlc.arg(installation_id) AND source_scope IS NOT NULL AND completed_at IS NULL;
+
+-- name: HasStagedRepositoryEvents :one
+SELECT EXISTS (SELECT FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id))::boolean;

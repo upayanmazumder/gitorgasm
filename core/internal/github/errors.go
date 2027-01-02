@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,13 +23,32 @@ const (
 	KindInvalid                       // other 4xx: request is wrong, do not retry
 )
 
+// String names the kind with a fixed word for error text and logs.
+func (k ErrorKind) String() string {
+	switch k {
+	case KindTransient:
+		return "transient"
+	case KindRateLimited:
+		return "rate limited"
+	case KindUnauthorized:
+		return "unauthorized"
+	case KindForbidden:
+		return "forbidden"
+	case KindNotFound:
+		return "not found"
+	default:
+		return "invalid"
+	}
+}
+
 // APIError is a classified GitHub error.
 type APIError struct {
 	Operation  string
 	Status     int
 	Kind       ErrorKind
 	RetryAfter time.Duration
-	Message    string
+	// Message is a fixed reason chosen by this package, never response text.
+	Message string
 	// OAuthCode is a fixed OAuth error identifier, never the response description.
 	OAuthCode string
 	// Err is the transport error, kept so callers can tell a cancelled context from a GitHub fault.
@@ -41,6 +61,9 @@ type APIError struct {
 func (e *APIError) Unwrap() error { return e.Err }
 
 func (e *APIError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("github %s: status %d: %s", e.Operation, e.Status, e.Kind)
+	}
 	return fmt.Sprintf("github %s: status %d: %s", e.Operation, e.Status, e.Message)
 }
 
@@ -70,13 +93,13 @@ func IsMalformed(err error) bool {
 
 // classify honors both a primary reset and a secondary Retry-After when GitHub reports both.
 func classify(op string, resp *http.Response, body []byte, now time.Time) *APIError {
-	e := &APIError{Operation: op, Status: resp.StatusCode, Message: summarize(body)}
+	e := &APIError{Operation: op, Status: resp.StatusCode}
 	remaining := resp.Header.Get("X-RateLimit-Remaining")
 	_, hasRetry := rateLimitRetryUntil(resp.Header, now)
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests ||
 		(resp.StatusCode == http.StatusForbidden && (remaining == "0" || hasRetry ||
-			strings.Contains(strings.ToLower(e.Message), "rate limit"))):
+			strings.Contains(strings.ToLower(summarize(body)), "rate limit"))):
 		e.Kind = KindRateLimited
 		e.RetryAfter = rateLimitDelay(resp.Header, now)
 	case resp.StatusCode == http.StatusUnauthorized:
@@ -87,6 +110,10 @@ func classify(op string, resp *http.Response, body []byte, now time.Time) *APIEr
 		e.Kind = KindNotFound
 	case resp.StatusCode >= 500:
 		e.Kind = KindTransient
+	case resp.StatusCode == http.StatusConflict && strings.Contains(strings.ToLower(summarize(body)), "repository is empty"):
+		// A fixed reason, so an empty repository can be told apart from other conflicts.
+		e.Kind = KindInvalid
+		e.Message = "repository is empty"
 	default:
 		e.Kind = KindInvalid
 	}
@@ -129,6 +156,7 @@ func rateLimitRetryUntil(hdr http.Header, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// summarize reads the response message for classification only; it never reaches an error string.
 func summarize(body []byte) string {
 	var m struct {
 		Message string `json:"message"`
@@ -140,4 +168,20 @@ func summarize(body []byte) string {
 		body = body[:200]
 	}
 	return string(body)
+}
+
+// transportReason names a request failure without the URL or transport detail.
+func transportReason(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "request canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "request timed out"
+	default:
+		var timeout interface{ Timeout() bool }
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return "request timed out"
+		}
+		return "request failed"
+	}
 }

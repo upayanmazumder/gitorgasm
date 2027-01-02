@@ -56,7 +56,12 @@ func startOAuth(t *testing.T, h *harness, session string) (*http.Cookie, string,
 
 func completeOAuth(t *testing.T, h *harness, cookie *http.Cookie, state, session string) *httptest.ResponseRecorder {
 	t.Helper()
-	return h.do("GET", "/v1/auth/callback?code=valid-code&state="+url.QueryEscape(state)+"&installation_id=20&returnTo=https://evil.example", session, nil, map[string]string{"Cookie": cookie.String()})
+	// The browser sends its session cookie, if any, beside the OAuth cookie.
+	cookies := cookie.String()
+	if session != "" {
+		cookies += "; " + (&http.Cookie{Name: "__Host-gitorgasm_session", Value: session}).String()
+	}
+	return h.do("GET", "/v1/auth/callback?code=valid-code&state="+url.QueryEscape(state)+"&installation_id=20&returnTo=https://evil.example", "", nil, map[string]string{"Cookie": cookies})
 }
 
 func assertAuthRows(t *testing.T, h *harness, sessions, grants, jobs int) {

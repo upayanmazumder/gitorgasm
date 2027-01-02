@@ -17,6 +17,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
+	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/incremental"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/sync"
@@ -285,6 +286,10 @@ func TestIncrementalTransientFailureOfASupersededRevisionDoesNotHoldTheQueue(t *
 	if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, "issue:5", time.Now().UTC(), false, false); err != nil {
 		t.Fatal(err)
 	}
+	// The healthy source waits longest, so it is claimed once the superseded run is dropped.
+	if _, err := fx.pool.Exec(t.Context(), `UPDATE contribution_dirty_sources SET first_requested_at = now() - interval '3 hours' WHERE source_scope = 'issue:8'`); err != nil {
+		t.Fatal(err)
+	}
 	if err := fx.work(t); err == nil {
 		t.Fatal("the newer revision's transient failure must still back off the job")
 	}
@@ -383,6 +388,7 @@ func TestIncrementalNestedGoneChecksTheIssueItself(t *testing.T) {
 		}
 		fx.timeline5 = gone
 		fx.markQueued(t)
+		fx.holdGone(t, "issue:5", "61 minutes")
 		if err := fx.work(t); err != nil {
 			t.Fatalf("drain = %v", err)
 		}
@@ -400,6 +406,7 @@ func TestIncrementalMissingSourceCleanupIsAtomic(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"message":"This issue was deleted"}`)
 	}
 	fx.markQueued(t)
+	fx.holdGone(t, "issue:5", "61 minutes")
 	fx.publishedEvent(t, "deleted-issue-event", "issue:5")
 	// The first write of a finished checkpoint fails once, as a lost connection would.
 	if _, err := fx.pool.Exec(t.Context(), `CREATE SEQUENCE checkpoint_failures;
@@ -441,4 +448,50 @@ func (fx *failureFixture) hasEvent(t *testing.T, id string) bool {
 		t.Fatal(err)
 	}
 	return n > 0
+}
+
+// A finished run with nothing staged may come from an earlier release that read an unproven 404 as empty: the source is read again before publication.
+func TestIncrementalRereadsAnEmptyFinishedRunBeforePublishing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{{"source still exists", http.StatusOK}, {"source answers 404", http.StatusNotFound}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+				if tc.status != http.StatusOK {
+					answer(tc.status, `{"message":"Not Found"}`)(w, nil)
+					return
+				}
+				_, _ = fmt.Fprint(w, issueJSON(5005, 5, time.Now().Add(-time.Hour)))
+			}
+			fx.markQueued(t)
+			fx.publishedEvent(t, "kept", "issue:5")
+			if err := store.WithWorker(t.Context(), fx.worker, instID, func(tx pgx.Tx) error {
+				source, err := contributions.ClaimDirtySource(t.Context(), tx, instID, time.Now().UTC())
+				if err != nil {
+					return err
+				}
+				if _, err := contributions.ClaimRunRepository(t.Context(), tx, source.Run, source.RepositoryID); err != nil {
+					return err
+				}
+				return contributions.StageContributionPage(t.Context(), tx, source.Run.ID, source.RepositoryID,
+					models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain: %v", err)
+			}
+			if fx.issue5Gets.Load() == 0 || !fx.published(t, "issue:8") {
+				t.Fatalf("the empty finished run was published without a read (reads %d)", fx.issue5Gets.Load())
+			}
+			if tc.status != http.StatusOK && !fx.hasEvent(t, "kept") {
+				t.Fatal("an empty finished run removed published events")
+			}
+			if tc.status == http.StatusOK && !fx.hasEvent(t, "5005") && !fx.published(t, "issue:5") {
+				t.Fatal("the source read again was not published")
+			}
+		})
+	}
 }

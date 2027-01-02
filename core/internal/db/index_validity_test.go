@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,7 +28,7 @@ func indexState(t *testing.T, pool *pgxpool.Pool, name string) (oid uint32, usab
 func requireListedIndexes(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	for _, ix := range concurrentIndexes {
-		if _, usable, def := indexState(t, pool, ix.name); !usable || def != ix.def {
+		if _, usable, def := indexState(t, pool, ix.name); !usable || !sameIndexDef(def, ix.def) {
 			t.Fatalf("index %s usable=%v definition %q", ix.name, usable, def)
 		}
 	}
@@ -266,4 +268,53 @@ func TestMigrateBuildsAMissingListedIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireListedIndexes(t, pool)
+}
+
+// Definitions match across whitespace and the public schema on the table, and differ on anything else.
+func TestSameIndexDef(t *testing.T) {
+	want := "CREATE INDEX contribution_runs_open_idx ON public.contribution_runs USING btree (installation_id, id) WHERE (completed_at IS NULL)"
+	for got, same := range map[string]bool{
+		want: true,
+		"CREATE INDEX contribution_runs_open_idx ON contribution_runs USING btree (installation_id, id) WHERE (completed_at IS NULL)":               true,
+		"CREATE INDEX  contribution_runs_open_idx\n ON public.contribution_runs USING btree (installation_id, id)\n WHERE (completed_at IS NULL) ":  true,
+		"CREATE INDEX contribution_runs_open_idx ON public.contribution_runs USING btree (installation_id) WHERE (completed_at IS NULL)":            false,
+		"CREATE UNIQUE INDEX contribution_runs_open_idx ON public.contribution_runs USING btree (installation_id, id) WHERE (completed_at IS NULL)": false,
+		"CREATE INDEX contribution_runs_open_idx ON other.contribution_runs USING btree (installation_id, id) WHERE (completed_at IS NULL)":         false,
+	} {
+		if sameIndexDef(got, want) != same {
+			t.Errorf("sameIndexDef(%q) = %v, want %v", got, !same, same)
+		}
+	}
+}
+
+// Every index that a migration's Up builds concurrently is listed, so a new one cannot miss the check.
+func TestConcurrentIndexesListsEveryConcurrentBuild(t *testing.T) {
+	build := regexp.MustCompile(`(?i)CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?(\w+)`)
+	listed := map[string]bool{}
+	for _, ix := range concurrentIndexes {
+		listed[ix.name] = true
+	}
+	files, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := map[string]bool{}
+	for _, file := range files {
+		body, err := fs.ReadFile(migrations, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(body), "-- +goose Down")
+		for _, m := range build.FindAllStringSubmatch(up, -1) {
+			built[m[1]] = true
+			if !listed[m[1]] {
+				t.Errorf("%s builds %s concurrently, but concurrentIndexes does not list it", file, m[1])
+			}
+		}
+	}
+	for name := range listed {
+		if !built[name] {
+			t.Errorf("concurrentIndexes lists %s, which no migration builds concurrently", name)
+		}
+	}
 }

@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// openRunIndexVersion is the migration that adds the open-run index.
+const openRunIndexVersion = 34
+
 // Open-run lookups as the contributions store and the processing status read them.
 var openRunLookups = map[string]struct {
 	query  string
@@ -92,8 +95,8 @@ func TestUpgradeAddsOpenRunIndexThatServesOpenRunLookups(t *testing.T) {
 	if err := pool.QueryRow(ctx, openRunLookups["processing owner"].query, int64(12), int16(3)).Scan(&open); err != nil || open == 0 {
 		t.Fatalf("open run of tenant 12 = %d, %v", open, err)
 	}
-	if _, err := provider.DownTo(ctx, 31); err != nil {
-		t.Fatalf("down to 31: %v", err)
+	if _, err := provider.DownTo(ctx, openRunIndexVersion-1); err != nil {
+		t.Fatalf("down to %d: %v", openRunIndexVersion-1, err)
 	}
 	var left bool
 	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.contribution_runs_open_idx') IS NOT NULL`).Scan(&left); err != nil || left {
@@ -107,9 +110,12 @@ func TestUpgradeAddsOpenRunIndexThatServesOpenRunLookups(t *testing.T) {
 
 // An empty database migrates to a valid open-run index.
 func TestEmptyDatabaseHasValidConcurrentIndexes(t *testing.T) {
-	pool, _ := openUpgradeDB(t, 3)
+	pool, provider := openUpgradeDB(t, 3)
 	if err := Migrate(t.Context(), pool, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	requireListedIndexes(t, pool)
+	if version, err := provider.GetDBVersion(t.Context()); err != nil || version != openRunIndexVersion {
+		t.Fatalf("version = %d, %v; want %d", version, err, openRunIndexVersion)
+	}
 }

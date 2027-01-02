@@ -17,9 +17,10 @@ type SyncInstallation struct {
 
 func (SyncInstallation) Kind() string { return "sync_installation" }
 
-// InsertOpts coalesces live jobs within a minute; completed passes never absorb new requests.
+// Producers coalesce through tenancy.EnqueueSync. River uniqueness would let a running pass absorb
+// a request for a change it already read past.
 func (SyncInstallation) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8, UniqueOpts: liveUniqueOpts()}
+	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8}
 }
 
 // IngestionTimeout bounds one full or incremental ingestion attempt.
@@ -43,7 +44,8 @@ type IngestIncremental struct {
 
 func (IngestIncremental) Kind() string { return "ingest_incremental" }
 
-// Dirty revisions coalesce work; job deduplication could lose a request racing worker exit.
+// Producers coalesce through execution.EnsureIncrementalWake. River uniqueness would count a running job,
+// which can lose a request racing its last claim.
 func (IngestIncremental) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8}
 }
@@ -64,13 +66,17 @@ func (IngestRepository) InsertOpts() river.InsertOpts {
 // SyncPeople requests a complete, resumable installation directory refresh.
 type SyncPeople struct {
 	InstallationID int64 `json:"installation_id"`
+	// AfterRun is the newest staged run when the job was requested; the pass does not resume it or an
+	// older one, whose pages may predate the request.
+	AfterRun int64 `json:"after_run,omitempty"`
 }
 
 func (SyncPeople) Kind() string { return "sync_people" }
 
-// InsertOpts coalesces live jobs within a minute; completed passes never absorb new changes.
+// Producers coalesce through people.EnqueueSync. River uniqueness would let a running pass absorb
+// a request for a change it already read past.
 func (SyncPeople) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8, UniqueOpts: liveUniqueOpts()}
+	return river.InsertOpts{Queue: GitHub, MaxAttempts: 8}
 }
 
 // AdministerOrganization references durable state; credentials never enter River arguments.

@@ -18,8 +18,9 @@ type scorerCalls struct {
 // countingScorer wraps the real binary and records which mode each process ran.
 func countingScorer(t *testing.T) (*scorer.Runner, func() scorerCalls) {
 	t.Helper()
-	if os.Getenv("SCORING_BIN") == "" {
-		t.Fatal("SCORING_BIN required")
+	bin := os.Getenv("SCORING_BIN")
+	if bin == "" || strings.Contains(bin, "'") {
+		t.Fatal("SCORING_BIN required, without single quotes")
 	}
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
@@ -30,7 +31,7 @@ if [ "$1" = "--validate-query" ]; then
 else
 	echo calculate >> "${0%/*}/calls"
 fi
-exec "$SCORING_BIN" "$@"
+exec '` + bin + `' "$@"
 `
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
