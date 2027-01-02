@@ -54,16 +54,28 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - A contributor's analytics page loads faster in large organizations, because its totals and last
   activity read only that contributor's events.
 - The default 30-day score boards read recent activity instead of the organization's full history.
+- Score queries and exports with a period read only activity within a day of that period, instead of
+  the organization's full history. Their scores stay the same. A query for all time still reads
+  everything.
+- Score board pages in rank order load faster in large organizations, because each page reads
+  only its own rows instead of sorting the whole board.
 
 ### Fixed
 
 - Background score updates and public organization reports stop without retrying if their scoring
-  input exceeds the worker's size limit.
+  input or result exceeds the worker's size limit.
+- A score query or export whose period holds more activity than one calculation can read or return
+  now says so and asks for a shorter period. Before, it failed with an internal error.
+- The API contract now lists the headers of redirects and of `304`, `429` and `503` responses. It
+  also explains score period and rules requirements, a contributor search of only whitespace, and
+  webhook delivery limits.
 - While new scores are being prepared, the default score query shows the last complete scores,
   marked as not current, instead of saying that no scores are ready.
 - The period shown with an organization's score board now matches the activity it counts. Before,
   it could show the dates of newer activity that was not scored yet.
 - Score periods with a leap-second bound show the next whole second, matching the activity counted.
+- Team ranks count only the teams you can see, on the score board, its pages and the CSV export.
+  Teams with equal scores still share a rank.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
 - A repository sync no longer marks a repository as removed when GitHub's repository list changes
@@ -73,6 +85,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
   GitHub last listed it and a sync succeeds. The repository comes back when GitHub lists it again.
   After a few retries, a repository that GitHub keeps failing to answer for no longer holds back the
   removal of the others.
+- A repository that moved to another organization no longer moves back when an older sync of the
+  first organization still lists it. Gitorgasm asks GitHub who owns the repository before it moves
+  it between organizations.
 - Requests with a JSON body for notification settings, push subscriptions or announcements now
   reject stray closing brackets and braces.
 - A repository, member or team change that GitHub reports while a sync is running is no longer
@@ -123,8 +138,15 @@ Rules that `node scripts/changelog.mjs check` enforces:
   later daily update misses it again, also when its issue was deleted. If it shows up again, it
   counts again.
 - Gitorgasm now looks for deleted issues once a week, even when GitHub never reported the deletion.
-  An issue stops counting only after GitHub confirms that it is deleted. A repository with more
-  than 5,000 counted issues is checked in parts over several weeks.
+  An issue stops counting after GitHub confirms that it is deleted. A repository with more than
+  5,000 counted issues is checked in parts over several weeks.
+- An issue that GitHub repeatedly answers as not found, as it does for an issue moved to a
+  repository that Gitorgasm cannot read, now stops counting once a later weekly check does not list
+  it either. Before, it kept counting forever. An issue that the weekly check lists keeps counting.
+- An issue that Gitorgasm could not read because of invalid data from GitHub is read again when the
+  weekly check does not list it, at most once for each check. Before, it was never read again.
+- A full rebuild keeps an issue that it did not see in GitHub's list, which can happen when issues
+  change while the list is read. The issue keeps counting and is checked again on its own.
 - Changing a repository's default branch now recounts its commits from the new branch's full
   history. Before, older commits from the old branch kept counting and older commits of the new
   branch were missed.
@@ -146,7 +168,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
   is checked again later.
 - When a repository is renamed and a new repository takes its old name, an update that arrives before
   Gitorgasm sees the rename no longer replaces the renamed repository's issues or pull requests with
-  the new repository's. They are read again once the rename is recorded.
+  the new repository's. They are read again once the rename is recorded. The daily update of such a
+  repository also collects nothing by the old name and keeps the earlier counts until then.
 - Scores no longer stay marked as updating because of an issue or comment that GitHub does not show
   right now, whose new place GitHub does not show, or whose deletion GitHub has not yet confirmed. It
   keeps counting and is checked again later.

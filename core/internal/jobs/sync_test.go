@@ -331,7 +331,7 @@ func TestSyncTransfersRepositoryAcrossTenantsUnderRLS(t *testing.T) {
 			transferErr <- store.WithWorker(ctx, worker, 20, func(tx pgx.Tx) error {
 				_, err := tenancy.SyncRepositoriesPage(ctx, tx, 20, []models.Repository{{
 					ID: 500, Name: "moved", FullName: "target/moved", Owner: models.Owner{ID: 200},
-				}}, time.Now().UTC())
+				}}, time.Now().UTC(), []tenancy.HeldRepository{{RepositoryID: 500, Holder: 10}})
 				return err
 			})
 		}()

@@ -83,8 +83,8 @@ func TestScoreCSVUsesSameQueryAndNeutralizesTextNotNumbers(t *testing.T) {
 			t.Fatalf("tenant export=%d %s", rec.Code, rec.Body)
 		}
 	}
-	for _, query := range []string{"view=unknown", "view=", "view=teams&view=contributors", "extra=true"} {
-		if rec := h.do("POST", "/v1/organizations/acme/scores/export?"+query, alice, []byte(`{}`), map[string]string{"Origin": appOrigin}); rec.Code != http.StatusBadRequest {
+	for query, byContract := range map[string]bool{"view=unknown": true, "view=": true, "view=teams&view=contributors": false, "extra=true": false} {
+		if rec := h.sendInvalid(byContract)("POST", "/v1/organizations/acme/scores/export?"+query, alice, []byte(`{}`), map[string]string{"Origin": appOrigin}); rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid export query=%d %s", rec.Code, rec.Body)
 		}
 	}
@@ -106,7 +106,7 @@ func (r exportReadCounter) Read(p []byte) (int, error) {
 }
 
 func TestScoreCSVReadSizeDoesNotGrowWithUnselectedBoard(t *testing.T) {
-	h, session := teamIdentityFixture(t, `{"teamId":60,"rank":3,"teamSlug":"core","teamName":"Core","memberCount":1,"score":7}`)
+	h, session := teamIdentityFixture(t, `{"teamId":60,"rank":1,"teamSlug":"core","teamName":"Core","memberCount":1,"score":7}`)
 	h.exec(`INSERT INTO teams(installation_id,github_id,slug,name,privacy) VALUES(10,60,'core','Core','closed')`)
 	var readBytes atomic.Int64
 	cfg := h.api.Config()
@@ -124,7 +124,7 @@ func TestScoreCSVReadSizeDoesNotGrowWithUnselectedBoard(t *testing.T) {
 		t.Helper()
 		rec := h.do(http.MethodPost, "/v1/organizations/acme/scores/export?view=teams", session, []byte(defaultBoardQuery), jsonHeaders())
 		const want = "rank,identity,name,memberCount,score,commits,pullRequests,reviews,reviewComments,issues,comments,penalties,additions,deletions\r\n" +
-			"3,core,Core,1,7,0,0,0,0,0,0,0,0,0\r\n"
+			"1,core,Core,1,7,0,0,0,0,0,0,0,0,0\r\n"
 		if rec.Code != http.StatusOK || rec.Body.String() != want {
 			t.Fatalf("team export = %d %q, want %q", rec.Code, rec.Body, want)
 		}

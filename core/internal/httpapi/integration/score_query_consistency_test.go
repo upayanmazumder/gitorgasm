@@ -3,6 +3,7 @@ package integration_test
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -76,9 +77,9 @@ func TestRelativeAndAnchoredQueriesEachKeepTheirLastResult(t *testing.T) {
 			if order == "anchored first" {
 				queries = []string{anchored, relative}
 			}
-			ask := func(query string, stale bool, want ...float64) {
+			const path = "/v1/organizations/acme/scores/query"
+			check := func(rec *httptest.ResponseRecorder, query string, stale bool, want ...float64) {
 				t.Helper()
-				rec := h.do("POST", "/v1/organizations/acme/scores/query", alice, []byte(query), headers)
 				got := decode[scoredRows](t, rec)
 				if rec.Code != http.StatusOK || got.Stale != stale || len(got.Data) != len(want) {
 					t.Fatalf("%s = %d %s, want stale=%v %v", query, rec.Code, rec.Body, stale, want)
@@ -89,6 +90,10 @@ func TestRelativeAndAnchoredQueriesEachKeepTheirLastResult(t *testing.T) {
 					}
 				}
 			}
+			ask := func(query string, stale bool, want ...float64) {
+				t.Helper()
+				check(h.do("POST", path, alice, []byte(query), headers), query, stale, want...)
+			}
 			for _, query := range queries {
 				ask(query, false, 2)
 			}
@@ -96,8 +101,9 @@ func TestRelativeAndAnchoredQueriesEachKeepTheirLastResult(t *testing.T) {
 			for _, query := range queries {
 				ask(query, true, 2)
 			}
-			// A null as_of is the relative request, with the same last result.
-			ask(`{"period":{"kind":"preset","preset":"last7_days","as_of":null}}`, true, 2)
+			// The server also accepts explicit null as the omitted anchor, outside the schema.
+			nullAnchor := `{"period":{"kind":"preset","preset":"last7_days","as_of":null}}`
+			check(h.doInvalid("POST", path, alice, []byte(nullAnchor), headers), nullAnchor, true, 2)
 			// Eight days later with no new events, only the anchored request still covers them.
 			var generation int64
 			if err := h.pool.QueryRow(t.Context(), `UPDATE scoring_state SET generation=generation+1, data_as_of=data_as_of+interval '8 days'

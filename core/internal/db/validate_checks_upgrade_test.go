@@ -15,7 +15,7 @@ import (
 )
 
 // beforeCheckValidation is the last version before the checks are validated; UpTo stops there.
-const beforeCheckValidation = 36
+const beforeCheckValidation = 34
 
 // failingRowsQuery is the read-only check an operator runs against live data before the upgrade.
 //

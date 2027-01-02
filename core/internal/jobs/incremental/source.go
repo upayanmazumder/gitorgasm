@@ -140,7 +140,7 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	apiErr, ok := errors.AsType[*github.APIError](err)
 	if ok && missingStatus(apiErr.Status) && apiErr.Operation != directSourceOperation(source.SourceScope) {
 		if !childOperation(source.SourceScope, apiErr.Operation) {
-			return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
+			return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(source.SourceScope, err))
 		}
 		// A nested list is missing; only the object itself can prove that the source is gone.
 		perr := w.sourceObject(fetchCtx, source, owner, name)
@@ -159,12 +159,12 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	if ok && missingStatus(apiErr.Status) {
 		if !deletedStatus(source.SourceScope, apiErr.Status) {
 			// A 404 can mean a transfer or a missing permission as well as a deletion, so the events stay.
-			return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
+			return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(source.SourceScope, err))
 		}
 		return w.confirmIssueGone(ctx, conn, source, fetchCtx, owner, name)
 	}
 	if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {
-		return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
+		return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(source.SourceScope, err))
 	}
 	return nil, err
 }
@@ -350,7 +350,7 @@ func (w *Worker) accessFailure(ctx context.Context, conn *pgxpool.Conn, source *
 		return err
 	}
 	if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {
-		return w.preserveSource(ctx, conn, source, sourceFailureCode(err))
+		return w.preserveSource(ctx, conn, source, sourceFailureCode(source.SourceScope, err))
 	}
 	return err
 }
@@ -366,9 +366,14 @@ func (w *Worker) preserveSource(ctx context.Context, conn *pgxpool.Conn, source 
 	return errSourceDeferred
 }
 
-// sourceFailureCode names a per-source GitHub failure; a missing object is not a missing installation.
-func sourceFailureCode(err error) string {
+// sourceFailureCode names a per-source GitHub failure; a missing object is not a missing installation. An issue's
+// github_not_found means that its own issues/get answered 404, which publication may retire it on; a 404 of any other
+// read, such as repos/get by the stored name, leaves where the issue is unknown.
+func sourceFailureCode(scope string, err error) string {
 	if github.IsKind(err, github.KindNotFound) {
+		if apiErr, ok := errors.AsType[*github.APIError](err); strings.HasPrefix(scope, "issue:") && (!ok || apiErr.Operation != "issues/get") {
+			return "issue_repository_unverified"
+		}
 		return "github_not_found"
 	}
 	return execution.GitHubFailureCode(err)

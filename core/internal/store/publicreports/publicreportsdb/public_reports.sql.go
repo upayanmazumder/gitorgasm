@@ -190,10 +190,10 @@ func (q *Queries) ListPublicReportRepositories(ctx context.Context, db DBTX, arg
 const loadPublicReportScoresPage = `-- name: LoadPublicReportScoresPage :one
 WITH snap AS (
 	SELECT pr.scoreboards AS result FROM public_reports pr
-	WHERE pr.login_key = $3::text AND pr.scoreboards IS NOT NULL
+	WHERE pr.login_key = $7::text AND pr.scoreboards IS NOT NULL
 ), matched AS (
 	SELECT a.value, a.ord, count(*) OVER () AS total,
-		CASE $4::text
+		CASE $5::text
 			WHEN 'commits' THEN (a.value->'counts'->>'commits')::numeric
 			WHEN 'pull_requests' THEN (a.value->'counts'->>'pullRequests')::numeric
 			WHEN 'reviews' THEN (a.value->'counts'->>'reviews')::numeric
@@ -201,36 +201,49 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName')) AS sort_text
-	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $5::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
-	WHERE $6::text = '' OR CASE $5::text
+	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $4::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
+	WHERE $6::text = '' OR CASE $4::text
 		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $6 ESCAPE '\'
 		ELSE a.value->>'repoName' ILIKE $6 ESCAPE '\' END
 ), ordered AS (
 	SELECT m.value, m.total, row_number() OVER (ORDER BY
-		CASE WHEN $7::boolean THEN m.sort_num END DESC NULLS LAST,
-		CASE WHEN NOT $7::boolean THEN m.sort_num END ASC NULLS LAST,
-		CASE WHEN $4::text = 'name' AND $7::boolean THEN m.sort_text END DESC,
-		CASE WHEN $4::text = 'name' AND NOT $7::boolean THEN m.sort_text END ASC,
-		CASE WHEN $4::text = 'rank' AND $7::boolean THEN m.ord END DESC,
+		CASE WHEN $3::boolean THEN m.sort_num END DESC NULLS LAST,
+		CASE WHEN NOT $3::boolean THEN m.sort_num END ASC NULLS LAST,
+		CASE WHEN $5::text = 'name' AND $3::boolean THEN m.sort_text END DESC,
+		CASE WHEN $5::text = 'name' AND NOT $3::boolean THEN m.sort_text END ASC,
+		CASE WHEN $5::text = 'rank' AND $3::boolean THEN m.ord END DESC,
 		m.ord) AS pos
 	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
-		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
-	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
-	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
-	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories
+SELECT CASE WHEN fast.length IS NOT NULL THEN fast.board_rows
+	ELSE COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)
+	END::jsonb AS board_rows,
+	COALESCE(fast.length, (SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
+	COALESCE(jsonb_array_length(stored.result->'contributors'), 0)::bigint AS contributors,
+	COALESCE(jsonb_array_length(stored.result->'repositories'), 0)::bigint AS repositories
 FROM snap
+CROSS JOIN LATERAL (SELECT snap.result || '{}'::jsonb AS result OFFSET 0) stored
+LEFT JOIN LATERAL (
+	SELECT b.length, COALESCE((SELECT jsonb_agg(e.value ORDER BY e.pos) FROM (
+		SELECT p.pos, b.board -> (CASE WHEN $3::boolean THEN b.length - 1 - p.pos ELSE p.pos END)::integer AS value
+		FROM generate_series($1::bigint, LEAST($1::bigint + $2::bigint, b.length) - 1) AS p(pos)
+		OFFSET 0) e), '[]'::jsonb) AS board_rows
+	FROM (SELECT v.board, jsonb_array_length(v.board)::bigint AS length
+		-- The condition stays inside, so a cached generic plan never builds the page for other requests.
+		FROM (SELECT COALESCE(stored.result -> $4::text, '[]'::jsonb) AS board
+			WHERE $5::text = 'rank' AND $6::text = '' OFFSET 0) v) b
+) fast ON true
 `
 
 type LoadPublicReportScoresPageParams struct {
 	PageOffset int64
 	PageLimit  int64
-	LoginKey   string
-	Sort       string
-	View       string
-	Search     string
 	Descending bool
+	View       string
+	Sort       string
+	Search     string
+	LoginKey   string
 }
 
 type LoadPublicReportScoresPageRow struct {
@@ -240,15 +253,18 @@ type LoadPublicReportScoresPageRow struct {
 	Repositories int64
 }
 
+// Concatenating an empty object returns the stored value decompressed once, for the counts and the page.
+// The stored boards are in rank order, so a rank page without a search reads its rows by position
+// instead of sorting the whole board.
 func (q *Queries) LoadPublicReportScoresPage(ctx context.Context, db DBTX, arg LoadPublicReportScoresPageParams) (LoadPublicReportScoresPageRow, error) {
 	row := db.QueryRow(ctx, loadPublicReportScoresPage,
 		arg.PageOffset,
 		arg.PageLimit,
-		arg.LoginKey,
-		arg.Sort,
-		arg.View,
-		arg.Search,
 		arg.Descending,
+		arg.View,
+		arg.Sort,
+		arg.Search,
+		arg.LoginKey,
 	)
 	var i LoadPublicReportScoresPageRow
 	err := row.Scan(

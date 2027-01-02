@@ -88,7 +88,13 @@ spec:
                 name: gitorgasm-core
           env:
             - name: GOMEMLIMIT
-              value: 256MiB
+              value: 64MiB
+            - name: API_MEMORY_LIMIT_BYTES
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+                  # Kubernetes stores "0" when it is unset, and Argo CD then never reports this Deployment as synced.
+                  divisor: "1"
             # The worker uses the config default; it needs at least 16 connections.
             - name: DB_MAX_CONNS
               value: "8"
@@ -138,11 +144,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: GITHUB_WEBHOOK_SECRET
-            - name: GITHUB_PUBLIC_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: GITHUB_PUBLIC_TOKEN
             # Optional settings: set only when present in the Secret.
             - name: TOKEN_ENCRYPTION_KEY_VERSION
               valueFrom:
@@ -161,12 +162,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: VAPID_PUBLIC_KEY
-                  optional: true
-            - name: VAPID_PRIVATE_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: VAPID_PRIVATE_KEY
                   optional: true
             - name: ADMIN_GITHUB_IDS
               valueFrom:

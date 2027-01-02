@@ -64,7 +64,6 @@ func Load(mode Mode) (*Config, error) {
 		WorkerCount:        workers,
 		ReconcileEvery:     dur("RECONCILE_INTERVAL", "6h"),
 		ShutdownTimeout:    dur("SHUTDOWN_TIMEOUT", "25s"),
-		GitHubPublicToken:  get("GITHUB_PUBLIC_TOKEN", ""),
 	}
 	if mode == ModeMigrate {
 		return c, errors.Join(errs...)
@@ -83,6 +82,7 @@ func Load(mode Mode) (*Config, error) {
 	}
 
 	if mode == ModeAPI {
+		c.APIMemoryLimit = int64(integer("API_MEMORY_LIMIT_BYTES", 384<<20))
 		origin, err := url.Parse(req("APP_ORIGIN"))
 		if err != nil || origin.Scheme == "" || origin.Host == "" {
 			errs = append(errs, errors.New("APP_ORIGIN must be an absolute URL such as https://gitorgasm.upayan.dev"))
@@ -94,28 +94,49 @@ func Load(mode Mode) (*Config, error) {
 			errs = append(errs, errors.New("COOKIE_SECURE must be true when GITORGASM_ENV=production"))
 		}
 		c.TrustForwardedClientIP = get("TRUST_FORWARDED_CLIENT_IP", "false") == "true"
+		reports, err := publicReportsEnabled(get)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		c.PublicReportsEnabled = reports
+		admins, err := parseAdminIDs(get("ADMIN_GITHUB_IDS", ""))
+		if err != nil {
+			errs = append(errs, err)
+		}
+		c.AdminGitHubIDs = admins
+	} else {
+		c.GitHubPublicToken = get("GITHUB_PUBLIC_TOKEN", "")
 	}
 	errs = append(errs, c.loadTokenKeys(get, req)...)
 	if err := c.loadTokenRefreshSkew(get); err != nil {
 		errs = append(errs, err)
 	}
 
-	gh, ghErrs := loadGitHub(get, c.Env == "production")
+	gh, ghErrs := loadGitHub(get, c.Env == "production", mode)
 	errs = append(errs, ghErrs...)
 	c.GitHub = gh
-	vapid, vapidErrs := loadVAPID(get)
+	vapid, vapidErrs := loadVAPID(get, mode)
 	errs = append(errs, vapidErrs...)
 	c.VAPID = vapid
-	admins, err := parseAdminIDs(get("ADMIN_GITHUB_IDS", ""))
-	if err != nil {
-		errs = append(errs, err)
-	}
-	c.AdminGitHubIDs = admins
 	c.ReleaseRepository = get("RELEASE_REPOSITORY", "upayanmazumder/gitorgasm")
 	if err := validRepository(c.ReleaseRepository); err != nil {
 		errs = append(errs, err)
 	}
 	return c, errors.Join(errs...)
+}
+
+// publicReportsEnabled reads PUBLIC_REPORTS_ENABLED. When it is unset, a set GITHUB_PUBLIC_TOKEN enables reports,
+// so a manifest that still passes the token keeps today's behavior.
+func publicReportsEnabled(get func(string, string) string) (bool, error) {
+	switch get("PUBLIC_REPORTS_ENABLED", "") {
+	case "":
+		return get("GITHUB_PUBLIC_TOKEN", "") != "", nil
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, errors.New("PUBLIC_REPORTS_ENABLED must be true or false")
 }
 
 // riverConns reserves connections for River's listener, fetching, completion, election, and maintenance.

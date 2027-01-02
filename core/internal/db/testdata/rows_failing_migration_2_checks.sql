@@ -1,5 +1,5 @@
 -- Lists each check of migration 2 that an existing row fails, with the number of such rows.
--- No row means that migration 37 can validate every check. The statement only reads.
+-- No row means that migration 35 can validate every check. The statement only reads.
 -- Run it as the role that runs migrations, in a transaction that first runs SET LOCAL row_security = off.
 -- Row security hides rows from the application roles; with it off, such a role gets an error instead of no rows.
 SELECT f.check_name, f.failing_rows

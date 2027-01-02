@@ -1,6 +1,7 @@
 package scorer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -136,7 +137,53 @@ func TestCalculateOutputLimitBeatsProcessFailure(t *testing.T) {
 	if errors.Is(err, ErrInvalidQuery) {
 		t.Fatalf("output limit was classified as an invalid query: %v", err)
 	}
+	if !errors.Is(err, ErrOutputTooLarge) {
+		t.Fatalf("output limit failure = %v, want ErrOutputTooLarge so callers do not retry it", err)
+	}
 	assertInputReleased(t, runner, input)
+}
+
+func TestPlannedRunnerUsesThePlanOutputLimit(t *testing.T) {
+	bin := writeScript(t, "#!/bin/sh\ncat >/dev/null\nprintf '[1,2,3,4,5]'\n")
+	runner := NewPlanned(bin, MemoryPlan{Slots: 1, InputBytes: 1 << 10, OutputBytes: 8}, time.Second)
+	if _, err := runner.Calculate(t.Context(), newTestInput(t, runner)); !errors.Is(err, ErrOutputTooLarge) || !strings.Contains(err.Error(), "output exceeds 8 bytes") {
+		t.Fatalf("calculate error = %v, want the plan's output limit", err)
+	}
+	runner = NewPlanned(bin, MemoryPlan{Slots: 1, InputBytes: 1 << 10, OutputBytes: 11}, time.Second)
+	if got, err := runner.Calculate(t.Context(), newTestInput(t, runner)); err != nil || string(got) != "[1,2,3,4,5]" {
+		t.Fatalf("calculate = %q, %v at the output limit", got, err)
+	}
+}
+
+func TestOutputBufferKeepsEveryByteAcrossChunks(t *testing.T) {
+	var want []byte
+	buffer := &outputBuffer{limit: 3*outputChunk + 5}
+	for i, size := range []int{1, outputChunk - 1, 7, outputChunk, outputChunk + 3, 0, outputChunk - 11, 5} {
+		part := make([]byte, size)
+		for j := range part {
+			part[j] = byte(i*31 + j)
+		}
+		if int64(len(want)+size) > buffer.limit {
+			break
+		}
+		if n, err := buffer.Write(part); n != size || err != nil {
+			t.Fatalf("write = %d, %v", n, err)
+		}
+		want = append(want, part...)
+	}
+	for _, chunk := range buffer.chunks {
+		if cap(chunk) != outputChunk {
+			t.Fatalf("chunk capacity %d, want %d: a chunk must never grow", cap(chunk), outputChunk)
+		}
+	}
+	if got := buffer.bytes(); !bytes.Equal(got, want) || cap(got) != len(want) || buffer.exceeded {
+		t.Fatalf("got %d bytes (capacity %d), want %d", len(got), cap(got), len(want))
+	}
+	exceeded := false
+	buffer = &outputBuffer{limit: 4, onExceed: func() { exceeded = true }}
+	if n, err := buffer.Write([]byte("12345")); n != 5 || err != nil || !exceeded || !buffer.exceeded || buffer.chunks != nil {
+		t.Fatalf("write past the limit = %d, %v, exceeded %t", n, err, exceeded)
+	}
 }
 
 func TestCalculateInvalidQueryClassificationIsPreserved(t *testing.T) {
