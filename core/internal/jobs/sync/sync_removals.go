@@ -19,8 +19,16 @@ import (
 // maxRemovalChecks bounds per-repository lookups; more candidates go straight to a second listing.
 const maxRemovalChecks = 30
 
+// maxSettleChecks bounds lookups from removalSettleAttempt on, so a pass with many candidates can finish.
+const maxSettleChecks = 100
+
 // removalSettleAttempt is the first attempt on which a complete listing overrules a lookup that still reports a repository.
 const removalSettleAttempt = 4
+
+// unlistedKeepWindow bounds how long a short listing keeps a repository that it has not listed since.
+// A listing that lags a change catches up within minutes; a day leaves room for a failing pass to
+// retry, and still lets a deselected repository leave by the next daily pass.
+const unlistedKeepWindow = 24 * time.Hour
 
 // confirmRemovals checks each repository the pass did not list and returns the ones it must keep.
 // Offset pages can skip a repository that is still installed, so a candidate GitHub does not
@@ -36,9 +44,16 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 	}
 	// unresolved maps each candidate the listing decides to whether the lookup reported this installation.
 	unresolved := make(map[int64]bool)
-	for _, c := range candidates {
+	budget := 0
+	if len(candidates) <= maxRemovalChecks {
+		budget = len(candidates)
+	}
+	if attempt >= removalSettleAttempt {
+		budget = min(len(candidates), maxSettleChecks)
+	}
+	for i, c := range candidates {
 		owner, name, ok := strings.Cut(c.FullName, "/")
-		if !ok || len(candidates) > maxRemovalChecks {
+		if !ok || i >= budget {
 			unresolved[c.ID] = false
 			continue
 		}
@@ -85,19 +100,25 @@ func (w *Worker) confirmRemovals(ctx context.Context, conn *pgxpool.Conn, id int
 	// GitHub's documentation does not say what the lookup returns for a repository deselected from an
 	// installation. A repository the lookup still reports but a complete listing omits fails the first
 	// attempts, so a lagging listing can catch up; from removalSettleAttempt on the listing decides.
-	// A short listing keeps only repositories the lookup reports; any other unlisted one fails the pass.
+	// A short listing keeps a repository the lookup reports, and from removalSettleAttempt on any
+	// unlisted one, but only within unlistedKeepWindow of its last listing. Before that attempt, an
+	// unlisted repository the lookup did not report fails the pass.
 	var keep []int64
 	disagree, unconfirmed := 0, 0
-	for candidate, reported := range unresolved {
-		if _, ok := found[candidate]; ok {
+	for _, c := range candidates {
+		reported, open := unresolved[c.ID]
+		if _, ok := found[c.ID]; ok || !open {
 			continue
 		}
 		switch {
-		case reported && !complete:
-			keep = append(keep, candidate)
-		case reported:
+		case complete && reported:
 			disagree++
-		case !complete:
+		case complete:
+		case started.Sub(c.SyncedAt) >= unlistedKeepWindow:
+			// Unlisted for too long: the listing's shortfall no longer holds it.
+		case reported || attempt >= removalSettleAttempt:
+			keep = append(keep, c.ID)
+		default:
 			unconfirmed++
 		}
 	}

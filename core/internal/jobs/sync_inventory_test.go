@@ -2,8 +2,10 @@ package jobs_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -448,5 +450,118 @@ func TestSyncRetriesWhenLookupIsUnavailable(t *testing.T) {
 	}
 	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,infra" {
 		t.Fatalf("active repos = %v, want infra kept", got)
+	}
+}
+
+// unlistSince moves a stored repository's last listing back by age.
+func unlistSince(t *testing.T, pool *pgxpool.Pool, id int64, age time.Duration) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `UPDATE repositories SET synced_at = now() - $2::interval WHERE github_id = $1`, id, age.String()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncShortListingDropsRepositoryUnlistedPastWindow(t *testing.T) {
+	api, web, infra, docs := listedRepo{100, "api"}, listedRepo{101, "web"}, listedRepo{200, "infra"}, listedRepo{201, "docs"}
+	// GitHub counts four repositories on every read but lists two, and the lookup still reports the others.
+	f := &fakeGitHub{installedAt: map[string]int64{"acme/infra": instID, "acme/docs": instID}}
+	f.listing = func(int32, int) (string, bool) { return repoPage(t, 4, api, web), false }
+	pool, gh := setup(t, f)
+	seedLive(t, pool, api, web, infra, docs)
+	unlistSince(t, pool, infra.id, 25*time.Hour)
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	// docs was listed an hour ago and stays; infra has not been listed for over a day and goes.
+	if got := activeRepos(t, pool); strings.Join(got, ",") != "api,docs,web" {
+		t.Fatalf("active repos = %v, want api,docs,web", got)
+	}
+}
+
+func TestSyncSettlesManyRemovalsOnShortListing(t *testing.T) {
+	for _, n := range []int{31, 120} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			api := listedRepo{100, "api"}
+			stale := make([]listedRepo, 0, n)
+			for i := range n {
+				stale = append(stale, listedRepo{int64(1000 + i), "old-" + strconv.Itoa(i)})
+			}
+			// Every listing counts more repositories than it lists; the lookup reports none of the stale ones.
+			f := &fakeGitHub{}
+			f.listing = func(int32, int) (string, bool) { return repoPage(t, n+1, api), false }
+			pool, gh := setup(t, f)
+			seedLive(t, pool, append(stale, api)...)
+			w := syncWorker(t, pool, gh)
+			for attempt := 1; attempt < 4; attempt++ {
+				if err := workAttempt(t, w, attempt); err == nil {
+					t.Fatalf("attempt %d: a pass with unconfirmed removals finished", attempt)
+				}
+			}
+			if got := f.lookups.Load(); got != 0 {
+				t.Fatalf("lookups before the settling attempt = %d, want 0", got)
+			}
+			// The settling attempt looks up a bounded number of candidates and finishes.
+			if err := workAttempt(t, w, 4); err != nil {
+				t.Fatalf("settling attempt: %v", err)
+			}
+			if got, want := f.lookups.Load(), int32(min(n, 100)); got != want {
+				t.Fatalf("lookups = %d, want %d", got, want)
+			}
+			// Confirmed removals go; candidates beyond the lookup bound stay within the window.
+			if got, want := len(activeRepos(t, pool)), 1+max(0, n-100); got != want {
+				t.Fatalf("active repos = %d, want %d", got, want)
+			}
+			if code := lastSyncError(t, pool); code != "" {
+				t.Fatalf("last_error_code = %q, want none", code)
+			}
+			if n := followupJobs(t, pool); n == 0 {
+				t.Fatal("the settling pass queued no follow-up work")
+			}
+		})
+	}
+}
+
+// With 500 repositories, the checks for missing ones add at most one listing and a bounded number of lookups.
+func TestSyncRemovalChecksStayBounded(t *testing.T) {
+	for _, tc := range []struct{ missing, attempt, lookups int }{
+		{0, 1, 0}, {1, 1, 1}, {31, 1, 0}, {100, 1, 0},
+		{0, 4, 0}, {1, 4, 1}, {31, 4, 31}, {100, 4, 100},
+	} {
+		t.Run(fmt.Sprintf("missing=%d/attempt=%d", tc.missing, tc.attempt), func(t *testing.T) {
+			all := make([]listedRepo, 500)
+			for i := range all {
+				all[i] = listedRepo{int64(1000 + i), "repo-" + strconv.Itoa(i)}
+			}
+			listed := all[tc.missing:]
+			var pages atomic.Int32
+			f := &fakeGitHub{}
+			f.listing = func(_ int32, page int) (string, bool) {
+				pages.Add(1)
+				lo, hi := min((page-1)*100, len(listed)), min(page*100, len(listed))
+				return repoPage(t, len(listed), listed[lo:hi]...), hi < len(listed)
+			}
+			pool, gh := setup(t, f)
+			seedLive(t, pool, all...)
+			if err := workAttempt(t, syncWorker(t, pool, gh), tc.attempt); err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+			// One listing of 100-repository pages, and a second one with a fresh token when any repository is missing.
+			wantPages, wantMints := int32((len(listed)+99)/100), int32(1)
+			if tc.missing > 0 {
+				wantPages, wantMints = 2*wantPages, 2
+			}
+			if got := pages.Load(); got != wantPages {
+				t.Fatalf("listing pages = %d, want %d", got, wantPages)
+			}
+			if got := f.lookups.Load(); got != int32(tc.lookups) {
+				t.Fatalf("lookups = %d, want %d", got, tc.lookups)
+			}
+			if got := f.tokenMints.Load(); got != wantMints {
+				t.Fatalf("token mints = %d, want %d", got, wantMints)
+			}
+			if got := len(activeRepos(t, pool)); got != 500-tc.missing {
+				t.Fatalf("active repos = %d, want %d", got, 500-tc.missing)
+			}
+		})
 	}
 }

@@ -54,7 +54,7 @@ UPDATE repositories SET parent_full_name = sqlc.arg(parent_full_name)::text,
 WHERE installation_id = sqlc.arg(installation_id)::bigint AND github_id = sqlc.arg(repository_id)::bigint;
 
 -- name: ListUnseenRepositories :many
-SELECT github_id, full_name FROM repositories
+SELECT github_id, full_name, synced_at FROM repositories
 WHERE installation_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL AND synced_at < sqlc.arg(sync_started_at)::timestamptz
 ORDER BY github_id;
 

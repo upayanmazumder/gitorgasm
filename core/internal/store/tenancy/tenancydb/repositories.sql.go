@@ -179,7 +179,7 @@ func (q *Queries) ListPublicRepositories(ctx context.Context, db DBTX, arg ListP
 }
 
 const listUnseenRepositories = `-- name: ListUnseenRepositories :many
-SELECT github_id, full_name FROM repositories
+SELECT github_id, full_name, synced_at FROM repositories
 WHERE installation_id = $1::bigint AND deleted_at IS NULL AND synced_at < $2::timestamptz
 ORDER BY github_id
 `
@@ -192,6 +192,7 @@ type ListUnseenRepositoriesParams struct {
 type ListUnseenRepositoriesRow struct {
 	GithubID int64
 	FullName string
+	SyncedAt time.Time
 }
 
 func (q *Queries) ListUnseenRepositories(ctx context.Context, db DBTX, arg ListUnseenRepositoriesParams) ([]ListUnseenRepositoriesRow, error) {
@@ -203,7 +204,7 @@ func (q *Queries) ListUnseenRepositories(ctx context.Context, db DBTX, arg ListU
 	items := []ListUnseenRepositoriesRow{}
 	for rows.Next() {
 		var i ListUnseenRepositoriesRow
-		if err := rows.Scan(&i.GithubID, &i.FullName); err != nil {
+		if err := rows.Scan(&i.GithubID, &i.FullName, &i.SyncedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

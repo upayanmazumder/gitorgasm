@@ -128,6 +128,8 @@ func SetRepositoryParent(ctx context.Context, q store.DBTX, installationID, repo
 type UnseenRepository struct {
 	ID       int64
 	FullName string
+	// SyncedAt is when a pass last listed the repository.
+	SyncedAt time.Time
 }
 
 // UnseenRepositories returns the repositories a pass started at syncStartedAt would tombstone.
@@ -140,7 +142,7 @@ func UnseenRepositories(ctx context.Context, q store.DBTX, installationID int64,
 	}
 	out := make([]UnseenRepository, len(rows))
 	for i, row := range rows {
-		out[i] = UnseenRepository{ID: row.GithubID, FullName: row.FullName}
+		out[i] = UnseenRepository{ID: row.GithubID, FullName: row.FullName, SyncedAt: row.SyncedAt}
 	}
 	return out, nil
 }
