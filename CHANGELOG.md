@@ -150,6 +150,7 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Signing in again now ends the previous session in that browser, the scoring process no longer
   receives the server's environment, and the page after sign-in is checked in its final form.
 - Job errors, logs and traces now record fixed reasons and the host of a URL only.
+- Installation removals, suspensions and app authorization revocations are now recorded and reported consistently.
 - Gitorgasm now deletes the contents of processed GitHub events 3 days after they arrive, instead
   of keeping them for 14 days.
 - Each server process now receives only the configuration values it reads.

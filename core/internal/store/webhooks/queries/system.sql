@@ -1,3 +1,10 @@
+-- name: LockWebhookDelivery :one
+SELECT (processed_at IS NOT NULL)::boolean AS processed FROM webhook_deliveries
+ WHERE delivery_id = sqlc.arg(delivery_id) FOR UPDATE;
+
+-- name: LockGitHubUser :exec
+SELECT id FROM users WHERE github_id = sqlc.arg(github_id) FOR NO KEY UPDATE;
+
 -- name: DeleteUserInstallationsByGitHubUser :exec
 DELETE FROM user_installations
  WHERE user_id = (SELECT id FROM users WHERE github_id = sqlc.arg(github_id));

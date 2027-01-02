@@ -36,10 +36,7 @@ type webhookPayload struct {
 // apply commits state and follow-up jobs together; subsequent syncs resolve duplicate or reordered webhooks.
 func (w *Worker) apply(ctx context.Context, event string, p *webhookPayload, receivedAt time.Time) error {
 	if event == "github_app_authorization" {
-		if p.Action == "revoked" && p.Sender != nil {
-			return w.Deliveries.RevokeGitHubUser(ctx, p.Sender.ID)
-		}
-		return nil
+		return nil // Work completes a revocation together with the delivery.
 	}
 	if p.Installation == nil || p.Installation.ID <= 0 {
 		if event == "installation" {

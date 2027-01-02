@@ -116,6 +116,14 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 			})
 		}))
 	}()
+	var before tenancy.InstallationRestriction
+	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
+		var err error
+		before, err = tenancy.GetInstallationRestriction(ctx, tx, id)
+		return err
+	}); err != nil {
+		return err
+	}
 	inst, err := w.GitHub.GetInstallation(ctx, id)
 	if github.IsKind(err, github.KindNotFound) {
 		code = "installation_not_found"
@@ -133,12 +141,25 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 		code = "github_invalid"
 		return errors.New("GitHub returned a different installation identity")
 	}
+	var after tenancy.InstallationRestriction
 	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		return tenancy.UpsertInstallation(ctx, tx, inst)
+		var err error
+		after, err = tenancy.RefreshSyncedInstallation(ctx, tx, inst, before)
+		if err != nil || after.DeletedAt != nil || after.SuspendedAt == nil || inst.SuspendedAt != nil {
+			return err
+		}
+		// GitHub showed the installation live but a suspension recorded during the read was kept.
+		// Another pass re-reads it shortly, also if the request that recorded it queued none.
+		return w.recheckAfterRun(ctx, tx, id)
 	}); err != nil {
 		return err
 	}
-	if inst.SuspendedAt != nil {
+	// A removal or suspension recorded during the read outranks it.
+	if after.DeletedAt != nil {
+		code = "installation_not_found"
+		return nil
+	}
+	if after.SuspendedAt != nil {
 		code = "installation_suspended"
 		return nil
 	}
@@ -165,4 +186,18 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, attempt
 	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen, keep)
 	finished = result == nil
 	return result
+}
+
+// recheckAfterRun schedules another pass a minute after this one.
+func (w *Worker) recheckAfterRun(ctx context.Context, tx pgx.Tx, id int64) error {
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if w.Now != nil {
+		now = w.Now()
+	}
+	_, err = client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, &river.InsertOpts{ScheduledAt: now.Add(time.Minute)})
+	return err
 }

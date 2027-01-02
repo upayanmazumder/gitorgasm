@@ -46,6 +46,7 @@ type fakeGitHub struct {
 	lookupRedirect map[string]string
 	lookups        atomic.Int32 // calls to GET /repos/{owner}/{repo}/installation
 	listings       atomic.Int32 // repository listings started (first-page requests)
+	duringRead     func()       // runs while the installation read is in flight
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -80,6 +81,9 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			w.WriteHeader(f.installationStatus)
 			_, _ = w.Write([]byte(`{"message":"private installation failure"}`))
 			return
+		}
+		if f.duringRead != nil {
+			f.duringRead()
 		}
 		suspendedAt := "null"
 		if f.suspended.Load() {
