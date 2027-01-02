@@ -99,7 +99,7 @@ func TestRepositoryPagination(t *testing.T) {
 	}
 	assertInvalidPages(h, "/v1/organizations/acme/repositories", s)
 	for _, bad := range []string{"limit=10", "cursor=e30", "page=1&page=2"} {
-		if rec := h.do("GET", "/v1/organizations/acme/repositories?"+bad, s, nil, nil); rec.Code != 400 {
+		if rec := h.doRefused("GET", "/v1/organizations/acme/repositories?"+bad, s, nil, nil); rec.Code != 400 {
 			t.Errorf("%s = %d, want 400", bad, rec.Code)
 		}
 	}

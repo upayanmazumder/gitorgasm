@@ -9,10 +9,10 @@ info:
     Rules:
     - Every error uses the `Error` schema.
     - Stored lists use `page`/`per_page` (per_page one of 10, 25, 50, 100) and return a `page` object with totals; a page past the end returns empty `data` with the true totals. Live GitHub directories use an opaque `cursor` whose `next_cursor` is null on the last supported page.
-    - State-changing requests must send an `Origin` header that equals the frontend origin.
+    - State-changing requests must send an `Origin` header that equals the frontend origin, except `POST /webhooks/github`, which verifies the payload signature instead.
     - Organizations the caller cannot access return 404, not 403.
     - Access to an organization requires an active GitHub organization membership (or ownership of a personal account). A session re-confirms this with GitHub when the last confirmation is older than 15 minutes.
-    - Expiring GitHub tokens refresh automatically within the configured skew; concurrent requests reuse one atomic rotation. Protected requests can return retryable 503 `github_unavailable`, `github_rate_limited` or `github_not_configured` with `Retry-After`. Missing, expired or definitively rejected refresh credentials return 401 `github_reauthentication_required`; sign in again through `/v1/auth/login`. Transient refresh failures preserve the session.
+    - Expiring GitHub tokens refresh automatically within the configured skew; concurrent requests reuse one atomic rotation. Protected requests can return 503 `github_unavailable`, `github_rate_limited` or `github_not_configured`; `Retry-After` is included when the server supplies a retry delay. Missing, expired or definitively rejected refresh credentials return 401 `github_reauthentication_required`; sign in again through `/v1/auth/login`. Transient refresh failures preserve the session.
 servers:
   - url: /
 security:
@@ -135,8 +135,14 @@ components:
       type: apiKey
       in: cookie
       name: __Host-gitorgasm_session
+  headers:
+    ETag: { $ref: './components/common.yaml#/headers/ETag' }
+    Location: { $ref: './components/common.yaml#/headers/Location' }
   responses:
     Error: { $ref: './components/common.yaml#/responses/Error' }
+    NotModified: { $ref: './components/common.yaml#/responses/NotModified' }
+    TooManyRequests: { $ref: './components/common.yaml#/responses/TooManyRequests' }
+    TemporarilyUnavailable: { $ref: './components/common.yaml#/responses/TemporarilyUnavailable' }
   schemas:
     AdministrationCapability: { $ref: './components/administration.yaml#/schemas/AdministrationCapability' }
     AdministrationDirectoryUser: { $ref: './components/administration.yaml#/schemas/AdministrationDirectoryUser' }

@@ -77,8 +77,11 @@ func TestAdministrationAuditIsTenantScopedOrderedAndPaged(t *testing.T) {
 			t.Fatalf("wrong filtered action = %s", entry.Action)
 		}
 	}
-	for _, query := range []string{"per_page=0", "per_page=101", "per_page=", "limit=10", "action=invalid", "action=a.b&action=c.d", "cursor=e30", "unexpected=1"} {
-		if rec := h.do("GET", path+"?"+query, alice, nil, nil); rec.Code != http.StatusBadRequest {
+	for query, byContract := range map[string]bool{
+		"per_page=0": true, "per_page=101": true, "per_page=": true, "action=invalid": true,
+		"limit=10": false, "action=a.b&action=c.d": false, "cursor=e30": false, "unexpected=1": false,
+	} {
+		if rec := h.sendInvalid(byContract)("GET", path+"?"+query, alice, nil, nil); rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid audit query %s = %d %s", query, rec.Code, rec.Body)
 		}
 	}
