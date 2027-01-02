@@ -96,7 +96,8 @@ func (p *tailPages) counts() (map[string]int, map[string]int) {
 
 // collectInSlices ends a slice after every checkpoints, as the repository worker yields at a durable
 // boundary, and resumes from the last staged cursor until the pass finishes. A zero every never yields.
-func collectInSlices(t *testing.T, c *github.Client, recorder *commitRecorder, every int) int {
+// Each observe function sees every checkpoint.
+func collectInSlices(t *testing.T, c *github.Client, recorder *commitRecorder, every int, observe ...func(models.ContributionPage)) int {
 	t.Helper()
 	slices := 0
 	for {
@@ -111,6 +112,9 @@ func collectInSlices(t *testing.T, c *github.Client, recorder *commitRecorder, e
 			}
 			recorder.details = append(recorder.details, page.CommitDetails...)
 			recorder.cursor = page.Next
+			for _, f := range observe {
+				f(page)
+			}
 			checkpoints++
 			if every > 0 && checkpoints >= every && page.Next.Phase != models.PhaseDone {
 				return errSliceSpent
@@ -177,6 +181,40 @@ func TestCollectCommitFactsQueriesEachCommitOnceAcrossSlices(t *testing.T) {
 			requireSameTailResults(t, &recorder, want)
 		})
 	}
+}
+
+// A worker that yields after every checkpoint must not keep consumed answers: each checkpoint holds at most
+// one batch, and none holds the answer of the commit it has just finished.
+func TestCollectCommitFactsCheckpointDropsConsumedAnswers(t *testing.T) {
+	want := unsplitTailRun(t)
+	pages := newTailPages()
+	var recorder commitRecorder
+	largest, finished := 0, 0
+	collectInSlices(t, pages.client(t), &recorder, 1, func(page models.ContributionPage) {
+		var state nestedState
+		if err := json.Unmarshal(page.Next.NestedState, &state); err != nil {
+			t.Fatal(err)
+		}
+		if state.Parent == nil {
+			return
+		}
+		facts := state.Parent.CommitFacts
+		largest = max(largest, len(facts))
+		if page.Next.NestedStep != "" || len(page.Events) == 0 {
+			return
+		}
+		finished++
+		if _, kept := facts[page.Next.ItemID]; kept {
+			t.Errorf("the checkpoint that finishes commit %s still holds its answer", page.Next.ItemID[36:])
+		}
+	})
+	if largest > commitFactsBatch {
+		t.Errorf("a checkpoint holds %d answers, want at most %d", largest, commitFactsBatch)
+	}
+	if finished == 0 {
+		t.Fatal("no checkpoint finished a commit inside a page")
+	}
+	requireSameTailResults(t, &recorder, want)
 }
 
 // A checkpoint that the previous release wrote has no GraphQL answers; the slice that resumes it queries the

@@ -77,8 +77,6 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 			if err := p.collectCommit(ctx, commit, since); err != nil {
 				return false, err
 			}
-			// A consumed answer leaves the checkpoint.
-			delete(p.facts, commit.SHA)
 		}
 		if next != "" {
 			p.cursor.Next, p.cursor.ItemID = next, ""
@@ -226,6 +224,8 @@ func (p *contributionPass) finishCommit(commit models.ContributionCommit, detail
 		return err
 	}
 	p.resetItem()
+	// A consumed answer leaves the checkpoint that finishes its commit, so the snapshot holds at most one batch.
+	delete(p.facts, commit.SHA)
 	if err := p.checkpoint(events, details, nil, nil); err != nil {
 		return err
 	}
