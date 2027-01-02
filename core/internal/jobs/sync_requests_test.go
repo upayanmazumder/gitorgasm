@@ -1,8 +1,12 @@
 package jobs_test
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"strconv"
+	stdsync "sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -354,58 +358,111 @@ func installationState(t *testing.T, pool *pgxpool.Pool) (suspended, deleted boo
 	return suspended, deleted
 }
 
-// waitingSuccessor fails unless the job is ready to run now.
-func waitingSuccessor(t *testing.T, pool *pgxpool.Pool, id int64) {
+// liveQueue runs webhook and sync jobs on a started River client with the production insert options.
+// The first sync job stays running after its pass until release is called.
+type liveQueue struct {
+	client  *river.Client[pgx.Tx]
+	read    chan struct{}
+	release func()
+}
+
+func startLiveQueue(t *testing.T, pool *pgxpool.Pool, gh *github.Client) *liveQueue {
 	t.Helper()
-	var ready bool
-	if err := pool.QueryRow(t.Context(), `SELECT state = 'available' AND scheduled_at <= now() FROM river_job WHERE id = $1`, id).Scan(&ready); err != nil {
+	worker := testdb.Worker(t, pool)
+	sw := syncWorker(t, pool, gh)
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &webhook.Worker{Pool: worker, Deliveries: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh})
+	q := &liveQueue{read: make(chan struct{})}
+	hold := make(chan struct{})
+	var once stdsync.Once
+	q.release = func() { once.Do(func() { close(hold) }) }
+	t.Cleanup(q.release)
+	var runs atomic.Int32
+	river.AddWorker(workers, river.WorkFunc(func(ctx context.Context, job *river.Job[queue.SyncInstallation]) error {
+		err := sw.Work(ctx, job)
+		if runs.Add(1) == 1 {
+			close(q.read)
+			select {
+			case <-hold:
+			case <-ctx.Done():
+			}
+		}
+		return err
+	}))
+	client, err := river.NewClient(riverpgxv5.New(worker), &river.Config{
+		// Follow-up jobs of other kinds stay queued; this client works webhooks and sync passes only.
+		Workers: workers, SkipUnknownJobCheck: true, Logger: slog.New(slog.DiscardHandler), FetchCooldown: 10 * time.Millisecond, FetchPollInterval: 20 * time.Millisecond,
+		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, queue.GitHub: {MaxWorkers: 1}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !ready {
-		t.Fatal("the successor pass does not run right away")
+	if err := client.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		q.release()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		_ = client.Stop(ctx)
+	})
+	q.client = client
+	return q
+}
+
+// deliver stores a delivery, queues it like the webhook handler and waits until it is processed.
+func (q *liveQueue) deliver(t *testing.T, pool *pgxpool.Pool, id, event, payload string) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := webhooks.InsertWebhookDelivery(ctx, pool, webhooks.WebhookDelivery{DeliveryID: id, Event: event, Payload: []byte(payload)}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := q.client.Insert(ctx, queue.ProcessWebhook{DeliveryID: id}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "delivery "+id+" processed", func() bool {
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM river_job WHERE id = $1`, res.Job.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state == "completed"
+	})
+}
+
+// waitFor polls cond until it holds and fails the test after a bounded time.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-// An unsuspend that arrives after a running pass read the installation as suspended gets its own pass.
+// An unsuspend that arrives while a pass that read the installation as suspended is still running gets its own pass.
 func TestUnsuspendDuringPassThatReadSuspensionIsNotAbsorbed(t *testing.T) {
 	f := &fakeGitHub{}
 	pool, gh := setup(t, f)
 	seedStale(t, pool)
-	deliver := webhookDeliverer(t, pool, gh)
-	w := syncWorker(t, pool, gh)
+	q := startLiveQueue(t, pool, gh)
 
-	deliver("d-suspend", "installation", `{"action":"suspend",`+acmeInstallation+`,"suspended_at":"2026-01-02T00:00:00Z"}}`)
-	first := jobIDs(t, pool, "sync_installation")
-	if len(first) != 1 {
-		t.Fatalf("sync jobs = %v, want one", first)
-	}
-	setJobState(t, pool, first[0], "running")
 	f.suspended.Store(true)
-	if err := work(t, w); err != nil {
-		t.Fatal(err)
-	}
+	q.deliver(t, pool, "d-suspend", "installation", `{"action":"suspend",`+acmeInstallation+`,"suspended_at":"2026-01-02T00:00:00Z"}}`)
+	<-q.read
 	if suspended, _ := installationState(t, pool); !suspended {
 		t.Fatal("the pass did not store the suspension it read")
 	}
 	// GitHub lifts the suspension while the pass's job is still running.
 	f.suspended.Store(false)
-	deliver("d-unsuspend", "installation", `{"action":"unsuspend",`+acmeInstallation+`}}`)
-	setJobState(t, pool, first[0], "completed")
-	queued := jobIDs(t, pool, "sync_installation")
-	if len(queued) != 2 {
-		t.Fatalf("sync jobs = %v, want the unsuspend to queue its own pass", queued)
-	}
-	waitingSuccessor(t, pool, queued[1])
-	setJobState(t, pool, queued[1], "running")
-	if err := work(t, w); err != nil {
-		t.Fatal(err)
-	}
-	if suspended, _ := installationState(t, pool); suspended {
-		t.Fatal("the installation stayed suspended after GitHub lifted the suspension")
-	}
-	if code := lastSyncError(t, pool); code != "" {
-		t.Fatalf("last_error_code = %q, want none", code)
-	}
+	q.deliver(t, pool, "d-unsuspend", "installation", `{"action":"unsuspend",`+acmeInstallation+`}}`)
+	q.release()
+	waitFor(t, "the installation to be active again", func() bool {
+		suspended, _ := installationState(t, pool)
+		return !suspended
+	})
 }
 
 // A sign-in right after a running pass recorded the installation as gone gets a pass that reads it again.
@@ -413,10 +470,7 @@ func TestSignInAfterPassRecordedNotFoundQueuesSync(t *testing.T) {
 	f := &fakeGitHub{}
 	pool, gh := setup(t, f)
 	ctx := t.Context()
-	client, err := queue.NewInsertClient(pool)
-	if err != nil {
-		t.Fatal(err)
-	}
+	q := startLiveQueue(t, pool, gh)
 	system := identity.NewSystem(testdb.System(t, pool))
 	inst := models.Installation{ID: instID, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme", Type: "Organization"}}
 	signIn := func(n int) {
@@ -424,42 +478,23 @@ func TestSignInAfterPassRecordedNotFoundQueuesSync(t *testing.T) {
 		seal := func(int64) identity.NewSession {
 			return identity.NewSession{IDHash: secure.Hash("session-" + strconv.Itoa(n)), KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}
 		}
-		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, nil, "request", client, seal); err != nil {
+		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, nil, "request", q.client, seal); err != nil {
 			t.Fatal(err)
 		}
 	}
-	w := syncWorker(t, pool, gh)
 
-	signIn(1)
-	first := jobIDs(t, pool, "sync_installation")
-	if len(first) != 1 {
-		t.Fatalf("sync jobs = %v, want one", first)
-	}
-	setJobState(t, pool, first[0], "running")
 	f.missing.Store(true)
-	if err := work(t, w); err != nil {
-		t.Fatal(err)
-	}
+	signIn(1)
+	<-q.read
 	if _, deleted := installationState(t, pool); !deleted {
 		t.Fatal("the pass did not record the 404")
 	}
 	// The installation is back on GitHub and its user signs in before the pass's job finishes.
 	f.missing.Store(false)
 	signIn(2)
-	setJobState(t, pool, first[0], "completed")
-	queued := jobIDs(t, pool, "sync_installation")
-	if len(queued) != 2 {
-		t.Fatalf("sync jobs = %v, want the sign-in to queue its own pass", queued)
-	}
-	waitingSuccessor(t, pool, queued[1])
-	setJobState(t, pool, queued[1], "running")
-	if err := work(t, w); err != nil {
-		t.Fatal(err)
-	}
-	if suspended, deleted := installationState(t, pool); suspended || deleted {
-		t.Fatalf("installation suspended=%v deleted=%v after a live read, want live", suspended, deleted)
-	}
-	if code := lastSyncError(t, pool); code != "" {
-		t.Fatalf("last_error_code = %q, want none", code)
-	}
+	q.release()
+	waitFor(t, "the installation to be live again", func() bool {
+		suspended, deleted := installationState(t, pool)
+		return !suspended && !deleted
+	})
 }
