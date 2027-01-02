@@ -3,10 +3,12 @@ package tenancy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
@@ -30,15 +32,51 @@ type MetadataScoreUpdate struct {
 	ProvisionalBucket *time.Time
 }
 
+// ErrRepositoryHeldElsewhere means another installation held a repository of the page when it was written,
+// for example because its holder changed after the page asked GitHub. The page rolled back and a retry asks again.
+var ErrRepositoryHeldElsewhere = errors.New("a repository of the page is held by another installation")
+
+// HeldRepository is a listed repository whose row another installation holds.
+type HeldRepository struct {
+	RepositoryID int64
+	Holder       int64
+	// SameAccount means the holder belongs to this installation's account, such as an earlier installation of it.
+	SameAccount bool
+}
+
+// RepositoriesHeldElsewhere returns which of ids another installation holds, with that installation and
+// whether it belongs to this installation's own account.
+func RepositoriesHeldElsewhere(ctx context.Context, q store.DBTX, installationID int64, ids []int64) ([]HeldRepository, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// sqlc cannot express: a call to a SECURITY DEFINER set-returning function with named output columns
+	rows, err := q.Query(ctx, `SELECT repository_id, holder_installation, same_account FROM public.app_transferred_repository_holders($1, $2)`, installationID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (HeldRepository, error) {
+		var h HeldRepository
+		err := row.Scan(&h.RepositoryID, &h.Holder, &h.SameAccount)
+		return h, err
+	})
+}
+
+// InstallationAccount returns the GitHub account ID the installation belongs to.
+func InstallationAccount(ctx context.Context, q store.DBTX, installationID int64) (int64, error) {
+	return queries.GetInstallationAccount(ctx, q, installationID)
+}
+
 // UpsertRepositories writes one page of repositories in a single statement.
 func UpsertRepositories(ctx context.Context, q store.DBTX, installationID int64, repos []models.Repository, syncedAt time.Time) error {
-	_, err := SyncRepositoriesPage(ctx, q, installationID, repos, syncedAt)
+	_, err := SyncRepositoriesPage(ctx, q, installationID, repos, syncedAt, nil)
 	return err
 }
 
-// SyncRepositoriesPage writes one page of repositories, releases any rows transferred from
-// another installation under RLS, and reports whether score-visible metadata changed.
-func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int64, repos []models.Repository, syncedAt time.Time) (RepositorySyncDelta, error) {
+// SyncRepositoriesPage writes one page of repositories and reports whether score-visible metadata changed.
+// It first releases each repository in release that its recorded holder still holds; a repository another
+// installation holds otherwise fails the write with ErrRepositoryHeldElsewhere under RLS.
+func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int64, repos []models.Repository, syncedAt time.Time, release []HeldRepository) (RepositorySyncDelta, error) {
 	if len(repos) == 0 {
 		return RepositorySyncDelta{}, nil
 	}
@@ -57,9 +95,14 @@ func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int6
 		sizes[i] = r.Size
 		pushed[i], updated[i], created[i] = r.PushedAt, r.UpdatedAt, r.CreatedAt
 	}
-	// Release any repository transferred from another installation before ON CONFLICT under tenant RLS.
-	if _, err := q.Exec(ctx, `SELECT public.app_release_transferred_repositories($1, $2)`, installationID, ids); err != nil {
-		return RepositorySyncDelta{}, err
+	if len(release) > 0 {
+		releaseIDs, holders := make([]int64, len(release)), make([]int64, len(release))
+		for i, h := range release {
+			releaseIDs[i], holders[i] = h.RepositoryID, h.Holder
+		}
+		if _, err := q.Exec(ctx, `SELECT public.app_release_confirmed_transfers($1, $2, $3)`, installationID, releaseIDs, holders); err != nil {
+			return RepositorySyncDelta{}, err
+		}
 	}
 	var delta RepositorySyncDelta
 	// sqlc cannot express: unnest over arrays with NULL elements (nullable text/bigint/timestamptz[]); generated slices cannot hold NULL
@@ -99,6 +142,9 @@ func SyncRepositoriesPage(ctx context.Context, q store.DBTX, installationID int6
 		JOIN existing e ON e.github_id = u.github_id`,
 		installationID, syncedAt, ids, owners, names, fulls, descs, priv, fork, arch, vis, branches, langs, stars,
 		pushed, updated, sizes, created).Scan(&delta.ScoreAffected, &delta.PublicExposed, &delta.Added, &delta.BranchChanged)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "42501" {
+		return RepositorySyncDelta{}, fmt.Errorf("%w: %w", ErrRepositoryHeldElsewhere, err)
+	}
 	return delta, err
 }
 

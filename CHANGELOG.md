@@ -80,6 +80,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
   GitHub last listed it and a sync succeeds. The repository comes back when GitHub lists it again.
   After a few retries, a repository that GitHub keeps failing to answer for no longer holds back the
   removal of the others.
+- A repository that moved to another organization no longer moves back when an older sync of the
+  first organization still lists it. Gitorgasm asks GitHub who owns the repository before it moves
+  it between organizations.
 - Requests with a JSON body for notification settings, push subscriptions or announcements now
   reject stray closing brackets and braces.
 - A repository, member or team change that GitHub reports while a sync is running is no longer
