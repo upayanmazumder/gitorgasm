@@ -128,12 +128,20 @@ Rules that `node scripts/changelog.mjs check` enforces:
   minutes. Before, it could wait until that date.
 - A repository whose GitHub page links cannot be read now shows as failed and is retried by the
   next update, instead of being retried every minute without a visible error.
-- An issue moved to another repository, and its comments, no longer count for the old repository,
-  also when the new repository is not shared with Gitorgasm. An issue or comment whose new place
-  cannot be confirmed keeps counting until it can.
+- An issue moved to another repository that GitHub shows, and its comments, no longer count for the
+  old repository, also when the new repository is not shared with Gitorgasm. When GitHub does not show
+  the new place, they keep counting.
+- An issue moved to another repository of your organization no longer counts in both repositories.
+  Its credit moves to the new repository.
+- An issue turned into a pull request counts once, as the pull request.
+- A moved issue whose new place GitHub does not show also keeps counting during a full rebuild, and it
+  is checked again later.
+- When a repository is renamed and a new repository takes its old name, an update that arrives before
+  Gitorgasm sees the rename no longer replaces the renamed repository's issues or pull requests with
+  the new repository's. They are read again once the rename is recorded.
 - Scores no longer stay marked as updating because of an issue or comment that GitHub does not show
-  right now, or whose deletion GitHub has not yet confirmed. It keeps counting and is checked again
-  later.
+  right now, whose new place GitHub does not show, or whose deletion GitHub has not yet confirmed. It
+  keeps counting and is checked again later.
 - A score request must be one JSON object. An oversized score request now says it is too large
   instead of calling the filters invalid.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"

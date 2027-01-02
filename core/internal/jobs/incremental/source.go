@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,8 +22,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
-// collectSource stages one claimed source; retire reports a proven deletion, to publish empty if the revision is still live.
-func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, deadline time.Time) (retire bool, err error) {
+// collectSource stages one claimed source; retire reports a proven deletion or transfer, to publish empty if the revision is still live.
+func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, deadline time.Time) (retire *retirement, err error) {
 	var repo tenancy.Repository
 	err = execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
 		var err error
@@ -31,13 +32,13 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, w.preserveSource(ctx, conn, source, "repository_unavailable")
+			return nil, w.preserveSource(ctx, conn, source, "repository_unavailable")
 		}
-		return false, err
+		return nil, err
 	}
 	owner, name, ok := strings.Cut(repo.FullName, "/")
 	if !ok || owner == "" || name != repo.Name {
-		return false, fmt.Errorf("invalid repository name for %d", repo.GitHubID)
+		return nil, fmt.Errorf("invalid repository name for %d", repo.GitHubID)
 	}
 	var progress contributions.RunRepository
 	err = execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
@@ -46,16 +47,16 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 		return err
 	})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if progress.Cursor.Phase == "skipped" {
 		// An earlier release skipped a source after an unproven 404; drop that run and read the source again.
 		if err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
 			return contributions.DropDirtyRun(ctx, tx, source)
 		}); err != nil {
-			return false, err
+			return nil, err
 		}
-		return false, errSourceDeferred
+		return nil, errSourceDeferred
 	}
 	if progress.Finished() {
 		// An earlier release could finish a run empty on an unproven 404 just before it stopped, so an empty resumed run is read again.
@@ -67,12 +68,12 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 			}
 			return contributions.DropDirtyRun(ctx, tx, source)
 		}); err != nil {
-			return false, err
+			return nil, err
 		}
 		if !staged {
-			return false, errSourceDeferred
+			return nil, errSourceDeferred
 		}
-		return false, nil
+		return nil, nil
 	}
 	fetchCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
@@ -84,12 +85,12 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	if source.IsDeleted {
 		// Signed tombstones identify one exact comment; repository access is still required.
 		if !strings.HasPrefix(source.SourceScope, "comment:") && !strings.HasPrefix(source.SourceScope, "review_comment:") {
-			return false, fmt.Errorf("invalid tombstone source scope %q", source.SourceScope)
+			return nil, fmt.Errorf("invalid tombstone source scope %q", source.SourceScope)
 		}
 		if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
-			return false, w.accessFailure(ctx, conn, source, fetchCtx, err)
+			return nil, w.accessFailure(ctx, conn, source, fetchCtx, err)
 		}
-		return true, nil
+		return &retirement{}, nil
 	}
 	options := githubcontributions.Options{
 		CommitDetail: func(ctx context.Context, sha string) (models.ContributionCommitDetail, bool, error) {
@@ -105,14 +106,21 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	}
 	err = githubcontributions.CollectSource(fetchCtx, w.GitHub.Installation(source.InstallationID), source.RepositoryID, owner, name,
 		progress.Window, progress.Cursor, source.SourceScope, options, stage)
-	if _, wrongKind := errors.AsType[*githubcontributions.WrongKindError](err); err == nil || wrongKind {
-		return false, err
+	_, wrongKind := errors.AsType[*githubcontributions.WrongKindError](err)
+	_, unverified := errors.AsType[*githubcontributions.UnverifiedRedirectError](err)
+	_, unavailable := errors.AsType[*githubcontributions.RedirectTargetUnavailableError](err)
+	_, reassigned := errors.AsType[*githubcontributions.RepositoryReassignedError](err)
+	if err == nil || wrongKind || unverified || unavailable || reassigned {
+		return nil, err
+	}
+	if moved, ok := errors.AsType[*githubcontributions.MovedError](err); ok {
+		return w.verifyMove(ctx, conn, source, fetchCtx, owner, name, moved)
 	}
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
-		return false, river.JobSnooze(time.Second)
+		return nil, river.JobSnooze(time.Second)
 	}
 	if jobFailure(err) {
-		return false, err
+		return nil, err
 	}
 	if parent, ok := errors.AsType[*githubcontributions.ParentRepositoryError](err); ok {
 		if !parent.Moved {
@@ -121,44 +129,44 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 			if strings.HasPrefix(source.SourceScope, "issue:") {
 				code = "issue_repository_unverified"
 			}
-			return false, w.preserveSource(ctx, conn, source, code)
+			return nil, w.preserveSource(ctx, conn, source, code)
 		}
 		// The source now belongs to another repository, verified by ID; this repository no longer has it.
 		if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
-			return false, w.accessFailure(ctx, conn, source, fetchCtx, err)
+			return nil, w.accessFailure(ctx, conn, source, fetchCtx, err)
 		}
-		return true, nil
+		return &retirement{}, nil
 	}
 	apiErr, ok := errors.AsType[*github.APIError](err)
 	if ok && missingStatus(apiErr.Status) && apiErr.Operation != directSourceOperation(source.SourceScope) {
 		if !childOperation(source.SourceScope, apiErr.Operation) {
-			return false, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
+			return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
 		}
 		// A nested list is missing; only the object itself can prove that the source is gone.
 		perr := w.sourceObject(fetchCtx, source, owner, name)
 		if perr == nil {
-			return false, w.preserveSource(ctx, conn, source, "nested_missing")
+			return nil, w.preserveSource(ctx, conn, source, "nested_missing")
 		}
 		if fetchCtx.Err() != nil && ctx.Err() == nil {
-			return false, river.JobSnooze(time.Second)
+			return nil, river.JobSnooze(time.Second)
 		}
 		pe, ok := errors.AsType[*github.APIError](perr)
 		if jobFailure(perr) || !ok || pe.Operation != directSourceOperation(source.SourceScope) || !missingStatus(pe.Status) {
-			return false, perr
+			return nil, perr
 		}
 		apiErr, err = pe, perr
 	}
 	if ok && missingStatus(apiErr.Status) {
 		if !deletedStatus(source.SourceScope, apiErr.Status) {
 			// A 404 can mean a transfer or a missing permission as well as a deletion, so the events stay.
-			return false, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
+			return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
 		}
 		return w.confirmIssueGone(ctx, conn, source, fetchCtx, owner, name)
 	}
 	if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {
-		return false, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
+		return nil, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
 	}
-	return false, err
+	return nil, err
 }
 
 // goneHold marks a confirmed 410 that waits for a repeat an hour later; gone_unconfirmed, a differing second answer, never counts as one.
@@ -167,7 +175,7 @@ const goneHold = "gone_pending"
 // confirmIssueGone accepts an issue's 410 as a deletion only if two attempts at least an hour apart each read a second
 // 410 between two repository reads that report issues on: issues/get also answers 410 while issues are off, and a
 // daily pass reads only recent activity, so events removed by mistake would not come back.
-func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fetchCtx context.Context, owner, name string) (bool, error) {
+func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fetchCtx context.Context, owner, name string) (*retirement, error) {
 	// Read before this attempt's answers, so the earlier 410 precedes each of them by at least the hour.
 	var held bool
 	if err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
@@ -175,7 +183,7 @@ func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, sourc
 		held, err = contributions.DirtySourceHeldAnHour(ctx, tx, source, goneHold)
 		return err
 	}); err != nil {
-		return false, err
+		return nil, err
 	}
 	issuesOn := func() (bool, error) {
 		issues, err := w.repositoryAccess(fetchCtx, source, owner, name)
@@ -188,36 +196,36 @@ func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, sourc
 		return true, nil
 	}
 	if on, err := issuesOn(); !on {
-		return false, err
+		return nil, err
 	}
 	err := w.sourceObject(fetchCtx, source, owner, name)
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
-		return false, river.JobSnooze(time.Second)
+		return nil, river.JobSnooze(time.Second)
 	}
 	// A 410 joined with a budget or credential failure is the job's failure, not a confirmation.
 	if jobFailure(err) {
-		return false, err
+		return nil, err
 	}
 	if apiErr, ok := errors.AsType[*github.APIError](err); !ok || apiErr.Operation != directSourceOperation(source.SourceScope) || apiErr.Status != http.StatusGone {
 		if err == nil || (ok && missingStatus(apiErr.Status)) {
 			// The second answer differs from the first, so the events stay and the source is read again later.
-			return false, w.preserveSource(ctx, conn, source, "gone_unconfirmed")
+			return nil, w.preserveSource(ctx, conn, source, "gone_unconfirmed")
 		}
-		return false, err
+		return nil, err
 	}
 	if on, err := issuesOn(); !on {
-		return false, err
+		return nil, err
 	}
 	if held {
-		return true, nil
+		return &retirement{}, nil
 	}
 	// The first confirmed 410 keeps the events and asks again in an hour.
 	if err := w.settle(ctx, conn, source, func(tx pgx.Tx) (*time.Time, error) {
 		return contributions.HoldDirtySource(ctx, tx, source, goneHold)
 	}); err != nil {
-		return false, err
+		return nil, err
 	}
-	return false, errSourceDeferred
+	return nil, errSourceDeferred
 }
 
 func missingStatus(status int) bool {
@@ -242,6 +250,48 @@ func childOperation(scope, operation string) bool {
 	default:
 		return false
 	}
+}
+
+// retirement is a proven end of a source. A verified transfer also names the issue's new source, which
+// publication queues in the same transaction.
+type retirement struct {
+	destinationRepositoryID int64
+	destinationScope        string
+}
+
+// verifyMove accepts GitHub's redirect of an issue to another repository as a transfer only when repos/get
+// still proves the source repository. A destination that is a live repository of this same installation is
+// queued with the retirement. Any other destination ends the source here only when GitHub shows the issue at its
+// Location; otherwise the events stay and the source backs off.
+func (w *Worker) verifyMove(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fetchCtx context.Context,
+	owner, name string, moved *githubcontributions.MovedError) (*retirement, error) {
+	if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
+		return nil, w.accessFailure(ctx, conn, source, fetchCtx, err)
+	}
+	if moved.RepositoryID > 0 && moved.Number > 0 {
+		err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
+			_, err := contributions.DirtyRepository(ctx, tx, source.InstallationID, moved.RepositoryID)
+			return err
+		})
+		if err == nil {
+			return &retirement{destinationRepositoryID: moved.RepositoryID, destinationScope: "issue:" + strconv.FormatInt(moved.Number, 10)}, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+	}
+	err := githubcontributions.ConfirmMove(fetchCtx, w.GitHub.Installation(source.InstallationID), source.RepositoryID, moved)
+	if fetchCtx.Err() != nil && ctx.Err() == nil {
+		return nil, river.JobSnooze(time.Second)
+	}
+	if _, ok := errors.AsType[*githubcontributions.MoveUnconfirmedError](err); ok {
+		// The new place is not confirmed, so the events keep counting until it is.
+		return nil, w.preserveSource(ctx, conn, source, "moved_outside_installation")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &retirement{}, nil
 }
 
 // sourceObject re-reads the source's own issue or pull request.
@@ -322,4 +372,14 @@ func sourceFailureCode(err error) string {
 		return "github_not_found"
 	}
 	return execution.GitHubFailureCode(err)
+}
+
+// queueDestination marks a transferred issue dirty in its live repository of this installation and wakes the drain for it.
+// A destination that left the installation since verifyMove fails the transaction, so the retirement rolls back.
+func (w *Worker) queueDestination(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, retire *retirement) error {
+	now := w.Now().UTC()
+	if err := contributions.MarkDirtySource(ctx, tx, id, retire.destinationRepositoryID, retire.destinationScope, now, false, false); err != nil {
+		return err
+	}
+	return w.wakeBy(ctx, client, tx, id, now)
 }

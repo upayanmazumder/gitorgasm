@@ -46,6 +46,18 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	if _, ok := errors.AsType[*githubcontributions.InvalidObjectError](err); ok {
 		return w.fail(ctx, conn, source, "invalid_object", true)
 	}
+	if _, ok := errors.AsType[*githubcontributions.UnverifiedRedirectError](err); ok {
+		// Keep the published facts until GitHub's answer shows where the issue is.
+		return w.fail(ctx, conn, source, "unverified_redirect", false)
+	}
+	if _, ok := errors.AsType[*githubcontributions.RedirectTargetUnavailableError](err); ok {
+		// Not proof that the issue is gone: keep its facts; the source is parked and read weekly after 14 failures.
+		return w.fail(ctx, conn, source, "redirect_target_unavailable", false)
+	}
+	if _, ok := errors.AsType[*githubcontributions.RepositoryReassignedError](err); ok {
+		// The stored name names another repository until the metadata sync records the rename; keep the facts.
+		return w.fail(ctx, conn, source, "repository_reassigned", false)
+	}
 	if _, ok := errors.AsType[*githubcontributions.CheckpointError](err); ok {
 		return w.fail(ctx, conn, source, "invalid_checkpoint", false)
 	}

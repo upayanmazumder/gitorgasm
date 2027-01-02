@@ -54,11 +54,15 @@ AND (d.repository_id, d.source_scope) IN (SELECT unnest(sqlc.arg(repository_ids)
 -- name: DeleteReplacedEvents :many
 -- Deletes covered events the pass did not return and returns their rollup buckets; InsertStagedEvents updates the rest in place.
 -- A completed comment kind replaces only the comments the pass returned, in a full-history rebuild too; MarkUnseenCommentSources covers
--- the rest, apart from the comments LockRetiredCommentSources retired.
+-- the rest, apart from the comments LockRetiredCommentSources retired. A full-history replacement also keeps kept scopes it did not
+-- complete and scopes whose own dirty source is open, as a list omits a moved issue.
 DELETE FROM contribution_events e USING contribution_run_repositories rr
 WHERE rr.run_id = sqlc.arg(run_id) AND e.installation_id = sqlc.arg(installation_id) AND e.repository_id = rr.repository_id
 AND rr.repository_id = ANY(sqlc.arg(repository_ids)::bigint[])
-AND (((sqlc.arg(full_history)::boolean OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < sqlc.arg(until)::timestamptz)
+AND ((((sqlc.arg(full_history)::boolean AND NOT COALESCE(rr.nested_state->'kept_scopes' @> jsonb_build_array(e.source_scope), false)
+       AND NOT EXISTS (SELECT 1 FROM contribution_dirty_sources d WHERE d.installation_id = e.installation_id
+           AND d.repository_id = e.repository_id AND d.source_scope = e.source_scope AND d.source_scope <> 'commits'))
+     OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < sqlc.arg(until)::timestamptz)
      OR e.source_scope = ANY(rr.completed_scopes))
   AND NOT COALESCE(e.kind = ANY(rr.completed_kinds) AND e.source_scope ~ '^(comment|review_comment):[1-9][0-9]*$'
 	AND e.source_scope <> ALL(rr.completed_scopes), false))
@@ -75,8 +79,10 @@ SELECT repository_id, sqlc.arg(ingested_until)::timestamptz FROM unnest(sqlc.arg
 ON CONFLICT (repository_id) DO UPDATE SET ingested_until = GREATEST(repository_ingest_state.ingested_until, EXCLUDED.ingested_until);
 
 -- name: MarkRepositoriesPublished :exec
-UPDATE contribution_run_repositories SET published_at = clock_timestamp()
-WHERE run_id = sqlc.arg(run_id) AND repository_id = ANY(sqlc.arg(repository_ids)::bigint[]);
+-- The joined row sets gitorgasm.kept_scopes before any row is updated; keep_kept_scopes lets only such a publication through.
+UPDATE contribution_run_repositories rr SET published_at = clock_timestamp()
+FROM (SELECT set_config('gitorgasm.kept_scopes', 'honoured', true) AS kept_scopes) honoured
+WHERE rr.run_id = sqlc.arg(run_id) AND rr.repository_id = ANY(sqlc.arg(repository_ids)::bigint[]) AND honoured.kept_scopes = 'honoured';
 
 -- name: DeleteStagedRepositories :exec
 DELETE FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = ANY(sqlc.arg(repository_ids)::bigint[]);

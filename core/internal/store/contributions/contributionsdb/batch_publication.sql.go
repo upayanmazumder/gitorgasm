@@ -75,7 +75,10 @@ const deleteReplacedEvents = `-- name: DeleteReplacedEvents :many
 DELETE FROM contribution_events e USING contribution_run_repositories rr
 WHERE rr.run_id = $1 AND e.installation_id = $2 AND e.repository_id = rr.repository_id
 AND rr.repository_id = ANY($3::bigint[])
-AND ((($4::boolean OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $5::timestamptz)
+AND (((($4::boolean AND NOT COALESCE(rr.nested_state->'kept_scopes' @> jsonb_build_array(e.source_scope), false)
+       AND NOT EXISTS (SELECT 1 FROM contribution_dirty_sources d WHERE d.installation_id = e.installation_id
+           AND d.repository_id = e.repository_id AND d.source_scope = e.source_scope AND d.source_scope <> 'commits'))
+     OR (e.kind = 'commit' AND e.occurred_at >= rr.commits_since AND e.occurred_at < $5::timestamptz)
      OR e.source_scope = ANY(rr.completed_scopes))
   AND NOT COALESCE(e.kind = ANY(rr.completed_kinds) AND e.source_scope ~ '^(comment|review_comment):[1-9][0-9]*$'
 	AND e.source_scope <> ALL(rr.completed_scopes), false))
@@ -106,7 +109,8 @@ type DeleteReplacedEventsRow struct {
 
 // Deletes covered events the pass did not return and returns their rollup buckets; InsertStagedEvents updates the rest in place.
 // A completed comment kind replaces only the comments the pass returned, in a full-history rebuild too; MarkUnseenCommentSources covers
-// the rest, apart from the comments LockRetiredCommentSources retired.
+// the rest, apart from the comments LockRetiredCommentSources retired. A full-history replacement also keeps kept scopes it did not
+// complete and scopes whose own dirty source is open, as a list omits a moved issue.
 // The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
 func (q *Queries) DeleteReplacedEvents(ctx context.Context, db DBTX, arg DeleteReplacedEventsParams) ([]DeleteReplacedEventsRow, error) {
 	rows, err := db.Query(ctx, deleteReplacedEvents,
@@ -276,8 +280,9 @@ func (q *Queries) LockRetiredCommentSources(ctx context.Context, db DBTX, arg Lo
 }
 
 const markRepositoriesPublished = `-- name: MarkRepositoriesPublished :exec
-UPDATE contribution_run_repositories SET published_at = clock_timestamp()
-WHERE run_id = $1 AND repository_id = ANY($2::bigint[])
+UPDATE contribution_run_repositories rr SET published_at = clock_timestamp()
+FROM (SELECT set_config('gitorgasm.kept_scopes', 'honoured', true) AS kept_scopes) honoured
+WHERE rr.run_id = $1 AND rr.repository_id = ANY($2::bigint[]) AND honoured.kept_scopes = 'honoured'
 `
 
 type MarkRepositoriesPublishedParams struct {
@@ -285,6 +290,7 @@ type MarkRepositoriesPublishedParams struct {
 	RepositoryIds []int64
 }
 
+// The joined row sets gitorgasm.kept_scopes before any row is updated; keep_kept_scopes lets only such a publication through.
 func (q *Queries) MarkRepositoriesPublished(ctx context.Context, db DBTX, arg MarkRepositoriesPublishedParams) error {
 	_, err := db.Exec(ctx, markRepositoriesPublished, arg.RunID, arg.RepositoryIds)
 	return err
