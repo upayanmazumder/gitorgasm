@@ -2,8 +2,15 @@ package response
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 )
+
+// DecodeSingleJSON decodes one JSON value followed only by whitespace.
+func DecodeSingleJSON(dec *json.Decoder, v any) bool {
+	return dec.Decode(v) == nil && errors.Is(dec.Decode(new(json.RawMessage)), io.EOF)
+}
 
 // JSON writes a JSON response with the given status.
 func JSON(w http.ResponseWriter, status int, v any) {

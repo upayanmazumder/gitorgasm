@@ -231,6 +231,17 @@ func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation,
 	return data, err
 }
 
+// LoadSnapshotBoard returns one complete authorized board, or nil when its snapshot does not exist.
+func LoadSnapshotBoard(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey, view string) (json.RawMessage, error) {
+	data, err := queries.LoadSnapshotBoard(ctx, q, scoresdb.LoadSnapshotBoardParams{
+		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey,
+		View: view, ViewerGithubID: viewerGitHubID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return data, err
+}
+
 // VisibleTeamsDigest identifies which team ids the viewer may see. It changes when a team gains or
 // loses secret privacy, or when the viewer's membership or owner role changes, none of which
 // advance the scoring state.
