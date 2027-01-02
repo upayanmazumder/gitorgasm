@@ -1,10 +1,8 @@
 package scorer
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -30,21 +28,9 @@ func (r *Runner) PrepareSignalsInput(ctx context.Context, organization string, q
 	if err != nil {
 		return nil, err
 	}
-	input, err := newInput(release)
-	if err != nil {
-		return nil, err
-	}
-	buffered := bufio.NewWriterSize(input.file, 64<<10)
-	if err := writeSignals(buffered, organization, query, events, repoNames); err != nil {
-		return nil, errors.Join(err, input.Close())
-	}
-	if err := buffered.Flush(); err != nil {
-		return nil, errors.Join(err, input.Close())
-	}
-	if _, err := input.file.Seek(0, io.SeekStart); err != nil {
-		return nil, errors.Join(err, input.Close())
-	}
-	return input, nil
+	return r.prepareFile(release, func(w io.Writer) error {
+		return writeSignals(w, organization, query, events, repoNames)
+	})
 }
 
 func writeSignals(w io.Writer, organization string, query json.RawMessage, events []models.Contribution, repoNames map[int64]string) error {

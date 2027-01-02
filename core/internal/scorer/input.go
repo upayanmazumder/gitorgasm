@@ -141,9 +141,6 @@ func (r *Runner) prepareWorkerInput(ctx context.Context, tx pgx.Tx, installation
 	return r.writeInputFile(ctx, tx, release, installationID, 0, true, public, organization, query, window)
 }
 
-// maxInputBytes matches the Rust score binary's MAX_INPUT_BYTES cap (512 MiB).
-const maxInputBytes = 512 << 20
-
 type limitedWriter struct {
 	w       io.Writer
 	written int64
@@ -152,7 +149,7 @@ type limitedWriter struct {
 
 func (l *limitedWriter) Write(p []byte) (int, error) {
 	if l.written+int64(len(p)) > l.limit {
-		return 0, fmt.Errorf("score input exceeds %d bytes", l.limit)
+		return 0, fmt.Errorf("%w: input exceeds %d bytes", ErrInputTooLarge, l.limit)
 	}
 	n, err := l.w.Write(p)
 	l.written += int64(n)
@@ -160,12 +157,18 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 }
 
 func (r *Runner) writeInputFile(ctx context.Context, tx pgx.Tx, release func(), installationID, userID int64, worker, public bool, organization string, query json.RawMessage, window contributions.ScoreInputWindow) (*Input, error) {
+	return r.prepareFile(release, func(w io.Writer) error {
+		return writeInput(ctx, w, tx, installationID, userID, worker, public, organization, query, window)
+	})
+}
+
+func (r *Runner) prepareFile(release func(), write func(io.Writer) error) (*Input, error) {
 	input, err := newInput(release)
 	if err != nil {
 		return nil, err
 	}
-	buffered := bufio.NewWriterSize(&limitedWriter{w: input.file, limit: maxInputBytes}, 64<<10)
-	if err := writeInput(ctx, buffered, tx, installationID, userID, worker, public, organization, query, window); err != nil {
+	buffered := bufio.NewWriterSize(&limitedWriter{w: input.file, limit: r.maxInputBytes}, 64<<10)
+	if err := write(buffered); err != nil {
 		return nil, errors.Join(err, input.Close())
 	}
 	if err := buffered.Flush(); err != nil {

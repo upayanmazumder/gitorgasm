@@ -186,6 +186,13 @@ as soon as it is created and pass its open descriptor to the scorer. Root filesy
 remain read-only. These manifest changes require a pull request and were not
 applied to a live cluster.
 
+The 320 MiB worker budgets 64 MiB for Go's soft runtime target and 12 MiB
+of additional headroom. Its shared scorer runs one calculation at a time.
+Per calculation, the budget reserves 4 MiB plus nine times the input size
+for the Rust child and one input size for file cache, yielding a 24 MiB cap.
+Go derives the cap from the container limit and its runtime target and passes
+it to Rust. Oversized scoring jobs and public reports are canceled, not retried.
+
 ## 8. Migration coordination
 
 **Verified**: the `migrate` role applies goose migrations and then River migrations, and exits (`main.go` `runMigrate`, `internal/db/db.go`). One session advisory lock covers the whole run, so a second pod waits up to 10 minutes for the first (`data-architecture.md` §2). It opens a pool of 3 connections.

@@ -37,13 +37,19 @@ var (
 	errRulesUnscorable  = errors.New("active scoring rules cannot be scored")
 )
 
-// cancelUnscorable ends a job whose active rules the scorer rejects; retries cannot succeed, and a rules change starts a new generation.
-func cancelUnscorable(ctx context.Context, log *slog.Logger, id int64) error {
-	if log == nil {
-		log = slog.Default()
+func scoreFailure(ctx context.Context, log *slog.Logger, id int64, err error) error {
+	switch {
+	case errors.Is(err, scorer.ErrInputTooLarge):
+		return river.JobCancel(err)
+	case errors.Is(err, scorer.ErrInvalidQuery):
+		if log == nil {
+			log = slog.Default()
+		}
+		log.WarnContext(ctx, "scoring stopped: the active scoring rules cannot be scored", "installation_id", id)
+		return river.JobCancel(errRulesUnscorable)
+	default:
+		return err
 	}
-	log.WarnContext(ctx, "scoring stopped: the active scoring rules cannot be scored", "installation_id", id)
-	return river.JobCancel(errRulesUnscorable)
 }
 
 func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration {
@@ -101,24 +107,18 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		return w.ensureCurrent(ctx, id)
 	}
 	if err != nil {
-		return err
+		return scoreFailure(ctx, w.Log, id, err)
 	}
 	result, err = w.Scorer.Calculate(ctx, input)
-	if errors.Is(err, scorer.ErrInvalidQuery) {
-		return cancelUnscorable(ctx, w.Log, id)
-	}
 	if err != nil {
-		return err
+		return scoreFailure(ctx, w.Log, id, err)
 	}
 	public, err := w.publicBoard(ctx, id, generation, dataAsOf, login, query, window)
 	if errors.Is(err, scores.ErrStaleGeneration) {
 		return w.ensureCurrent(ctx, id)
 	}
-	if errors.Is(err, scorer.ErrInvalidQuery) {
-		return cancelUnscorable(ctx, w.Log, id)
-	}
 	if err != nil {
-		return err
+		return scoreFailure(ctx, w.Log, id, err)
 	}
 	// A scored generation always has a public snapshot: it is stored first, and only
 	// the default snapshot marks the generation scored.

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"runtime/debug"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,6 +31,15 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	}
 	if cfg.GitHub == nil {
 		return errors.New("the worker requires the GitHub App configuration (GITHUB_* variables)")
+	}
+	goMemoryLimit := debug.SetMemoryLimit(-1)
+	if goMemoryLimit == math.MaxInt64 {
+		goMemoryLimit = 64 << 20
+		debug.SetMemoryLimit(goMemoryLimit)
+	}
+	runner, err := scorer.NewWorker(cfg.ScoringBin, cfg.WorkerMemoryLimit, goMemoryLimit, time.Minute)
+	if err != nil {
+		return err
 	}
 	shutdownTracing, err := obs.InitTracing(ctx, "worker", cfg.OTLPEndpoint)
 	if err != nil {
@@ -76,7 +87,7 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	gh.SetInstallationRequestBudget(githubbudget.New(systemPool))
 	client, err := jobs.NewWorkerClient(pool, gh, jobs.WorkerOptions{
 		Concurrency: cfg.WorkerCount, ReconcileEvery: cfg.ReconcileEvery, Logger: log,
-		Scorer:  scorer.New(cfg.ScoringBin, 2, time.Minute),
+		Scorer:  runner,
 		Keyring: keyring, TokenRefreshSkew: cfg.TokenRefreshSkew,
 		Deliveries: webhooks.NewSystem(systemPool), Maintenance: maintenanceStore,
 		SoftStopTimeout: softStop, PublicToken: cfg.GitHubPublicToken,
