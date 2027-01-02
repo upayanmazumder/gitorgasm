@@ -13,6 +13,14 @@ is_deleted = CASE WHEN EXCLUDED.event_time >= LEAST(contribution_dirty_sources.e
 	THEN EXCLUDED.is_deleted ELSE contribution_dirty_sources.is_deleted END,
 full_history = contribution_dirty_sources.full_history OR EXCLUDED.full_history;
 
+-- name: EnsureDirtySourcePending :exec
+-- Queues a source that a full pass could not read, keeping the failure state of one already pending.
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT i.github_id, r.github_id, sqlc.arg(source_scope)::text, now()
+FROM installations i JOIN repositories r ON r.installation_id = i.github_id
+WHERE i.github_id = sqlc.arg(installation_id) AND r.github_id = sqlc.arg(repository_id)::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING;
+
 -- name: GetDirtyRepository :one
 SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.archived,
 r.visibility, r.default_branch, r.language, r.stargazers, r.pushed_at, r.synced_at
@@ -24,7 +32,8 @@ DELETE FROM contribution_runs cr WHERE cr.installation_id = sqlc.arg(installatio
 AND cr.completed_at IS NULL AND (cr.input_version <> sqlc.arg(input_version)::smallint OR cr.started_at < sqlc.arg(resume_cutoff)::timestamptz
 OR EXISTS (SELECT 1 FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = sqlc.arg(installation_id) AND r.deleted_at IS NOT NULL)
 OR NOT EXISTS (SELECT 1 FROM contribution_dirty_sources d WHERE d.installation_id = cr.installation_id
-	AND d.repository_id = cr.source_repository_id AND d.source_scope = cr.source_scope AND d.quarantined_at IS NULL));
+	AND d.repository_id = cr.source_repository_id AND d.source_scope = cr.source_scope AND d.quarantined_at IS NULL)
+OR EXISTS (SELECT 1 FROM contribution_runs f WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id));
 
 -- name: DeleteDirtySourcesOfDeletedRepositories :exec
 DELETE FROM contribution_dirty_sources d USING repositories r
@@ -56,7 +65,7 @@ VALUES (sqlc.arg(installation_id), sqlc.arg(window_end)::timestamptz, sqlc.arg(i
 sqlc.arg(source_repository_id)::bigint, sqlc.arg(source_scope)::text, sqlc.arg(dirty_revision)::bigint, sqlc.arg(source_deleted)) RETURNING id;
 
 -- name: LockDirtyRunForPublish :one
-SELECT cr.window_end, rr.commits_since, cr.full_history FROM contribution_runs cr
+SELECT cr.window_end, rr.commits_since, cr.full_history, rr.completed_scopes FROM contribution_runs cr
 JOIN contribution_run_repositories rr ON rr.run_id = cr.id AND rr.repository_id = cr.source_repository_id
 JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = cr.installation_id
 JOIN installations i ON i.github_id = cr.installation_id
@@ -66,9 +75,11 @@ AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL FOR
 
 -- name: DeleteSourceEvents :many
 -- Deletes covered events the run did not stage and returns their rollup buckets; InsertStagedEvents updates the rest in place.
+-- retired_scope is another scope of the same object that publication replaces with none, or ''.
 DELETE FROM contribution_events WHERE installation_id = sqlc.arg(installation_id) AND repository_id = sqlc.arg(repository_id)::bigint
 AND ((source_scope = sqlc.arg(source_scope)::text AND sqlc.arg(source_scope)::text <> 'commits') OR (sqlc.arg(source_scope)::text = 'commits' AND kind = 'commit'
-AND (sqlc.arg(full_history)::boolean OR (occurred_at >= sqlc.arg(since)::timestamptz AND occurred_at < sqlc.arg(until)::timestamptz))))
+AND (sqlc.arg(full_history)::boolean OR (occurred_at >= sqlc.arg(since)::timestamptz AND occurred_at < sqlc.arg(until)::timestamptz)))
+OR (sqlc.arg(retired_scope)::text <> '' AND source_scope = sqlc.arg(retired_scope)::text))
 -- The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
 AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = sqlc.arg(run_id)
 	AND s.repository_id = contribution_events.repository_id AND s.event_id = contribution_events.event_id)
@@ -121,7 +132,8 @@ AND event_time >= sqlc.arg(event_time)::timestamptz AND quarantined_at IS NULL):
 
 -- name: FailDirtySource :one
 -- Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
--- An object that stays missing or of unverified ownership keeps its events, so after 14 failures it is read weekly.
+-- An object that stays missing, of unverified ownership or moved to a place GitHub does not show keeps its events,
+-- so after 14 failures it is read weekly.
 -- restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
 -- hold retries after exactly one hour, for an answer that counts only if a read an hour later repeats it.
 UPDATE contribution_dirty_sources SET attempts = CASE WHEN sqlc.arg(restart)::boolean THEN 1 ELSE attempts + 1 END,
@@ -129,7 +141,9 @@ last_attempt_at = now(), last_error_code = sqlc.arg(code)::text,
 retry_at = CASE WHEN sqlc.arg(quarantine)::boolean THEN NULL
 	WHEN sqlc.arg(hold)::boolean THEN now() + interval '1 hour'
 	WHEN sqlc.arg(restart)::boolean THEN now() + interval '1 minute'
-	WHEN attempts + 1 > 14 AND sqlc.arg(code)::text IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled')
+	WHEN attempts + 1 > 14 AND sqlc.arg(code)::text IN (
+		'github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled',
+		'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation')
 		THEN now() + interval '7 days'
 	WHEN attempts + 1 > 8 THEN now() + interval '1 day'
 	ELSE now() + LEAST(interval '1 minute' * power(2, LEAST(attempts, 16)), interval '6 hours') END,

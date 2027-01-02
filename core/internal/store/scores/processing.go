@@ -155,9 +155,9 @@ CROSS JOIN LATERAL (
 		COALESCE(bool_or(d.quarantined_at IS NULL AND (d.retry_at IS NULL OR d.retry_at <= now())), false) AS due,
 		min(d.retry_at) FILTER (WHERE d.quarantined_at IS NULL AND d.retry_at > now() AND NOT d.parked) AS next_retry_at
 	FROM (
-		-- A parked source keeps its events and waits for a retry: GitHub did not show it, confirm its repository or confirm its deletion.
+		-- A parked source keeps its events and waits for a retry: GitHub did not show it or its new place, confirm its repository or confirm its deletion.
 		SELECT ds.quarantined_at, ds.retry_at, ds.quarantined_at IS NULL AND ds.attempts > 0 AND ds.retry_at > now()
-			AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending') AS parked
+			AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending', 'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation') AS parked
 		FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id
 			AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
 		WHERE ds.installation_id = t.github_id

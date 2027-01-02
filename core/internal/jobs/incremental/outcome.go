@@ -3,12 +3,9 @@ package incremental
 import (
 	"context"
 	"errors"
-	"net"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -39,12 +36,24 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	if github.IsKind(err, github.KindRateLimited) {
 		return execution.RetryDecision(err)
 	}
-	if jobFailure(err) {
+	if execution.InstallationFailure(err) {
 		// No request for the object was answered, so the source and its run stay as they are.
 		return err
 	}
 	if _, ok := errors.AsType[*githubcontributions.InvalidObjectError](err); ok {
 		return w.fail(ctx, conn, source, "invalid_object", true)
+	}
+	if _, ok := errors.AsType[*githubcontributions.UnverifiedRedirectError](err); ok {
+		// Keep the published facts until GitHub's answer shows where the issue is.
+		return w.fail(ctx, conn, source, "unverified_redirect", false)
+	}
+	if _, ok := errors.AsType[*githubcontributions.RedirectTargetUnavailableError](err); ok {
+		// Not proof that the issue is gone: keep its facts; the source is parked and read weekly after 14 failures.
+		return w.fail(ctx, conn, source, "redirect_target_unavailable", false)
+	}
+	if _, ok := errors.AsType[*githubcontributions.RepositoryReassignedError](err); ok {
+		// The stored name names another repository until the metadata sync records the rename; keep the facts.
+		return w.fail(ctx, conn, source, "repository_reassigned", false)
 	}
 	if _, ok := errors.AsType[*githubcontributions.CheckpointError](err); ok {
 		return w.fail(ctx, conn, source, "invalid_checkpoint", false)
@@ -53,7 +62,7 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	switch {
 	case ok && apiErr.Kind == github.KindTransient:
 		return w.retryJob(ctx, conn, source, err, execution.GitHubFailureCode(err), last)
-	case !ok && infrastructureError(err):
+	case !ok && execution.InfrastructureError(err):
 		return w.retryJob(ctx, conn, source, err, "internal_error", last)
 	case ok:
 		// A status alone never proves a bad object: 400, 409 and 422 back off like any other refusal.
@@ -61,15 +70,6 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 	default:
 		return w.fail(ctx, conn, source, "internal_error", false)
 	}
-}
-
-// jobFailure reports a failure of the installation's credential or of the request budget's storage.
-func jobFailure(err error) bool {
-	if _, ok := errors.AsType[*github.CredentialError](err); ok {
-		return true
-	}
-	_, ok := errors.AsType[*github.BudgetError](err)
-	return ok
 }
 
 // retryJob backs off the job while GitHub or the database fails as a whole, and keeps the source's run
@@ -97,19 +97,6 @@ func (w *Worker) retryJob(ctx context.Context, conn *pgxpool.Conn, source *contr
 		return err
 	}
 	return nil
-}
-
-// infrastructureError reports a database or network failure rather than a property of the source.
-func infrastructureError(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		// Data and constraint errors come from one object's rows and repeat on every attempt.
-		return !strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")
-	}
-	_, ok := errors.AsType[net.Error](err)
-	return ok || pgconn.Timeout(err)
 }
 
 func (w *Worker) fail(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, code string, quarantine bool) error {

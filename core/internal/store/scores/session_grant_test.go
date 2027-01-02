@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores/scoresdb"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores/scoresdb"
 	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 

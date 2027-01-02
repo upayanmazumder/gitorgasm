@@ -37,28 +37,29 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		if _, err := tenancy.WorkerInstallationLogin(ctx, tx, id); err != nil {
 			return err
 		}
-		kind, err := contributions.PendingRunKind(ctx, tx, id, started)
-		if err != nil {
-			return err
-		}
-		if kind == "scoped" {
-			return river.JobSnooze(time.Minute)
-		}
+		var err error
 		run, err = contributions.OpenContributionRun(ctx, tx, id, started)
-		if err != nil || run != nil {
-			return err
-		}
-		// One full pass per organization in any store.SyncGap, counted from the start of the last
-		// finished pass, so no repository is collected twice inside it. Other organizations are unaffected.
-		last, err := contributions.LastFullCollection(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if contributions.CollectionWait(last, started) > 0 {
-			return nil
+		if run == nil {
+			// One full pass per organization in any store.SyncGap, counted from the start of the last
+			// finished pass, so no repository is collected twice inside it. Other organizations are unaffected.
+			last, err := contributions.LastFullCollection(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if contributions.CollectionWait(last, started) > 0 {
+				// An early duplicate leaves a paused scoped attempt alone.
+				return nil
+			}
+			if run, err = contributions.BeginContributionRun(ctx, tx, id, started); err != nil {
+				return err
+			}
 		}
-		run, err = contributions.BeginContributionRun(ctx, tx, id, started)
-		return err
+		// A due or open pass displaces a paused scoped attempt: nothing scoped runs under this exclusive lock,
+		// its dirty revision stays pending, and no scoped cursor older than this pass resumes after it publishes.
+		return contributions.AbandonScopedRuns(ctx, tx, id)
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil

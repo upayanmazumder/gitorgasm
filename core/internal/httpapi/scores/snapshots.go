@@ -147,6 +147,10 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 	response.JSON(w, http.StatusOK, out)
 }
 
+// scoreBodyVersion changes when the same stored board is served differently, so validators from an
+// older release do not match. Version 2 ranks teams among the teams the viewer may see.
+const scoreBodyVersion = "2"
+
 // scoreETag validates a default board page from scoring state and the viewer's visible teams:
 // rescoring changes the scored generation or last_scored_at, freshness can expire without a write,
 // and a privacy or membership change alters the board without touching scoring state.
@@ -156,7 +160,7 @@ func scoreETag(state scores.ScoringState, fresh bool, viewerGitHubID int64, visi
 		return "", err
 	}
 	parts := []string{
-		strconv.FormatInt(state.ScoredGeneration, 10), board.View, strconv.Itoa(board.Page.Page),
+		scoreBodyVersion, strconv.FormatInt(state.ScoredGeneration, 10), board.View, strconv.Itoa(board.Page.Page),
 		strconv.Itoa(board.Page.PerPage), board.Search, board.Sort.Key, board.Sort.Direction(),
 		strconv.FormatBool(state.InputProvisional),
 		strconv.FormatBool(fresh), strconv.FormatInt(viewerGitHubID, 10), visibleTeams, string(encoded),

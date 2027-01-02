@@ -223,7 +223,7 @@ func TestIncrementalSuccessfulRetryClearsOnlyItsOwnFailure(t *testing.T) {
 	}
 }
 
-// A source that GitHub cannot show, or whose deletion it did not confirm or has yet to repeat, keeps its events and its retry, but while it waits it is not pending work,
+// A source that GitHub cannot show, or whose new place it does not show, or whose deletion it did not confirm or has yet to repeat, keeps its events and its retry, but while it waits it is not pending work,
 // so the scores turn fresh and ingestion completes; once its retry is due it counts again.
 func TestParkedMissingSourceDoesNotKeepScoresPending(t *testing.T) {
 	fx := newFailureFixture(t)
@@ -244,7 +244,8 @@ func TestParkedMissingSourceDoesNotKeepScoresPending(t *testing.T) {
 	if _, err := fx.pool.Exec(ctx, `UPDATE scoring_state SET last_failed_at = NULL, last_ingested_at = now()`); err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []string{"github_not_found", "comment_parent_unverified", "issue_repository_unverified", "issues_disabled", "gone_unconfirmed", "gone_pending"} {
+	for _, code := range []string{"github_not_found", "comment_parent_unverified", "issue_repository_unverified", "issues_disabled", "gone_unconfirmed", "gone_pending",
+		"unverified_redirect", "redirect_target_unavailable", "moved_outside_installation"} {
 		if _, err := fx.pool.Exec(ctx, `UPDATE contribution_dirty_sources SET last_error_code = $1 WHERE source_scope = 'issue:5'`, code); err != nil {
 			t.Fatal(err)
 		}
@@ -260,8 +261,8 @@ func TestParkedMissingSourceDoesNotKeepScoresPending(t *testing.T) {
 			t.Fatalf("%s: ingestion %+v, want complete", code, got)
 		}
 	}
-	// Any other backed-off failure stays pending work.
-	for _, code := range []string{"github_unavailable"} {
+	// Any other backed-off failure stays pending work; a reassigned name is settled by the next metadata sync.
+	for _, code := range []string{"github_unavailable", "repository_reassigned"} {
 		if _, err := fx.pool.Exec(ctx, `UPDATE contribution_dirty_sources SET last_error_code = $1 WHERE source_scope = 'issue:5'`, code); err != nil {
 			t.Fatal(err)
 		}

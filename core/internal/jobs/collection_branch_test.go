@@ -41,18 +41,38 @@ func TestSyncRecollectsCommitHistoryWhenTheDefaultBranchChanges(t *testing.T) {
 	if n := dirtyCount(t, pool); n != 0 {
 		t.Fatalf("an unchanged branch queued %d sources", n)
 	}
+	wakes := func() (all, due int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE state = 'available' AND scheduled_at <= now())
+			FROM river_job WHERE kind = 'ingest_incremental'`).Scan(&all, &due); err != nil {
+			t.Fatal(err)
+		}
+		return all, due
+	}
+	if all, _ := wakes(); all != 0 {
+		t.Fatalf("incremental wakes before the branch change = %d, want none", all)
+	}
 	f.defaultBranch.Store("trunk")
-	// A drain already queued serves the recollection, which books no second one.
-	if _, err := pool.Exec(ctx, `INSERT INTO river_job (kind, queue, args, state, scheduled_at, max_attempts)
-		VALUES ('ingest_incremental', 'github', jsonb_build_object('installation_id', $1::bigint), 'available', now() - interval '1 minute', 8)`, instID); err != nil {
+	// The second page is rate limited, so the sync stops before its follow-ups: the page itself books the drain.
+	f.limitPage.Store(2)
+	_ = work(t, w)
+	if all, due := wakes(); all != 1 || due != 1 {
+		t.Fatalf("incremental wakes = %d, due %d; want the recollection to book one due drain", all, due)
+	}
+	f.limitPage.Store(0)
+	if _, err := pool.Exec(ctx, `DELETE FROM river_job WHERE kind <> 'ingest_incremental'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := work(t, w); err != nil {
 		t.Fatalf("sync after the branch change: %v", err)
 	}
-	var wakes int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'ingest_incremental'`).Scan(&wakes); err != nil || wakes != 1 {
-		t.Fatalf("incremental wakes = %d, %v; want the queued one to serve the recollection", wakes, err)
+	// A drain already queued serves a second recollection, which books no second one.
+	f.defaultBranch.Store("release")
+	if err := work(t, w); err != nil {
+		t.Fatalf("sync after the second branch change: %v", err)
+	}
+	if all, due := wakes(); all != 1 || due != 1 {
+		t.Fatalf("incremental wakes = %d, due %d; want the queued drain to serve the recollection", all, due)
 	}
 	rows, err := pool.Query(ctx, `SELECT repository_id FROM contribution_dirty_sources WHERE installation_id = $1 AND source_scope = 'commits' AND full_history ORDER BY 1`, instID)
 	if err != nil {

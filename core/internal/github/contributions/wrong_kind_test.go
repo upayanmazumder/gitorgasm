@@ -16,6 +16,10 @@ func TestCollectSourceIssueThatIsAPullRequestNamesThePullSource(t *testing.T) {
 	requests := 0
 	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 		requests++
+		if r.URL.Path == "/repos/org/repo" {
+			_, _ = fmt.Fprint(w, `{"id":99}`)
+			return
+		}
 		if r.URL.Path != "/repos/org/repo/issues/40" {
 			t.Errorf("unexpected request %s", r.URL)
 			w.WriteHeader(http.StatusNotFound)
@@ -30,14 +34,18 @@ func TestCollectSourceIssueThatIsAPullRequestNamesThePullSource(t *testing.T) {
 	if !ok || wrongKind.Scope != "issue:40" || wrongKind.Equivalent != "pull:40" {
 		t.Fatalf("CollectSource(issue:40) = %v, want the equivalent pull source", err)
 	}
-	if emitted != 0 || requests != 1 {
-		t.Fatalf("emitted %d pages after %d requests, want none after one", emitted, requests)
+	if emitted != 0 || requests != 2 {
+		t.Fatalf("emitted %d pages after %d requests, want none after the issue and its repository", emitted, requests)
 	}
 }
 
 // An Enterprise API base puts a path prefix before /repos/, and GitHub may spell the names in another case.
 func TestCollectSourceMatchesRepositoryURLBehindAPathPrefix(t *testing.T) {
-	c, _ := contributionClient(t, func(w http.ResponseWriter, _ *http.Request) {
+	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/org/repo" {
+			_, _ = fmt.Fprint(w, `{"id":99}`)
+			return
+		}
 		_, _ = fmt.Fprint(w, `{"id":4040,"number":40,"repository_url":"https://ghe.example/api/v3/repos/Org/Repo","pull_request":{},"created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-26T08:00:00Z"}`)
 	})
 	err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "issue:40", Options{},
@@ -49,7 +57,11 @@ func TestCollectSourceMatchesRepositoryURLBehindAPathPrefix(t *testing.T) {
 
 func TestCollectSourcePullRequestAnswerFromAnotherRepositoryIsNotReclassified(t *testing.T) {
 	for _, repositoryURL := range []string{"https://api.github.com/repos/org/other", "https://api.github.com/repos/org/other/repos/org/repo"} {
-		c, _ := contributionClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/repos/org/repo" {
+				_, _ = fmt.Fprint(w, `{"id":99}`)
+				return
+			}
 			_, _ = fmt.Fprintf(w, `{"id":4040,"number":40,"repository_url":%q,"pull_request":{},"created_at":"2026-10-01T00:00:00Z","updated_at":"2026-10-26T08:00:00Z"}`, repositoryURL)
 		})
 		err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "issue:40", Options{},
