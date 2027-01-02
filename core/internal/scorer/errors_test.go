@@ -27,12 +27,10 @@ func newTestInput(t *testing.T, runner *Runner) *Input {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.CreateTemp(t.TempDir(), "gitorgasm-score-*")
+	input, err := newInput(release)
 	if err != nil {
-		release()
 		t.Fatal(err)
 	}
-	input := &Input{file: file, release: release}
 	t.Cleanup(func() {
 		if err := input.Close(); err != nil {
 			t.Error(err)
@@ -52,8 +50,8 @@ func assertReservationReleased(t *testing.T, runner *Runner) {
 
 func assertInputReleased(t *testing.T, runner *Runner, input *Input) {
 	t.Helper()
-	if _, err := os.Stat(input.file.Name()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("input remains after calculation: %v", err)
+	if _, err := input.file.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("input descriptor remains open after calculation: %v", err)
 	}
 	assertReservationReleased(t, runner)
 }

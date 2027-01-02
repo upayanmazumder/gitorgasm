@@ -53,9 +53,12 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - The analytics breakdown table lists kinds with no activity last and dimmed.
 - A contributor's analytics page loads faster in large organizations, because its totals and last
   activity read only that contributor's events.
+- The default 30-day score boards read recent activity instead of the organization's full history.
 
 ### Fixed
 
+- Background score updates and public organization reports stop without retrying if their scoring
+  input exceeds the worker's size limit.
 - While new scores are being prepared, the default score query shows the last complete scores,
   marked as not current, instead of saying that no scores are ready.
 - The period shown with an organization's score board now matches the activity it counts. Before,

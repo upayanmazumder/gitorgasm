@@ -181,9 +181,17 @@ prerequisite, not a claim of live provisioning. Follow the reviewed
 only SOPS-encrypted values. Startup rejects owner/bypass/superuser runtime roles;
 never work around missing credentials by reusing the migration DSN.
 The API/worker source manifests add a UID/GID-65532 private `/tmp` emptyDir
-(1 GiB) for mode-0600 coherent scoring input, removed after execution. Root filesystems
+(1 GiB) for mode-0600 coherent scoring input. The worker and API unlink each input
+as soon as it is created and pass its open descriptor to the scorer. Root filesystems
 remain read-only. These manifest changes require a pull request and were not
 applied to a live cluster.
+
+The 320 MiB worker budgets 64 MiB for Go's soft runtime target and 12 MiB
+of additional headroom. Its shared scorer runs one calculation at a time.
+Per calculation, the budget reserves 4 MiB plus nine times the input size
+for the Rust child and one input size for file cache, yielding a 24 MiB cap.
+Go derives the cap from the container limit and its runtime target and passes
+it to Rust. Oversized scoring jobs and public reports are canceled, not retried.
 
 ## 8. Migration coordination
 

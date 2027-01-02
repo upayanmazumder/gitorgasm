@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -202,6 +203,29 @@ func TestWorkerFailsMissingOrganizationAndDisabledToken(t *testing.T) {
 		t.Fatalf("disabled error = %v, want job cancel", err)
 	}
 	assertFailed(t, owner, "acme", "public_reports_disabled")
+}
+
+func TestWorkerCancelsPublicReportOnScorerSizeError(t *testing.T) {
+	w, owner := newWorker(t, publicToken)
+	ctx := t.Context()
+	if _, err := publicreports.Request(ctx, owner, "acme", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "score")
+	script := fmt.Sprintf("#!/bin/sh\nexec %q --max-input-bytes=10\n", os.Getenv("SCORING_BIN"))
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.Scorer = scorer.New(bin, 1, time.Second)
+	job := &river.Job[queue.CollectPublicReport]{
+		JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 8},
+		Args:   queue.CollectPublicReport{Login: "acme"},
+	}
+	err := w.Work(ctx, job)
+	if _, ok := errors.AsType[*rivertype.JobCancelError](err); !ok || !strings.Contains(err.Error(), "input exceeds 10 bytes") {
+		t.Fatalf("oversized public report = %v, want cancellation with the size limit", err)
+	}
+	assertFailed(t, owner, "acme", "collection_failed")
 }
 
 func assertFailed(t *testing.T, owner *pgxpool.Pool, key, code string) {
