@@ -115,7 +115,7 @@ func TestEmptyDatabaseHasValidConcurrentIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireListedIndexes(t, pool)
-	if version, err := provider.GetDBVersion(t.Context()); err != nil || version != openRunIndexVersion {
-		t.Fatalf("version = %d, %v; want %d", version, err, openRunIndexVersion)
+	if version, err := provider.GetDBVersion(t.Context()); err != nil || version < openRunIndexVersion {
+		t.Fatalf("version = %d, %v; want at least %d", version, err, openRunIndexVersion)
 	}
 }

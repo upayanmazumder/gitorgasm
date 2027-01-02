@@ -790,9 +790,18 @@ func TestAdministrationWriteErrorsNameTheChangedResource(t *testing.T) {
 		{"invitation gone", "82", `{"kind":"invitation_cancellation","mode":"execute","targets":[{"kind":"invitation","id":82}]}`, "82=failed:invitation_absent", http.StatusNotFound},
 		{"team create invalid", "team", `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"New People","privacy":"secret"}}`, "New People=failed:github_invalid", http.StatusUnprocessableEntity},
 		{"team update conflict", "team", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"privacy":"secret"}}`, "core=failed:team_conflict", http.StatusConflict},
+		// A team membership path names the team and the user, so a 404 cannot say which one is gone.
+		{"team membership gone", "selected", `{"kind":"team_membership","team_slug":"core","mode":"execute","targets":[{"kind":"login","login":"selected"}]}`, "selected=failed:team_or_user_not_found", http.StatusNotFound},
+		{"team member removal gone", "selected", `{"kind":"team_member_removal","team_slug":"core","mode":"execute","targets":[{"kind":"login","login":"selected"}]}`, "selected=failed:team_or_user_not_found", http.StatusNotFound},
+		{"member removal gone", "selected", `{"kind":"member_removal","mode":"execute","targets":[{"kind":"login","login":"selected"}]}`, "selected=failed:user_not_found", http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newOrgGitHub()
+			f.user("selected", 20, "User")
+			f.members["selected"] = orgMember{ID: 20, State: "active", Role: "member"}
+			if strings.Contains(tc.body, "team_member_removal") {
+				f.team["selected"] = orgMember{State: "active", Role: "member"}
+			}
 			f.writeStatus[tc.key] = tc.status
 			f.invitations[1] = []models.OrganizationInvitation{{ID: 82}}
 			a := newAdminFixture(t, f)
