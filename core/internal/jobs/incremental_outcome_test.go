@@ -440,3 +440,31 @@ func TestIncrementalBackoffBehindADueRetryBooksItsOwnWake(t *testing.T) {
 		t.Fatalf("wakes = %v, want one at %v", wakes, *s.RetryAt)
 	}
 }
+
+// Issues/get answers 410 while issues are off too, so a deletion needs has_issues on both before and after a second 410.
+func TestIncrementalGoneIssueNeedsIssuesOnAroundItsAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers []bool // has_issues of each repos/get
+		retired bool
+	}{{"issues on throughout", []bool{true, true}, true}, {"issues turned off meanwhile", []bool{true, false}, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			fx.issue5 = answer(http.StatusGone, `{"message":"This issue was deleted"}`)
+			var reads atomic.Int32
+			fx.routes["/repos/acme/api"] = func(w http.ResponseWriter, _ *http.Request) {
+				n := int(reads.Add(1)) - 1
+				on := tc.answers[min(n, len(tc.answers)-1)]
+				_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api","has_issues":%v}`, apiRepoID, on)
+			}
+			fx.markQueued(t)
+			fx.publishedEvent(t, "kept", "issue:5")
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain = %v", err)
+			}
+			if fx.hasEvent(t, "kept") == tc.retired {
+				t.Fatalf("events kept = %v after has_issues %v, want retired %v", fx.hasEvent(t, "kept"), tc.answers, tc.retired)
+			}
+		})
+	}
+}

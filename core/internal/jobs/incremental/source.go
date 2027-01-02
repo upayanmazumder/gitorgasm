@@ -138,20 +138,45 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 			// A 404 can mean a transfer or a missing permission as well as a deletion, so the events stay.
 			return false, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
 		}
-		issues, err := w.repositoryAccess(fetchCtx, source, owner, name)
-		if err != nil {
-			return false, w.accessFailure(ctx, conn, source, fetchCtx, err)
-		}
-		if !issues {
-			// Issues/get also answers 410 while the owner has issues turned off, which can be undone.
-			return false, w.preserveSource(ctx, conn, source, "issues_disabled")
-		}
-		return true, nil
+		return w.confirmIssueGone(ctx, conn, source, fetchCtx, owner, name)
 	}
 	if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {
 		return false, w.preserveSource(ctx, conn, source, sourceFailureCode(err))
 	}
 	return false, err
+}
+
+// confirmIssueGone accepts an issue's 410 as a deletion only if a second 410 falls between two repository reads
+// that both report issues on: issues/get also answers 410 while the owner has issues turned off, which can be undone.
+func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fetchCtx context.Context, owner, name string) (bool, error) {
+	issuesOn := func() (bool, error) {
+		issues, err := w.repositoryAccess(fetchCtx, source, owner, name)
+		if err != nil {
+			return false, w.accessFailure(ctx, conn, source, fetchCtx, err)
+		}
+		if !issues {
+			return false, w.preserveSource(ctx, conn, source, "issues_disabled")
+		}
+		return true, nil
+	}
+	if on, err := issuesOn(); !on {
+		return false, err
+	}
+	err := w.sourceObject(fetchCtx, source, owner, name)
+	if fetchCtx.Err() != nil && ctx.Err() == nil {
+		return false, river.JobSnooze(time.Second)
+	}
+	if apiErr, ok := errors.AsType[*github.APIError](err); !ok || apiErr.Operation != directSourceOperation(source.SourceScope) || apiErr.Status != http.StatusGone {
+		if err == nil || (ok && missingStatus(apiErr.Status)) {
+			// The second answer differs from the first, so the events stay and the source is read again later.
+			return false, w.preserveSource(ctx, conn, source, "gone_unconfirmed")
+		}
+		return false, err
+	}
+	if on, err := issuesOn(); !on {
+		return false, err
+	}
+	return true, nil
 }
 
 func missingStatus(status int) bool {
