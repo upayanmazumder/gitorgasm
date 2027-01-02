@@ -12,9 +12,9 @@ import (
 )
 
 // RequestFullPass makes sure a full pass of the installation is queued to start by startAt, with opts for a new
-// one. A queued pass absorbs the request, including a coordinator snoozed between the rounds of an open run.
-// A resume coordinator queued hours ahead to retry a blocked run neither absorbs it nor outlives it: the pass
-// that covers the request resumes that run, so the resume coordinator is cancelled.
+// one. A queued pass absorbs the request as LockQueuedFullPass says, including a coordinator snoozed between the
+// rounds of an open run. A resume coordinator queued hours ahead to retry a blocked run neither absorbs it nor
+// outlives it: the pass that covers the request resumes that run, so the resume coordinator is cancelled.
 func RequestFullPass(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, startAt time.Time, opts *river.InsertOpts) error {
 	full := queue.IngestContributions{InstallationID: id}
 	queued, err := contributions.LockQueuedFullPass(ctx, tx, id, full.Kind(), queue.GitHub, startAt)

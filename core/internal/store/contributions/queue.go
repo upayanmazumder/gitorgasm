@@ -10,18 +10,20 @@ import (
 )
 
 // LockQueuedFullPass holds a queued full pass of the installation until the requesting transaction commits,
-// as a request for a pass starting by by. It counts every queued pass, as a snoozed coordinator of an open run
-// must absorb the request, except a resume coordinator that has not run yet and starts after by: it was queued
-// ahead to retry a blocked run and must not delay the request. A by earlier than the database clock means now.
+// as a request for a pass starting by by. A pass that has run and snoozed between the dispatch rounds of an open
+// run absorbs the request whenever it resumes. Any other pass absorbs it only if it starts by then and keeps a
+// retry after its next attempt, so neither a pass held to the end of the collection gap nor a resume coordinator
+// queued hours ahead delays it. A by earlier than the database clock, including the zero time, means now.
 func LockQueuedFullPass(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) (bool, error) {
 	var queued bool
 	// sqlc cannot express: river_job tables are not in the migrations schema.
-	// Skip rows River may already be claiming. Pending jobs require external activation.
+	// Skip rows River may already be claiming. A snoozed job keeps its attempted_at; a job that never ran has none.
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT FROM river_job WHERE kind = $2 AND queue = $3
 		AND args @> jsonb_build_object('installation_id', $1::bigint)
 		AND state IN ('available', 'scheduled', 'retryable')
-		AND NOT (args ? 'blocked_since' AND attempted_at IS NULL AND scheduled_at > greatest($4::timestamptz, statement_timestamp()))
+		AND ((state = 'scheduled' AND attempted_at IS NOT NULL)
+			OR (scheduled_at <= greatest($4::timestamptz, statement_timestamp()) AND attempt < max_attempts - 1))
 		LIMIT 1 FOR UPDATE SKIP LOCKED
 	)`, installationID, kind, queueName, by).Scan(&queued)
 	return queued, err

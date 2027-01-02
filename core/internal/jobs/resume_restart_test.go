@@ -162,3 +162,39 @@ func snoozedCoordinator(t *testing.T, pool *pgxpool.Pool, args string) {
 		t.Fatal(err)
 	}
 }
+
+// A pass held to the end of the collection gap does not absorb a rebuild that is due now, such as after a
+// release changes the input version.
+func TestAHeldPassDoesNotDelayARebuild(t *testing.T) {
+	pool, gh := setup(t, &fakeGitHub{})
+	seedStale(t, pool)
+	seedSync(t, pool, instID, time.Hour, nil)
+	seedCollection(t, pool, instID, 4*time.Hour, contributions.InputVersion)
+	if err := work(t, syncWorker(t, pool, gh)); err != nil {
+		t.Fatal(err)
+	}
+	// A deploy bumps the input version: the last collection must be rebuilt at once.
+	if _, err := pool.Exec(t.Context(), `UPDATE contribution_runs SET input_version = $1`, contributions.InputVersion-1); err != nil {
+		t.Fatal(err)
+	}
+	worker := testdb.Worker(t, pool)
+	tw := rivertest.NewWorker(t, riverpgxv5.New(worker), &river.Config{}, &maintenance.ReconcileWorker{Pool: worker, Maintenance: storemaintenance.NewSystem(testdb.System(t, pool))})
+	tx, err := worker.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Work(t.Context(), t, tx, queue.Reconcile{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var due int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = 'ingest_contributions'
+		AND state IN ('available', 'scheduled', 'retryable') AND scheduled_at <= now() + interval '10 seconds'`).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if due != 1 {
+		t.Fatalf("rebuild passes due now = %d; want 1", due)
+	}
+}
