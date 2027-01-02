@@ -91,7 +91,7 @@ Source for capacity: `docs/architecture/cluster-audit.md` §2 and §8 (**Verifie
 | -------------- | ----------------- | -------- | --------- | --------- | --------- | ------------------------------------------------------------------------------------------------------------- |
 | api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=256MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                          |
 | migrate (init) | per pod start     | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` or `worker` starts; lower than app requests, adds nothing to the pod sum      |
-| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=224MiB`, config default pool 15, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi            |
+| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=64MiB`, config default pool 15, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi             |
 | pgbouncer      | 1                 | 10m      | 250m      | 16Mi      | 64Mi      | transaction pooling for the api pool only (ADR 0015), `default_pool_size=20`                                  |
 | postgres       | 1                 | 100m     | 1000m     | 256Mi     | 512Mi     | `shared_buffers=64MB`, `max_connections=80`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `updateStrategy: OnDelete` |
 | **Total**      |                   | **210m** | 2250m     | **656Mi** | 1280Mi    |                                                                                                               |
@@ -192,6 +192,10 @@ Per calculation, the budget reserves 4 MiB plus nine times the input size
 for the Rust child and one input size for file cache, yielding a 24 MiB cap.
 Go derives the cap from the container limit and its runtime target and passes
 it to Rust. Oversized scoring jobs and public reports are canceled, not retried.
+A `GOMEMLIMIT` that leaves less than the 24 MiB minimum, such as an older setting
+that reaches a new image first, does not stop the worker: it lowers its own Go
+target until the minimum fits and logs one warning with both values. Only a
+container limit that cannot fit the minimum above a 32 MiB Go target stops it.
 
 ## 8. Migration coordination
 

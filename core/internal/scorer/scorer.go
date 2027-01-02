@@ -54,22 +54,9 @@ func New(bin string, concurrency int, wait time.Duration) *Runner {
 	return newRunner(bin, max(concurrency, 1), wait, apiMaxInputBytes)
 }
 
-// NewWorker makes one budget for the runner shared by scoring jobs and public reports.
-// goLimit is the Go runtime's soft memory target, not an RSS limit.
-func NewWorker(bin string, podLimit, goLimit int64, wait time.Duration) (*Runner, error) {
-	const (
-		slots          = 1
-		goHeadroom     = 12 << 20
-		childBaseRSS   = 4 << 20
-		childExpansion = 9 // Covers the measured RSS of dense scorer inputs, including team definitions.
-		fileExpansion  = 1 // An open input can be fully resident in the page cache.
-		minInputBytes  = 24 << 20
-	)
-	cap := ((podLimit-goLimit-goHeadroom)/slots - childBaseRSS) / (childExpansion + fileExpansion)
-	if cap < minInputBytes {
-		return nil, fmt.Errorf("worker scoring memory budget allows %d input bytes; need at least %d (check worker memory limit and GOMEMLIMIT)", cap, minInputBytes)
-	}
-	return newRunner(bin, slots, wait, cap), nil
+// NewWorker returns the runner shared by scoring jobs and public reports, sized by plan.
+func NewWorker(bin string, plan MemoryPlan, wait time.Duration) *Runner {
+	return newRunner(bin, plan.Slots, wait, plan.InputBytes)
 }
 
 func newRunner(bin string, concurrency int, wait time.Duration, maxInputBytes int64) *Runner {

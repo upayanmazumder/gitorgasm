@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"math"
 	"net/http"
-	"runtime/debug"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,15 +30,13 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	if cfg.GitHub == nil {
 		return errors.New("the worker requires the GitHub App configuration (GITHUB_* variables)")
 	}
-	goMemoryLimit := debug.SetMemoryLimit(-1)
-	if goMemoryLimit == math.MaxInt64 {
-		goMemoryLimit = 64 << 20
-		debug.SetMemoryLimit(goMemoryLimit)
-	}
-	runner, err := scorer.NewWorker(cfg.ScoringBin, cfg.WorkerMemoryLimit, goMemoryLimit, time.Minute)
+	plan, err := applyScorerMemoryPlan(log, func(goLimit int64) (scorer.MemoryPlan, error) {
+		return scorer.WorkerPlan(cfg.WorkerMemoryLimit, goLimit)
+	})
 	if err != nil {
 		return err
 	}
+	runner := scorer.NewWorker(cfg.ScoringBin, plan, time.Minute)
 	shutdownTracing, err := obs.InitTracing(ctx, "worker", cfg.OTLPEndpoint)
 	if err != nil {
 		return err
