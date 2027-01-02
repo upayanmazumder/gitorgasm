@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strconv"
 	stdsync "sync"
@@ -280,8 +281,16 @@ func TestPeopleEventsJoinWaitingPassAndKeepItsPages(t *testing.T) {
 	if again := jobIDs(t, pool, "sync_people"); len(again) != 2 {
 		t.Fatalf("people jobs = %v, want the event to join the second pass", again)
 	}
-	// The first pass resumes its own pages; the second reads the directory again from the first page.
+	// The second pass is due first, but it waits while the first has pages to resume.
 	before := f.count("/orgs/acme/teams::1")
+	var snooze *river.JobSnoozeError
+	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: jobArgs(got[1])}); !errors.As(err, &snooze) {
+		t.Fatalf("second pass before the first = %v; want it to wait", err)
+	}
+	if reads := f.count("/orgs/acme/teams::1"); reads != before {
+		t.Fatalf("teams page reads = %d, want %d: the second pass started before the first", reads, before)
+	}
+	// The first pass resumes its own pages; the second reads the directory again from the first page.
 	if err := worker.Work(ctx, &river.Job[queue.SyncPeople]{Args: waiting}); err != nil {
 		t.Fatalf("resumed pass: %v", err)
 	}

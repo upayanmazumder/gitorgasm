@@ -68,13 +68,22 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id, afterRun int6
 	}
 	started := w.Now().UTC()
 	var run peoplestore.Run
+	var earlier *time.Time
 	err = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		var err error
+		due, ok, err := peoplestore.EarlierPassWaits(ctx, tx, id, afterRun)
+		if err != nil || ok {
+			earlier = &due
+			return err
+		}
 		run, err = peoplestore.StartRun(ctx, tx, id, started, afterRun)
 		return err
 	})
 	if err != nil {
 		return fmt.Errorf("people sync: start run: %w", err)
+	}
+	if earlier != nil {
+		// Starting now would discard the pages of a pass queued before this one.
+		return river.JobSnooze(min(max(time.Until(*earlier)+time.Second, 10*time.Second), 10*time.Minute))
 	}
 	if inst.AccountType != "Organization" && run.Cursor.Resource != peoplestore.ResourceComplete {
 		if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {

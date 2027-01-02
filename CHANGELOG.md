@@ -164,7 +164,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
   repository also collects nothing by the old name and keeps the earlier counts until then. This now
   holds for commits too.
 - A daily update that stopped because GitHub refused the organization's access for a moment now goes
-  on within minutes. Before, it waited for the next day's update.
+  on within minutes. Before, it waited for the next day's update. While the refusal lasts, it tries
+  again less often, and at least once every six hours.
 - Scores no longer stay marked as updating because of an issue or comment that GitHub does not show
   right now, whose new place GitHub does not show, or whose deletion GitHub has not yet confirmed. It
   keeps counting and is checked again later.

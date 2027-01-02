@@ -107,7 +107,7 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 			return err
 		}
 		if blocked {
-			return w.resumeLater(ctx, tx, client, id)
+			return w.resumeLater(ctx, tx, client, run)
 		}
 		if incomplete {
 			return nil
@@ -135,11 +135,18 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 	return nil
 }
 
-// resumeLater queues the coordinator that resumes repositories this one may no longer retry, once their
-// cooldown ends, unless one is already queued to start by then. A repository whose failures repeat for
-// the failure window is skipped, so the run still ends.
-func (w *Worker) resumeLater(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64) error {
-	at := w.Now().Add(contributions.RepositoryFailureCooldown)
+// resumeWaitLimit is the longest wait before a blocked run is resumed.
+const resumeWaitLimit = 6 * time.Hour
+
+// resumeLater queues the coordinator that resumes repositories this one may no longer retry, unless one is
+// already queued to start by then. A failure of one repository is skipped after its failure window, but an
+// installation failure, such as a refused token, holds every repository until it clears. So the wait starts
+// at the repositories' cooldown and grows with the run's age, up to resumeWaitLimit: a short outage resumes
+// within minutes, and a lasting one queues a few coordinators a day until the run's resume limit.
+func (w *Worker) resumeLater(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], run *contributions.ContributionRun) error {
+	id := run.InstallationID
+	now := w.Now()
+	at := now.Add(min(max(contributions.RepositoryFailureCooldown, now.Sub(run.WindowEnd)/8), resumeWaitLimit))
 	full := queue.IngestContributions{InstallationID: id}
 	queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, full.Kind(), queue.GitHub, at)
 	if err != nil || queued {
