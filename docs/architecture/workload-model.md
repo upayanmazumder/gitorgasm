@@ -95,7 +95,7 @@ One `process_webhook` job then runs. **Verified**: `httpapi/webhook/deliveries.g
 | 1,000 events in 1 min, 10,000-repo org           | 1–2 syncs = 100–200 req       | ~2,000 rows                              | Webhook worker throughput (4 workers per replica, `default` queue). **Estimate**: hundreds of jobs/s. Not measured. |
 | 1,000 events without dedupe (counterfactual)     | 1,000 × 100 = 100,000 req     | same                                     | Primary budget exhausted in under an hour. This is why dedupe matters.                                              |
 
-**Estimate**: payload size is a few KB to tens of KB per delivery (**Assumption**; GitHub caps payloads at 25 MB). At 10,000 deliveries/day × 20 KB ≈ 200 MB/day. `purge_webhook_deliveries` deletes processed deliveries after 14 days and all deliveries after 30 days, so the table holds about 14 days of payloads (≈ 2.8 GB at the upper rate).
+**Estimate**: payload size is a few KB to tens of KB per delivery (**Assumption**; GitHub caps payloads at 25 MB). At 10,000 deliveries/day × 20 KB ≈ 200 MB/day. `purge_webhook_deliveries` clears the payload of processed deliveries after 3 days, deletes processed deliveries after 14 days and deletes all deliveries after 30 days, so the table holds about 3 days of payloads (≈ 0.6 GB at the upper rate) plus small rows for 14 days.
 
 ### 2.4 Parallel sync
 
@@ -150,7 +150,7 @@ Row sizes are **Assumption** (column widths in `core/internal/db/migrations/` pl
 | `repositories`                            | ~0.5 KB + index                          | 5 KB                               | 0.5 MB                            | 50 MB                                    |
 | `installations`, `accounts`, `sync_state` | ~0.3 KB                                  | negligible                         | negligible                        | negligible                               |
 | `users`, `sessions`, `user_installations` | ~0.3 KB                                  | negligible                         | < 1 MB at 1,000 users             | < 5 MB                                   |
-| `webhook_deliveries`                      | ~20 KB                                   | grows with events                  | 10–200 MB/day                     | bounded at ~14 days (daily purge)        |
+| `webhook_deliveries`                      | ~20 KB                                   | grows with events                  | 10–200 MB/day                     | payloads ~3 days, rows ~14 days (daily purge) |
 | `river_job`                               | ~1 KB                                    | cleaned after 24 h (River default) | bounded by daily jobs             | bounded                                  |
 | `audit_events`                            | ~0.5 KB                                  | negligible                         | grows with actions                | grows with actions                       |
 | `signals` (Stage 5)                       | ~0.5–2 KB (metadata ≤ 2,048 B in legacy) | —                                  | 1–10 M rows/year (**Assumption**) | 10–100 M rows/year → partitioning needed |

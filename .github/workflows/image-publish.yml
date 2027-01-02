@@ -4,6 +4,8 @@ name: Image publish
 # `environment` is set here because a job that calls a reusable workflow cannot set it.
 # The environment's deployment branch rule (main only) is a GitHub setting, see
 # docs/architecture/image-publish-gate.md.
+# The image is pushed under its commit tag, signed and attested first. `latest` then moves to
+# that digest only when the commit descends from the revision `latest` already has.
 
 on:
   workflow_call:
@@ -19,7 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: image-publish
-    # Never run two publishes at once; a queued run waits instead of cancelling a push.
+    # Never run two publishes at once; a queued run waits instead of cancelling a push. A newer
+    # queued run can replace a waiting one; it publishes that change too, because CI selects
+    # every change since the published revision.
     concurrency:
       group: image-publish-main
       cancel-in-progress: false
@@ -31,20 +35,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0 # the order check compares with the published revision
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # A rerun of an older run must not build or publish anything.
+      - id: order
+        name: Check revision order
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/core
+        run: |
+          promoted=$(scripts/image-promotion.sh promoted "$IMAGE")
+          state=$(scripts/image-promotion.sh order "$promoted" "$GITHUB_SHA")
+          echo "Published revision: ${promoted:-none}; this revision: ${state}"
+          echo "state=${state}" >> "$GITHUB_OUTPUT"
       - id: meta
+        if: steps.order.outputs.state != 'same'
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/${{ github.repository }}/core
-          tags: |
-            type=sha,format=long
-            type=raw,value=latest,enable={{is_default_branch}}
+          tags: type=sha,format=long
       - id: build
+        if: steps.order.outputs.state != 'same'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -58,15 +73,18 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.order.outputs.state != 'same'
       # Sign the pushed digest. The certificate names this workflow file and refs/heads/main.
       # The cluster policy accepts only that identity.
       - name: Sign image digest
+        if: steps.order.outputs.state != 'same'
         env:
           IMAGE: ghcr.io/${{ github.repository }}/core
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "${IMAGE}@${DIGEST}"
       # policy-controller verifies cosign v3 bundles as attestations, not image signatures.
       - name: Attest image publication
+        if: steps.order.outputs.state != 'same'
         env:
           IMAGE: ghcr.io/${{ github.repository }}/core
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -82,3 +100,19 @@ jobs:
           cosign attest --yes \
             --type https://gitorgasm.upayan.dev/attestations/image-publish/v1 \
             --predicate publication.json "${IMAGE}@${DIGEST}"
+      # Check the order again just before the move, then copy the signed digest unchanged.
+      - name: Promote to latest
+        if: steps.order.outputs.state != 'same'
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/core
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          promoted=$(scripts/image-promotion.sh promoted "$IMAGE")
+          scripts/image-promotion.sh order "$promoted" "$GITHUB_SHA"
+          skopeo copy --all --preserve-digests --retry-times 3 \
+            "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:latest"
+          actual="sha256:$(skopeo inspect --raw --retry-times 3 "docker://${IMAGE}:latest" | sha256sum | cut -d' ' -f1)"
+          if [[ $actual != "$DIGEST" ]]; then
+            echo "::error::latest points to ${actual}, expected ${DIGEST}"
+            exit 1
+          fi

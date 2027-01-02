@@ -53,6 +53,20 @@ func (q *Queries) DeleteSession(ctx context.Context, db DBTX, idHash []byte) err
 	return err
 }
 
+const deleteUserSession = `-- name: DeleteUserSession :exec
+DELETE FROM sessions WHERE id_hash = $1 AND user_id = $2
+`
+
+type DeleteUserSessionParams struct {
+	IDHash []byte
+	UserID int64
+}
+
+func (q *Queries) DeleteUserSession(ctx context.Context, db DBTX, arg DeleteUserSessionParams) error {
+	_, err := db.Exec(ctx, deleteUserSession, arg.IDHash, arg.UserID)
+	return err
+}
+
 const lookupSession = `-- name: LookupSession :one
 WITH s AS (
   UPDATE sessions SET last_seen_at = now()
