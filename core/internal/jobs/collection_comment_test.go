@@ -57,8 +57,9 @@ func TestCommentSourceRetiresOnlyAVerifiedMovedComment(t *testing.T) {
 		case "/repos/acme/elsewhere/issues/9":
 			_, _ = fmt.Fprintf(w, `{"id":930,"number":9,"user":{"id":7,"login":"alice","type":"User"},"repository_url":"https://api.github.com/repos/acme/elsewhere","created_at":%q,"updated_at":%q,"state":"open"}`, old, old)
 		case "/repos/acme/api/issues/31":
-			http.Redirect(w, r, "/repos/acme/elsewhere/issues/10", http.StatusMovedPermanently)
-		case "/repos/acme/elsewhere/issues/10":
+			// A Location that names no repository and issue shows nothing about where the issue went.
+			http.Redirect(w, r, "/repos/acme/elsewhere/x/issues/10", http.StatusMovedPermanently)
+		case "/repos/acme/elsewhere/x/issues/10":
 			_, _ = fmt.Fprintf(w, `{"id":931,"number":10,"user":{"id":7,"login":"alice","type":"User"},"repository_url":"https://api.github.com/repos/acme/elsewhere/x","created_at":%q,"updated_at":%q,"state":"open"}`, old, old)
 		case "/repos/acme/hidden":
 			w.WriteHeader(http.StatusNotFound)
@@ -128,7 +129,7 @@ func TestCommentSourceRetiresOnlyAVerifiedMovedComment(t *testing.T) {
 	if got := published(); !slices.Equal(got, []string{"comment:22", "comment:24", "issue:31"}) {
 		t.Fatalf("published = %v; want the missing and the unverified sources kept", got)
 	}
-	for scope, want := range map[string]string{"comment:22": "github_not_found", "comment:24": "comment_parent_unverified", "issue:31": "issue_repository_unverified"} {
+	for scope, want := range map[string]string{"comment:22": "github_not_found", "comment:24": "comment_parent_unverified", "issue:31": "unverified_redirect"} {
 		var code string
 		if err := pool.QueryRow(ctx, `SELECT last_error_code FROM contribution_dirty_sources WHERE source_scope = $1 AND quarantined_at IS NULL AND retry_at > now()`, scope).Scan(&code); err != nil || code != want {
 			t.Fatalf("%s source: code = %q, %v; want a source backed off with %s", scope, code, err, want)

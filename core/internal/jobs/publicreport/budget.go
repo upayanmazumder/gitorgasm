@@ -56,6 +56,10 @@ func (m *meteredAPI) GetPage(ctx context.Context, path, operation string, dst an
 	return next, err
 }
 
+func (m *meteredAPI) GetObject(ctx context.Context, path, operation string, dst any) error {
+	return m.attempt(ctx, func() error { return m.api.GetObject(ctx, path, operation, dst) })
+}
+
 func (m *meteredAPI) QueryPartial(ctx context.Context, operation, query string, variables map[string]any, data any, ignore func(string, []any) bool) error {
 	return m.attempt(ctx, func() error {
 		return m.api.QueryPartial(ctx, operation, query, variables, data, ignore)

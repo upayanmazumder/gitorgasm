@@ -306,11 +306,13 @@ func TestFarFutureHintDoesNotHoldItsSourceBack(t *testing.T) {
 	}
 }
 
-// A source that stays missing or of unverified ownership is read weekly; other failures stay daily.
+// A source that stays missing, of unverified ownership or moved out of sight is read weekly; other failures stay daily.
 func TestLastingMissingSourceBacksOffWeekly(t *testing.T) {
 	for code, want := range map[string]time.Duration{
 		"github_not_found": 7 * 24 * time.Hour, "comment_parent_unverified": 7 * 24 * time.Hour,
 		"issue_repository_unverified": 7 * 24 * time.Hour, "issues_disabled": 7 * 24 * time.Hour, "internal_error": 24 * time.Hour,
+		"unverified_redirect": 7 * 24 * time.Hour, "redirect_target_unavailable": 7 * 24 * time.Hour,
+		"moved_outside_installation": 7 * 24 * time.Hour, "repository_reassigned": 24 * time.Hour,
 	} {
 		f := newFixture(t)
 		f.markAt(t, "issue:40", sourceTime)

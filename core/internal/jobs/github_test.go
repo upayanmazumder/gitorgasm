@@ -24,7 +24,8 @@ const privateContributionError = "private contribution outage details"
 // fakeGitHub serves the endpoints used by a sync. It checks App JWTs and installation tokens.
 type fakeGitHub struct {
 	key                *rsa.PrivateKey
-	rateLimitPage      int // when > 0, this repository page answers with a primary rate limit
+	rateLimitPage      int          // when > 0, this repository page answers with a primary rate limit
+	limitPage          atomic.Int32 // rateLimitPage that a test may change while the server runs
 	gone               bool
 	missing            atomic.Bool // the installation endpoint answers 404 until cleared
 	installationStatus int
@@ -50,7 +51,7 @@ type fakeGitHub struct {
 	lookups        atomic.Int32    // calls to GET /repos/{owner}/{repo}/installation
 	listings       atomic.Int32    // repository listings started (first-page requests)
 	duringRead     func()          // runs while the installation read is in flight
-	// repoAnswer answers GET /repos/{owner}/{repo} for a full name with a status and a JSON body; nil answers 404.
+	// repoAnswer answers GET /repos/{owner}/{repo} for a full name with a status and a JSON body; see handler when nil.
 	repoAnswer func(fullName string) (status int, body string)
 	repoGets   atomic.Int32 // calls to GET /repos/{owner}/{repo}
 }
@@ -133,7 +134,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			_, _ = w.Write([]byte(body))
 			return
 		}
-		if pageNo == f.rateLimitPage {
+		if pageNo == f.rateLimitPage || int32(pageNo) == f.limitPage.Load() {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(2*time.Minute).Unix(), 10))
 			w.WriteHeader(http.StatusForbidden)
@@ -196,18 +197,26 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		}
 		_, _ = fmt.Fprintf(w, `{"id":%d,"repository_selection":"selected","account":{"id":100,"login":"acme","type":"Organization"}}`, installed)
 	})
+	// repos/get answers with repoAnswer when set, else with the listing ID of a contribution fixture, else 404.
 	mux.HandleFunc("GET /repos/{owner}/{repo}", func(w http.ResponseWriter, r *http.Request) {
 		f.repoGets.Add(1)
-		if r.Header.Get("Authorization") != "Bearer ghs_test" {
-			w.WriteHeader(http.StatusUnauthorized)
+		if f.repoAnswer != nil {
+			if r.Header.Get("Authorization") != "Bearer ghs_test" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			status, body := f.repoAnswer(r.PathValue("owner") + "/" + r.PathValue("repo"))
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
 			return
 		}
-		status, body := http.StatusNotFound, `{"message":"Not Found"}`
-		if f.repoAnswer != nil {
-			status, body = f.repoAnswer(r.PathValue("owner") + "/" + r.PathValue("repo"))
+		id, ok := map[string]int{"api": 100, "web": 101, "infra": 200}[r.PathValue("repo")]
+		if !f.contributions || r.PathValue("owner") != "acme" || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+			return
 		}
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
+		_, _ = fmt.Fprintf(w, `{"id":%d,"name":%q,"full_name":"acme/%s","has_issues":true}`, id, r.PathValue("repo"), r.PathValue("repo"))
 	})
 	if f.contributions {
 		mux.HandleFunc("GET /repos/{owner}/{repo}/commits", func(w http.ResponseWriter, r *http.Request) {

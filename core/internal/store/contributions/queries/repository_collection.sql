@@ -36,3 +36,12 @@ SET dispatch_not_before = statement_timestamp() + (sqlc.arg(delay_secs)::double 
 	dispatch_failed_at = CASE WHEN sqlc.arg(failure_code)::text <> '' THEN statement_timestamp() END
 FROM contribution_runs cr WHERE rr.run_id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND rr.river_job_id = sqlc.arg(job_id)::bigint
 AND cr.id = rr.run_id AND cr.installation_id = sqlc.arg(installation_id);
+
+-- name: MarkRepositoryStatusFailure :one
+-- Starts the repository's failure clock unless it is already running, and returns seconds since it started.
+-- Cursor progress and a skip clear the clock in stamp_repository_checkpoint.
+UPDATE contribution_run_repositories rr SET failure_started_at = COALESCE(rr.failure_started_at, statement_timestamp())
+FROM contribution_runs cr
+WHERE rr.run_id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND rr.river_job_id = sqlc.arg(job_id)::bigint
+AND cr.id = rr.run_id AND cr.installation_id = sqlc.arg(installation_id)
+RETURNING EXTRACT(EPOCH FROM statement_timestamp() - rr.failure_started_at)::double precision AS failing_secs;

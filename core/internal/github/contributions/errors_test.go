@@ -41,8 +41,28 @@ func TestCollectPropagatesNestedFailures(t *testing.T) {
 
 func TestCollectRejectsMalformedPageAndCallbackFailure(t *testing.T) {
 	c, _ := contributionClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, `null`) })
-	if _, err := contributionWindow(t, c); err == nil {
-		t.Fatal("null page accepted as complete")
+	if _, err := contributionWindow(t, c); !errors.Is(err, github.ErrNullPage) || !github.IsKind(err, github.KindInvalid) {
+		t.Fatalf("null page = %v; want a typed invalid response", err)
+	}
+	// A next link back to a page already read is a link that cannot be followed, not the end of the list.
+	c, _ = contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/org/repo/commits" {
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s/repos/org/repo/commits?page=2>; rel="next"`, r.Host))
+		}
+		_, _ = fmt.Fprint(w, `[]`)
+	})
+	if _, err := contributionWindow(t, c); !errors.Is(err, github.ErrInvalidLink) || !github.IsKind(err, github.KindInvalid) {
+		t.Fatalf("pagination loop = %v; want a typed invalid link", err)
+	}
+	// A next link that leaves the API host is refused with the same typed reason.
+	c, _ = contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/org/repo/commits" {
+			w.Header().Set("Link", `<http://example.invalid/repos/org/repo/commits?page=2>; rel="next"`)
+		}
+		_, _ = fmt.Fprint(w, `[]`)
+	})
+	if _, err := contributionWindow(t, c); !errors.Is(err, github.ErrInvalidLink) {
+		t.Fatalf("link outside the API host = %v; want a typed invalid link", err)
 	}
 	c, _ = contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

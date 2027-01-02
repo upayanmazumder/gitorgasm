@@ -187,11 +187,26 @@ func TestSyncConfirmedMoveSucceedsAtOnce(t *testing.T) {
 			pool, gh := setup(t, f)
 			worker := testdb.Worker(t, pool)
 			seedMoveTenants(t, pool)
-			writeAs(t, worker, 20, otherPage(20, 500, "moved"))
+			oldOwnerPage := func() {
+				writeAs(t, worker, 20, otherPage(20, 500, "moved"))
+				addEvent(t, pool, 20, 500)
+			}
+			if !late {
+				oldOwnerPage()
+			}
+			passStart := time.Now().UTC()
 			var calls atomic.Int32
+			var writtenAfterStart atomic.Bool
 			f.listing = func(int32, int) (string, bool) {
 				if late && calls.Add(1) == 1 {
-					writeAs(t, worker, 20, otherPage(20, 500, "moved"))
+					// The old owner's page writes the row while this pass is already listing.
+					oldOwnerPage()
+					var syncedAt time.Time
+					if err := pool.QueryRow(context.WithoutCancel(t.Context()), `SELECT synced_at FROM repositories
+						WHERE github_id = 500 AND installation_id = 20`).Scan(&syncedAt); err != nil {
+						t.Errorf("old owner's row: %v", err)
+					}
+					writtenAfterStart.Store(syncedAt.After(passStart))
 				}
 				return repoPage(t, 1, listedRepo{500, "moved"}), false
 			}
@@ -199,8 +214,22 @@ func TestSyncConfirmedMoveSucceedsAtOnce(t *testing.T) {
 			if err := workAttempt(t, syncWorker(t, pool, gh), 1); err != nil {
 				t.Fatalf("pass: %v", err)
 			}
-			if got := holderOf(t, pool, 500); got != instID {
-				t.Fatalf("confirmed repository belongs to %d, want %d", got, instID)
+			if late && !writtenAfterStart.Load() {
+				t.Fatal("the old owner's row was not written after the pass began")
+			}
+			// The old owner's row and its contributions are released and the page's row is written in this pass.
+			var inst, owner int64
+			var fullName string
+			if err := pool.QueryRow(t.Context(), `SELECT installation_id, owner_id, full_name FROM repositories
+				WHERE github_id = 500`).Scan(&inst, &owner, &fullName); err != nil {
+				t.Fatalf("moved repository: %v", err)
+			}
+			if inst != instID || owner != 100 || fullName != "acme/moved" {
+				t.Fatalf("moved repository = installation %d owner %d %q, want %d owner 100 %q", inst, owner, fullName,
+					instID, "acme/moved")
+			}
+			if n := eventsOf(t, pool, 20, 500); n != 0 {
+				t.Fatalf("old owner's contributions = %d, want 0 after the release", n)
 			}
 			if n := f.repoGets.Load(); n != 1 {
 				t.Fatalf("repository lookups = %d, want 1", n)
