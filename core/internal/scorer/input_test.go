@@ -69,7 +69,7 @@ func TestReadOnlyRetainsOneGenerationAcrossDirectoryAndEventReads(t *testing.T) 
 			if name != "Old name" {
 				t.Errorf("directory mixed generations: %q", name)
 			}
-			events, err := contributions.WorkerContributionRows(ctx, tx, 10)
+			events, err := contributions.WorkerContributionRows(ctx, tx, 10, contributions.ScoreInputWindow{})
 			if err != nil {
 				return err
 			}
@@ -150,7 +150,7 @@ func TestPreparedInputSurvivesTransactionAndRetainsItsGeneration(t *testing.T) {
 	var input *scorer.Input
 	err := scorer.ReadOnlyWorker(ctx, worker, 10, time.Second, func(tx pgx.Tx) error {
 		var err error
-		input, err = runner.PrepareWorkerInput(ctx, tx, 10, "acme", json.RawMessage(`{}`))
+		input, err = runner.PrepareWorkerInput(ctx, tx, 10, "acme", json.RawMessage(`{}`), contributions.ScoreInputWindow{})
 		return err
 	})
 	if input != nil {

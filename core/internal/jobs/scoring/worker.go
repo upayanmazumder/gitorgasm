@@ -17,6 +17,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -56,6 +57,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	var input *scorer.Input
 	var login string
 	var query json.RawMessage
+	var window contributions.ScoreInputWindow
 	defer func() {
 		if input != nil {
 			_ = input.Close()
@@ -79,11 +81,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 			return errAlreadyScored
 		}
 		dataAsOf = *state.DataAsOf
-		login, query, err = defaultQuery(ctx, tx, id, dataAsOf)
+		login, query, window, err = defaultQuery(ctx, tx, id, dataAsOf)
 		if err != nil {
 			return err
 		}
-		input, err = w.Scorer.PrepareWorkerInput(ctx, tx, id, login, query)
+		input, err = w.Scorer.PrepareWorkerInput(ctx, tx, id, login, query, window)
 		return err
 	})
 	if errors.Is(err, errAlreadyScored) {
@@ -108,7 +110,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	if err != nil {
 		return err
 	}
-	public, err := w.publicBoard(ctx, id, generation, dataAsOf, login, query)
+	public, err := w.publicBoard(ctx, id, generation, dataAsOf, login, query, window)
 	if errors.Is(err, scores.ErrStaleGeneration) {
 		return w.ensureCurrent(ctx, id)
 	}
@@ -148,22 +150,24 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 }
 
 func prepareDefaultInput(ctx context.Context, tx pgx.Tx, runner *scorer.Runner, id int64, asOf time.Time) (*scorer.Input, error) {
-	login, query, err := defaultQuery(ctx, tx, id, asOf)
+	login, query, window, err := defaultQuery(ctx, tx, id, asOf)
 	if err != nil {
 		return nil, err
 	}
-	return runner.PrepareWorkerInput(ctx, tx, id, login, query)
+	return runner.PrepareWorkerInput(ctx, tx, id, login, query, window)
 }
 
-func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (string, json.RawMessage, error) {
+func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (string, json.RawMessage, contributions.ScoreInputWindow, error) {
 	login, err := tenancy.WorkerInstallationLogin(ctx, tx, id)
 	if err != nil {
-		return "", nil, err
+		return "", nil, contributions.ScoreInputWindow{}, err
 	}
 	rules, err := scores.WorkerActiveRules(ctx, tx, id)
 	if err != nil {
-		return "", nil, err
+		return "", nil, contributions.ScoreInputWindow{}, err
 	}
+	end := asOf.UTC()
+	start := end.AddDate(0, 0, -30)
 	type period struct {
 		Kind   string `json:"kind"`
 		Preset string `json:"preset"`
@@ -172,17 +176,16 @@ func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (str
 	query, err := json.Marshal(struct {
 		Period period          `json:"period"`
 		Rules  json.RawMessage `json:"rules,omitempty"`
-	}{period{Kind: "preset", Preset: "last30_days", AsOf: asOf.UTC().Format(time.RFC3339Nano)}, rules})
+	}{period{Kind: "preset", Preset: "last30_days", AsOf: end.Format(time.RFC3339Nano)}, rules})
 	if err != nil {
-		return "", nil, err
+		return "", nil, contributions.ScoreInputWindow{}, err
 	}
-	return login, query, nil
+	return login, query, contributions.NewScoreInputWindow(&start, &end), nil
 }
 
-// publicBoard scores the same query over public repositories only. It runs after
-// the default calculation because the worker scorer has one slot. The board carries the
+// publicBoard scores the same query over public repositories only and carries the
 // public activity read in its input transaction.
-func (w *Worker) publicBoard(ctx context.Context, id, generation int64, asOf time.Time, login string, query json.RawMessage) (json.RawMessage, error) {
+func (w *Worker) publicBoard(ctx context.Context, id, generation int64, asOf time.Time, login string, query json.RawMessage, window contributions.ScoreInputWindow) (json.RawMessage, error) {
 	var input *scorer.Input
 	var activity analytics.PublicActivity
 	defer func() {
@@ -202,7 +205,7 @@ func (w *Worker) publicBoard(ctx context.Context, id, generation int64, asOf tim
 		if activity, err = analytics.ReadPublicActivity(ctx, tx, id, from, to); err != nil {
 			return err
 		}
-		input, err = w.Scorer.PrepareWorkerPublicInput(ctx, tx, id, login, query)
+		input, err = w.Scorer.PrepareWorkerPublicInput(ctx, tx, id, login, query, window)
 		return err
 	})
 	if err != nil {
