@@ -10,7 +10,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 )
 
-// listCommits uses repos/list-commits on the default branch; 409 means empty. A fork with an
+// listCommits uses repos/list-commits on the default branch; in a full pass 409 means empty. A fork with an
 // accessible parent lists only commits ahead of the parent through repos/compare-commits-with-basehead.
 func (p *contributionPass) listCommits(ctx context.Context) error {
 	since := p.window.CommitsSince
@@ -69,9 +69,10 @@ func (p *contributionPass) listCommits(ctx context.Context) error {
 		}
 		return true, p.finishCommits()
 	})
-	if hasStatus(err, http.StatusConflict, "repos/list-commits") ||
+	// Only a full pass may read these answers as no commits; a source run returns them so its published commits stay.
+	if p.scope == "" && (hasStatus(err, http.StatusConflict, "repos/list-commits") ||
 		hasStatus(err, http.StatusNotFound, "repos/compare-commits-with-basehead") ||
-		hasStatus(err, http.StatusUnprocessableEntity, "repos/compare-commits-with-basehead") {
+		hasStatus(err, http.StatusUnprocessableEntity, "repos/compare-commits-with-basehead")) {
 		return p.finishCommits()
 	}
 	return err
