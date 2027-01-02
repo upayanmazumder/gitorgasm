@@ -144,3 +144,6 @@ ORDER BY a.updated_at DESC, i.github_id DESC LIMIT 1;
 -- A suspension webhook only narrows access: it never clears deleted_at, and a sync re-reads GitHub for the rest.
 UPDATE installations SET suspended_at = greatest(suspended_at, sqlc.arg(suspended_at)::timestamptz), updated_at = now()
 WHERE github_id = sqlc.arg(installation_id)::bigint AND deleted_at IS NULL;
+
+-- name: GetInstallationAccount :one
+SELECT account_id FROM installations WHERE github_id = sqlc.arg(installation_id)::bigint;

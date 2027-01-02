@@ -50,6 +50,9 @@ type fakeGitHub struct {
 	lookups        atomic.Int32    // calls to GET /repos/{owner}/{repo}/installation
 	listings       atomic.Int32    // repository listings started (first-page requests)
 	duringRead     func()          // runs while the installation read is in flight
+	// repoAnswer answers GET /repos/{owner}/{repo} for a full name with a status and a JSON body; nil answers 404.
+	repoAnswer func(fullName string) (status int, body string)
+	repoGets   atomic.Int32 // calls to GET /repos/{owner}/{repo}
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -192,6 +195,19 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			return
 		}
 		_, _ = fmt.Fprintf(w, `{"id":%d,"repository_selection":"selected","account":{"id":100,"login":"acme","type":"Organization"}}`, installed)
+	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}", func(w http.ResponseWriter, r *http.Request) {
+		f.repoGets.Add(1)
+		if r.Header.Get("Authorization") != "Bearer ghs_test" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		status, body := http.StatusNotFound, `{"message":"Not Found"}`
+		if f.repoAnswer != nil {
+			status, body = f.repoAnswer(r.PathValue("owner") + "/" + r.PathValue("repo"))
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
 	})
 	if f.contributions {
 		mux.HandleFunc("GET /repos/{owner}/{repo}/commits", func(w http.ResponseWriter, r *http.Request) {
