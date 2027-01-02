@@ -540,3 +540,26 @@ func TestSuspendInstallationKeepsNewestTime(t *testing.T) {
 		t.Fatalf("suspended_at=%v, want %v", suspendedAt, first.Add(time.Minute))
 	}
 }
+
+// When a suspension recorded during the read is kept over GitHub's live answer, a later pass re-reads it.
+func TestSyncSchedulesRecheckAfterKeepingSuspension(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	seedStale(t, pool)
+	f.duringRead = func() {
+		if err := tenancy.SuspendInstallation(t.Context(), pool, instID, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := work(t, &sync.Worker{Pool: testdb.Worker(t, pool), Revocations: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh, Now: time.Now}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	var scheduled bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM river_job WHERE kind = 'sync_installation'
+		AND (args->>'installation_id')::bigint = $1 AND state = 'scheduled' AND scheduled_at > now())`, instID).Scan(&scheduled); err != nil {
+		t.Fatal(err)
+	}
+	if !scheduled {
+		t.Fatal("no later sync was scheduled to re-read the kept suspension")
+	}
+}

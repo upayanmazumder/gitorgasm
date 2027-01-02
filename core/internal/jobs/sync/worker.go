@@ -132,7 +132,12 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAtt
 	if err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
 		var err error
 		after, err = tenancy.RefreshSyncedInstallation(ctx, tx, inst, before)
-		return err
+		if err != nil || after.DeletedAt != nil || after.SuspendedAt == nil || inst.SuspendedAt != nil {
+			return err
+		}
+		// GitHub showed the installation live but a suspension recorded during the read was kept.
+		// A pass in the next unique period re-reads it, since a request made while this job runs is absorbed.
+		return w.recheckAfterRun(ctx, tx, id)
 	}); err != nil {
 		return err
 	}
@@ -160,4 +165,18 @@ func (w *Worker) sync(ctx context.Context, conn *pgxpool.Conn, id int64, lastAtt
 	result = w.enqueueFollowups(ctx, conn, id, client, started, delta, seen)
 	finished = result == nil
 	return result
+}
+
+// recheckAfterRun schedules another pass outside the running job's unique period.
+func (w *Worker) recheckAfterRun(ctx context.Context, tx pgx.Tx, id int64) error {
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if w.Now != nil {
+		now = w.Now()
+	}
+	_, err = client.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: id}, &river.InsertOpts{ScheduledAt: now.Add(time.Minute)})
+	return err
 }
