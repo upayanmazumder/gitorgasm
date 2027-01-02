@@ -52,7 +52,7 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 	if mode != "plan" {
 		return Operation{}, false, ErrPlanNotReady
 	}
-	plan, err := readOperation(ctx, tx, in.PlanID, in.ActorUserID, in.InstallationID)
+	plan, err := readSessionOperation(ctx, tx, in.PlanID, in.ActorUserID, in.InstallationID)
 	if err != nil {
 		return Operation{}, false, err
 	}
@@ -83,7 +83,7 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 		if !bytes.Equal(existing.Fingerprint, fingerprint[:]) {
 			return Operation{}, false, ErrIdempotencyConflict
 		}
-		op, err := readOperation(ctx, tx, existing.ID, in.ActorUserID, in.InstallationID)
+		op, err := readSessionOperation(ctx, tx, existing.ID, in.ActorUserID, in.InstallationID)
 		return op, false, err
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -119,6 +119,7 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 
 // CancelOperation serializes with StartTarget. A cancellation that wins the row
 // lock prevents the next write; a write already marked running remains unknown-safe.
+// It returns the same projected receipt as GetOperation.
 func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int64, id, requestID string) (Operation, error) {
 	status, err := queries.LockOperationForCancel(ctx, tx, administrationdb.LockOperationForCancelParams{
 		ID: id, ActorUserID: userID, InstallationID: installationID,
@@ -129,10 +130,15 @@ func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int6
 	if err != nil {
 		return Operation{}, err
 	}
-	if status == "completed" || status == "interrupted" {
-		return readOperation(ctx, tx, id, userID, installationID)
+	// Under the lock, a receipt that reads as finished or interrupted has no worker left to cancel.
+	current, err := GetOperation(ctx, tx, userID, installationID, id)
+	if err != nil {
+		return Operation{}, err
 	}
-	if err := queries.RequestCancellation(ctx, tx, administrationdb.RequestCancellationParams{ID: id, RequestID: requestID}); err != nil {
+	if current.Status == "completed" || current.Status == "interrupted" {
+		return current, nil
+	}
+	if err := queries.RequestCancellation(ctx, tx, administrationdb.RequestCancellationParams{ID: id, ActorUserID: userID, RequestID: requestID}); err != nil {
 		return Operation{}, err
 	}
 	if status == "queued" || status == "ready" {
@@ -140,5 +146,5 @@ func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int6
 			return Operation{}, err
 		}
 	}
-	return readOperation(ctx, tx, id, userID, installationID)
+	return GetOperation(ctx, tx, userID, installationID, id)
 }

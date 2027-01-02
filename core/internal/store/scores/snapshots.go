@@ -19,14 +19,19 @@ var ErrStaleGeneration = errors.New("scoring generation changed")
 const MaxQuerySnapshots = 200
 
 type ScoringState struct {
-	Generation        int64      `json:"generation"`
-	ScoredGeneration  int64      `json:"scored_generation"`
-	LastIngestedAt    *time.Time `json:"last_ingested_at"`
-	LastScoredAt      *time.Time `json:"last_scored_at"`
-	IngestionFailed   bool       `json:"ingestion_failed"`
-	InputVersion      int16      `json:"input_version"`
-	DataAsOf          *time.Time `json:"data_as_of"`
-	PendingWork       bool       `json:"pending_work"`
+	Generation       int64      `json:"generation"`
+	ScoredGeneration int64      `json:"scored_generation"`
+	LastIngestedAt   *time.Time `json:"last_ingested_at"`
+	LastScoredAt     *time.Time `json:"last_scored_at"`
+	IngestionFailed  bool       `json:"ingestion_failed"`
+	InputVersion     int16      `json:"input_version"`
+	DataAsOf         *time.Time `json:"data_as_of"`
+	PendingWork      bool       `json:"pending_work"`
+	// QuarantinedSources wait for a new delivery; their data is missing, which IngestionFailed reports.
+	QuarantinedSources int64 `json:"quarantined_sources"`
+	// DeferredSources back off after failures and keep PendingWork set until NextRetryAt.
+	DeferredSources   int64      `json:"deferred_sources"`
+	NextRetryAt       *time.Time `json:"next_retry_at"`
 	InputProvisional  bool       `json:"-"`
 	ProvisionalBucket *time.Time `json:"-"`
 }
@@ -51,12 +56,19 @@ func scoringState(row scoresdb.GetWorkerScoringStateRow, err error) (ScoringStat
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScoringState{}, store.ErrNotFound
 	}
-	return ScoringState{
+	out := ScoringState{
 		Generation: row.Generation, ScoredGeneration: row.ScoredGeneration,
 		LastIngestedAt: row.LastIngestedAt, LastScoredAt: row.LastScoredAt, IngestionFailed: row.IngestionFailed,
 		InputVersion: row.InputVersion, DataAsOf: row.DataAsOf, PendingWork: row.PendingWork,
+		QuarantinedSources: row.QuarantinedSources, DeferredSources: row.DeferredSources,
 		InputProvisional: row.InputProvisional, ProvisionalBucket: row.ProvisionalBucket,
-	}, err
+	}
+	// sqlc types a filtered aggregate timestamp as interface{}; pgx yields time.Time or nil.
+	if at, ok := row.NextRetryAt.(time.Time); ok {
+		at = at.UTC()
+		out.NextRetryAt = &at
+	}
+	return out, err
 }
 
 // QuerySnapshot names a custom result stored for a user request.
@@ -105,10 +117,10 @@ func LastFinalSnapshot(ctx context.Context, q store.DBTX, installationID, userID
 	return LastResult{Generation: row.Generation, Key: row.QueryKey, Provisional: row.Provisional, DataAsOf: row.DataAsOf}, true, nil
 }
 
-// StoreWorkerSnapshot publishes the bound worker's generation with the same CAS fence.
-func StoreWorkerSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, queryKey string, result json.RawMessage, markScored bool) error {
+// StoreWorkerSnapshot publishes the bound worker's final default board, scored up to asOf, with the same CAS fence.
+func StoreWorkerSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation int64, asOf time.Time, result json.RawMessage) error {
 	current, err := queries.LockWorkerScoringGeneration(ctx, tx, installationID)
-	return storeSnapshot(ctx, tx, current, err, installationID, generation, queryKey, result, markScored, nil, "")
+	return storeSnapshot(ctx, tx, current, err, installationID, generation, "default", result, true, &asOf, "")
 }
 
 // StoreWorkerPublicSnapshot publishes the generation's public snapshot along with its data_as_of watermark.
@@ -149,6 +161,17 @@ func ReserveWorkerProvisionalScore(ctx context.Context, tx pgx.Tx, installationI
 	}
 	err = queries.ClaimProvisionalScoringSlot(ctx, tx, scoresdb.ClaimProvisionalScoringSlotParams{InstallationID: installationID, ClaimedUntil: slotEnd})
 	return err == nil, 0, err
+}
+
+// ScheduleWorkerProvisionalBucket moves the stored provisional bucket to at least bucket and returns
+// it. ok is false when no provisional generation waits to be scored.
+func ScheduleWorkerProvisionalBucket(ctx context.Context, tx pgx.Tx, installationID int64, bucket time.Time) (scheduled time.Time, ok bool, err error) {
+	scheduled, err = queries.ScheduleProvisionalBucket(ctx, tx, scoresdb.ScheduleProvisionalBucketParams{
+		InstallationID: installationID, Bucket: bucket})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	return scheduled, err == nil, err
 }
 
 // StoreWorkerProvisionalSnapshot may advance the displayed generation without
@@ -193,7 +216,7 @@ func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation in
 			return err
 		}
 		return queries.DeleteOlderScoreSnapshots(ctx, tx, scoresdb.DeleteOlderScoreSnapshotsParams{
-			InstallationID: installationID, Generation: generation, KeepPublic: provisional})
+			InstallationID: installationID, Generation: generation, Provisional: provisional})
 	}
 	return queries.TrimQuerySnapshots(ctx, tx, scoresdb.TrimQuerySnapshotsParams{InstallationID: installationID, Keep: MaxQuerySnapshots})
 }
@@ -202,6 +225,17 @@ func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation in
 func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey string) (json.RawMessage, error) {
 	data, err := queries.LoadSnapshot(ctx, q, scoresdb.LoadSnapshotParams{
 		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey, ViewerGithubID: viewerGitHubID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return data, err
+}
+
+// LoadSnapshotBoard returns one complete authorized board, or nil when its snapshot does not exist.
+func LoadSnapshotBoard(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey, view string) (json.RawMessage, error) {
+	data, err := queries.LoadSnapshotBoard(ctx, q, scoresdb.LoadSnapshotBoardParams{
+		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey,
+		View: view, ViewerGithubID: viewerGitHubID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -236,29 +270,41 @@ const (
 	ViewTeams        = "teams"
 )
 
+// SnapshotPage is one page of a stored snapshot board.
+type SnapshotPage struct {
+	Rows        json.RawMessage
+	Total       int64
+	Counts      BoardCounts
+	Provisional bool
+	// DataAsOf is the watermark the snapshot was scored up to; nil when it is unknown.
+	DataAsOf *time.Time
+}
+
 // LoadSnapshotPage returns one page of a snapshot board ordered by sort (rank, name, commits,
 // pull_requests, reviews, issues or lines) and direction, filtered by a literal
 // case-insensitive substring of its identity, without decoding the snapshot in Go.
 // found is false when the authorized snapshot does not exist.
 func LoadSnapshotPage(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey, view, search, sort string,
 	descending bool, offset, limit int,
-) (rows json.RawMessage, total int64, counts BoardCounts, provisional bool, found bool, err error) {
+) (page SnapshotPage, found bool, err error) {
 	if view != ViewContributors && view != ViewRepositories && view != ViewTeams {
-		return nil, 0, BoardCounts{}, false, false, errors.New("invalid score board view")
+		return SnapshotPage{}, false, errors.New("invalid score board view")
 	}
 	if offset < 0 || limit < 1 || limit > store.MaxPageLimit {
-		return nil, 0, BoardCounts{}, false, false, store.ErrInvalidPage
+		return SnapshotPage{}, false, store.ErrInvalidPage
 	}
 	row, err := queries.LoadSnapshotPage(ctx, q, scoresdb.LoadSnapshotPageParams{
 		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey,
 		View: view, Search: store.LikePattern(search), Sort: sort, Descending: descending,
 		PageOffset: int64(offset), PageLimit: int64(limit), ViewerGithubID: viewerGitHubID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, 0, BoardCounts{}, false, false, nil
+		return SnapshotPage{}, false, nil
 	}
 	if err != nil {
-		return nil, 0, BoardCounts{}, false, false, err
+		return SnapshotPage{}, false, err
 	}
-	counts = BoardCounts{Contributors: row.Contributors, Repositories: row.Repositories, Teams: row.Teams}
-	return row.BoardRows, row.Total, counts, row.Provisional, true, nil
+	return SnapshotPage{
+		Rows: row.BoardRows, Total: row.Total, Provisional: row.Provisional, DataAsOf: row.DataAsOf,
+		Counts: BoardCounts{Contributors: row.Contributors, Repositories: row.Repositories, Teams: row.Teams},
+	}, true, nil
 }

@@ -90,7 +90,7 @@ func (f fixture) insert(t *testing.T, n int, enqueue bool) adminstore.Operation 
 			if err != nil {
 				return err
 			}
-			return adminstore.SetJobID(ctx, tx, op.ID, job.Job.ID)
+			return adminstore.SetJobID(ctx, tx, op.ID, f.principal.UserID, job.Job.ID)
 		}
 		return nil
 	})
@@ -449,7 +449,7 @@ func TestInsertOperationCapsOutstandingPerActorAndInstallation(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return adminstore.SetJobID(ctx, tx, op.ID, job.Job.ID)
+			return adminstore.SetJobID(ctx, tx, op.ID, actor, job.Job.ID)
 		})
 	}
 	n := 0
@@ -507,7 +507,7 @@ func TestInsertOperationSerializesConcurrentCapChecks(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				return adminstore.SetJobID(ctx, tx, op.ID, job.Job.ID)
+				return adminstore.SetJobID(ctx, tx, op.ID, f.principal.UserID, job.Job.ID)
 			})
 		}()
 	}

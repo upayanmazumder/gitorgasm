@@ -30,6 +30,7 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/query:
   post:
@@ -38,15 +39,18 @@
       A named period without `as_of` resolves against the generation's `data_as_of`,
       not the last whole-organization coverage time. Active preset rules apply only
       when explicit rules are absent; preset periods/filters do not become global.
-      Results are cached per generation and effective query. 503 `scores_pending`
-      means the latest default generation is not ready; 503 `scores_busy` means the
+      Results are cached per generation and effective query. While the latest generation
+      is not ready, the last final result of the same query is returned with `stale: true`
+      and its own `period`; without one, 503 `scores_pending`. 503 `scores_busy` means the
       bounded scorer is busy. Concurrent input publication returns 409 `scores_changed`;
       retry against the new generation. The query string selects the returned board
       page; `q` filters the snapshot's rows, unlike `filter.search`, which filters
       signals before scoring. The teams board and `totals.teams` omit secret teams unless the
       caller is a member of the team or an organization owner. 429 `score_rate_limited` with
       `Retry-After` means this user or organization spent its allowance of new calculations;
-      a cached result is never charged.
+      a cached result is never charged. The body must be one `application/json` object
+      (415 otherwise) of at most 16 KiB (413 `request_too_large` otherwise); the same holds
+      for scores/export and saving a preset.
     parameters:
       - { name: login, in: path, required: true, schema: { type: string } }
       - { $ref: '../components/scores.yaml#/parameters/ScoreView' }
@@ -72,15 +76,21 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '415': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/export:
   post:
     operationId: exportOrganizationScores
     summary: Export every row of a validated score query as CSV
     description: |
-      Uses the same snapshot, readiness, active rules, timeouts and generation guard
-      as scores/query. Text formula prefixes are neutralized; numeric scores are not.
+      Uses the same snapshot, active rules, timeouts and generation guard as scores/query,
+      but exports only a current snapshot: while scores are pending or a generation is
+      replaced it returns 503 `scores_pending` or 409 `scores_changed` and never falls back
+      to the last result that scores/query may return with `stale: true`.
+      Text formula prefixes are neutralized; numeric scores are not.
       Category columns are breakdown points, not event counts. No silent row cap.
       The teams board omits secret teams unless the caller is a member of the team or an organization owner.
       429 `score_rate_limited` with `Retry-After` means this user or organization spent its allowance
@@ -107,7 +117,10 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '415': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/presets:
@@ -132,14 +145,19 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/presets/{name}:
   put:
     summary: Save scoring options as a current live organization owner (at most 50 presets).
     description: |
-      Requires the exact session's live owner authorization and App Members write permission.
+      Requires the exact session's live organization owner membership; the App's Members
+      permission is not needed.
       The name is trimmed. A named period is stored without `as_of`. Active rules apply to
       the last-30-days background scores and custom requests without explicit rules; saved period
       and filter remain view options. Editing active rules queues scoring atomically.
+      503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+      scoring input is in progress; retry after the advised delay.
     parameters:
       - { name: login, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -160,9 +178,15 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
+      '413': { $ref: '../components/common.yaml#/responses/Error' }
+      '415': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
   delete:
     summary: Remove inactive saved scoring options as a current live organization owner.
+    description: |
+      503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+      scoring input is in progress; retry after the advised delay.
     parameters:
       - { name: login, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -178,16 +202,19 @@
         content:
           application/json:
             schema: { $ref: '../components/common.yaml#/schemas/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/organizations/{login}/scores/presets/{name}/active:
   put:
     summary: Activate a scoring preset as a current live organization owner.
     description: |
       Resolves the current tenant grant before GitHub authorization. Requires the exact
-      session's live owner membership and App Members write permission. Missing presets
+      session's live owner membership; the App's Members permission is not needed. Missing presets
       return preset_not_found. Validates the saved ScoreQuery with the scoring engine.
       Only rules change global scores; period and filter stay saved view options. Repeating
       activation of the active preset does not advance the generation or enqueue scoring.
+      503 `scoring_input_busy` with `Retry-After` means another change to this organization's
+      scoring input is in progress; retry after the advised delay.
     parameters:
       - { name: login, in: path, required: true, schema: { type: string } }
       - { name: name, in: path, required: true, schema: { type: string } }
@@ -202,4 +229,5 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }

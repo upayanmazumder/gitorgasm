@@ -11,6 +11,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/audit"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/webhooks/webhooksdb"
@@ -46,17 +47,42 @@ func (s *System) Finish(ctx context.Context, deliveryID, errText string) error {
 	return finishWebhookDelivery(ctx, s.pool, deliveryID, errText)
 }
 
-// RevokeGitHubUser removes every session of a GitHub user, with their grants, and the user-wide grants.
-// Sessions go first, the same lock order as grant publication.
-func (s *System) RevokeGitHubUser(ctx context.Context, githubID int64) error {
+// RevokeGitHubUser withdraws a user's sessions and grants and completes the delivery in one transaction.
+// A delivery that already completed changes nothing, so a retry cannot remove a later sign-in.
+// The delivery's receipt time is kept per GitHub user, also before a user row exists: sign-in and
+// grant refresh refuse grants read at or before it, and sessions whose grants were read after it
+// stay signed in. Locks: delivery, revocation row, user, as sign-in and refresh after the delivery.
+func (s *System) RevokeGitHubUser(ctx context.Context, deliveryID string, githubID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := queries.DeleteSessionsByGitHubUser(ctx, tx, githubID); err != nil {
+		processed, err := queries.LockWebhookDelivery(ctx, tx, deliveryID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		if err != nil || processed {
 			return err
 		}
-		if err := queries.DeleteUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
+		revokedAt, err := queries.RecordGitHubUserRevocation(ctx, tx, webhooksdb.RecordGitHubUserRevocationParams{GithubID: githubID, DeliveryID: deliveryID})
+		if err != nil {
 			return err
 		}
-		return audit.Audit(ctx, tx, audit.AuditEvent{Action: "session.revoked_by_github", Target: fmt.Sprintf("github_user:%d", githubID)})
+		if revokedAt == nil {
+			return errors.New("revocation recorded no time")
+		}
+		// The user row lock orders this after or before a whole grant refresh or sign-in.
+		if err := queries.LockGitHubUser(ctx, tx, githubID); err != nil {
+			return err
+		}
+		if err := queries.DeleteSessionsReadBefore(ctx, tx, webhooksdb.DeleteSessionsReadBeforeParams{GithubID: githubID, RevokedAt: *revokedAt}); err != nil {
+			return err
+		}
+		// The user-wide set keeps only what a remaining session proved.
+		if err := queries.PruneUserInstallationsToSessions(ctx, tx, githubID); err != nil {
+			return err
+		}
+		if err := audit.Audit(ctx, tx, audit.AuditEvent{Action: "session.revoked_by_github", Target: fmt.Sprintf("github_user:%d", githubID)}); err != nil {
+			return err
+		}
+		return finishWebhookDelivery(ctx, tx, deliveryID, "")
 	})
 }
 
@@ -92,10 +118,7 @@ func (s *System) BootstrapInstallation(ctx context.Context, installation *models
 		if err := tenancy.UpsertInstallation(ctx, tx, installation); err != nil {
 			return err
 		}
-		if err := tenancy.SyncRequested(ctx, tx, installation.ID); err != nil {
-			return err
-		}
-		_, err = jobs.InsertTx(ctx, tx, queue.SyncInstallation{InstallationID: installation.ID}, nil)
+		_, _, err = tenancy.EnqueueSync(ctx, tx, jobs, queue.SyncInstallation{InstallationID: installation.ID})
 		return err
 	})
 	if errors.Is(err, errInstallationExists) {

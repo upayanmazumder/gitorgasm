@@ -54,6 +54,30 @@ const (
 	testAuth   = "BTBZMqHH6r4Tts7J_aSIgg"                                                                  // gitleaks:allow (public RFC 8291 example)
 )
 
+func TestNotificationPreferencesRequireOneJSONValue(t *testing.T) {
+	h := newHarness(t)
+	session := h.seedTenant(1, "acme", 100, 10)
+	const body = `{"defaults":[],"organizations":[]}`
+	for _, tc := range []struct {
+		name, suffix, mediaType string
+		status                  int
+	}{
+		{"trailing bracket", "]", "application/json", http.StatusBadRequest},
+		{"trailing brace", "}", "application/json", http.StatusBadRequest},
+		{"second value", " {}", "application/json", http.StatusBadRequest},
+		{"wrong media type", "", "text/plain", http.StatusUnsupportedMediaType},
+		{"trailing whitespace", " \n\t", "application/json; charset=utf-8", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := h.with(t).do(http.MethodPut, "/v1/notifications/preferences", session, []byte(body+tc.suffix),
+				map[string]string{"Origin": appOrigin, "Content-Type": tc.mediaType})
+			if rec.Code != tc.status || tc.status != http.StatusOK && decode[apiError](t, rec).Error.Code != "invalid_request" {
+				t.Fatalf("save preferences = %d %s, want %d", rec.Code, rec.Body, tc.status)
+			}
+		})
+	}
+}
+
 func TestNotificationsAreUserScoped(t *testing.T) {
 	h := newHarness(t)
 	alice := h.seedTenant(1, "acme", 100, 10, "api")

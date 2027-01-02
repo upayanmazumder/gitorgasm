@@ -15,6 +15,7 @@ const topContributorLimit = 10
 type overview struct {
 	RepositoryCount     int                             `json:"repository_count"`
 	RepositoriesScanned int                             `json:"repositories_scanned"`
+	RepositoriesPartial int                             `json:"repositories_partially_scanned"`
 	MemberCount         int                             `json:"member_count"`
 	MemberCountCapped   bool                            `json:"member_count_capped"`
 	ActiveContributors  int64                           `json:"active_contributors"`
@@ -23,7 +24,7 @@ type overview struct {
 }
 
 // buildOverview counts every collected event, bots included, as the installed analytics do.
-func buildOverview(org models.PublicOrganization, scanned, members int, capped bool, events []models.Contribution) overview {
+func buildOverview(org models.PublicOrganization, covered coverage, members int, capped bool, events []models.Contribution) overview {
 	type tally struct {
 		count    int64
 		login    string
@@ -59,7 +60,7 @@ func buildOverview(org models.PublicOrganization, scanned, members int, capped b
 		top = top[:topContributorLimit]
 	}
 	return overview{
-		RepositoryCount: org.PublicRepos, RepositoriesScanned: scanned,
+		RepositoryCount: org.PublicRepos, RepositoriesScanned: covered.complete, RepositoriesPartial: covered.partial,
 		MemberCount: members, MemberCountCapped: capped,
 		ActiveContributors: int64(len(byUser)), Counts: counts, TopContributors: top,
 	}

@@ -15,6 +15,24 @@ fn invoke(input: &Value) -> std::process::Output {
     invoke_mode(input, None)
 }
 
+#[test]
+fn explicit_input_cap_accepts_exact_bytes_and_rejects_one_more() {
+    let input = json!({"organization":"org", "signals":[], "memberships":[], "query":{}});
+    let bytes = serde_json::to_vec(&input).unwrap().len();
+    let exact = invoke_mode(&input, Some(&format!("--max-input-bytes={bytes}")));
+    assert!(exact.status.success(), "{}", String::from_utf8_lossy(&exact.stderr));
+    assert_eq!(exact.stdout, invoke(&input).stdout);
+
+    let cap = bytes - 1;
+    let excess = invoke_mode(&input, Some(&format!("--max-input-bytes={cap}")));
+    assert_eq!(excess.status.code(), Some(3));
+    assert_eq!(excess.stdout, [] as [u8; 0]);
+    assert_eq!(
+        String::from_utf8_lossy(&excess.stderr),
+        format!("score: input exceeds {cap} bytes\n")
+    );
+}
+
 fn invoke_mode(input: &Value, mode: Option<&str>) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_score"));
     if let Some(mode) = mode {

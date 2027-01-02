@@ -13,13 +13,13 @@ schemas:
   PublicReportStatus:
     type: object
     additionalProperties: false
-    required: [status, error_code, requested_at, finished_at, data_as_of]
-    properties:
+    required: &reportStatusRequired [status, error_code, requested_at, finished_at, data_as_of]
+    properties: &reportStatusProperties
       status: { type: string, enum: [queued, collecting, ready, failed] }
       error_code: { type: string, nullable: true, description: 'Fixed code of the last failed run, for example organization_not_found, collection_failed or public_reports_disabled.' }
       requested_at: { type: string, format: date-time }
       finished_at: { type: string, format: date-time, nullable: true }
-      data_as_of: { type: string, format: date-time, nullable: true, description: 'End of the window of the last successful run; data survives later failed runs.' }
+      data_as_of: { type: string, format: date-time, nullable: true, description: 'End of the window of the last successful run; data survives later failed runs and is null once older than 30 days.' }
   PublicOrganization:
     type: object
     additionalProperties: false
@@ -30,8 +30,13 @@ schemas:
       reports_enabled: { type: boolean, description: 'Whether this server can build reports from public GitHub data.' }
       data_as_of: { type: string, format: date-time, nullable: true }
       report:
-        allOf: [{ $ref: '#/schemas/PublicReportStatus' }]
+        # OpenAPI 3.0 ignores nullable beside a bare $ref, so the nullable copy repeats PublicReportStatus.
+        type: object
         nullable: true
+        additionalProperties: false
+        required: *reportStatusRequired
+        properties: *reportStatusProperties
+        description: 'The last public report request, or null when there is none.'
   PublicOverview:
     type: object
     additionalProperties: false
@@ -43,7 +48,8 @@ schemas:
       from: { type: string, format: date-time, nullable: true }
       to: { type: string, format: date-time, nullable: true }
       repository_count: { type: integer, format: int64, minimum: 0, description: 'Public repositories of the organization.' }
-      repositories_scanned: { type: integer, format: int64, minimum: 0, nullable: true, description: 'Repositories a report collected activity from; null for installed data.' }
+      repositories_scanned: { type: integer, format: int64, minimum: 0, nullable: true, description: 'Repositories whose whole window a report read; null for installed data.' }
+      repositories_partially_scanned: { type: integer, format: int64, minimum: 0, nullable: true, description: 'Repositories a report started but stopped at its request or time limit; their activity so far is still counted. Null for installed data and for reports built before this field existed.' }
       member_count: { type: integer, format: int64, minimum: 0, nullable: true, description: 'Public members only; null for installed data.' }
       member_count_capped: { type: boolean, description: 'The public member listing stopped at its page limit; member_count is a lower bound.' }
       active_contributors: { type: integer, format: int64, minimum: 0 }

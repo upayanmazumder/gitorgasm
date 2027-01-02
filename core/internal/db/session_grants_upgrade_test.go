@@ -33,14 +33,14 @@ func TestUpgradeBindsNoExistingSessionToUserWideGrants(t *testing.T) {
 	if err := Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	var copied int
+	var copied, revocations int
 	var unverified bool
-	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_installations),
-		(SELECT session_grants_verified_at IS NULL AND grants_generation = 0 FROM sessions)`).Scan(&copied, &unverified); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_installations), (SELECT count(*) FROM github_user_revocations),
+		(SELECT session_grants_verified_at IS NULL AND grants_read_at IS NULL AND grants_generation = 0 FROM sessions)`).Scan(&copied, &revocations, &unverified); err != nil {
 		t.Fatal(err)
 	}
-	if copied != 0 || !unverified {
-		t.Fatalf("upgrade copied %d grants into sessions or marked them verified (%v)", copied, unverified)
+	if copied != 0 || revocations != 0 || !unverified {
+		t.Fatalf("upgrade copied %d grants into sessions, wrote %d revocations or marked sessions verified (%v)", copied, revocations, unverified)
 	}
 
 	// The previous release's session creation, grant replacement, verification and expiry.
@@ -51,9 +51,32 @@ func TestUpgradeBindsNoExistingSessionToUserWideGrants(t *testing.T) {
 		DELETE FROM user_installations WHERE user_id = 1 AND NOT (installation_id = ANY('{10}'::bigint[]));
 		INSERT INTO user_installations (user_id, installation_id) SELECT 1, unnest('{10}'::bigint[])
 		    ON CONFLICT (user_id, installation_id) DO UPDATE SET verified_at = now();
-		UPDATE sessions SET grants_verified_at = now() WHERE id_hash = decode(repeat('02', 32), 'hex');
-		UPDATE sessions SET grants_verified_at = '-infinity' WHERE user_id = (SELECT id FROM users WHERE github_id = 1);`); err != nil {
+		SELECT id FROM users WHERE id = 1 FOR NO KEY UPDATE;
+		UPDATE sessions SET grants_verified_at = now() WHERE id_hash = decode(repeat('02', 32), 'hex') AND expires_at > now();
+		UPDATE sessions SET grants_verified_at = '-infinity' WHERE user_id = (SELECT id FROM users WHERE github_id = 1);
+		DELETE FROM sessions WHERE id_hash = decode(repeat('09', 32), 'hex') AND user_id = 1;`); err != nil {
 		t.Fatalf("previous release write: %v", err)
+	}
+
+	// The previous release's revocation also ends a session of the new release, with its grants.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, github_id, login) OVERRIDING SYSTEM VALUE VALUES (2, 2, 'bob');
+		INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at, session_grants_verified_at, grants_read_at)
+		    VALUES (decode(repeat('03', 32), 'hex'), 2, 1, '\x03', now() + interval '1 day', now(), now());
+		INSERT INTO session_installations (session_id_hash, user_id, installation_id) VALUES (decode(repeat('03', 32), 'hex'), 2, 10);
+		SELECT id FROM users WHERE github_id = 2 FOR NO KEY UPDATE;
+		DELETE FROM user_installations WHERE user_id = (SELECT id FROM users WHERE github_id = 2);
+		DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE github_id = 2);`); err != nil {
+		t.Fatalf("previous release revocation: %v", err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM session_installations WHERE user_id = 2`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("revoked session left %d grants: %v", left, err)
+	}
+	// A grant row cannot name another user than its session's.
+	if _, err := pool.Exec(ctx, `INSERT INTO session_installations (session_id_hash, user_id, installation_id)
+		VALUES (decode(repeat('02', 32), 'hex'), 2, 10)`); err == nil {
+		t.Fatal("a grant row for another user's session was accepted")
 	}
 
 	// The previous release's read, through a real API login that binds no session.

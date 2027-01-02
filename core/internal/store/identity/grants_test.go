@@ -33,6 +33,16 @@ func grantFixture(t *testing.T) (*pgxpool.Pool, *System, int64, []models.Install
 	return owner, NewSystem(testdb.System(t, owner)), userID, installs
 }
 
+// dbNow is the database time, as the handlers read it before asking GitHub.
+func dbNow(t *testing.T, system *System) time.Time {
+	t.Helper()
+	now, err := system.Now(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
 func sessionGrants(t *testing.T, owner *pgxpool.Pool, p store.Principal) (grants int, generation int64) {
 	t.Helper()
 	if err := owner.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM session_installations WHERE session_id_hash = $1),
@@ -47,10 +57,10 @@ func TestRefreshGrantsPublishesOnlyToItsOwnLiveSession(t *testing.T) {
 	ctx := t.Context()
 	narrow := testdb.Session(t, owner, userID)
 	wide := testdb.Session(t, owner, userID)
-	if err := system.RefreshGrants(ctx, wide, 0, installs); err != nil {
+	if err := system.RefreshGrants(ctx, wide, 0, dbNow(t, system), installs); err != nil {
 		t.Fatal(err)
 	}
-	if err := system.RefreshGrants(ctx, narrow, 0, installs[:1]); err != nil {
+	if err := system.RefreshGrants(ctx, narrow, 0, dbNow(t, system), installs[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if grants, generation := sessionGrants(t, owner, wide); grants != 2 || generation != 1 {
@@ -65,7 +75,7 @@ func TestRefreshGrantsPublishesOnlyToItsOwnLiveSession(t *testing.T) {
 	}
 
 	// A verification that started before another one published does not overwrite it.
-	if err := system.RefreshGrants(ctx, narrow, 0, installs); !errors.Is(err, ErrGrantsSuperseded) {
+	if err := system.RefreshGrants(ctx, narrow, 0, dbNow(t, system), installs); !errors.Is(err, ErrGrantsSuperseded) {
 		t.Fatalf("older verification = %v, want superseded", err)
 	}
 	if grants, generation := sessionGrants(t, owner, narrow); grants != 1 || generation != 1 {
@@ -76,7 +86,7 @@ func TestRefreshGrantsPublishesOnlyToItsOwnLiveSession(t *testing.T) {
 	if err := system.DeleteSession(ctx, narrow.SessionHash); err != nil {
 		t.Fatal(err)
 	}
-	if err := system.RefreshGrants(ctx, narrow, 1, installs); !errors.Is(err, ErrSessionGone) {
+	if err := system.RefreshGrants(ctx, narrow, 1, dbNow(t, system), installs); !errors.Is(err, ErrSessionGone) {
 		t.Fatalf("refresh of a removed session = %v, want ErrSessionGone", err)
 	}
 	if grants, generation := sessionGrants(t, owner, narrow); grants != 0 || generation != -1 {
@@ -101,7 +111,7 @@ func TestRefreshGrantsWaitsForConcurrentSignOutAndPublishesNothing(t *testing.T)
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- system.RefreshGrants(ctx, p, 0, installs) }()
+	go func() { done <- system.RefreshGrants(ctx, p, 0, dbNow(t, system), installs) }()
 	// Wait until the publication blocks on the session row that sign-out holds.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -147,7 +157,7 @@ func TestPublishOAuthGrantsOnlyTheNewSession(t *testing.T) {
 	}
 	newHash := make([]byte, 32)
 	newHash[0] = 9
-	err = system.PublishOAuth(ctx, &models.User{ID: 1, Login: "actor"}, installs[1:], "request", jobs, func(int64) NewSession {
+	err = system.PublishOAuth(ctx, &models.User{ID: 1, Login: "actor"}, installs[1:], dbNow(t, system), nil, "request", jobs, func(int64) NewSession {
 		return NewSession{IDHash: newHash, KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}
 	})
 	if err != nil {

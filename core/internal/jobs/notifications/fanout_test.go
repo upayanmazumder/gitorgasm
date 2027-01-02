@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -375,10 +376,10 @@ func TestNewReleasesAnnouncesOnlyTheNewestOnFirstRunAndOldestFirstAfter(t *testi
 		}
 		return out
 	}
-	if got := tags(newReleases(all, false, time.Time{})); !slices.Equal(got, []string{"v4"}) {
+	if got := tags(newReleases(all, nil, false, time.Time{})); !slices.Equal(got, []string{"v4"}) {
 		t.Fatalf("first run = %v", got)
 	}
-	if got := tags(newReleases(all, true, *at(2))); !slices.Equal(got, []string{"v2", "v3", "v4"}) {
+	if got := tags(newReleases(all, map[string]bool{"release:v2": true, "release:v1": true}, true, *at(2))); !slices.Equal(got, []string{"v3", "v4"}) {
 		t.Fatalf("after v2 = %v", got)
 	}
 }
@@ -394,5 +395,107 @@ func TestScoresReadyAllowsOneNoticePerOrganizationAndDay(t *testing.T) {
 	}
 	if other := ScoresReady(11, "globex", morning).DedupeKey; other == same {
 		t.Fatal("two organizations share a key")
+	}
+}
+
+type pushFunc func(context.Context, push.Subscription, push.Payload) error
+
+func (f pushFunc) Send(ctx context.Context, s push.Subscription, p push.Payload) error {
+	return f(ctx, s, p)
+}
+
+func TestPushOutcomeAppliesOnlyToTheRegistrationThatWasSent(t *testing.T) {
+	owner := testdb.New(t)
+	ctx := t.Context()
+	system := storenotifications.NewSystem(testdb.System(t, owner))
+	var ids []int64
+	for _, gh := range []int64{1, 2} {
+		id, err := identity.UpsertUser(ctx, owner, &models.User{ID: gh, Login: "user" + strings.Repeat("x", int(gh))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	first, second := ids[0], ids[1]
+	const endpoint = "https://fcm.googleapis.com/fcm/send/device"
+	// register stores a browser registration the way a subscribe request does.
+	register := func(userID int64, p256dh string) {
+		t.Helper()
+		if _, err := owner.Exec(ctx, `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth) VALUES ($1, $2, $3, 'a')
+			ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh,
+				auth = EXCLUDED.auth, last_seen_at = now(), failures = 0`, endpoint, userID, p256dh); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliver := func(key string, during func(), result error) {
+		t.Helper()
+		worker := &UserWorker{Notifications: system, Log: slog.New(slog.DiscardHandler),
+			Push: pushFunc(func(context.Context, push.Subscription, push.Payload) error { during(); return result })}
+		job := &river.Job[queue.NotifyUser]{JobRow: &rivertype.JobRow{}, Args: queue.NotifyUser{
+			UserID: first, DedupeKey: key, Title: "t", Body: "b", URL: "/"}}
+		if err := worker.Work(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type row struct {
+		user     int64
+		p256dh   string
+		failures int
+		sent     bool
+	}
+	stored := func() (row, bool) {
+		t.Helper()
+		var r row
+		err := owner.QueryRow(ctx, `SELECT user_id, p256dh, failures, last_sent_at IS NOT NULL FROM push_subscriptions
+			WHERE endpoint = $1`, endpoint).Scan(&r.user, &r.p256dh, &r.failures, &r.sent)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return row{}, false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, true
+	}
+	unavailable := errors.New("push service unavailable")
+
+	// The browser subscribed again with new keys while the old send was in flight: a late gone keeps it.
+	register(first, "k1")
+	deliver("renewed", func() { register(first, "k2") }, push.ErrGone)
+	if got, ok := stored(); !ok || got != (row{user: first, p256dh: "k2"}) {
+		t.Fatalf("after a late gone for an old registration: %+v, present %v", got, ok)
+	}
+	// The endpoint moved to another account mid-send: a late failure leaves its counter alone.
+	deliver("moved", func() { register(second, "k3") }, unavailable)
+	if got, ok := stored(); !ok || got != (row{user: second, p256dh: "k3"}) {
+		t.Fatalf("after a late failure for a moved endpoint: %+v, present %v", got, ok)
+	}
+	// The same browser registered again with the same keys mid-send: only the registration time tells them apart.
+	register(first, "k5")
+	if _, err := owner.Exec(ctx, `UPDATE push_subscriptions SET failures = 2, last_seen_at = now() - interval '1 hour'
+		WHERE endpoint = $1`, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	deliver("repeated", func() { register(first, "k5") }, unavailable)
+	if got, ok := stored(); !ok || got != (row{user: first, p256dh: "k5"}) {
+		t.Fatalf("after a late failure for an older registration with the same keys: %+v, present %v", got, ok)
+	}
+
+	// Outcomes for the registration that was sent still apply.
+	register(first, "k4")
+	deliver("failed", func() {}, unavailable)
+	if got, _ := stored(); got.failures != 1 {
+		t.Fatalf("current failure not counted: %+v", got)
+	}
+	deliver("redirected", func() {}, push.ErrRedirected)
+	if got, _ := stored(); got.failures != 2 || got.sent {
+		t.Fatalf("redirect not counted as a failure: %+v", got)
+	}
+	deliver("sent", func() {}, nil)
+	if got, _ := stored(); got.failures != 0 || !got.sent {
+		t.Fatalf("current success not recorded: %+v", got)
+	}
+	deliver("gone", func() {}, push.ErrGone)
+	if got, ok := stored(); ok {
+		t.Fatalf("current gone kept the registration: %+v", got)
 	}
 }

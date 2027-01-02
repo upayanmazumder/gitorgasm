@@ -36,7 +36,7 @@ Consequences:
 
 - River clients in several replicas coordinate through Postgres. Each job is claimed by one worker.
 - Per replica, the `default` and `github` queues each run up to `WORKER_CONCURRENCY` jobs (default 4).
-- One sync pass runs at a time per installation (session advisory lock). Duplicate triggers within one minute collapse into one job (`ByPeriod: time.Minute`).
+- One sync pass runs at a time per installation (session advisory lock). Triggers join a queued job that has not started yet; one that arrives during a pass queues one successor.
 - One periodic `reconcile_installations` job is scheduled by the River leader, not by every replica (**Assumption** from River's leader election for periodic jobs).
 
 Scaling rules:
@@ -50,7 +50,7 @@ Scaling rules:
 | Lever                                      | When                                       | Notes                                                                                                                                        |
 | ------------------------------------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Indexes for every list query               | Now                                        | Keyset index `repositories_listing_idx` exists (**Verified**: `00001_core.sql`).                                                             |
-| Retention of `webhook_deliveries` payloads | Now                                        | Largest growth source before Stage 5 (workload-model.md §4). `purge_webhook_deliveries` runs daily (14 days processed, 30 days unprocessed). |
+| Retention of `webhook_deliveries` payloads | Now                                        | Largest growth source before Stage 5 (workload-model.md §4). `purge_webhook_deliveries` runs daily (processed payloads cleared after 3 days, processed rows deleted after 14 days, unprocessed rows after 30 days). |
 | River completed-job retention              | Now                                        | River cleaner removes completed jobs after 24 h by default (**Verified**: `rivershared@v0.49.0`).                                            |
 | Vertical resources                         | When cache hit ratio or query p95 degrades | Limit 1000m / 512Mi (D15). Raise within node headroom.                                                                                       |
 | Range partitioning of `signals` by month   | Stage 5                                    | Drop old partitions instead of `DELETE`. Create partitions from a scheduled job, not on the request path (legacy defect, legacy-audit §7).   |

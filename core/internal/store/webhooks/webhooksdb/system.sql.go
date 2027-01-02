@@ -7,6 +7,7 @@ package webhooksdb
 
 import (
 	"context"
+	"time"
 )
 
 const deleteSessionInstallationsByInstallation = `-- name: DeleteSessionInstallationsByInstallation :exec
@@ -18,23 +19,20 @@ func (q *Queries) DeleteSessionInstallationsByInstallation(ctx context.Context, 
 	return err
 }
 
-const deleteSessionsByGitHubUser = `-- name: DeleteSessionsByGitHubUser :exec
+const deleteSessionsReadBefore = `-- name: DeleteSessionsReadBefore :exec
 DELETE FROM sessions
  WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
+   AND (grants_read_at IS NULL OR grants_read_at <= $2::timestamptz)
 `
 
-func (q *Queries) DeleteSessionsByGitHubUser(ctx context.Context, db DBTX, githubID int64) error {
-	_, err := db.Exec(ctx, deleteSessionsByGitHubUser, githubID)
-	return err
+type DeleteSessionsReadBeforeParams struct {
+	GithubID  int64
+	RevokedAt time.Time
 }
 
-const deleteUserInstallationsByGitHubUser = `-- name: DeleteUserInstallationsByGitHubUser :exec
-DELETE FROM user_installations
- WHERE user_id = (SELECT id FROM users WHERE github_id = $1)
-`
-
-func (q *Queries) DeleteUserInstallationsByGitHubUser(ctx context.Context, db DBTX, githubID int64) error {
-	_, err := db.Exec(ctx, deleteUserInstallationsByGitHubUser, githubID)
+// A session whose grants were read after the revocation comes from a later authorization.
+func (q *Queries) DeleteSessionsReadBefore(ctx context.Context, db DBTX, arg DeleteSessionsReadBeforeParams) error {
+	_, err := db.Exec(ctx, deleteSessionsReadBefore, arg.GithubID, arg.RevokedAt)
 	return err
 }
 
@@ -100,6 +98,61 @@ func (q *Queries) InsertInstallationIfAbsent(ctx context.Context, db DBTX, arg I
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const lockGitHubUser = `-- name: LockGitHubUser :exec
+SELECT id FROM users WHERE github_id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockGitHubUser(ctx context.Context, db DBTX, githubID int64) error {
+	_, err := db.Exec(ctx, lockGitHubUser, githubID)
+	return err
+}
+
+const lockWebhookDelivery = `-- name: LockWebhookDelivery :one
+SELECT (processed_at IS NOT NULL)::boolean AS processed FROM webhook_deliveries
+ WHERE delivery_id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockWebhookDelivery(ctx context.Context, db DBTX, deliveryID string) (bool, error) {
+	row := db.QueryRow(ctx, lockWebhookDelivery, deliveryID)
+	var processed bool
+	err := row.Scan(&processed)
+	return processed, err
+}
+
+const pruneUserInstallationsToSessions = `-- name: PruneUserInstallationsToSessions :exec
+DELETE FROM user_installations ui
+ WHERE ui.user_id = (SELECT id FROM users WHERE github_id = $1)
+   AND NOT EXISTS (SELECT FROM session_installations si
+                    WHERE si.user_id = ui.user_id AND si.installation_id = ui.installation_id)
+`
+
+func (q *Queries) PruneUserInstallationsToSessions(ctx context.Context, db DBTX, githubID int64) error {
+	_, err := db.Exec(ctx, pruneUserInstallationsToSessions, githubID)
+	return err
+}
+
+const recordGitHubUserRevocation = `-- name: RecordGitHubUserRevocation :one
+INSERT INTO github_user_revocations (github_id, revoked_at)
+SELECT $1, d.received_at FROM webhook_deliveries d WHERE d.delivery_id = $2
+ON CONFLICT (github_id) DO UPDATE
+   SET revoked_at = greatest(github_user_revocations.revoked_at, EXCLUDED.revoked_at)
+RETURNING revoked_at
+`
+
+type RecordGitHubUserRevocationParams struct {
+	GithubID   int64
+	DeliveryID string
+}
+
+// The receipt time of the delivery follows GitHub's revocation, so any grant read at or before
+// it may precede the revocation. A later delivery never moves the time back.
+func (q *Queries) RecordGitHubUserRevocation(ctx context.Context, db DBTX, arg RecordGitHubUserRevocationParams) (*time.Time, error) {
+	row := db.QueryRow(ctx, recordGitHubUserRevocation, arg.GithubID, arg.DeliveryID)
+	var revoked_at *time.Time
+	err := row.Scan(&revoked_at)
+	return revoked_at, err
 }
 
 const softDeleteInstallation = `-- name: SoftDeleteInstallation :exec

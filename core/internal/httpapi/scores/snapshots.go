@@ -77,19 +77,19 @@ func readBoardParams(w http.ResponseWriter, r *http.Request) (boardParams, bool)
 	return board, true
 }
 
-// loadPage fills one board page from a stored snapshot. A missing snapshot means
-// its generation was replaced after the caller observed it.
-func (out *scoreResponse) loadPage(ctx context.Context, tx pgx.Tx, id, generation, userID, viewerGitHubID int64, key string, board boardParams) error {
-	rows, total, counts, provisional, found, err := scores.LoadSnapshotPage(ctx, tx, id, generation, userID, viewerGitHubID, key,
+// loadPage fills one board page from a stored snapshot and returns the watermark it was scored up
+// to, nil when unknown. A missing snapshot means its generation was replaced after the caller observed it.
+func (out *scoreResponse) loadPage(ctx context.Context, tx pgx.Tx, id, generation, userID, viewerGitHubID int64, key string, board boardParams) (*time.Time, error) {
+	page, found, err := scores.LoadSnapshotPage(ctx, tx, id, generation, userID, viewerGitHubID, key,
 		board.View, board.Search, board.Sort.Key, board.Sort.Descending, board.Page.Offset(), board.Page.PerPage)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !found {
-		return scores.ErrStaleGeneration
+		return nil, scores.ErrStaleGeneration
 	}
-	out.Data, out.Page, out.Totals, out.Provisional = rows, paging.Info(board.Page, total), counts, provisional
-	return nil
+	out.Data, out.Page, out.Totals, out.Provisional = page.Rows, paging.Info(board.Page, page.Total), page.Counts, page.Provisional
+	return page.DataAsOf, nil
 }
 
 func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
@@ -125,10 +125,15 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 			notModified = true
 			return nil
 		}
-		if err := out.loadPage(r.Context(), tx, id, state.ScoredGeneration, u.UserID, u.GitHubID, "default", board); err != nil {
+		asOf, err := out.loadPage(r.Context(), tx, id, state.ScoredGeneration, u.UserID, u.GitHubID, "default", board)
+		if err != nil {
 			return err
 		}
-		out.State, out.Period = state, defaultPeriod(state.DataAsOf)
+		// The scored generation can be older than the state's watermark, which a newer publication advanced.
+		if asOf == nil && state.ScoredGeneration == state.Generation {
+			asOf = state.DataAsOf
+		}
+		out.State, out.Period = state, defaultPeriod(asOf)
 		out.Fresh = !out.Provisional && fresh
 		return nil
 	})

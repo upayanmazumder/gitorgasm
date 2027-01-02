@@ -3,7 +3,6 @@ package contributions
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -12,6 +11,9 @@ import (
 
 // listIssues uses issues/list-for-repo and excludes its pull-request objects.
 func (p *contributionPass) listIssues(ctx context.Context) error {
+	if p.state.IssueInventory {
+		return p.issueInventory(ctx)
+	}
 	q := url.Values{"state": {"all"}, "sort": {"updated"}, "direction": {"desc"}, "per_page": {"100"}, "since": {sinceParam(p.window.ActivitySince)}}
 	path := p.cursor.Next
 	if path == "" {
@@ -32,7 +34,7 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 		}
 		for _, issue := range issues[start:] {
 			if issue.ID <= 0 || issue.Number <= 0 || issue.UpdatedAt.IsZero() {
-				return false, fmt.Errorf("github issues: missing identity or timestamp")
+				return false, invalidf("github issues: missing identity or timestamp")
 			}
 			if issue.PullRequest != nil || issue.UpdatedAt.Before(p.window.ActivitySince) {
 				continue
@@ -55,6 +57,9 @@ func (p *contributionPass) listIssues(ctx context.Context) error {
 			p.resetItem()
 			pagePath = next
 			return false, p.checkpoint(nil, nil, nil, nil)
+		}
+		if p.options.StoredIssues != nil && p.scope == "" {
+			return true, p.startIssueInventory(ctx)
 		}
 		return true, p.advance(models.PhaseComments)
 	})
@@ -89,11 +94,24 @@ func (p *contributionPass) collectIssue(ctx context.Context, id int64) error {
 		if _, err := p.api.GetPage(ctx, p.base+"/issues/"+number(id), "issues/get", &issue); err != nil {
 			return err
 		}
-		if issue.PullRequest != nil && issue.ID > 0 && issue.Number == id && p.ownRepositoryURL(issue.RepositoryURL) {
+		own := p.ownRepositoryURL(issue.RepositoryURL)
+		if !own && p.scope != "" && issue.RepositoryURL != "" {
+			// GitHub redirects a transferred issue to its new repository, and a former name of this repository to its current one.
+			scope := "issue:" + number(id)
+			repoPath, ok := repositoryPath(issue.RepositoryURL)
+			if !ok {
+				return &ParentRepositoryError{Scope: scope}
+			}
+			if err := p.parentRepository(ctx, scope, repoPath); err != nil {
+				return err
+			}
+			own = true
+		}
+		if issue.PullRequest != nil && issue.ID > 0 && issue.Number == id && own {
 			return &WrongKindError{Scope: "issue:" + number(id), Equivalent: "pull:" + number(id)}
 		}
 		if issue.ID <= 0 || issue.Number != id || issue.CreatedAt.IsZero() || issue.UpdatedAt.IsZero() || issue.PullRequest != nil {
-			return fmt.Errorf("github issues: invalid detail")
+			return invalidf("github issues: invalid detail")
 		}
 		p.state.Issue = &issue
 		p.cursor.NestedStep = "timeline"
@@ -103,7 +121,7 @@ func (p *contributionPass) collectIssue(ctx context.Context, id int64) error {
 		}
 	}
 	if p.cursor.NestedStep != "timeline" || p.state.Issue == nil {
-		return fmt.Errorf("github issues: incomplete timeline checkpoint")
+		return checkpointf("github issues: incomplete timeline checkpoint")
 	}
 	return p.timeline(ctx, id, false)
 }
@@ -112,7 +130,7 @@ func (p *contributionPass) collectIssue(ctx context.Context, id int64) error {
 // establish link flags; connected events and mention text establish neither.
 func (p *contributionPass) timeline(ctx context.Context, id int64, pull bool) error {
 	if p.cursor.NestedURL == "" {
-		return fmt.Errorf("github timeline: missing page checkpoint")
+		return checkpointf("github timeline: missing page checkpoint")
 	}
 	return contributionPages(ctx, p.api, p.cursor.NestedURL, "issues/list-events-for-timeline", func(events []models.ContributionIssueEvent, next string) (bool, error) {
 		for _, event := range events {
@@ -128,7 +146,7 @@ func (p *contributionPass) timeline(ctx context.Context, id int64, pull bool) er
 			}
 			if !pull && event.Event == "closed" && event.Actor != nil {
 				if event.ID <= 0 || event.CreatedAt.IsZero() {
-					return false, fmt.Errorf("github timeline: missing close identity")
+					return false, invalidf("github timeline: missing close identity")
 				}
 				if err := p.add(&p.state.Events, p.floor, "issue_close", number(event.ID), "issue:"+number(id), event.Actor, event.CreatedAt, models.ContributionMetadata{}); err != nil {
 					return false, err

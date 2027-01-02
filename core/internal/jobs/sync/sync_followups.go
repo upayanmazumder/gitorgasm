@@ -11,15 +11,17 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	notifyjobs "github.com/upayanmazumder/gitorgasm/core/internal/jobs/notifications"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/scoring"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/people"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
 
-func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, delta tenancy.RepositorySyncDelta, seen int) error {
+func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id int64, client *river.Client[pgx.Tx], started time.Time, delta tenancy.RepositorySyncDelta, seen int, keep []int64) error {
 	return execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		tombstoneDelta, err := tenancy.TombstoneUnseenRepositoriesWithDelta(ctx, tx, id, started)
+		tombstoneDelta, err := tenancy.TombstoneUnseenRepositoriesWithDelta(ctx, tx, id, started, keep)
 		if err != nil {
 			return err
 		}
@@ -30,8 +32,8 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 		if err != nil {
 			return err
 		}
-		if changed && metaUpdate.InputProvisional && metaUpdate.ProvisionalBucket != nil {
-			if _, err := client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: id, Bucket: *metaUpdate.ProvisionalBucket}, nil); err != nil {
+		if changed && metaUpdate.InputProvisional {
+			if err := scoring.ScheduleProvisional(ctx, tx, client, id, w.Now()); err != nil {
 				return err
 			}
 		}
@@ -69,7 +71,7 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 				return err
 			}
 		}
-		if _, err := client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: id}, nil); err != nil {
+		if err := people.EnqueueSync(ctx, tx, client, id); err != nil {
 			return err
 		}
 		// A successful sync can recover a score job that exhausted its attempts.
@@ -86,8 +88,7 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 		if err != nil || !dirty {
 			return err
 		}
-		// Webhooks record dirtiness and enqueue independently in their own transaction.
-		_, err = client.InsertTx(ctx, tx, queue.IngestIncremental{InstallationID: id}, nil)
-		return err
+		// Webhooks record dirtiness and wake the drain independently in their own transaction.
+		return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 	})
 }

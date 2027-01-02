@@ -44,6 +44,17 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 	return err
 }
 
+const databaseNow = `-- name: DatabaseNow :one
+SELECT clock_timestamp()::timestamptz AS now
+`
+
+func (q *Queries) DatabaseNow(ctx context.Context, db DBTX) (time.Time, error) {
+	row := db.QueryRow(ctx, databaseNow)
+	var now time.Time
+	err := row.Scan(&now)
+	return now, err
+}
+
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE id_hash = $1
 `
@@ -51,6 +62,50 @@ DELETE FROM sessions WHERE id_hash = $1
 func (q *Queries) DeleteSession(ctx context.Context, db DBTX, idHash []byte) error {
 	_, err := db.Exec(ctx, deleteSession, idHash)
 	return err
+}
+
+const deleteUserSession = `-- name: DeleteUserSession :exec
+DELETE FROM sessions WHERE id_hash = $1 AND user_id = $2
+`
+
+type DeleteUserSessionParams struct {
+	IDHash []byte
+	UserID int64
+}
+
+func (q *Queries) DeleteUserSession(ctx context.Context, db DBTX, arg DeleteUserSessionParams) error {
+	_, err := db.Exec(ctx, deleteUserSession, arg.IDHash, arg.UserID)
+	return err
+}
+
+const lockRevocationByGitHubID = `-- name: LockRevocationByGitHubID :one
+INSERT INTO github_user_revocations (github_id) VALUES ($1)
+ON CONFLICT (github_id) DO UPDATE SET github_id = EXCLUDED.github_id
+RETURNING revoked_at
+`
+
+// Sign-in and grant refresh take the revocation row of the GitHub user before the user row, as
+// revocation does. The row exists before the user row, so a revocation that commits during a
+// first sign-in is seen.
+func (q *Queries) LockRevocationByGitHubID(ctx context.Context, db DBTX, githubID int64) (*time.Time, error) {
+	row := db.QueryRow(ctx, lockRevocationByGitHubID, githubID)
+	var revoked_at *time.Time
+	err := row.Scan(&revoked_at)
+	return revoked_at, err
+}
+
+const lockRevocationByUser = `-- name: LockRevocationByUser :one
+INSERT INTO github_user_revocations (github_id)
+SELECT github_id FROM users WHERE id = $1
+ON CONFLICT (github_id) DO UPDATE SET github_id = EXCLUDED.github_id
+RETURNING revoked_at
+`
+
+func (q *Queries) LockRevocationByUser(ctx context.Context, db DBTX, userID int64) (*time.Time, error) {
+	row := db.QueryRow(ctx, lockRevocationByUser, userID)
+	var revoked_at *time.Time
+	err := row.Scan(&revoked_at)
+	return revoked_at, err
 }
 
 const lockSessionGrants = `-- name: LockSessionGrants :one
@@ -64,12 +119,22 @@ type LockSessionGrantsParams struct {
 	UserID int64
 }
 
-// Publication requires the exact live session. Revocation and sign-out lock this row first too.
+// Publication requires the exact live session of this user.
 func (q *Queries) LockSessionGrants(ctx context.Context, db DBTX, arg LockSessionGrantsParams) (int64, error) {
 	row := db.QueryRow(ctx, lockSessionGrants, arg.IDHash, arg.UserID)
 	var grants_generation int64
 	err := row.Scan(&grants_generation)
 	return grants_generation, err
+}
+
+const lockUser = `-- name: LockUser :exec
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Every writer of a user's sessions and grants takes this row lock first; it still admits foreign key checks.
+func (q *Queries) LockUser(ctx context.Context, db DBTX, id int64) error {
+	_, err := db.Exec(ctx, lockUser, id)
+	return err
 }
 
 const lookupSession = `-- name: LookupSession :one
@@ -118,20 +183,24 @@ func (q *Queries) LookupSession(ctx context.Context, db DBTX, arg LookupSessionP
 	return i, err
 }
 
-const markGrantsVerified = `-- name: MarkGrantsVerified :exec
+const markGrantsVerified = `-- name: MarkGrantsVerified :execrows
 UPDATE sessions SET grants_verified_at = now(), session_grants_verified_at = now(),
-       grants_generation = grants_generation + 1
- WHERE id_hash = $1 AND user_id = $2
+       grants_read_at = $1::timestamptz, grants_generation = grants_generation + 1
+ WHERE id_hash = $2 AND user_id = $3 AND expires_at > now()
 `
 
 type MarkGrantsVerifiedParams struct {
+	ReadAt time.Time
 	IDHash []byte
 	UserID int64
 }
 
-func (q *Queries) MarkGrantsVerified(ctx context.Context, db DBTX, arg MarkGrantsVerifiedParams) error {
-	_, err := db.Exec(ctx, markGrantsVerified, arg.IDHash, arg.UserID)
-	return err
+func (q *Queries) MarkGrantsVerified(ctx context.Context, db DBTX, arg MarkGrantsVerifiedParams) (int64, error) {
+	result, err := db.Exec(ctx, markGrantsVerified, arg.ReadAt, arg.IDHash, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const replaceSessionInstallations = `-- name: ReplaceSessionInstallations :exec

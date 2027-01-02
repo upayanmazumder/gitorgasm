@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,12 +20,16 @@ var (
 	ErrBusy = errors.New("scorer is busy")
 	// ErrInvalidQuery means the binary rejected the query or input (exit code 2).
 	ErrInvalidQuery = errors.New("score query is invalid")
+	// ErrInputTooLarge means the scoring snapshot exceeds the runner's input budget.
+	ErrInputTooLarge = errors.New("score input too large")
 )
 
 const (
-	invalidInputExit = 2
-	maxOutputBytes   = 32 << 20
-	maxDetailBytes   = 300
+	invalidInputExit  = 2
+	inputTooLargeExit = 3
+	apiMaxInputBytes  = 512 << 20
+	maxOutputBytes    = 32 << 20
+	maxDetailBytes    = 300
 	// waitDelay bounds Wait after the process exits or is killed, in case a stray child keeps a pipe open.
 	waitDelay = 2 * time.Second
 	// validateTimeout bounds a query check, which reads no events and should finish at once.
@@ -39,16 +44,38 @@ type Runner struct {
 	slots         chan struct{}
 	wait          time.Duration
 	maxOutput     int
+	maxInputBytes int64
 	users         *tenantLimiter
 	installations *tenantLimiter
 }
 
 // New returns a runner for the binary at bin. Callers wait up to wait for a free slot.
 func New(bin string, concurrency int, wait time.Duration) *Runner {
-	concurrency = max(concurrency, 1)
+	return newRunner(bin, max(concurrency, 1), wait, apiMaxInputBytes)
+}
+
+// NewWorker makes one budget for the runner shared by scoring jobs and public reports.
+// goLimit is the Go runtime's soft memory target, not an RSS limit.
+func NewWorker(bin string, podLimit, goLimit int64, wait time.Duration) (*Runner, error) {
+	const (
+		slots          = 1
+		goHeadroom     = 12 << 20
+		childBaseRSS   = 4 << 20
+		childExpansion = 9 // Covers the measured RSS of dense scorer inputs, including team definitions.
+		fileExpansion  = 1 // An open input can be fully resident in the page cache.
+		minInputBytes  = 24 << 20
+	)
+	cap := ((podLimit-goLimit-goHeadroom)/slots - childBaseRSS) / (childExpansion + fileExpansion)
+	if cap < minInputBytes {
+		return nil, fmt.Errorf("worker scoring memory budget allows %d input bytes; need at least %d (check worker memory limit and GOMEMLIMIT)", cap, minInputBytes)
+	}
+	return newRunner(bin, slots, wait, cap), nil
+}
+
+func newRunner(bin string, concurrency int, wait time.Duration, maxInputBytes int64) *Runner {
 	perTenant := max(concurrency-1, 1)
 	return &Runner{
-		bin: bin, slots: make(chan struct{}, concurrency), wait: wait, maxOutput: maxOutputBytes,
+		bin: bin, slots: make(chan struct{}, concurrency), wait: wait, maxOutput: maxOutputBytes, maxInputBytes: maxInputBytes,
 		users: newTenantLimiter(perTenant), installations: newTenantLimiter(perTenant),
 	}
 }
@@ -179,6 +206,7 @@ func (r *Runner) Validate(ctx context.Context, installationID, userID int64, que
 	ctx, cancel := context.WithTimeout(ctx, validateTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, r.bin, "--validate-query") //nolint:gosec // binary path comes from validated config
+	cmd.Env = childEnv()
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = bytes.NewReader(query)
 	stderr := &truncWriter{max: maxStderrBytes}
@@ -195,7 +223,8 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	defer func() { resultErr = errors.Join(resultErr, input.Close()) }()
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(childCtx, r.bin) //nolint:gosec // binary path comes from validated config
+	cmd := exec.CommandContext(childCtx, r.bin, "--max-input-bytes="+strconv.FormatInt(r.maxInputBytes, 10)) //nolint:gosec // binary path comes from validated config
+	cmd.Env = childEnv()
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = input.file
 	stdout := &limitedBuffer{limit: r.maxOutput, onExceed: cancel}
@@ -218,6 +247,9 @@ func (r *Runner) Calculate(ctx context.Context, input *Input) (result json.RawMe
 	return json.RawMessage(output), nil
 }
 
+// childEnv is the score process environment: empty, because the binary reads only its arguments and stdin.
+func childEnv() []string { return []string{} }
+
 // exitError keeps only the first line of stderr, bounded, so logs never carry input payloads.
 func exitError(op string, err error, stderr *truncWriter) error {
 	if err == nil {
@@ -231,9 +263,13 @@ func exitError(op string, err error, stderr *truncWriter) error {
 		}
 		detail = detail[:cut]
 	}
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == invalidInputExit {
-		return fmt.Errorf("%s: %w: %s", op, ErrInvalidQuery, detail)
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		switch exit.ExitCode() {
+		case invalidInputExit:
+			return fmt.Errorf("%s: %w: %s", op, ErrInvalidQuery, detail)
+		case inputTooLargeExit:
+			return fmt.Errorf("%s: %w: %s", op, ErrInputTooLarge, detail)
+		}
 	}
 	return fmt.Errorf("%s: %w: %s", op, err, detail)
 }

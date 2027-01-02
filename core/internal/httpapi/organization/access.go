@@ -59,10 +59,10 @@ func (s *Handler) Access(w http.ResponseWriter, r *http.Request, u *identity.Ses
 		response.Error(w, r, http.StatusBadGateway, "github_invalid", "GitHub returned an inconsistent installation identity")
 		return
 	}
-	var checked time.Time
+	var live tenancy.LiveAccess
 	err = store.WithInstallation(r.Context(), s.Pool, u.Principal(), stored.InstallationID, func(tx pgx.Tx) error {
 		var err error
-		checked, err = tenancy.StoreLiveAccess(r.Context(), tx, u.UserID, inst)
+		live, err = tenancy.StoreLiveAccess(r.Context(), tx, u.UserID, inst, stored.SuspendedAt)
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -79,10 +79,12 @@ func (s *Handler) Access(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	if inst.Events == nil {
 		inst.Events = []string{}
 	}
-	report := permissions.Evaluate(inst.Permissions, inst.Events, inst.SuspendedAt != nil)
+	// The stored suspension counts, since one recorded during the GitHub request is kept.
+	suspended := live.SuspendedAt != nil
+	report := permissions.Evaluate(inst.Permissions, inst.Events, suspended)
 	response.JSON(w, http.StatusOK, accessResponse{InstallationID: inst.ID, RepositorySelection: inst.RepositorySelection,
-		Suspended: inst.SuspendedAt != nil, Permissions: inst.Permissions, Events: inst.Events,
-		Requirements: report.Requirements, Capabilities: report.Capabilities, CheckedAt: checked})
+		Suspended: suspended, Permissions: inst.Permissions, Events: inst.Events,
+		Requirements: report.Requirements, Capabilities: report.Capabilities, CheckedAt: live.CheckedAt})
 }
 
 func accessUpstreamError(w http.ResponseWriter, r *http.Request, err error) {

@@ -100,3 +100,67 @@ func countRows(t *testing.T, pool *pgxpool.Pool, table string) int {
 	}
 	return n
 }
+
+// A revocation and its delivery's completion commit together, and a completed delivery never revokes again.
+func TestAuthorizationRevocationCompletesWithItsDelivery(t *testing.T) {
+	pool, gh := setup(t, &fakeGitHub{})
+	ctx := t.Context()
+	userID, err := identity.UpsertUser(ctx, pool, &models.User{ID: 7, Login: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := func(hash string) {
+		t.Helper()
+		if err := identity.CreateSession(ctx, pool, identity.NewSession{IDHash: secure.Hash(hash), UserID: userID, KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIn("first")
+	if _, err := webhooks.InsertWebhookDelivery(ctx, pool, webhooks.WebhookDelivery{DeliveryID: "d-revoke", Event: "github_app_authorization", Payload: []byte(`{"action":"revoked","sender":{"id":7}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	w := &webhook.Worker{Pool: testdb.Worker(t, pool), Deliveries: webhooks.NewSystem(testdb.System(t, pool)), GitHub: gh}
+	work := func() error {
+		return w.Work(ctx, &river.Job[queue.ProcessWebhook]{Args: queue.ProcessWebhook{DeliveryID: "d-revoke"}})
+	}
+	state := func() (sessions int, processed bool) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sessions)::int, processed_at IS NOT NULL FROM webhook_deliveries WHERE delivery_id = 'd-revoke'`).Scan(&sessions, &processed); err != nil {
+			t.Fatal(err)
+		}
+		return sessions, processed
+	}
+
+	// Completing the delivery fails: the revocation must not commit without it.
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION fail_completion() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'completion failed'; END $$;
+		CREATE TRIGGER fail_completion BEFORE UPDATE ON webhook_deliveries FOR EACH ROW
+		WHEN (NEW.processed_at IS NOT NULL) EXECUTE FUNCTION fail_completion()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(); err == nil {
+		t.Fatal("work succeeded although completion failed")
+	}
+	if sessions, processed := state(); sessions != 1 || processed {
+		t.Fatalf("after failed completion sessions=%d processed=%v, want 1 and false", sessions, processed)
+	}
+
+	if _, err := pool.Exec(ctx, `DROP TRIGGER fail_completion ON webhook_deliveries`); err != nil {
+		t.Fatal(err)
+	}
+	if err := work(); err != nil {
+		t.Fatal(err)
+	}
+	if sessions, processed := state(); sessions != 0 || !processed {
+		t.Fatalf("after retry sessions=%d processed=%v, want 0 and true", sessions, processed)
+	}
+
+	// The user signs in again; a replay of the completed delivery keeps the new session.
+	signIn("second")
+	if err := work(); err != nil {
+		t.Fatal(err)
+	}
+	if sessions, _ := state(); sessions != 1 {
+		t.Fatalf("replayed delivery left %d sessions, want 1", sessions)
+	}
+}

@@ -154,8 +154,8 @@ func Session(t testing.TB, owner *pgxpool.Pool, userID int64, installationIDs ..
 	hash := secure.Hash(secure.RandomToken())
 	if _, err := owner.Exec(t.Context(), `
 		WITH s AS (
-			INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at, session_grants_verified_at)
-			VALUES ($1, $2, 1, '\x00'::bytea, now() + interval '1 hour', now()) RETURNING id_hash, user_id
+			INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at, session_grants_verified_at, grants_read_at)
+			VALUES ($1, $2, 1, '\x00'::bytea, now() + interval '1 hour', now(), now()) RETURNING id_hash, user_id
 		)
 		INSERT INTO session_installations (session_id_hash, user_id, installation_id)
 		SELECT s.id_hash, s.user_id, unnest($3::bigint[]) FROM s`, hash, userID, installationIDs); err != nil {

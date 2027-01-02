@@ -29,8 +29,29 @@ SELECT u.id, u.github_id, u.login, u.name, u.avatar_url, ss.grants_generation,
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE id_hash = sqlc.arg(id_hash);
 
+-- name: DeleteUserSession :exec
+DELETE FROM sessions WHERE id_hash = sqlc.arg(id_hash) AND user_id = sqlc.arg(user_id);
+
+-- name: LockUser :exec
+-- Every writer of a user's sessions and grants takes this row lock first; it still admits foreign key checks.
+SELECT id FROM users WHERE id = sqlc.arg(id) FOR NO KEY UPDATE;
+
+-- name: LockRevocationByGitHubID :one
+-- Sign-in and grant refresh take the revocation row of the GitHub user before the user row, as
+-- revocation does. The row exists before the user row, so a revocation that commits during a
+-- first sign-in is seen.
+INSERT INTO github_user_revocations (github_id) VALUES (sqlc.arg(github_id))
+ON CONFLICT (github_id) DO UPDATE SET github_id = EXCLUDED.github_id
+RETURNING revoked_at;
+
+-- name: LockRevocationByUser :one
+INSERT INTO github_user_revocations (github_id)
+SELECT github_id FROM users WHERE id = sqlc.arg(user_id)
+ON CONFLICT (github_id) DO UPDATE SET github_id = EXCLUDED.github_id
+RETURNING revoked_at;
+
 -- name: LockSessionGrants :one
--- Publication requires the exact live session. Revocation and sign-out lock this row first too.
+-- Publication requires the exact live session of this user.
 SELECT grants_generation FROM sessions
  WHERE id_hash = sqlc.arg(id_hash) AND user_id = sqlc.arg(user_id) AND expires_at > now()
    FOR UPDATE;
@@ -45,7 +66,10 @@ INSERT INTO session_installations (session_id_hash, user_id, installation_id)
 SELECT sqlc.arg(id_hash), sqlc.arg(user_id)::bigint, unnest(coalesce(sqlc.arg(installation_ids)::bigint[], '{}'::bigint[]))
 ON CONFLICT (session_id_hash, installation_id) DO UPDATE SET verified_at = now();
 
--- name: MarkGrantsVerified :exec
+-- name: MarkGrantsVerified :execrows
 UPDATE sessions SET grants_verified_at = now(), session_grants_verified_at = now(),
-       grants_generation = grants_generation + 1
- WHERE id_hash = sqlc.arg(id_hash) AND user_id = sqlc.arg(user_id);
+       grants_read_at = sqlc.arg(read_at)::timestamptz, grants_generation = grants_generation + 1
+ WHERE id_hash = sqlc.arg(id_hash) AND user_id = sqlc.arg(user_id) AND expires_at > now();
+
+-- name: DatabaseNow :one
+SELECT clock_timestamp()::timestamptz AS now;

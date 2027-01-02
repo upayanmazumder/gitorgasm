@@ -57,7 +57,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 		}
 	}
 	var result storenotifications.Page
-	err = store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
+	// One snapshot keeps the page, its total and the unread count in agreement.
+	err = store.WithUserReadOnly(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		var err error
 		result, err = storenotifications.List(r.Context(), tx, u.UserID, unread, page.Offset(), page.PerPage)
 		return err

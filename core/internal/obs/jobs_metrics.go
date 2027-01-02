@@ -17,6 +17,11 @@ type jobMetrics struct {
 	neverSynced   prometheus.Gauge
 	checkpointAge prometheus.Gauge
 	stalled       prometheus.Gauge
+	idleRuns      prometheus.Gauge
+	lastSuccess   prometheus.Gauge
+	dirty         *prometheus.GaugeVec
+	quarantined   *prometheus.GaugeVec
+	dirtyAge      *prometheus.GaugeVec
 	collectors    []prometheus.Collector
 }
 
@@ -56,11 +61,35 @@ func newJobMetrics(reg prometheus.Registerer) (*jobMetrics, error) {
 		}),
 		stalled: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "gitorgasm_ingestions_stalled",
-			Help: "Active ingestion attempts without checkpoint progress for at least fifteen minutes.",
+			Help: "Running ingestion attempts without checkpoint progress for fifteen minutes.",
 		}),
+		idleRuns: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gitorgasm_ingestion_idle_runs",
+			Help: "Open ingestion runs without progress for six hours while no ingestion job of their installation is running.",
+		}),
+		lastSuccess: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gitorgasm_job_metrics_last_success_timestamp_seconds",
+			Help: "Time of the last job metrics sample in which every query succeeded; zero until the first one.",
+		}),
+		dirty: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gitorgasm_contribution_dirty_sources", Help: "Dirty contribution sources of active installations by state: pending, backoff or quarantined.",
+		}, []string{"state"}),
+		quarantined: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gitorgasm_contribution_dirty_quarantined_sources", Help: "Quarantined dirty contribution sources by failure reason.",
+		}, []string{"reason"}),
+		dirtyAge: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gitorgasm_contribution_dirty_oldest_age_seconds",
+			Help: "Time since the first request of the oldest dirty source by state: pending or backoff; zero if none.",
+		}, []string{"state"}),
 	}
 	m.collectors = []prometheus.Collector{m.total, m.run, m.wait, m.available, m.oldestDue, m.oldestSuccess,
-		m.oldestAge, m.neverSynced, m.checkpointAge, m.stalled}
+		m.oldestAge, m.neverSynced, m.checkpointAge, m.stalled, m.idleRuns, m.lastSuccess, m.dirty, m.quarantined, m.dirtyAge}
+	// Failure series exist from the start, so the first failure after a restart is an increase.
+	for _, job := range knownJobs {
+		for _, outcome := range []string{"retryable", "discarded"} {
+			m.total.WithLabelValues(job.Kind(), boundedJobLabel(jobQueue(job), knownJobQueues), outcome)
+		}
+	}
 	if err := reg.Register(m); err != nil {
 		return nil, fmt.Errorf("register job metrics: %w", err)
 	}

@@ -18,6 +18,8 @@ import (
 const (
 	sendConcurrency = 4
 	sendTimeout     = 10 * time.Second
+	// recordTimeout bounds storing one send's outcome after the job itself was cancelled.
+	recordTimeout = 5 * time.Second
 	// peopleSyncRecheck and peopleSyncPatience bound how long an organization event waits for a
 	// pending people sync; after the patience it is dropped rather than sent on stale membership.
 	peopleSyncRecheck  = 30 * time.Second
@@ -65,19 +67,41 @@ func (d Delivery) send(ctx context.Context, recipients []storenotifications.Reci
 		wg                 gosync.WaitGroup
 	)
 	slots := make(chan struct{}, sendConcurrency)
-	for _, s := range subs {
-		slots <- struct{}{}
+	skipped := 0
+	for i, s := range subs {
+		// A stopped job starts no more sends; a slot that frees at the same moment must not win.
+		select {
+		case <-ctx.Done():
+		case slots <- struct{}{}:
+			if ctx.Err() != nil {
+				<-slots
+			}
+		}
+		if ctx.Err() != nil {
+			mu.Lock()
+			skipped += len(subs) - i
+			mu.Unlock()
+			break
+		}
 		wg.Go(func() {
 			defer func() { <-slots }()
 			sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 			err := d.Push.Send(sendCtx, push.Subscription{Endpoint: s.Endpoint, P256dh: s.P256dh, Auth: s.Auth}, p)
 			cancel()
-			if recordErr := d.Notifications.RecordSend(context.WithoutCancel(ctx), s.Endpoint, err); recordErr != nil {
-				d.Log.WarnContext(ctx, "push outcome not recorded", "error", recordErr)
+			// A failure caused by the job stopping says nothing about the endpoint, so it is not counted.
+			stopped := err != nil && ctx.Err() != nil && !errors.Is(err, push.ErrGone)
+			if !stopped {
+				recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+				if recordErr := d.Notifications.RecordSend(recordCtx, s, err); recordErr != nil {
+					d.Log.WarnContext(ctx, "push outcome not recorded", "error", recordErr)
+				}
+				cancelRecord()
 			}
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
+			case stopped:
+				skipped++
 			case err == nil:
 				sent++
 			case errors.Is(err, push.ErrGone):
@@ -88,7 +112,7 @@ func (d Delivery) send(ctx context.Context, recipients []storenotifications.Reci
 		})
 	}
 	wg.Wait()
-	d.Log.InfoContext(ctx, "push delivered", "tag", p.Tag, "sent", sent, "gone", gone, "failed", failed)
+	d.Log.InfoContext(ctx, "push delivered", "tag", p.Tag, "sent", sent, "gone", gone, "failed", failed, "skipped", skipped)
 }
 
 // InstallationWorker delivers one organization event.

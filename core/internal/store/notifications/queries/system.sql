@@ -78,35 +78,55 @@ FROM users u WHERE u.id = sqlc.arg(user_id)::bigint
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 -- name: SubscriptionsForUsers :many
-SELECT endpoint, user_id, p256dh, auth FROM push_subscriptions
+-- last_seen_at changes on every registration, so with the owner and keys it names the registration sent to.
+SELECT endpoint, user_id, p256dh, auth, last_seen_at FROM push_subscriptions
 WHERE user_id = ANY(sqlc.arg(user_ids)::bigint[])
 ORDER BY user_id, endpoint;
 
 -- name: RecordSendSuccess :exec
-UPDATE push_subscriptions SET last_sent_at = now(), failures = 0 WHERE endpoint = sqlc.arg(endpoint)::text;
+-- The outcome of a send applies only while the endpoint still holds the registration it went to.
+UPDATE push_subscriptions SET last_sent_at = now(), failures = 0
+WHERE endpoint = sqlc.arg(endpoint)::text AND user_id = sqlc.arg(user_id)::bigint AND p256dh = sqlc.arg(p256dh)::text
+	AND auth = sqlc.arg(auth)::text AND last_seen_at = sqlc.arg(registered_at)::timestamptz;
 
 -- name: RecordSendFailure :exec
-UPDATE push_subscriptions SET failures = failures + 1 WHERE endpoint = sqlc.arg(endpoint)::text;
+UPDATE push_subscriptions SET failures = failures + 1
+WHERE endpoint = sqlc.arg(endpoint)::text AND user_id = sqlc.arg(user_id)::bigint AND p256dh = sqlc.arg(p256dh)::text
+	AND auth = sqlc.arg(auth)::text AND last_seen_at = sqlc.arg(registered_at)::timestamptz;
 
 -- name: DeleteSubscription :exec
-DELETE FROM push_subscriptions WHERE endpoint = sqlc.arg(endpoint)::text;
+DELETE FROM push_subscriptions
+WHERE endpoint = sqlc.arg(endpoint)::text AND user_id = sqlc.arg(user_id)::bigint AND p256dh = sqlc.arg(p256dh)::text
+	AND auth = sqlc.arg(auth)::text AND last_seen_at = sqlc.arg(registered_at)::timestamptz;
 
--- name: ReleaseEndpoint :exec
--- One browser keeps its endpoint across sign-ins; the newest owner takes it.
-DELETE FROM push_subscriptions WHERE endpoint = sqlc.arg(endpoint)::text AND user_id <> sqlc.arg(user_id)::bigint;
+-- name: ClaimEndpoint :execrows
+-- One browser keeps its endpoint across sign-ins; the newest owner takes a stored one in one statement.
+UPDATE push_subscriptions
+SET user_id = sqlc.arg(user_id)::bigint, p256dh = sqlc.arg(p256dh)::text, auth = sqlc.arg(auth)::text,
+	user_agent = sqlc.narg(user_agent)::text, last_seen_at = now(), failures = 0
+WHERE endpoint = sqlc.arg(endpoint)::text;
 
 -- name: InsertAnnouncement :one
--- A repeated key keeps the stored row; created is false then.
-WITH ins AS (
-	INSERT INTO announcements (kind, key, title, body, url, published_at)
-	VALUES (sqlc.arg(kind)::text, sqlc.arg(key)::text, sqlc.arg(title)::text, sqlc.arg(body)::text,
-		sqlc.arg(url)::text, sqlc.arg(published_at)::timestamptz)
-	ON CONFLICT (key) DO NOTHING
-	RETURNING id
-)
-SELECT id, true AS created FROM ins
-UNION ALL
-SELECT id, false AS created FROM announcements WHERE key = sqlc.arg(key)::text AND NOT EXISTS (SELECT FROM ins);
+-- A repeated key inserts nothing and returns no row.
+INSERT INTO announcements (kind, key, title, body, url, published_at)
+VALUES (sqlc.arg(kind)::text, sqlc.arg(key)::text, sqlc.arg(title)::text, sqlc.arg(body)::text,
+	sqlc.arg(url)::text, sqlc.arg(published_at)::timestamptz)
+ON CONFLICT (key) DO NOTHING
+RETURNING id;
+
+-- name: AnnouncementIDByKey :one
+-- A separate statement: its snapshot includes a concurrent insert that won the key.
+SELECT id FROM announcements WHERE key = sqlc.arg(key)::text;
+
+-- name: KnownAnnouncementKeys :many
+SELECT key FROM announcements WHERE key = ANY(sqlc.arg(keys)::text[]);
+
+-- name: DigestDelivered :one
+-- A digest counts as delivered once a current grant holder's inbox holds it; the lookup per holder uses
+-- the inbox's unique key.
+SELECT EXISTS (SELECT FROM user_installations ui
+	JOIN notifications n ON n.user_id = ui.user_id AND n.dedupe_key = sqlc.arg(dedupe_key)::text
+	WHERE ui.installation_id = sqlc.arg(installation_id)::bigint AND n.installation_id = ui.installation_id)::boolean;
 
 -- name: NewestRelease :one
 SELECT key, published_at FROM announcements WHERE kind = 'release_note'
@@ -114,6 +134,8 @@ ORDER BY published_at DESC, id DESC LIMIT 1;
 
 -- name: InstallationDigest :one
 -- Bot activity is left out. Days are UTC calendar days, from inclusive, to exclusive.
+-- Only the three counted kinds and repositories still in the installation take part, so the
+-- repository count names where the counted activity happened.
 SELECT a.login,
 	coalesce(sum(r.event_count) FILTER (WHERE r.kind = 'commit'), 0)::bigint AS commits,
 	coalesce(sum(r.event_count) FILTER (WHERE r.kind = 'pr_merge'), 0)::bigint AS merged,
@@ -121,7 +143,10 @@ SELECT a.login,
 	count(DISTINCT r.repository_id)::bigint AS repositories
 FROM installations i
 JOIN accounts a ON a.github_id = i.account_id
-LEFT JOIN contribution_daily_rollups r ON r.installation_id = i.github_id AND NOT r.is_bot
+LEFT JOIN (contribution_daily_rollups r
+	JOIN repositories rp ON rp.github_id = r.repository_id AND rp.installation_id = r.installation_id
+		AND rp.deleted_at IS NULL)
+	ON r.installation_id = i.github_id AND NOT r.is_bot AND r.kind IN ('commit', 'pr_merge', 'review')
 	AND r.day >= sqlc.arg(from_day)::date AND r.day < sqlc.arg(to_day)::date
 WHERE i.github_id = sqlc.arg(installation_id)::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL
 GROUP BY a.login;
@@ -134,10 +159,12 @@ DELETE FROM notifications WHERE id IN (
 	 LIMIT sqlc.arg(batch)::bigint);
 
 -- name: PurgePushSubscriptions :execrows
-DELETE FROM push_subscriptions WHERE endpoint IN (
+-- The outer condition repeats the test, so a registration refreshed while the purge waited on its row stays.
+DELETE FROM push_subscriptions s WHERE s.endpoint IN (
 	SELECT endpoint FROM push_subscriptions
 	 WHERE last_seen_at < sqlc.arg(idle_before)::timestamptz OR failures >= sqlc.arg(max_failures)::integer
-	 LIMIT sqlc.arg(batch)::bigint);
+	 LIMIT sqlc.arg(batch)::bigint)
+	AND (s.last_seen_at < sqlc.arg(idle_before)::timestamptz OR s.failures >= sqlc.arg(max_failures)::integer);
 
 -- name: GetAnnouncement :one
 SELECT id, kind, key, title, body, url, published_at FROM announcements WHERE id = sqlc.arg(id)::bigint;

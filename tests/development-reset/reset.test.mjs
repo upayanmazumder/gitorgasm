@@ -13,7 +13,7 @@ const confirmation = 'RESET gitorgasm DEVELOPMENT DATA on reset-smoke';
 const dataTables = [
   'accounts', 'administration_operations', 'administration_targets', 'announcements', 'audit_events',
   'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
-  'contribution_events', 'contribution_run_repositories', 'contribution_runs',
+  'contribution_events', 'contribution_run_repositories', 'contribution_runs', 'github_user_revocations',
   'installation_graphql_budgets', 'installation_request_budgets', 'installations',
   'notification_preferences', 'notifications', 'organization_invitations', 'organization_members',
   'people_sync_pages', 'people_sync_runs', 'people_sync_state', 'public_reports', 'push_subscriptions',

@@ -70,7 +70,7 @@ func (h *Handler) ExecutePlan(w http.ResponseWriter, r *http.Request, u *identit
 		if err != nil {
 			return err
 		}
-		if err := adminstore.SetJobID(r.Context(), tx, operation.ID, job.Job.ID); err != nil {
+		if err := adminstore.SetJobID(r.Context(), tx, operation.ID, u.UserID, job.Job.ID); err != nil {
 			return err
 		}
 		return audit.Audit(r.Context(), tx, audit.AuditEvent{

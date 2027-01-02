@@ -43,7 +43,7 @@ func (f fixture) insertIntent(t *testing.T, in adminstore.NewOperation, enqueue 
 		if err != nil {
 			return err
 		}
-		return adminstore.SetJobID(ctx, tx, op.ID, job.Job.ID)
+		return adminstore.SetJobID(ctx, tx, op.ID, in.ActorUserID, job.Job.ID)
 	})
 	if err != nil {
 		t.Fatal(err)

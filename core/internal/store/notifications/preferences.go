@@ -74,7 +74,13 @@ func LoadPreferences(ctx context.Context, q store.DBTX, userID int64) (Preferenc
 
 // ReplacePreferences makes p the caller's whole preference set. The caller validates categories
 // and resolves each organization to an installation it can access, in the same transaction.
+// Replacements of one user run one at a time, so concurrent ones never merge.
 func ReplacePreferences(ctx context.Context, q store.DBTX, userID int64, p Preferences) error {
+	// sqlc cannot express: pg_advisory_xact_lock. A row lock cannot serialize a user with no rows yet.
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('gitorgasm:notification_preferences:' || $1::bigint::text, 0))`,
+		userID); err != nil {
+		return err
+	}
 	if err := queries.DeletePreferences(ctx, q, userID); err != nil {
 		return err
 	}

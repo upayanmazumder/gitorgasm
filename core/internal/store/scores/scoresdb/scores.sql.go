@@ -50,18 +50,21 @@ func (q *Queries) ActiveRules(ctx context.Context, db DBTX, arg ActiveRulesParam
 const bumpChangedRulesGeneration = `-- name: BumpChangedRulesGeneration :one
 UPDATE scoring_state AS st SET generation = st.generation + 1
 WHERE st.installation_id = $1 AND st.generation > 0
-	AND $2::jsonb IS DISTINCT FROM (SELECT NULLIF(p.query->'rules', 'null'::jsonb)
+	AND EXISTS (SELECT FROM session_installations ui
+		WHERE ui.installation_id = st.installation_id AND ui.user_id = $2)
+	AND $3::jsonb IS DISTINCT FROM (SELECT NULLIF(p.query->'rules', 'null'::jsonb)
 		FROM scoring_presets p WHERE p.installation_id = $1 AND p.is_active)
 RETURNING generation
 `
 
 type BumpChangedRulesGenerationParams struct {
 	InstallationID int64
+	UserID         int64
 	Before         json.RawMessage
 }
 
 func (q *Queries) BumpChangedRulesGeneration(ctx context.Context, db DBTX, arg BumpChangedRulesGenerationParams) (int64, error) {
-	row := db.QueryRow(ctx, bumpChangedRulesGeneration, arg.InstallationID, arg.Before)
+	row := db.QueryRow(ctx, bumpChangedRulesGeneration, arg.InstallationID, arg.UserID, arg.Before)
 	var generation int64
 	err := row.Scan(&generation)
 	return generation, err
@@ -99,21 +102,25 @@ func (q *Queries) DeactivateScoringPresets(ctx context.Context, db DBTX, arg Dea
 }
 
 const deleteOlderScoreSnapshots = `-- name: DeleteOlderScoreSnapshots :exec
-DELETE FROM score_snapshots WHERE installation_id = $1 AND generation < $2::bigint
-	AND (query_key = 'default' OR (query_key = 'public' AND NOT $3::boolean)
-		OR (query_key NOT IN ('default', 'public') AND request_key IS NULL))
+DELETE FROM score_snapshots AS ss WHERE ss.installation_id = $1 AND ss.generation < $2::bigint
+	AND ((ss.query_key = 'default' AND NOT ($3::boolean AND NOT ss.provisional AND ss.generation = (
+			SELECT max(f.generation) FROM score_snapshots f WHERE f.installation_id = ss.installation_id
+				AND f.query_key = 'default' AND NOT f.provisional AND f.generation < $2::bigint)))
+		OR (ss.query_key = 'public' AND NOT $3::boolean)
+		OR (ss.query_key NOT IN ('default', 'public') AND ss.request_key IS NULL))
 `
 
 type DeleteOlderScoreSnapshotsParams struct {
 	InstallationID int64
 	Generation     int64
-	KeepPublic     bool
+	Provisional    bool
 }
 
 // Custom results with a request_key stay as the last result of their query until a newer one
-// replaces them or TrimQuerySnapshots evicts them.
+// replaces them or TrimQuerySnapshots evicts them. A provisional publication keeps the public boards and
+// the newest final default board, which a stale default query shows, until a final publication.
 func (q *Queries) DeleteOlderScoreSnapshots(ctx context.Context, db DBTX, arg DeleteOlderScoreSnapshotsParams) error {
-	_, err := db.Exec(ctx, deleteOlderScoreSnapshots, arg.InstallationID, arg.Generation, arg.KeepPublic)
+	_, err := db.Exec(ctx, deleteOlderScoreSnapshots, arg.InstallationID, arg.Generation, arg.Provisional)
 	return err
 }
 
@@ -251,15 +258,26 @@ func (q *Queries) GetScoringPresetQuery(ctx context.Context, db DBTX, arg GetSco
 
 const getScoringState = `-- name: GetScoringState :one
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
-	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
+	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL OR dirty.quarantined > 0)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
 	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
 	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	    OR dirty.unresolved > 0)::boolean AS pending_work,
 	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
-	state.provisional_bucket
+	state.provisional_bucket,
+	dirty.quarantined AS quarantined_sources, dirty.deferred AS deferred_sources, dirty.next_retry_at
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
+CROSS JOIN LATERAL (
+	-- A quarantined source is not runnable work, but its data is incomplete; a backed-off source stays pending unless parked (missing, unverified or not confirmed deleted on GitHub).
+	SELECT count(*) FILTER (WHERE ds.quarantined_at IS NULL AND NOT (ds.attempts > 0 AND ds.retry_at > now()
+		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending')))::bigint AS unresolved,
+		count(*) FILTER (WHERE ds.quarantined_at IS NOT NULL)::bigint AS quarantined,
+		count(*) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now())::bigint AS deferred,
+		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
+	FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+	WHERE ds.installation_id = i.github_id
+) dirty
 JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1
 WHERE i.github_id = $2 AND i.deleted_at IS NULL
 `
@@ -270,16 +288,19 @@ type GetScoringStateParams struct {
 }
 
 type GetScoringStateRow struct {
-	Generation        int64
-	ScoredGeneration  int64
-	LastIngestedAt    *time.Time
-	LastScoredAt      *time.Time
-	IngestionFailed   bool
-	InputVersion      int16
-	DataAsOf          *time.Time
-	PendingWork       bool
-	InputProvisional  bool
-	ProvisionalBucket *time.Time
+	Generation         int64
+	ScoredGeneration   int64
+	LastIngestedAt     *time.Time
+	LastScoredAt       *time.Time
+	IngestionFailed    bool
+	InputVersion       int16
+	DataAsOf           *time.Time
+	PendingWork        bool
+	InputProvisional   bool
+	ProvisionalBucket  *time.Time
+	QuarantinedSources int64
+	DeferredSources    int64
+	NextRetryAt        interface{}
 }
 
 func (q *Queries) GetScoringState(ctx context.Context, db DBTX, arg GetScoringStateParams) (GetScoringStateRow, error) {
@@ -296,6 +317,9 @@ func (q *Queries) GetScoringState(ctx context.Context, db DBTX, arg GetScoringSt
 		&i.PendingWork,
 		&i.InputProvisional,
 		&i.ProvisionalBucket,
+		&i.QuarantinedSources,
+		&i.DeferredSources,
+		&i.NextRetryAt,
 	)
 	return i, err
 }
@@ -314,29 +338,43 @@ func (q *Queries) GetUnpublishedGeneration(ctx context.Context, db DBTX, install
 
 const getWorkerScoringState = `-- name: GetWorkerScoringState :one
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
-	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
+	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL OR dirty.quarantined > 0)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
 	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
 	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	    OR dirty.unresolved > 0)::boolean AS pending_work,
 	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
-	state.provisional_bucket
+	state.provisional_bucket,
+	dirty.quarantined AS quarantined_sources, dirty.deferred AS deferred_sources, dirty.next_retry_at
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
+CROSS JOIN LATERAL (
+	-- A quarantined source is not runnable work, but its data is incomplete; a backed-off source stays pending unless parked (missing, unverified or not confirmed deleted on GitHub).
+	SELECT count(*) FILTER (WHERE ds.quarantined_at IS NULL AND NOT (ds.attempts > 0 AND ds.retry_at > now()
+		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending')))::bigint AS unresolved,
+		count(*) FILTER (WHERE ds.quarantined_at IS NOT NULL)::bigint AS quarantined,
+		count(*) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now())::bigint AS deferred,
+		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
+	FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+	WHERE ds.installation_id = i.github_id
+) dirty
 WHERE i.github_id = $1 AND i.deleted_at IS NULL
 `
 
 type GetWorkerScoringStateRow struct {
-	Generation        int64
-	ScoredGeneration  int64
-	LastIngestedAt    *time.Time
-	LastScoredAt      *time.Time
-	IngestionFailed   bool
-	InputVersion      int16
-	DataAsOf          *time.Time
-	PendingWork       bool
-	InputProvisional  bool
-	ProvisionalBucket *time.Time
+	Generation         int64
+	ScoredGeneration   int64
+	LastIngestedAt     *time.Time
+	LastScoredAt       *time.Time
+	IngestionFailed    bool
+	InputVersion       int16
+	DataAsOf           *time.Time
+	PendingWork        bool
+	InputProvisional   bool
+	ProvisionalBucket  *time.Time
+	QuarantinedSources int64
+	DeferredSources    int64
+	NextRetryAt        interface{}
 }
 
 func (q *Queries) GetWorkerScoringState(ctx context.Context, db DBTX, installationID int64) (GetWorkerScoringStateRow, error) {
@@ -353,6 +391,9 @@ func (q *Queries) GetWorkerScoringState(ctx context.Context, db DBTX, installati
 		&i.PendingWork,
 		&i.InputProvisional,
 		&i.ProvisionalBucket,
+		&i.QuarantinedSources,
+		&i.DeferredSources,
+		&i.NextRetryAt,
 	)
 	return i, err
 }
@@ -569,9 +610,54 @@ func (q *Queries) LoadSnapshot(ctx context.Context, db DBTX, arg LoadSnapshotPar
 	return result, err
 }
 
+const loadSnapshotBoard = `-- name: LoadSnapshotBoard :one
+SELECT CASE WHEN $1::text = 'teams' THEN COALESCE((
+	SELECT jsonb_agg(v.value - 'teamId' ORDER BY v.ord)
+	FROM jsonb_array_elements(COALESCE(ss.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
+	WHERE v.value->'teamId' IN (
+		SELECT to_jsonb(t.github_id) FROM teams t
+		WHERE t.installation_id = ss.installation_id AND (t.privacy <> 'secret'
+			OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+				AND m.team_id = t.github_id AND m.github_user_id = $2)
+			OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+				AND o.github_user_id = $2 AND o.role = 'admin'))
+	)), '[]'::jsonb)
+	ELSE COALESCE(ss.result -> $1::text, '[]'::jsonb)
+END::jsonb AS board_rows
+FROM score_snapshots ss
+JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
+WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
+`
+
+type LoadSnapshotBoardParams struct {
+	View           string
+	ViewerGithubID int64
+	UserID         int64
+	InstallationID int64
+	Generation     int64
+	QueryKey       string
+}
+
+func (q *Queries) LoadSnapshotBoard(ctx context.Context, db DBTX, arg LoadSnapshotBoardParams) (json.RawMessage, error) {
+	row := db.QueryRow(ctx, loadSnapshotBoard,
+		arg.View,
+		arg.ViewerGithubID,
+		arg.UserID,
+		arg.InstallationID,
+		arg.Generation,
+		arg.QueryKey,
+	)
+	var board_rows json.RawMessage
+	err := row.Scan(&board_rows)
+	return board_rows, err
+}
+
 const loadSnapshotPage = `-- name: LoadSnapshotPage :one
 WITH snap AS (
-	SELECT ss.result, ss.provisional FROM score_snapshots ss
+	-- Older final boards stored no watermark of their own; the public board of their generation has it.
+	SELECT ss.result, ss.provisional, COALESCE(ss.data_as_of, (SELECT p.data_as_of FROM score_snapshots p
+		WHERE p.installation_id = ss.installation_id AND p.generation = ss.generation AND p.query_key = 'public')) AS data_as_of
+	FROM score_snapshots ss
 	JOIN session_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
 	WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
 ), visible_teams AS (
@@ -615,7 +701,7 @@ SELECT COALESCE((SELECT jsonb_agg(p.value - 'teamId' ORDER BY p.pos)
 	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
 	(SELECT count(*) FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) AS v(value)
 		WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams))::bigint AS teams,
-	snap.provisional
+	snap.provisional, snap.data_as_of
 FROM snap
 `
 
@@ -640,6 +726,7 @@ type LoadSnapshotPageRow struct {
 	Repositories int64
 	Teams        int64
 	Provisional  bool
+	DataAsOf     *time.Time
 }
 
 func (q *Queries) LoadSnapshotPage(ctx context.Context, db DBTX, arg LoadSnapshotPageParams) (LoadSnapshotPageRow, error) {
@@ -664,6 +751,7 @@ func (q *Queries) LoadSnapshotPage(ctx context.Context, db DBTX, arg LoadSnapsho
 		&i.Repositories,
 		&i.Teams,
 		&i.Provisional,
+		&i.DataAsOf,
 	)
 	return i, err
 }
@@ -744,6 +832,25 @@ type MarkGenerationScoredParams struct {
 func (q *Queries) MarkGenerationScored(ctx context.Context, db DBTX, arg MarkGenerationScoredParams) error {
 	_, err := db.Exec(ctx, markGenerationScored, arg.Generation, arg.InstallationID)
 	return err
+}
+
+const scheduleProvisionalBucket = `-- name: ScheduleProvisionalBucket :one
+UPDATE scoring_state SET provisional_bucket = GREATEST(provisional_bucket, $1::timestamptz)
+WHERE installation_id = $2 AND input_provisional AND generation > scored_generation
+RETURNING provisional_bucket::timestamptz AS provisional_bucket
+`
+
+type ScheduleProvisionalBucketParams struct {
+	Bucket         time.Time
+	InstallationID int64
+}
+
+// Moves the provisional bucket to at least the given one, never back, while a provisional generation waits.
+func (q *Queries) ScheduleProvisionalBucket(ctx context.Context, db DBTX, arg ScheduleProvisionalBucketParams) (time.Time, error) {
+	row := db.QueryRow(ctx, scheduleProvisionalBucket, arg.Bucket, arg.InstallationID)
+	var provisional_bucket time.Time
+	err := row.Scan(&provisional_bucket)
+	return provisional_bucket, err
 }
 
 const snapshotExists = `-- name: SnapshotExists :one

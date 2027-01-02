@@ -3,6 +3,7 @@ package notifications
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -34,14 +35,33 @@ type preferencesResponse struct {
 	Organizations []organizationPreference `json:"organizations"`
 }
 
+// categoryInput keeps a missing or null choice apart from false; a whole-set PUT must not guess.
+type categoryInput struct {
+	Category string `json:"category"`
+	Push     *bool  `json:"push"`
+	Inbox    *bool  `json:"inbox"`
+}
+
 type organizationInput struct {
-	Login     string               `json:"login"`
-	Overrides []categoryPreference `json:"overrides"`
+	Login     string          `json:"login"`
+	Overrides []categoryInput `json:"overrides"`
 }
 
 type preferencesInput struct {
-	Defaults      []categoryPreference `json:"defaults"`
-	Organizations []organizationInput  `json:"organizations"`
+	Defaults      []categoryInput     `json:"defaults"`
+	Organizations []organizationInput `json:"organizations"`
+}
+
+// complete reports whether every required value is present; a null or missing list decodes to nil.
+func (in preferencesInput) complete() bool {
+	if in.Defaults == nil || in.Organizations == nil || !chosen(in.Defaults) {
+		return false
+	}
+	return !slices.ContainsFunc(in.Organizations, func(o organizationInput) bool { return o.Overrides == nil || !chosen(o.Overrides) })
+}
+
+func chosen(list []categoryInput) bool {
+	return !slices.ContainsFunc(list, func(c categoryInput) bool { return c.Push == nil || c.Inbox == nil })
 }
 
 var errOrganization = errors.New("organization not found")
@@ -81,7 +101,7 @@ func (h *Handler) Preferences(w http.ResponseWriter, r *http.Request, u *identit
 }
 
 // categories validates one list of preferences against allowed and rejects repeats.
-func categories(in []categoryPreference, allowed func(string) bool) ([]storenotifications.CategoryPreference, bool) {
+func categories(in []categoryInput, allowed func(string) bool) ([]storenotifications.CategoryPreference, bool) {
 	out := make([]storenotifications.CategoryPreference, 0, len(in))
 	seen := make(map[string]bool, len(in))
 	for _, c := range in {
@@ -89,7 +109,7 @@ func categories(in []categoryPreference, allowed func(string) bool) ([]storenoti
 			return nil, false
 		}
 		seen[c.Category] = true
-		out = append(out, storenotifications.CategoryPreference(c))
+		out = append(out, storenotifications.CategoryPreference{Category: c.Category, Push: *c.Push, Inbox: *c.Inbox})
 	}
 	return out, true
 }
@@ -100,8 +120,9 @@ func (h *Handler) SavePreferences(w http.ResponseWriter, r *http.Request, u *ide
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.Defaults == nil || in.Organizations == nil || len(in.Organizations) > maxOrganizations {
-		response.Error(w, r, http.StatusBadRequest, "invalid_request", "send defaults and at most 200 organizations")
+	if !in.complete() || len(in.Organizations) > maxOrganizations {
+		response.Error(w, r, http.StatusBadRequest, "invalid_request",
+			"send defaults and at most 200 organizations, each with overrides, and push and inbox for every category")
 		return
 	}
 	var want storenotifications.Preferences

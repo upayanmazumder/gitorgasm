@@ -3,8 +3,10 @@ package scores
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"time"
 
@@ -17,15 +19,22 @@ const maxScoreQueryBytes = 16 << 10
 type scoreQuery map[string]any
 
 func readScoreQuery(w http.ResponseWriter, r *http.Request) (scoreQuery, bool) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxScoreQueryBytes))
-	if err != nil {
-		response.Error(w, r, http.StatusBadRequest, "invalid_query", "query exceeds the size limit or cannot be read")
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		response.Error(w, r, http.StatusUnsupportedMediaType, "invalid_request", "the request must use application/json")
 		return nil, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var query scoreQuery
-	if err := dec.Decode(&query); err != nil || query == nil || dec.More() {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxScoreQueryBytes))
+	if err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			response.Error(w, r, http.StatusRequestEntityTooLarge, "request_too_large", "the query must not exceed 16 KiB")
+		} else {
+			response.Error(w, r, http.StatusBadRequest, "invalid_query", "the query could not be read")
+		}
+		return nil, false
+	}
+	query, ok := decodeScoreQuery(body)
+	if !ok {
 		response.Error(w, r, http.StatusBadRequest, "invalid_query", "query must be one JSON object")
 		return nil, false
 	}
@@ -35,7 +44,21 @@ func readScoreQuery(w http.ResponseWriter, r *http.Request) (scoreQuery, bool) {
 			return nil, false
 		}
 	}
+	// A null as_of means the relative preset, so it gets the same request key as an omitted one.
+	if period, ok := query["period"].(map[string]any); ok && period["kind"] == "preset" {
+		if asOf, present := period["as_of"]; present && asOf == nil {
+			delete(period, "as_of")
+		}
+	}
 	return query, true
+}
+
+func decodeScoreQuery(body []byte) (scoreQuery, bool) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var query scoreQuery
+	ok := response.DecodeSingleJSON(dec, &query)
+	return query, ok && query != nil
 }
 
 // withAsOf anchors named periods against current data without changing saved presets.
@@ -65,13 +88,8 @@ func (q scoreQuery) withoutAsOf() scoreQuery {
 // sameQuery reports whether a stored preset body encodes to exactly want. Differences in key order
 // or whitespace do not count; a number written differently only costs a redundant validation.
 func sameQuery(stored, want json.RawMessage) bool {
-	dec := json.NewDecoder(bytes.NewReader(stored))
-	dec.UseNumber()
-	var q scoreQuery
-	if err := dec.Decode(&q); err != nil || q == nil || dec.More() {
-		return false
-	}
-	return bytes.Equal(q.encode(), want)
+	q, ok := decodeScoreQuery(stored)
+	return ok && bytes.Equal(q.encode(), want)
 }
 
 func (q scoreQuery) encode() json.RawMessage {

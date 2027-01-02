@@ -19,6 +19,7 @@
             schema: { $ref: '../components/public.yaml#/schemas/PublicOrganization' }
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/report:
   post:
@@ -30,7 +31,8 @@
       409 `organization_installed` when Gitorgasm is installed (use the public data routes),
       503 `public_reports_disabled` when the server has no public GitHub token, and
       429 `public_report_rate_limited` with `Retry-After` when the allowance of 5 requests per hour per visitor
-      or of 30 requests per hour per process is spent, or during the 5-minute cooldown after a failed report.
+      or of 30 requests per hour per process is spent, during the 5-minute cooldown after a failed report,
+      or while an earlier build of the same report is still finishing (that request is not counted).
       The per-visitor allowance applies only when the deployment can identify the visitor from the forwarded
       address.
       503 `busy` when too many anonymous requests are in flight; retry later.
@@ -53,14 +55,15 @@
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '409': { $ref: '../components/common.yaml#/responses/Error' }
       '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/overview:
   get:
     tags: [Public]
     summary: Activity of the last 30 days over public repositories
     description: |
-      Anonymous. 404 `public_data_not_found` when the organization has neither installed data nor a finished report.
-      For installed organizations, `repositories_scanned` and `member_count` are null.
+      Anonymous. 404 `public_data_not_found` when the organization has neither installed data nor report data at most 30 days old.
+      For installed organizations, `repositories_scanned`, `repositories_partially_scanned` and `member_count` are null.
       503 `busy` when too many anonymous requests are in flight; retry later.
     security: []
     parameters:
@@ -75,6 +78,7 @@
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/scores:
   get:
@@ -104,6 +108,7 @@
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }
 /v1/public/organizations/{login}/repositories:
   get:
@@ -141,4 +146,5 @@
       '304': { description: Not modified }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '503': { $ref: '../components/common.yaml#/responses/Error' }

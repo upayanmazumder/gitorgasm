@@ -47,7 +47,11 @@ func (c *Client) doInstallation(ctx context.Context, id int64, resource RateReso
 	}
 	generation, retryAfter, err := c.budget.Reserve(ctx, id, resource)
 	if err != nil {
-		return nil, fmt.Errorf("reserve GitHub installation request: %w", err)
+		err = fmt.Errorf("reserve GitHub installation request: %w", err)
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, &BudgetError{Err: err}
 	}
 	if retryAfter > 0 {
 		return nil, &APIError{Operation: op, Kind: KindRateLimited, RetryAfter: retryAfter, Message: "installation requests paused"}
@@ -59,7 +63,7 @@ func (c *Client) doInstallation(ctx context.Context, id int64, resource RateReso
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	if err := c.budget.Observe(settleCtx, id, resource, generation, observed); err != nil {
-		return nil, errors.Join(requestErr, fmt.Errorf("observe GitHub installation request: %w", err))
+		return nil, errors.Join(requestErr, &BudgetError{Err: fmt.Errorf("observe GitHub installation request: %w", err)})
 	}
 	return hdr, requestErr
 }

@@ -246,6 +246,22 @@ func (q *Queries) GetPendingRunKind(ctx context.Context, db DBTX, arg GetPending
 	return kind, err
 }
 
+const hasStagedRepositoryEvents = `-- name: HasStagedRepositoryEvents :one
+SELECT EXISTS (SELECT FROM staged_contributions WHERE run_id = $1 AND repository_id = $2)::boolean
+`
+
+type HasStagedRepositoryEventsParams struct {
+	RunID        int64
+	RepositoryID int64
+}
+
+func (q *Queries) HasStagedRepositoryEvents(ctx context.Context, db DBTX, arg HasStagedRepositoryEventsParams) (bool, error) {
+	row := db.QueryRow(ctx, hasStagedRepositoryEvents, arg.RunID, arg.RepositoryID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const lastFullCollection = `-- name: LastFullCollection :one
 SELECT window_end, input_version FROM contribution_runs
 WHERE installation_id = $1 AND source_scope IS NULL AND completed_at IS NOT NULL
@@ -265,6 +281,37 @@ func (q *Queries) LastFullCollection(ctx context.Context, db DBTX, installationI
 	return i, err
 }
 
+const listStoredIssueNumbers = `-- name: ListStoredIssueNumbers :many
+SELECT DISTINCT substr(source_scope, 7)::bigint AS number FROM contribution_events
+WHERE installation_id = $1 AND repository_id = $2::bigint
+AND kind IN ('issue_open', 'issue_close') AND source_scope ~ '^issue:[1-9][0-9]*$' ORDER BY number
+`
+
+type ListStoredIssueNumbersParams struct {
+	InstallationID int64
+	RepositoryID   int64
+}
+
+func (q *Queries) ListStoredIssueNumbers(ctx context.Context, db DBTX, arg ListStoredIssueNumbersParams) ([]int64, error) {
+	rows, err := db.Query(ctx, listStoredIssueNumbers, arg.InstallationID, arg.RepositoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var number int64
+		if err := rows.Scan(&number); err != nil {
+			return nil, err
+		}
+		items = append(items, number)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockRunRepository = `-- name: LockRunRepository :one
 SELECT cr.installation_id FROM contribution_runs cr
 JOIN contribution_run_repositories rr ON rr.run_id = cr.id
@@ -282,6 +329,29 @@ func (q *Queries) LockRunRepository(ctx context.Context, db DBTX, arg LockRunRep
 	var installation_id int64
 	err := row.Scan(&installation_id)
 	return installation_id, err
+}
+
+const markRevalidatedSources = `-- name: MarkRevalidatedSources :exec
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT cr.installation_id, r.github_id, scope, cr.window_end
+FROM contribution_runs cr
+JOIN installations i ON i.github_id = cr.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+JOIN repositories r ON r.installation_id = cr.installation_id AND r.github_id = $1::bigint AND r.deleted_at IS NULL
+CROSS JOIN unnest($2::text[]) AS scope
+WHERE cr.id = $3 AND cr.completed_at IS NULL AND scope ~ '^(pull|issue|comment|review_comment):[1-9][0-9]*$'
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING
+`
+
+type MarkRevalidatedSourcesParams struct {
+	RepositoryID int64
+	Scopes       []string
+	RunID        int64
+}
+
+// Stored sources a full pass could not find are read on their own before anything is retired.
+func (q *Queries) MarkRevalidatedSources(ctx context.Context, db DBTX, arg MarkRevalidatedSourcesParams) error {
+	_, err := db.Exec(ctx, markRevalidatedSources, arg.RepositoryID, arg.Scopes, arg.RunID)
+	return err
 }
 
 const resetRunRepository = `-- name: ResetRunRepository :exec

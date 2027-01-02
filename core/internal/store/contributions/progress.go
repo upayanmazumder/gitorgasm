@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,6 +186,12 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 			return err
 		}
 	}
+	if len(page.RevalidateScopes) > 0 {
+		if err := queries.MarkRevalidatedSources(ctx, tx, contributionsdb.MarkRevalidatedSourcesParams{
+			RunID: runID, RepositoryID: repositoryID, Scopes: page.RevalidateScopes}); err != nil {
+			return err
+		}
+	}
 	state := page.Next.NestedState
 	if len(state) == 0 {
 		state = json.RawMessage(`{}`)
@@ -193,6 +200,41 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 		RunID: runID, RepositoryID: repositoryID, Phase: page.Next.Phase, NextUrl: page.Next.Next,
 		ItemID: page.Next.ItemID, NestedStep: page.Next.NestedStep, NestedUrl: page.Next.NestedURL, NestedState: state,
 		CompletedScopes: page.CompletedScopes, CompletedKinds: page.CompletedKinds})
+}
+
+// issueInventoryEvery spreads complete issue inventories over a week of daily full passes.
+const issueInventoryEvery = 7
+
+// IssueInventoryDue reports whether a full pass lists every issue of the repository: on one day in
+// issueInventoryEvery, and never when the pass already reads every issue's whole history.
+func IssueInventoryDue(w models.ContributionWindow, repositoryID int64) bool {
+	floor := models.HistoryStart
+	if w.HistoryFloor.After(floor) {
+		floor = w.HistoryFloor
+	}
+	day := w.Until.Unix() / int64(24*time.Hour/time.Second)
+	return w.ActivitySince.After(floor) && (day+repositoryID)%issueInventoryEvery == 0
+}
+
+// MaxInventoryIssues bounds the stored issues one inventory checks, so its checkpoint stays small.
+const MaxInventoryIssues = 5000
+
+// StoredIssueNumbers lists the issues whose events are published for one repository, as InventoryBatch selects them.
+func StoredIssueNumbers(ctx context.Context, q store.DBTX, installationID, repositoryID int64, w models.ContributionWindow) ([]int64, error) {
+	numbers, err := queries.ListStoredIssueNumbers(ctx, q, contributionsdb.ListStoredIssueNumbersParams{InstallationID: installationID, RepositoryID: repositoryID})
+	return InventoryBatch(numbers, w), err
+}
+
+// InventoryBatch keeps at most MaxInventoryIssues of the sorted stored numbers. A larger repository is checked
+// in turn: each week's inventory starts where the previous week's stopped, wrapping around.
+func InventoryBatch(numbers []int64, w models.ContributionWindow) []int64 {
+	if len(numbers) <= MaxInventoryIssues {
+		return numbers
+	}
+	week := w.Until.Unix() / int64(issueInventoryEvery*24*time.Hour/time.Second)
+	start := int(week * MaxInventoryIssues % int64(len(numbers)))
+	batch := slices.Clone(numbers[start:min(len(numbers), start+MaxInventoryIssues)])
+	return append(batch, numbers[:MaxInventoryIssues-len(batch)]...)
 }
 
 // CommitDetail returns only successfully fetched immutable statistics, not PR associations.
@@ -212,13 +254,23 @@ func SkipRunRepository(ctx context.Context, tx pgx.Tx, runID, repositoryID int64
 	return queries.DeleteStagedRepository(ctx, tx, contributionsdb.DeleteStagedRepositoryParams{RunID: runID, RepositoryID: repositoryID})
 }
 
+// ResumeCutoff is the earliest start of an unfinished run the worker still resumes.
+func ResumeCutoff(now time.Time) time.Time {
+	return now.Add(-runResumeLimit)
+}
+
 // PendingRunKind prevents a newer scoped pass from overtaking a paused full pass, or vice versa.
 // Callers inspect this while holding the shared installation ingestion session lock.
 func PendingRunKind(ctx context.Context, q store.DBTX, installationID int64, now time.Time) (string, error) {
 	kind, err := queries.GetPendingRunKind(ctx, q, contributionsdb.GetPendingRunKindParams{
-		InstallationID: installationID, InputVersion: InputVersion, ResumeCutoff: now.Add(-runResumeLimit)})
+		InstallationID: installationID, InputVersion: InputVersion, ResumeCutoff: ResumeCutoff(now)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
 	return kind, err
+}
+
+// HasStagedRepositoryEvents reports whether the run staged any event of the repository.
+func HasStagedRepositoryEvents(ctx context.Context, q store.DBTX, runID, repositoryID int64) (bool, error) {
+	return queries.HasStagedRepositoryEvents(ctx, q, contributionsdb.HasStagedRepositoryEventsParams{RunID: runID, RepositoryID: repositoryID})
 }

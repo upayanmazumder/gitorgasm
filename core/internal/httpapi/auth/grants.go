@@ -68,16 +68,27 @@ func (s *Handler) mayReadInstallation(ctx context.Context, token string, githubU
 // It writes the response itself and returns false when the request must not continue.
 func (s *Handler) reverifyGrants(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) bool {
 	ctx := r.Context()
+	if s.GitHub == nil {
+		// Without GitHub nothing can confirm the grants, and stale grants never authorize a request.
+		response.Error(w, r, http.StatusServiceUnavailable, "github_not_configured", "The GitHub App is not configured on this deployment.")
+		return false
+	}
 	for attempt := 0; ; attempt++ {
+		// The database time before GitHub is asked; a revocation received after it is newer than the read.
+		readAt, err := s.Identity.Now(ctx)
+		if err != nil {
+			response.InternalError(s.Log, w, r, err)
+			return false
+		}
 		insts, ok := s.verifySessionInstallations(w, r, u)
 		if !ok {
 			return false
 		}
-		err := s.Identity.RefreshGrants(ctx, u.Principal(), u.GrantsGeneration, insts)
+		err = s.Identity.RefreshGrants(ctx, u.Principal(), u.GrantsGeneration, readAt, insts)
 		switch {
 		case err == nil:
 			return true
-		case errors.Is(err, identity.ErrSessionGone):
+		case errors.Is(err, identity.ErrSessionGone), errors.Is(err, identity.ErrAuthorizationRevoked):
 			s.sessionEnded(w, r)
 			return false
 		case errors.Is(err, identity.ErrGrantsSuperseded):

@@ -60,12 +60,14 @@ type Message struct {
 	URL       string
 }
 
-// OwnedSubscription is a push subscription with its owner.
+// OwnedSubscription is a push subscription with its owner. RegisteredAt, with the owner and keys,
+// names the registration a push goes to; a later registration of the endpoint changes it.
 type OwnedSubscription struct {
-	UserID   int64
-	Endpoint string
-	P256dh   string
-	Auth     string
+	UserID       int64
+	Endpoint     string
+	P256dh       string
+	Auth         string
+	RegisteredAt time.Time
 }
 
 // Announcement is a product update or a release note for every user.
@@ -158,48 +160,64 @@ func (s *System) Subscriptions(ctx context.Context, userIDs []int64) ([]OwnedSub
 	}
 	out := make([]OwnedSubscription, len(rows))
 	for i, r := range rows {
-		out[i] = OwnedSubscription{UserID: r.UserID, Endpoint: r.Endpoint, P256dh: r.P256dh, Auth: r.Auth}
+		out[i] = OwnedSubscription{UserID: r.UserID, Endpoint: r.Endpoint, P256dh: r.P256dh, Auth: r.Auth,
+			RegisteredAt: r.LastSeenAt}
 	}
 	return out, nil
 }
 
-// RecordSend stores the outcome of one push. push.ErrGone deletes the subscription.
-func (s *System) RecordSend(ctx context.Context, endpoint string, sendErr error) error {
+// RecordSend stores the outcome of one push to sub. push.ErrGone deletes the subscription. An outcome
+// for a registration that the endpoint no longer holds changes nothing.
+func (s *System) RecordSend(ctx context.Context, sub OwnedSubscription, sendErr error) error {
 	switch {
 	case sendErr == nil:
-		return queries.RecordSendSuccess(ctx, s.pool, endpoint)
+		return queries.RecordSendSuccess(ctx, s.pool, registration(sub))
 	case errors.Is(sendErr, push.ErrGone):
-		return queries.DeleteSubscription(ctx, s.pool, endpoint)
+		return queries.DeleteSubscription(ctx, s.pool, notificationsdb.DeleteSubscriptionParams(registration(sub)))
 	default:
-		return queries.RecordSendFailure(ctx, s.pool, endpoint)
+		return queries.RecordSendFailure(ctx, s.pool, notificationsdb.RecordSendFailureParams(registration(sub)))
 	}
 }
 
-// ReleaseEndpoint removes an endpoint that another user saved, so userID can save it. One browser
-// keeps its endpoint across sign-ins.
-func (s *System) ReleaseEndpoint(ctx context.Context, endpoint string, userID int64) error {
-	return queries.ReleaseEndpoint(ctx, s.pool, notificationsdb.ReleaseEndpointParams{Endpoint: endpoint, UserID: userID})
+func registration(sub OwnedSubscription) notificationsdb.RecordSendSuccessParams {
+	return notificationsdb.RecordSendSuccessParams{Endpoint: sub.Endpoint, UserID: sub.UserID, P256dh: sub.P256dh,
+		Auth: sub.Auth, RegisteredAt: sub.RegisteredAt}
+}
+
+// ClaimEndpoint moves a stored endpoint, whoever saved it, to userID with the new keys in one statement.
+// It reports false when no row holds the endpoint; SaveSubscription then stores it.
+func (s *System) ClaimEndpoint(ctx context.Context, userID int64, sub PushSubscription) (bool, error) {
+	n, err := queries.ClaimEndpoint(ctx, s.pool, notificationsdb.ClaimEndpointParams{
+		UserID: userID, P256dh: sub.P256dh, Auth: sub.Auth, UserAgent: sub.UserAgent, Endpoint: sub.Endpoint})
+	return n > 0, err
 }
 
 // InsertAnnouncement stores a and, when the row is new, queues its delivery in the same transaction.
 // A repeated key keeps the stored row and queues nothing. It returns the id and whether the row is new.
 func (s *System) InsertAnnouncement(ctx context.Context, a Announcement, jobs *river.Client[pgx.Tx]) (int64, bool, error) {
-	var row notificationsdb.InsertAnnouncementRow
+	var id int64
+	var created bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		row, err = queries.InsertAnnouncement(ctx, tx, notificationsdb.InsertAnnouncementParams{
+		id, err = queries.InsertAnnouncement(ctx, tx, notificationsdb.InsertAnnouncementParams{
 			Kind: a.Kind, Key: a.Key, Title: Clip(a.Title, MaxTitle), Body: Clip(a.Body, MaxBody), Url: a.URL,
 			PublishedAt: a.PublishedAt})
-		if err != nil || !row.Created {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The key is taken, possibly by a transaction that committed after the insert began.
+			id, err = queries.AnnouncementIDByKey(ctx, tx, a.Key)
 			return err
 		}
-		_, err = jobs.InsertTx(ctx, tx, queue.NotifyAnnouncement{AnnouncementID: row.ID}, nil)
+		if err != nil {
+			return err
+		}
+		created = true
+		_, err = jobs.InsertTx(ctx, tx, queue.NotifyAnnouncement{AnnouncementID: id}, nil)
 		return err
 	})
 	if err != nil {
 		return 0, false, err
 	}
-	return row.ID, row.Created, nil
+	return id, created, nil
 }
 
 // Announcement reads one stored announcement. It returns store.ErrNotFound when none has the id.
@@ -222,6 +240,25 @@ func (s *System) NewestReleaseKey(ctx context.Context) (string, time.Time, error
 		return "", time.Time{}, nil
 	}
 	return row.Key, row.PublishedAt, err
+}
+
+// KnownAnnouncements reports which of keys are already stored.
+func (s *System) KnownAnnouncements(ctx context.Context, keys []string) (map[string]bool, error) {
+	rows, err := queries.KnownAnnouncementKeys(ctx, s.pool, keys)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(rows))
+	for _, k := range rows {
+		known[k] = true
+	}
+	return known, nil
+}
+
+// DigestDelivered reports whether a grant holder of the installation already holds the digest with dedupeKey.
+func (s *System) DigestDelivered(ctx context.Context, installationID int64, dedupeKey string) (bool, error) {
+	return queries.DigestDelivered(ctx, s.pool, notificationsdb.DigestDeliveredParams{
+		InstallationID: installationID, DedupeKey: dedupeKey})
 }
 
 // LiveInstallationDigest counts human activity of one live installation over the UTC days [from, to).

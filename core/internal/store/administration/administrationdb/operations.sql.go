@@ -108,28 +108,37 @@ func (q *Queries) InsertOperation(ctx context.Context, db DBTX, arg InsertOperat
 	return id, err
 }
 
-const insertTarget = `-- name: InsertTarget :exec
+const insertTarget = `-- name: InsertTarget :execrows
 INSERT INTO administration_targets (operation_id, position, target_kind, target_ref, login)
-VALUES ($1, $2::int, $3, $4, $5)
+SELECT o.id, $1::int, $2, $3, $4
+FROM administration_operations o
+JOIN session_installations ui ON ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id
+WHERE o.id = $5 AND o.actor_user_id = $6::bigint
 `
 
 type InsertTargetParams struct {
-	OperationID string
 	Position    int32
 	TargetKind  string
 	TargetRef   *string
 	Login       *string
+	OperationID string
+	ActorUserID int64
 }
 
-func (q *Queries) InsertTarget(ctx context.Context, db DBTX, arg InsertTargetParams) error {
-	_, err := db.Exec(ctx, insertTarget,
-		arg.OperationID,
+// The API inserts targets only into an operation of the bound session's own granted installation.
+func (q *Queries) InsertTarget(ctx context.Context, db DBTX, arg InsertTargetParams) (int64, error) {
+	result, err := db.Exec(ctx, insertTarget,
 		arg.Position,
 		arg.TargetKind,
 		arg.TargetRef,
 		arg.Login,
+		arg.OperationID,
+		arg.ActorUserID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const lockOperationByIdempotencyKey = `-- name: LockOperationByIdempotencyKey :one
@@ -212,6 +221,7 @@ type ReadRawOperationRow struct {
 	ResultSlug        *string
 }
 
+// The worker finalizes stopped work after access ended, so this read needs no grant.
 func (q *Queries) ReadRawOperation(ctx context.Context, db DBTX, arg ReadRawOperationParams) ([]ReadRawOperationRow, error) {
 	rows, err := db.Query(ctx, readRawOperation, arg.ID, arg.ActorUserID, arg.InstallationID)
 	if err != nil {
@@ -255,18 +265,113 @@ func (q *Queries) ReadRawOperation(ctx context.Context, db DBTX, arg ReadRawOper
 	return items, nil
 }
 
+const readSessionOperation = `-- name: ReadSessionOperation :many
+SELECT o.id, o.kind, o.status, o.team_slug, o.role,
+	o.target_count, o.created_at, o.completed_at, o.mode, o.plan_of,
+	o.plan_expires_at, o.cancel_requested_at, o.payload,
+	t.target_kind, COALESCE(t.target_ref, lower(t.login))::text AS target_ref, t.login,
+	t.status AS target_status, t.code AS target_code,
+	t.predicted_status, t.predicted_code, t.result_id, t.result_slug
+FROM administration_operations o
+JOIN administration_targets t ON t.operation_id = o.id
+JOIN session_installations ui ON ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id
+WHERE o.id = $1
+	AND o.actor_user_id = $2::bigint
+	AND o.installation_id = $3::bigint
+ORDER BY t.position
+`
+
+type ReadSessionOperationParams struct {
+	ID             string
+	ActorUserID    int64
+	InstallationID int64
+}
+
+type ReadSessionOperationRow struct {
+	ID                string
+	Kind              string
+	Status            string
+	TeamSlug          *string
+	Role              *string
+	TargetCount       int32
+	CreatedAt         time.Time
+	CompletedAt       *time.Time
+	Mode              string
+	PlanOf            *string
+	PlanExpiresAt     *time.Time
+	CancelRequestedAt *time.Time
+	Payload           json.RawMessage
+	TargetKind        string
+	TargetRef         string
+	Login             *string
+	TargetStatus      string
+	TargetCode        *string
+	PredictedStatus   *string
+	PredictedCode     *string
+	ResultID          *int64
+	ResultSlug        *string
+}
+
+// The API's read of ReadRawOperation, limited to the bound session's own grant.
+func (q *Queries) ReadSessionOperation(ctx context.Context, db DBTX, arg ReadSessionOperationParams) ([]ReadSessionOperationRow, error) {
+	rows, err := db.Query(ctx, readSessionOperation, arg.ID, arg.ActorUserID, arg.InstallationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadSessionOperationRow{}
+	for rows.Next() {
+		var i ReadSessionOperationRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.TeamSlug,
+			&i.Role,
+			&i.TargetCount,
+			&i.CreatedAt,
+			&i.CompletedAt,
+			&i.Mode,
+			&i.PlanOf,
+			&i.PlanExpiresAt,
+			&i.CancelRequestedAt,
+			&i.Payload,
+			&i.TargetKind,
+			&i.TargetRef,
+			&i.Login,
+			&i.TargetStatus,
+			&i.TargetCode,
+			&i.PredictedStatus,
+			&i.PredictedCode,
+			&i.ResultID,
+			&i.ResultSlug,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setJobID = `-- name: SetJobID :execrows
-UPDATE administration_operations SET river_job_id = $1::bigint
-WHERE id = $2 AND status = 'queued' AND (river_job_id IS NULL OR river_job_id = $1::bigint)
+UPDATE administration_operations o SET river_job_id = $1::bigint
+WHERE o.id = $2 AND o.actor_user_id = $3::bigint AND o.status = 'queued'
+	AND (o.river_job_id IS NULL OR o.river_job_id = $1::bigint)
+	AND EXISTS (SELECT FROM session_installations ui
+		WHERE ui.installation_id = o.installation_id AND ui.user_id = o.actor_user_id)
 `
 
 type SetJobIDParams struct {
-	JobID int64
-	ID    string
+	JobID       int64
+	ID          string
+	ActorUserID int64
 }
 
 func (q *Queries) SetJobID(ctx context.Context, db DBTX, arg SetJobIDParams) (int64, error) {
-	result, err := db.Exec(ctx, setJobID, arg.JobID, arg.ID)
+	result, err := db.Exec(ctx, setJobID, arg.JobID, arg.ID, arg.ActorUserID)
 	if err != nil {
 		return 0, err
 	}

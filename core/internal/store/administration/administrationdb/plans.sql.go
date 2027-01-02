@@ -108,7 +108,9 @@ func (q *Queries) LockPlanForConfirmation(ctx context.Context, db DBTX, arg Lock
 const requestCancellation = `-- name: RequestCancellation :exec
 WITH cancelled AS (
 	UPDATE administration_operations ao SET cancel_requested_at = now()
-	WHERE ao.id = $2 AND ao.cancel_requested_at IS NULL
+	WHERE ao.id = $2 AND ao.actor_user_id = $3::bigint AND ao.cancel_requested_at IS NULL
+		AND EXISTS (SELECT FROM session_installations ui
+			WHERE ui.installation_id = ao.installation_id AND ui.user_id = ao.actor_user_id)
 	RETURNING ao.id, ao.actor_user_id, ao.installation_id, ao.kind, ao.status
 )
 INSERT INTO audit_events (actor_user_id, installation_id, action, target, request_id, metadata)
@@ -118,11 +120,12 @@ FROM cancelled c
 `
 
 type RequestCancellationParams struct {
-	RequestID string
-	ID        string
+	RequestID   string
+	ID          string
+	ActorUserID int64
 }
 
 func (q *Queries) RequestCancellation(ctx context.Context, db DBTX, arg RequestCancellationParams) error {
-	_, err := db.Exec(ctx, requestCancellation, arg.RequestID, arg.ID)
+	_, err := db.Exec(ctx, requestCancellation, arg.RequestID, arg.ID, arg.ActorUserID)
 	return err
 }

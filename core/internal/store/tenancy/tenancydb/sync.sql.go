@@ -9,6 +9,28 @@ import (
 	"context"
 )
 
+const requestSessionSync = `-- name: RequestSessionSync :execrows
+INSERT INTO sync_state (installation_id, requested_at)
+SELECT ui.installation_id, now() FROM session_installations ui
+JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
+WHERE ui.installation_id = $1::bigint AND ui.user_id = $2::bigint
+ON CONFLICT (installation_id) DO UPDATE SET requested_at = EXCLUDED.requested_at
+`
+
+type RequestSessionSyncParams struct {
+	InstallationID int64
+	UserID         int64
+}
+
+// The API's RequestSync, only for an installation that the bound session itself was granted.
+func (q *Queries) RequestSessionSync(ctx context.Context, db DBTX, arg RequestSessionSyncParams) (int64, error) {
+	result, err := db.Exec(ctx, requestSessionSync, arg.InstallationID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const requestSync = `-- name: RequestSync :exec
 INSERT INTO sync_state (installation_id, requested_at) VALUES ($1::bigint, now())
 ON CONFLICT (installation_id) DO UPDATE SET requested_at = EXCLUDED.requested_at

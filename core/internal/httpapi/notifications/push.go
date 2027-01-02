@@ -2,7 +2,7 @@ package notifications
 
 import (
 	"crypto/rand"
-	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,42 +16,13 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/httpapi/response"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/push"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	storenotifications "github.com/upayanmazumder/gitorgasm/core/internal/store/notifications"
 )
 
-const (
-	maxEndpoint  = 1024
-	maxUserAgent = 255
-)
-
-// pushServices are the browser push services the worker may POST to. A subscription elsewhere would
-// turn the worker into a request proxy into other networks.
-var pushServices = []string{
-	"fcm.googleapis.com", "android.googleapis.com", // Chrome and Chromium-based browsers
-	"push.services.mozilla.com", // Firefox (updates.push.services.mozilla.com)
-	"notify.windows.com",        // Edge (*.notify.windows.com)
-	"push.apple.com",            // Safari (web.push.apple.com)
-}
-
-func pushServiceEndpoint(raw string) bool {
-	if len(raw) > maxEndpoint {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return slices.ContainsFunc(pushServices, func(s string) bool { return host == s || strings.HasSuffix(host, "."+s) })
-}
-
-// receiverKey decodes a base64url key; browsers omit padding, but a padded value is accepted.
-func receiverKey(s string, size int) bool {
-	b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
-	return err == nil && len(b) == size
-}
+const maxUserAgent = 255
 
 type pushSubscriptionInput struct {
 	Endpoint string `json:"endpoint"`
@@ -80,13 +51,9 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, u *identity.
 		return
 	}
 	p256dh, auth := strings.TrimRight(in.Keys.P256dh, "="), strings.TrimRight(in.Keys.Auth, "=")
-	if !pushServiceEndpoint(in.Endpoint) || !receiverKey(p256dh, 65) || !receiverKey(auth, 16) {
+	if !push.ServiceEndpoint(in.Endpoint) || push.ValidateKeys(p256dh, auth) != nil {
 		response.Error(w, r, http.StatusBadRequest, "invalid_subscription",
-			"endpoint must be an https URL of a browser push service; p256dh must be a 65-byte P-256 point and auth 16 bytes")
-		return
-	}
-	if raw, _ := base64.RawURLEncoding.DecodeString(p256dh); raw[0] != 0x04 {
-		response.Error(w, r, http.StatusBadRequest, "invalid_subscription", "p256dh must be an uncompressed P-256 point")
+			"endpoint must be an https URL of a browser push service; p256dh must be an uncompressed P-256 point and auth 16 bytes")
 		return
 	}
 	var agent *string
@@ -94,19 +61,28 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, u *identity.
 		a := storenotifications.Clip(strings.ToValidUTF8(*in.UserAgent, ""), maxUserAgent)
 		agent = &a
 	}
-	if err := h.Notifications.ReleaseEndpoint(r.Context(), in.Endpoint, u.UserID); err != nil {
-		response.InternalError(h.Log, w, r, err)
-		return
+	sub := storenotifications.PushSubscription{Endpoint: in.Endpoint, P256dh: p256dh, Auth: auth, UserAgent: agent}
+	err := h.saveSubscription(r, u.Principal(), sub)
+	if errors.Is(err, storenotifications.ErrEndpointTaken) {
+		// Another account stored the endpoint between the claim and the save; the claim now finds it.
+		err = h.saveSubscription(r, u.Principal(), sub)
 	}
-	err := store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
-		return storenotifications.SaveSubscription(r.Context(), tx, u.UserID, storenotifications.PushSubscription{
-			Endpoint: in.Endpoint, P256dh: p256dh, Auth: auth, UserAgent: agent})
-	})
 	if err != nil {
 		response.InternalError(h.Log, w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// saveSubscription moves a stored endpoint to the caller, or stores a new one.
+func (h *Handler) saveSubscription(r *http.Request, p store.Principal, sub storenotifications.PushSubscription) error {
+	claimed, err := h.Notifications.ClaimEndpoint(r.Context(), p.UserID, sub)
+	if err != nil || claimed {
+		return err
+	}
+	return store.WithUser(r.Context(), h.Pool, p, func(tx pgx.Tx) error {
+		return storenotifications.SaveSubscription(r.Context(), tx, p.UserID, sub)
+	})
 }
 
 // Unsubscribe removes one of the caller's push subscriptions.
@@ -117,7 +93,7 @@ func (h *Handler) Unsubscribe(w http.ResponseWriter, r *http.Request, u *identit
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.Endpoint == "" || len(in.Endpoint) > maxEndpoint {
+	if in.Endpoint == "" || len(in.Endpoint) > push.MaxEndpoint {
 		response.Error(w, r, http.StatusBadRequest, "invalid_subscription", "endpoint must hold 1 to 1024 characters")
 		return
 	}

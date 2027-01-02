@@ -3,7 +3,6 @@ package integration_test
 import (
 	"crypto/rand"
 	"crypto/rsa"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -51,8 +50,12 @@ func TestCommentTombstoneCannotDeleteHistoryAfterRepositoryAccessLoss(t *testing
 				t.Fatal(err)
 			}
 			err = (&incremental.Worker{Pool: h.worker, GitHub: github.New(cfg), Now: time.Now}).Work(ctx, &river.Job[queue.IngestIncremental]{Args: queue.IngestIncremental{InstallationID: 10}})
-			if _, ok := errors.AsType[*river.JobSnoozeError](err); !ok {
-				t.Fatalf("access loss must defer without deletion: %v", err)
+			if err != nil {
+				t.Fatalf("access loss must back the source off and finish the job: %v", err)
+			}
+			var backedOff bool
+			if err := h.pool.QueryRow(ctx, `SELECT retry_at > now() FROM contribution_dirty_sources WHERE installation_id=10 AND source_scope='comment:500'`).Scan(&backedOff); err != nil || !backedOff {
+				t.Fatalf("access loss must back the source off: %v %v", backedOff, err)
 			}
 			var events, dirty int
 			var generation int64

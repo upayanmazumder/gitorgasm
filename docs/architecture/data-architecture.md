@@ -57,9 +57,11 @@ Source: `core/internal/db/migrations/`. `00001_core.sql` is the immutable baseli
 | -------------------- | ---------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `users`              | Mirror (GitHub identity) + internal id   | `identity.UpsertUser` at login (`httpapi/auth/oauth.go` `Callback`)                     | `identity.LookupSession`                                    | `id` is internal. `github_id` is unique.                                                                |
 | `sessions`           | Authoritative, ephemeral                 | `identity.CreateSession`, `identity.DeleteSession`, `identity.RevokeGitHubUser`   | `identity.LookupSession`                                    | Stores `SHA-256(session id)` and sealed GitHub tokens. Loss = users log in again.                       |
-| `accounts`           | Mirror                                   | `tenancy.UpsertInstallation`                                                      | `tenancy.ListOrganizations`, `tenancy.AccessibleInstallation` | Non-unique index `accounts_login_recent_idx` on `(lower(login), updated_at DESC)` (migration 3). GitHub frees a login on rename; another account can take it before the mirror resyncs. `tenancy.AccessibleInstallation` picks the most recently updated account (test `TestReusedLoginResolvesToNewestAccount`). |
+| `accounts`           | Mirror                                   | `tenancy.UpsertInstallation`                                                      | `tenancy.ListOrganizations`, `tenancy.AccessibleInstallation` | Non-unique index `accounts_login_recent_idx` on `(lower(login), updated_at DESC)` (migration 3). GitHub frees a login on rename; another account can take it before the mirror resyncs. The member, administration and public lookups pick the most recently updated account, then the highest installation ID (tests `TestReusedLoginResolvesToNewestAccount`, `TestPublicLookupOfReusedLoginResolvesToNewestAccount`). |
 | `installations`      | Mirror                                   | `tenancy.UpsertInstallation`, `tenancy.MarkInstallationDeleted`                   | list and access queries                                     | Soft delete with `deleted_at`.                                                                          |
-| `user_installations` | Authoritative grant, sourced from GitHub | `tenancy.ReplaceUserInstallations` (login), `tenancy.MarkInstallationDeleted`     | every org-scoped query                                      | The tenant boundary. See section 6.                                                                     |
+| `session_installations` | Authoritative grant of one session, sourced from GitHub with that session's token | sign-in and re-verification (`identity.System`), `webhooks.RevokeInstallation` | every org-scoped query of a request | The tenant boundary. See section 6. Cascades from `sessions`. |
+| `user_installations` | User-wide grant set, sourced from GitHub | `tenancy.ReplaceUserInstallations` (login, re-verification), `webhooks.RevokeInstallation` | background jobs such as notification fan-out | Never authorizes a request. |
+| `github_user_revocations` | Authoritative, per GitHub user | sign-in and re-verification lock it; `webhooks.RevokeGitHubUser` records the time | sign-in, re-verification | Receipt time of the last authorization revocation, also before a user row exists. |
 | `repositories`       | Mirror                                   | `tenancy.UpsertRepositories`, `tenancy.TombstoneUnseenRepositories`               | `tenancy.ListRepositories`, repo count in `tenancy.ListOrganizations` | Tombstoned with `deleted_at`.                                                                           |
 | `sync_state`         | Derived (sync metadata)                  | `tenancy.SyncStarted`, `tenancy.SyncFinished`                                     | `tenancy.ListOrganizations` (`last_succeeded_at`)           | Safe to drop. Next sync recreates it.                                                                   |
 | `webhook_deliveries` | Authoritative inbox (short-lived)        | `webhooks.InsertWebhookDelivery`, `webhooks.FinishWebhookDelivery`                | `webhooks.GetWebhookDelivery`                               | Raw signed body as `BYTEA`. Dedupe key = `X-GitHub-Delivery`.                                           |
@@ -97,18 +99,18 @@ Not in one transaction (**Verified**, `jobs/sync` `Worker.Work`):
 **Verified** (`jobs/jobs.go` package comment): "Package jobs uses River's transactional outbox for durable PostgreSQL-backed work." A job is committed atomically with the data change that caused it.
 
 - A job row exists if and only if its cause committed. No separate outbox table and no relay process exist.
-- Dedupe: sync and webhook argument types in `internal/jobs/queue` use `UniqueOpts{ByArgs: true}`. A second insert while a matching job is pending returns `UniqueSkippedAsDuplicate`. `requestSync` returns this as `duplicate: true`.
+- Dedupe: `tenancy.EnqueueSync` and `people.EnqueueSync` lock a matching job that has not started yet and join it; otherwise they insert one. A running pass never absorbs a request, because it may already have read the changed page. The sync endpoint returns a joined job as `duplicate: true`. Webhook deliveries stay unique by delivery id.
 - Retry policy: `sync_installation` has `MaxAttempts: 8` and a 15-minute timeout. `process_webhook` has `MaxAttempts: 10`. Rate limits snooze the job. 401, 403, and other 4xx cancel it (`internal/jobs/internal/execution`).
 - **Alternative considered**: NATS JetStream as an event bus. Rejected: a second stateful system for no current consumer (decisions item 4).
 
 ## 5. Retention
 
-`jobs.NewWorkerClient` registers the daily purge jobs `purge_sessions` and `purge_webhook_deliveries` (`core/internal/jobs/jobs.go`, workers in `core/internal/jobs/maintenance`). Each statement deletes at most 10,000 rows (`purgeBatch` in `core/internal/store/maintenance`).
+`jobs.NewWorkerClient` registers the daily purge jobs `purge_sessions` and `purge_webhook_deliveries` (`core/internal/jobs/jobs.go`, workers in `core/internal/jobs/maintenance`). Each statement deletes or clears at most 10,000 rows (`purgeBatch` in `core/internal/store/maintenance`).
 
 | Data                                          | Growth driver               | Retention                                                                         | Mechanism                                                                                                                                                                                                                              |
 | --------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sessions`                                    | one row per login           | delete rows with `expires_at < now()`                                             | **Implemented**: periodic River job `purge_sessions` (daily, also on worker start). Index `sessions_expires_at_idx`.                                                                                                                   |
-| `webhook_deliveries`                          | one row per delivery        | keep processed rows 14 days. Keep unprocessed rows until they succeed or 30 days. | **Implemented**: periodic job `purge_webhook_deliveries` (daily, also on worker start). Ages count from `received_at`. Index `webhook_deliveries_received_at_idx` (`00003_concurrent_indexes.sql`).                                    |
+| `webhook_deliveries`                          | one row per delivery        | keep the payload of processed rows 3 days, then store an empty payload. Keep processed rows (delivery ID, event, outcome, timestamps) 14 days for redelivery dedupe. Unprocessed and failed rows keep their payload until they succeed or 30 days. | **Implemented**: periodic job `purge_webhook_deliveries` (daily, also on worker start). Ages count from `received_at`. The worker never reads the payload of a processed row. Index `webhook_deliveries_received_at_idx` (`00003_concurrent_indexes.sql`).                                    |
 | `audit_events`                                | one row per security action | keep 400 days                                                                     | **Planned**: periodic job `purge_audit_events` (weekly). **Alternative considered**: monthly partitions with `DROP PARTITION`. Defer until the table exceeds about 10 M rows.                                                          |
 | `river_job` (completed, cancelled, discarded) | every job | 24 hours for completed and cancelled jobs. 7 days for discarded jobs. | River v0.51.1 job cleaner defaults. Organization status uses durable ingestion checkpoints and publication records, not retained job history. |
 | `repositories` tombstones                     | deleted repos               | keep 30 days, then hard delete                                                    | **Planned**: part of `purge_*` maintenance.                                                                                                                                                                                            |
@@ -117,12 +119,12 @@ Not in one transaction (**Verified**, `jobs/sync` `Worker.Work`):
 
 ## 6. Tenant isolation in queries
 
-**Decision**: tenant = GitHub installation. The grant edge is `user_installations` (decisions item 9).
+**Decision**: tenant = GitHub installation. The grant edge is `session_installations`, the grants of the requesting session (decisions item 9). Row security limits it to the bound session (`store.Principal`).
 
 **Verified** (`core/internal/store/tenancy`):
 
-- `ListOrganizations` starts `FROM user_installations ui … WHERE ui.user_id = $1`. It also requires `i.deleted_at IS NULL`.
-- `AccessibleInstallation` joins `user_installations ui ON … AND ui.user_id = $1`. A missing grant returns `ErrNotFound`. The handler maps it to HTTP 404 `organization_not_found` (`httpapi/internal/access/organization.go` `ResolveOrganization`).
+- `ListOrganizations` starts `FROM session_installations ui … WHERE ui.user_id = $1`. It also requires `i.deleted_at IS NULL`.
+- `AccessibleInstallation` joins `session_installations ui ON … AND ui.user_id = $1`. A missing grant returns `ErrNotFound`. The handler maps it to HTTP 404 `organization_not_found` (`httpapi/internal/access/organization.go` `ResolveOrganization`).
 - `ListRepositories` filters by `installation_id = $1`. The handler passes only an id that `AccessibleInstallation` returned.
 - Every statement uses bind parameters (`$1`, `$2`, …). No handler builds SQL. All SQL lives in the domain packages under `core/internal/store`.
 - `ReplaceUserInstallations` deletes grants that GitHub no longer reports, in the login transaction.
@@ -130,7 +132,7 @@ Not in one transaction (**Verified**, `jobs/sync` `Worker.Work`):
 
 Rules for new code (**Decision**):
 
-1. Every org-scoped query takes an installation id that came from `AccessibleInstallation` or joins `user_installations` itself.
+1. Every org-scoped query takes an installation id that came from `AccessibleInstallation` or joins `session_installations` itself. A statement that only the API runs checks that grant itself, not only through row security.
 2. Workers act on an installation id from a job argument. Workers never act on a user request directly.
 3. Code review rejects a new store function that reads tenant data without one of the two patterns above.
 
@@ -175,7 +177,7 @@ Pool connections have a one-hour maximum lifetime, five-minute jitter, five-minu
 The API manifest sets `DB_MAX_CONNS=8`. The worker uses the config default of 15 at concurrency four.
 The worker requires at least `2 * WORKER_CONCURRENCY + 7` connections.
 Administration reserves a lock connection and a separate connection for fresh authorization. Sync jobs use their advisory-lock connection for SQL.
-PostgreSQL sets `max_connections=80`, `log_lock_waits=on`, and a five-minute `idle_in_transaction_session_timeout`. PgBouncer pools the api connections in transaction mode (ADR 0015).
+PostgreSQL sets `max_connections=80`, `log_lock_waits=on`, `log_parameter_max_length=0`, `log_parameter_max_length_on_error=0`, and a five-minute `idle_in_transaction_session_timeout`. Logged statements carry no parameter values. PgBouncer pools the api connections in transaction mode (ADR 0015).
 See `deployment-topology.md` §3 for the connection budget. These values describe repository configuration, not a live deployment check.
 
 ## 9. Job argument schema evolution

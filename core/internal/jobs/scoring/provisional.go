@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,6 +21,17 @@ type ProvisionalWorker struct {
 	river.WorkerDefaults[queue.ScoreProvisional]
 	Pool   *pgxpool.Pool
 	Scorer *scorer.Runner
+	Log    *slog.Logger
+}
+
+// ScheduleProvisional stores a bucket no earlier than the one after now and inserts its job in tx, so a finished older job cannot absorb it.
+func ScheduleProvisional(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], installationID int64, now time.Time) error {
+	bucket, ok, err := scores.ScheduleWorkerProvisionalBucket(ctx, tx, installationID, queue.ProvisionalScoreBucketEnd(now))
+	if err != nil || !ok {
+		return err
+	}
+	_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: installationID, Bucket: bucket}, nil)
+	return err
 }
 
 func (w *ProvisionalWorker) Timeout(*river.Job[queue.ScoreProvisional]) time.Duration {
@@ -72,11 +84,11 @@ func (w *ProvisionalWorker) Work(ctx context.Context, job *river.Job[queue.Score
 		return river.JobCancel(err)
 	}
 	if err != nil {
-		return fmt.Errorf("provisional score: prepare input: %w", err)
+		return scoreFailure(ctx, w.Log, id, fmt.Errorf("provisional score: prepare input: %w", err))
 	}
 	result, err := w.Scorer.Calculate(ctx, input)
 	if err != nil {
-		return fmt.Errorf("provisional score: calculate: %w", err)
+		return scoreFailure(ctx, w.Log, id, fmt.Errorf("provisional score: calculate: %w", err))
 	}
 	err = store.WithWorker(ctx, w.Pool, id, func(tx pgx.Tx) error {
 		return scores.StoreWorkerProvisionalSnapshot(ctx, tx, id, generation, asOf, result)

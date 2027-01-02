@@ -3,6 +3,7 @@ package webhooks
 import (
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
@@ -129,7 +130,12 @@ func TestRevokeGitHubUserRemovesEverySessionGrantAndExpiryStopsRefreshes(t *test
 		FROM sessions WHERE user_id = $1`, users[1]).Scan(&expired); err != nil || !expired {
 		t.Fatalf("expiry did not mark every session for re-verification: %v %v", expired, err)
 	}
-	if err := system.RevokeGitHubUser(ctx, 1); err != nil {
+	if _, err := InsertWebhookDelivery(ctx, owner, WebhookDelivery{
+		DeliveryID: "delivery-1", Event: "github_app_authorization", Payload: []byte(`{}`), ReceivedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := system.RevokeGitHubUser(ctx, "delivery-1", 1); err != nil {
 		t.Fatal(err)
 	}
 	var revokedSessions, revokedGrants, kept int

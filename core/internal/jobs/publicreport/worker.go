@@ -86,15 +86,18 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.CollectPublicRep
 		return w.abort(ctx, job, key, err)
 	}
 	targets := collectionTargets(repositories, now)
-	events, scanned, err := collectEvents(ctx, api, targets, now)
+	events, covered, err := collectEvents(ctx, api, targets, now)
 	if err != nil {
 		return w.abort(ctx, job, key, err)
 	}
 	scoreboards, err := w.score(ctx, org.Login, events, targets, now)
+	if errors.Is(err, scorer.ErrInputTooLarge) {
+		return w.cancel(ctx, key, codeCollectFailure, err)
+	}
 	if err != nil {
 		return w.abort(ctx, job, key, err)
 	}
-	overview, err := json.Marshal(buildOverview(org, len(scanned), members, capped, events))
+	overview, err := json.Marshal(buildOverview(org, covered, members, capped, events))
 	if err != nil {
 		return w.abort(ctx, job, key, err)
 	}

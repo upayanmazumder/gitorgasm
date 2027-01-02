@@ -31,7 +31,8 @@ func TestCollectSourceReopenDismissalAndEditedComments(t *testing.T) {
 			body = fmt.Sprintf(`[{"id":12,"user":{"id":1,"login":"alice"},"state":%q,"submitted_at":"2009-02-01T00:00:00Z"}]`, state)
 		case "/repos/org/repo/issues/4/timeline":
 		case "/repos/org/repo/issues/comments/51", "/repos/org/repo/pulls/comments/51":
-			body = fmt.Sprintf(`{"id":51,"user":{"id":2,"login":"bob"},"created_at":"2009-01-01T00:00:00Z","updated_at":%q,"body":"edited content"}`, updated)
+			body = fmt.Sprintf(`{"id":51,"user":{"id":2,"login":"bob"},"created_at":"2009-01-01T00:00:00Z","updated_at":%q,"body":"edited content",`+
+				`"issue_url":"https://api.github.com/repos/org/repo/issues/4","pull_request_url":"https://api.github.com/repos/org/repo/pulls/4"}`, updated)
 		default:
 			t.Errorf("scope fetched unrelated endpoint: %s", r.URL)
 			w.WriteHeader(http.StatusNotFound)

@@ -276,3 +276,61 @@ func TestPublicReportOlderThanRetentionReadsAsAbsent(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicReportRequestDoesNotReviveExpiredData(t *testing.T) {
+	h := newHarness(t)
+	h.server.Cfg.GitHubPublicToken = "token"
+	h.srv = h.server.Handler()
+	now := time.Now().UTC()
+	seed := func(key string, requested, collected time.Time, status string) {
+		h.exec(`INSERT INTO public_reports(login_key,login,account_id,status,requested_at,finished_at,data_as_of,period_start,period_end,overview,repositories,scoreboards)
+			VALUES($1,$1,8,$2,$3,$3,$4,$5,$4,'{"repository_count":1,"counts":{"commit":5},"top_contributors":[]}'::jsonb,
+			'[{"github_id":1,"name":"a","full_name":"x/a","description":null,"fork":false,"archived":false,"language":null,"stargazers":0,"pushed_at":null}]'::jsonb,
+			'{"contributors":[{"userId":11,"userLogin":"alice","score":2,"rank":1,"breakdown":{},"counts":{}}],"repositories":[],"teams":[]}'::jsonb)`,
+			key, status, requested, collected, collected.AddDate(0, 0, -30))
+	}
+	assertData := func(key string, want int) {
+		t.Helper()
+		for _, path := range []string{"overview", "scores", "repositories"} {
+			if rec := h.do("GET", "/v1/public/organizations/"+key+"/"+path, "", nil, nil); rec.Code != want {
+				t.Fatalf("%s %s = %d %s, want %d", key, path, rec.Code, rec.Body, want)
+			}
+		}
+		rec := h.do("GET", "/v1/public/organizations/"+key, "", nil, nil)
+		got := decode[struct {
+			Source   string
+			DataAsOf *time.Time `json:"data_as_of"`
+			Report   *publicReport
+		}](t, rec)
+		if hasData := got.DataAsOf != nil && got.Report != nil && got.Report.DataAsOf != nil; got.Source != "report" || hasData != (want == http.StatusOK) {
+			t.Fatalf("%s organization = %s", key, rec.Body)
+		}
+	}
+
+	// A re-request of a report whose data expired queues a build but serves nothing, even after that build fails.
+	seed("expiredorg", now.AddDate(0, 0, -31), now.AddDate(0, 0, -31), "ready")
+	if rec := h.do("POST", "/v1/public/organizations/expiredorg/report", "", nil, map[string]string{"Origin": appOrigin}); rec.Code != http.StatusAccepted {
+		t.Fatalf("re-request = %d %s", rec.Code, rec.Body)
+	}
+	var cleared bool
+	if err := h.pool.QueryRow(t.Context(), `SELECT overview IS NULL AND repositories IS NULL AND scoreboards IS NULL
+		FROM public_reports WHERE login_key = 'expiredorg'`).Scan(&cleared); err != nil {
+		t.Fatal(err)
+	}
+	if !cleared {
+		t.Fatal("re-request kept the expired report data")
+	}
+	assertData("expiredorg", http.StatusNotFound)
+	h.exec(`UPDATE public_reports SET status='failed', error_code='collection_failed', finished_at=now() WHERE login_key='expiredorg'`)
+	assertData("expiredorg", http.StatusNotFound)
+	h.exec(`UPDATE public_reports SET status='ready', error_code=NULL, finished_at=now(), data_as_of=now(), period_start=now() - interval '30 days', period_end=now(),
+		overview='{"repository_count":1,"counts":{},"top_contributors":[]}'::jsonb, repositories='[]'::jsonb,
+		scoreboards='{"contributors":[],"repositories":[],"teams":[]}'::jsonb WHERE login_key='expiredorg'`)
+	assertData("expiredorg", http.StatusOK)
+
+	// Data that expired after a recent request is hidden too; a recent result survives a failed refresh.
+	seed("lateorg", now.AddDate(0, 0, -1), now.AddDate(0, 0, -31), "failed")
+	assertData("lateorg", http.StatusNotFound)
+	seed("recentorg", now.AddDate(0, 0, -1), now.AddDate(0, 0, -2), "failed")
+	assertData("recentorg", http.StatusOK)
+}

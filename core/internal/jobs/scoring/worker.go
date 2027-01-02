@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,8 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
 )
@@ -23,6 +26,7 @@ type Worker struct {
 	river.WorkerDefaults[queue.ScoreOrganization]
 	Pool   *pgxpool.Pool
 	Scorer *scorer.Runner
+	Log    *slog.Logger
 }
 
 const scoreJobStatementTimeout = 5 * time.Minute
@@ -30,7 +34,23 @@ const scoreJobStatementTimeout = 5 * time.Minute
 var (
 	errAlreadyScored    = errors.New("generation already scored or not eligible for this job")
 	errProvisionalInput = errors.New("scoring input is currently provisional")
+	errRulesUnscorable  = errors.New("active scoring rules cannot be scored")
 )
+
+func scoreFailure(ctx context.Context, log *slog.Logger, id int64, err error) error {
+	switch {
+	case errors.Is(err, scorer.ErrInputTooLarge):
+		return river.JobCancel(err)
+	case errors.Is(err, scorer.ErrInvalidQuery):
+		if log == nil {
+			log = slog.Default()
+		}
+		log.WarnContext(ctx, "scoring stopped: the active scoring rules cannot be scored", "installation_id", id)
+		return river.JobCancel(errRulesUnscorable)
+	default:
+		return err
+	}
+}
 
 func (w *Worker) Timeout(*river.Job[queue.ScoreOrganization]) time.Duration {
 	return queue.ScoringTimeout
@@ -43,6 +63,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 	var input *scorer.Input
 	var login string
 	var query json.RawMessage
+	var window contributions.ScoreInputWindow
 	defer func() {
 		if input != nil {
 			_ = input.Close()
@@ -66,11 +87,11 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 			return errAlreadyScored
 		}
 		dataAsOf = *state.DataAsOf
-		login, query, err = defaultQuery(ctx, tx, id, dataAsOf)
+		login, query, window, err = defaultQuery(ctx, tx, id, dataAsOf)
 		if err != nil {
 			return err
 		}
-		input, err = w.Scorer.PrepareWorkerInput(ctx, tx, id, login, query)
+		input, err = w.Scorer.PrepareWorkerInput(ctx, tx, id, login, query, window)
 		return err
 	})
 	if errors.Is(err, errAlreadyScored) {
@@ -86,18 +107,18 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		return w.ensureCurrent(ctx, id)
 	}
 	if err != nil {
-		return err
+		return scoreFailure(ctx, w.Log, id, err)
 	}
 	result, err = w.Scorer.Calculate(ctx, input)
 	if err != nil {
-		return err
+		return scoreFailure(ctx, w.Log, id, err)
 	}
-	public, err := w.publicBoard(ctx, id, generation, login, query)
+	public, err := w.publicBoard(ctx, id, generation, dataAsOf, login, query, window)
 	if errors.Is(err, scores.ErrStaleGeneration) {
 		return w.ensureCurrent(ctx, id)
 	}
 	if err != nil {
-		return err
+		return scoreFailure(ctx, w.Log, id, err)
 	}
 	// A scored generation always has a public snapshot: it is stored first, and only
 	// the default snapshot marks the generation scored.
@@ -109,7 +130,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 		if err != nil {
 			return err
 		}
-		if err := scores.StoreWorkerSnapshot(ctx, tx, id, generation, "default", result, true); err != nil {
+		if err := scores.StoreWorkerSnapshot(ctx, tx, id, generation, dataAsOf, result); err != nil {
 			return err
 		}
 		if unchanged {
@@ -129,22 +150,24 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.ScoreOrganizatio
 }
 
 func prepareDefaultInput(ctx context.Context, tx pgx.Tx, runner *scorer.Runner, id int64, asOf time.Time) (*scorer.Input, error) {
-	login, query, err := defaultQuery(ctx, tx, id, asOf)
+	login, query, window, err := defaultQuery(ctx, tx, id, asOf)
 	if err != nil {
 		return nil, err
 	}
-	return runner.PrepareWorkerInput(ctx, tx, id, login, query)
+	return runner.PrepareWorkerInput(ctx, tx, id, login, query, window)
 }
 
-func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (string, json.RawMessage, error) {
+func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (string, json.RawMessage, contributions.ScoreInputWindow, error) {
 	login, err := tenancy.WorkerInstallationLogin(ctx, tx, id)
 	if err != nil {
-		return "", nil, err
+		return "", nil, contributions.ScoreInputWindow{}, err
 	}
 	rules, err := scores.WorkerActiveRules(ctx, tx, id)
 	if err != nil {
-		return "", nil, err
+		return "", nil, contributions.ScoreInputWindow{}, err
 	}
+	end := asOf.UTC()
+	start := end.AddDate(0, 0, -30)
 	type period struct {
 		Kind   string `json:"kind"`
 		Preset string `json:"preset"`
@@ -153,17 +176,18 @@ func defaultQuery(ctx context.Context, tx pgx.Tx, id int64, asOf time.Time) (str
 	query, err := json.Marshal(struct {
 		Period period          `json:"period"`
 		Rules  json.RawMessage `json:"rules,omitempty"`
-	}{period{Kind: "preset", Preset: "last30_days", AsOf: asOf.UTC().Format(time.RFC3339Nano)}, rules})
+	}{period{Kind: "preset", Preset: "last30_days", AsOf: end.Format(time.RFC3339Nano)}, rules})
 	if err != nil {
-		return "", nil, err
+		return "", nil, contributions.ScoreInputWindow{}, err
 	}
-	return login, query, nil
+	return login, query, contributions.NewScoreInputWindow(&start, &end), nil
 }
 
-// publicBoard scores the same query over public repositories only. It runs after
-// the default calculation because the worker scorer has one slot.
-func (w *Worker) publicBoard(ctx context.Context, id, generation int64, login string, query json.RawMessage) (json.RawMessage, error) {
+// publicBoard scores the same query over public repositories only and carries the
+// public activity read in its input transaction.
+func (w *Worker) publicBoard(ctx context.Context, id, generation int64, asOf time.Time, login string, query json.RawMessage, window contributions.ScoreInputWindow) (json.RawMessage, error) {
 	var input *scorer.Input
+	var activity analytics.PublicActivity
 	defer func() {
 		if input != nil {
 			_ = input.Close()
@@ -177,13 +201,21 @@ func (w *Worker) publicBoard(ctx context.Context, id, generation int64, login st
 		if state.Generation != generation {
 			return scores.ErrStaleGeneration
 		}
-		input, err = w.Scorer.PrepareWorkerPublicInput(ctx, tx, id, login, query)
+		from, to := analytics.PublicActivityWindow(asOf)
+		if activity, err = analytics.ReadPublicActivity(ctx, tx, id, from, to); err != nil {
+			return err
+		}
+		input, err = w.Scorer.PrepareWorkerPublicInput(ctx, tx, id, login, query, window)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return w.Scorer.Calculate(ctx, input)
+	board, err := w.Scorer.Calculate(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	return scores.WithPublicActivity(board, activity)
 }
 
 func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {
@@ -203,12 +235,7 @@ func (w *Worker) ensureCurrent(ctx context.Context, id int64) error {
 			return nil
 		}
 		if state.InputProvisional {
-			bucket := queue.ProvisionalScoreBucketEnd(time.Now().UTC())
-			if state.ProvisionalBucket != nil {
-				bucket = *state.ProvisionalBucket
-			}
-			_, err = client.InsertTx(ctx, tx, queue.ScoreProvisional{InstallationID: id, Bucket: bucket}, nil)
-			return err
+			return ScheduleProvisional(ctx, tx, client, id, time.Now())
 		}
 		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: state.Generation}, nil)
 		return err

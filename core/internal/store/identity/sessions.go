@@ -83,6 +83,10 @@ var ErrSessionGone = errors.New("session ended before grant publication")
 // grants after this verification started, so its older result is not published.
 var ErrGrantsSuperseded = errors.New("session grants changed during verification")
 
+// ErrAuthorizationRevoked reports that GitHub revoked the user's authorization after the grants
+// were read, so the read is not published.
+var ErrAuthorizationRevoked = errors.New("authorization revoked after the grants were read")
+
 // lockSessionGrants locks one live session and checks that no other verification or expiry
 // changed its grants since expected was read.
 func lockSessionGrants(ctx context.Context, q store.DBTX, p store.Principal, expected int64) error {
@@ -99,12 +103,29 @@ func lockSessionGrants(ctx context.Context, q store.DBTX, p store.Principal, exp
 	return nil
 }
 
-// publishSessionGrants replaces the grants of one session and marks them verified.
-func publishSessionGrants(ctx context.Context, q store.DBTX, userID int64, idHash []byte, installationIDs []int64) error {
+// checkRevocation refuses grants read at readAt when a revocation at or after that time exists.
+func checkRevocation(revokedAt *time.Time, readAt time.Time) error {
+	if revokedAt != nil && !readAt.After(*revokedAt) {
+		return ErrAuthorizationRevoked
+	}
+	return nil
+}
+
+// publishSessionGrants replaces the grants of one session and marks them verified at readAt.
+func publishSessionGrants(ctx context.Context, q store.DBTX, userID int64, idHash []byte, installationIDs []int64, readAt time.Time) error {
 	if err := queries.ReplaceSessionInstallations(ctx, q, identitydb.ReplaceSessionInstallationsParams{
 		IDHash: idHash, UserID: userID, InstallationIds: installationIDs,
 	}); err != nil {
 		return err
 	}
-	return queries.MarkGrantsVerified(ctx, q, identitydb.MarkGrantsVerifiedParams{IDHash: idHash, UserID: userID})
+	n, err := queries.MarkGrantsVerified(ctx, q, identitydb.MarkGrantsVerifiedParams{IDHash: idHash, UserID: userID, ReadAt: readAt})
+	if err == nil && n == 0 {
+		return ErrSessionGone
+	}
+	return err
+}
+
+// deleteUserSession retires one session only when it belongs to userID.
+func deleteUserSession(ctx context.Context, q store.DBTX, idHash []byte, userID int64) error {
+	return queries.DeleteUserSession(ctx, q, identitydb.DeleteUserSessionParams{IDHash: idHash, UserID: userID})
 }

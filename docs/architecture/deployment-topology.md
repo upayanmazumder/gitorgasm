@@ -100,7 +100,7 @@ Fit (**Verified** inputs, arithmetic here):
 
 - Free requests before Gitorgasm: 1120m CPU, 1508Mi memory.
 - After Gitorgasm: 910m CPU and 852Mi memory free (about 89% memory requested).
-- During an api rollout, the surge pod adds 192Mi for a short time. The worker does not surge (`maxSurge: 0`, `maxUnavailable: 1`).
+- During an api rollout, the surge pod adds 192Mi for a short time. The worker does not surge (`Recreate`).
 - If all five KEDA scale-to-zero apps wake, free memory requests fall to about 212Mi (**Assumption** from `cluster-audit.md` §2: 128Mi each).
 
 **Decision**: memory is the binding constraint. Do not add replicas, Redis, or NATS. Reclaim memory from other apps first if requests stay above 85% (`cluster-audit.md` §8 Proposal).
@@ -117,11 +117,11 @@ Once `API_DATABASE_URL` points at `pgbouncer:6432`, api runtime connections shar
 | api surge pod with migration, api through PgBouncer  | `20 + 2 * 2 + (15 + 2) + 2`   | 43                 |
 | PostgreSQL limit                                     | `max_connections`             | 80                 |
 
-The worst case leaves at least 37 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`.
+The worst case leaves at least 37 PostgreSQL slots for backups and operators; do not add replicas or increase either pool without revisiting this budget. PostgreSQL enables `log_lock_waits` and a five-minute `idle_in_transaction_session_timeout`, and writes no statement parameter values to its log (`log_parameter_max_length=0` and `log_parameter_max_length_on_error=0`). `core/internal/deploycheck` pins the memory and pool settings to the 512Mi limit.
 
 ## 4. Argo CD and change path
 
-The Argo CD Application `gitorgasm` is registered in `upayanmazumder/cluster` (`k8s/argocd/applications/apps/gitorgasm.yaml`). Its source is this repository, `targetRevision: main`, path `deploy/argocd`. Sync is automatic with prune and selfHeal. `deploy/argocd/kustomization.yaml` uses `../kustomize/overlays/production` and a ksops generator for `secrets.sops.yaml`.
+The Argo CD Application `gitorgasm` is registered in `upayanmazumder/cluster` (`k8s/argocd/applications/apps/gitorgasm.yaml`). Its source is this repository, `targetRevision: main`, path `deploy/argocd`. Sync is automatic with prune and selfHeal. The hashed ConfigMaps from `configMapGenerator` carry the annotation `argocd.argoproj.io/sync-options: PruneLast=true`, so a replaced ConfigMap is pruned only after the new pods are healthy. `deploy/argocd/kustomization.yaml` uses `../kustomize/overlays/production` and a ksops generator for `secrets.sops.yaml`.
 
 The AppProject `gitorgasm` allows only this repository as a source and only namespace `gitorgasm` as a destination. Cluster-scoped kinds are limited to Namespace and PersistentVolume.
 
@@ -166,10 +166,10 @@ The cluster needs pull access to GHCR. If package visibility changes to private,
 
 **Verified** (`deploy/kustomize/README.md`, `base/api.yaml`, `base/postgres.yaml`): `deploy/argocd/secrets.sops.yaml` holds two Secrets, encrypted with SOPS and age to the two cluster recipients (root `.sops.yaml`). Only the Argo CD repo-server decrypts them.
 
-| Secret               | Keys                                                                                                                                                                          | Used by                                                                                              |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `gitorgasm-core`     | owner `DATABASE_URL` for migration; required release additions `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`; token key/keyring and GitHub App credentials | API/worker map their runtime DSN to `DATABASE_URL`; narrow system stores use the separate system DSN |
-| `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                           | postgres                                                                                             |
+| Secret               | Keys                                                                                                                                                                          | Used by                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitorgasm-core`     | owner `DATABASE_URL` for migration; required release additions `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `SYSTEM_DATABASE_URL`; token key/keyring and GitHub App credentials | Each container references only the keys it reads ([table](../../deploy/kustomize/README.md#secrets)); API/worker map their runtime DSN to `DATABASE_URL` |
+| `gitorgasm-postgres` | `POSTGRES_PASSWORD`                                                                                                                                                           | postgres                                                                                                                                                 |
 
 Non-secret values are generated from `base/config.env` and merged from `overlays/production/config.env` into the hashed ConfigMap `gitorgasm-core`.
 
@@ -181,9 +181,17 @@ prerequisite, not a claim of live provisioning. Follow the reviewed
 only SOPS-encrypted values. Startup rejects owner/bypass/superuser runtime roles;
 never work around missing credentials by reusing the migration DSN.
 The API/worker source manifests add a UID/GID-65532 private `/tmp` emptyDir
-(1 GiB) for mode-0600 coherent scoring input, removed after execution. Root filesystems
+(1 GiB) for mode-0600 coherent scoring input. The worker and API unlink each input
+as soon as it is created and pass its open descriptor to the scorer. Root filesystems
 remain read-only. These manifest changes require a pull request and were not
 applied to a live cluster.
+
+The 320 MiB worker budgets 64 MiB for Go's soft runtime target and 12 MiB
+of additional headroom. Its shared scorer runs one calculation at a time.
+Per calculation, the budget reserves 4 MiB plus nine times the input size
+for the Rust child and one input size for file cache, yielding a 24 MiB cap.
+Go derives the cap from the container limit and its runtime target and passes
+it to Rust. Oversized scoring jobs and public reports are canceled, not retried.
 
 ## 8. Migration coordination
 
@@ -193,14 +201,14 @@ applied to a live cluster.
 
 **Alternative considered**: an Argo CD `PreSync` hook Job. Rejected for now. The hook runs on every sync, also when only the worker changes, and failed hook Jobs need manual cleanup. Revisit if migrations become long-running.
 
-**Worker ordering**: a new worker pod starts only after its own `migrate` initContainer succeeds, so it never runs ahead of the schema it needs. The worker rollout uses `maxUnavailable: 1` and `maxSurge: 0`, so while the new worker pod waits for the migration lock or stays in `Init:Error` after a failed migration, no worker runs and jobs wait in the queue. Rule for all schema changes: expand → deploy → contract. A migration must stay compatible with the previous binary for one release, because the previous worker and api keep running against the new schema until they are replaced.
+**Worker ordering**: a new worker pod starts only after its own `migrate` initContainer succeeds, so it never runs ahead of the schema it needs. The worker rollout uses `Recreate`, so the new worker pod is created only after the old pod has terminated, and while it waits for the migration lock or stays in `Init:Error` after a failed migration, no worker runs and jobs wait in the queue. Rule for all schema changes: expand → deploy → contract. A migration must stay compatible with the previous binary for one release, because the previous worker and api keep running against the new schema until they are replaced.
 
 ## 9. Rollout and rollback
 
-- `api` (**Verified**): `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`, `revisionHistoryLimit: 5`. The startup and readiness probes gate traffic. `terminationGracePeriodSeconds: 35`, including a 5 s `preStop` drain.
-- `worker` (**Verified**): `RollingUpdate`, `maxSurge: 0`, `maxUnavailable: 1`, so the old pod stops before the new one starts and two workers never run at once. `terminationGracePeriodSeconds: 40`.
+- `api` (**Verified**): `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`, `revisionHistoryLimit: 5`. The startup and readiness probes gate traffic. `terminationGracePeriodSeconds: 40`: a 5 s `preStop` drain, `SHUTDOWN_TIMEOUT` (25 s), a separate 5 s trace flush and 5 s margin.
+- `worker` (**Verified**): `Recreate`, so the new pod is created only after the old one has terminated and two workers never run at once. A rolling update with `maxSurge: 0` would not ensure this, because Kubernetes does not count a terminating pod, which can still run jobs for its grace period. `terminationGracePeriodSeconds: 40`, so a rollout pauses jobs for up to that long plus the new pod's start.
 - `postgres` (**Verified**): `terminationGracePeriodSeconds: 60` for a clean shutdown.
-- Graceful shutdown (**Verified** `main.go` `serve`): on SIGTERM the process stops HTTP servers, then stops River (`client.Stop`) and flushes traces within `SHUTDOWN_TIMEOUT` (`25s` in the ConfigMap). Both grace periods are longer than 25 s.
+- Graceful shutdown (**Verified** `main.go` `serve`): on SIGTERM the process stops HTTP servers, then stops River (`client.Stop`) within `SHUTDOWN_TIMEOUT` (`25s` in the ConfigMap). The api then flushes traces in its own 5 s after that deadline. Both grace periods are longer than 25 s.
 - Rollback: revert the commit on `main`. For an image, revert the code commit so that CI pushes a new `latest`. Because of expand/contract, the previous binary must work on the new schema. Never roll back with a down migration in production.
 
 ## 10. Autoscaling

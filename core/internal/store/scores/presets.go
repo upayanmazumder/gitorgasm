@@ -83,8 +83,8 @@ func lockPresets(ctx context.Context, tx pgx.Tx, installationID, userID int64) e
 }
 
 // changedRulesGeneration never scores before the first contribution publication.
-func changedRulesGeneration(ctx context.Context, tx pgx.Tx, installationID int64, before json.RawMessage) (int64, error) {
-	generation, err := queries.BumpChangedRulesGeneration(ctx, tx, scoresdb.BumpChangedRulesGenerationParams{InstallationID: installationID, Before: before})
+func changedRulesGeneration(ctx context.Context, tx pgx.Tx, installationID, userID int64, before json.RawMessage) (int64, error) {
+	generation, err := queries.BumpChangedRulesGeneration(ctx, tx, scoresdb.BumpChangedRulesGenerationParams{InstallationID: installationID, UserID: userID, Before: before})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
@@ -118,7 +118,7 @@ func UpsertScoringPreset(ctx context.Context, tx pgx.Tx, installationID, userID 
 		return preset, 0, err
 	}
 	preset = ScoringPreset(saved)
-	generation, err := changedRulesGeneration(ctx, tx, installationID, before)
+	generation, err := changedRulesGeneration(ctx, tx, installationID, userID, before)
 	return preset, generation, err
 }
 
@@ -166,6 +166,6 @@ func ActivateScoringPreset(ctx context.Context, tx pgx.Tx, installationID, userI
 		return preset, 0, err
 	}
 	preset.IsActive = true
-	generation, err := changedRulesGeneration(ctx, tx, installationID, before)
+	generation, err := changedRulesGeneration(ctx, tx, installationID, userID, before)
 	return preset, generation, err
 }

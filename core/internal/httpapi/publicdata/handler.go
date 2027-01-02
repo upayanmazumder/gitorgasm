@@ -28,8 +28,9 @@ const (
 	sourceNone         = "none"
 )
 
-// reportRetention is how long a requested public report stays servable. An older report reads as
-// absent, so an organization that uninstalled never falls back to stale pre-install numbers.
+// reportRetention is how long a report row stays visible after its last request, and how long the data of a
+// successful run stays servable after it was collected. Older data reads as absent, so an organization that
+// uninstalled never falls back to stale pre-install numbers, and a new request cannot revive it.
 const reportRetention = 30 * 24 * time.Hour
 
 const (
@@ -116,10 +117,24 @@ func (h *Handler) lookup(ctx context.Context, login string) (subject, error) {
 	if err != nil {
 		return subject{}, err
 	}
-	if time.Since(report.RequestedAt) > reportRetention {
+	shown := h.visible(report)
+	if shown == nil {
 		return subject{Source: sourceNone, Login: login}, nil
 	}
-	return subject{Source: sourceReport, Login: report.Login, Report: &report}, nil
+	return subject{Source: sourceReport, Login: shown.Login, Report: shown}, nil
+}
+
+// visible is the report as the public routes show it: nil once its last request is past retention, and
+// without its data once that data is past retention, whatever later requests or failed runs did to the row.
+func (h *Handler) visible(report publicreports.Report) *publicreports.Report {
+	now := h.Now()
+	if now.Sub(report.RequestedAt) > reportRetention {
+		return nil
+	}
+	if report.DataAsOf != nil && now.Sub(*report.DataAsOf) > reportRetention {
+		report.DataAsOf, report.PeriodStart, report.PeriodEnd, report.Overview = nil, nil, nil, nil
+	}
+	return &report
 }
 
 func (h *Handler) notFound(w http.ResponseWriter, r *http.Request) {
@@ -139,6 +154,10 @@ func (h *Handler) readReport(ctx context.Context, loginKey string, fn func(pgx.T
 		if err != nil {
 			return err
 		}
-		return fn(tx, report)
+		shown := h.visible(report)
+		if shown == nil {
+			return store.ErrNotFound
+		}
+		return fn(tx, *shown)
 	})
 }

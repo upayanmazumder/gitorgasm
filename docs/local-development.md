@@ -134,8 +134,8 @@ library migrations require a reviewed policy/test update, not a wildcard truncat
 The following `public` tables are emptied in one explicit `TRUNCATE ... RESTART
 IDENTITY RESTRICT` inside a PostgreSQL transaction:
 
-- Identity/access: `users`, `sessions`, `accounts`, `installations`,
-  `user_installations`.
+- Identity/access: `users`, `sessions`, `session_installations`,
+  `github_user_revocations`, `accounts`, `installations`, `user_installations`.
 - GitHub mirrors/inbox/audit: `repositories`, `sync_state`,
   `webhook_deliveries`, `audit_events` (including the development audit trail).
 - People directory: `teams`, `organization_members`, `team_memberships`,

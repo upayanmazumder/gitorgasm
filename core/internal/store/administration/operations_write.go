@@ -68,14 +68,18 @@ func InsertOperation(ctx context.Context, tx pgx.Tx, in NewOperation) (Operation
 			return Operation{}, false, err
 		}
 		for position, target := range in.Targets {
-			if err := queries.InsertTarget(ctx, tx, administrationdb.InsertTargetParams{
-				OperationID: id, Position: int32(position), TargetKind: target.Kind, TargetRef: &target.Ref, Login: target.Login,
-			}); err != nil {
+			n, err := queries.InsertTarget(ctx, tx, administrationdb.InsertTargetParams{
+				OperationID: id, ActorUserID: in.ActorUserID, Position: int32(position), TargetKind: target.Kind, TargetRef: &target.Ref, Login: target.Login,
+			})
+			if err != nil {
 				return Operation{}, false, err
+			}
+			if n == 0 {
+				return Operation{}, false, store.ErrNotFound
 			}
 		}
 	}
-	op, err := readOperation(ctx, tx, id, in.ActorUserID, in.InstallationID)
+	op, err := readSessionOperation(ctx, tx, id, in.ActorUserID, in.InstallationID)
 	return op, created, err
 }
 
@@ -96,8 +100,8 @@ func checkOutstanding(ctx context.Context, q store.DBTX, actorUserID, installati
 }
 
 // SetJobID is called after InsertTx and before the submission transaction commits.
-func SetJobID(ctx context.Context, q store.DBTX, id string, jobID int64) error {
-	n, err := queries.SetJobID(ctx, q, administrationdb.SetJobIDParams{ID: id, JobID: jobID})
+func SetJobID(ctx context.Context, q store.DBTX, id string, actorUserID, jobID int64) error {
+	n, err := queries.SetJobID(ctx, q, administrationdb.SetJobIDParams{ID: id, ActorUserID: actorUserID, JobID: jobID})
 	if err != nil {
 		return err
 	}

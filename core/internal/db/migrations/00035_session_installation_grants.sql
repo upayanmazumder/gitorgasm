@@ -6,19 +6,34 @@
 -- user-wide check until a later release removes it. River tables follow app migrations on a
 -- fresh database, so the capacity helper's body is checked on first use.
 SET LOCAL check_function_bodies = false;
+-- grants_read_at is the database time just before GitHub was asked for the grants that the
+-- session holds. NULL means a session of the previous release.
 ALTER TABLE sessions
     ADD COLUMN session_grants_verified_at TIMESTAMPTZ,
-    ADD COLUMN grants_generation BIGINT NOT NULL DEFAULT 0;
+    ADD COLUMN grants_read_at TIMESTAMPTZ,
+    ADD COLUMN grants_generation BIGINT NOT NULL DEFAULT 0,
+    ADD CONSTRAINT sessions_id_hash_user_id_key UNIQUE (id_hash, user_id);
 
+-- A grant row always names the user of its own session.
 CREATE TABLE session_installations (
-    session_id_hash BYTEA NOT NULL REFERENCES sessions(id_hash) ON DELETE CASCADE,
+    session_id_hash BYTEA NOT NULL,
     user_id         BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     installation_id BIGINT NOT NULL REFERENCES installations(github_id) ON DELETE CASCADE,
     verified_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (session_id_hash, installation_id)
+    PRIMARY KEY (session_id_hash, installation_id),
+    FOREIGN KEY (session_id_hash, user_id) REFERENCES sessions(id_hash, user_id) ON DELETE CASCADE
 );
 CREATE INDEX session_installations_installation_idx ON session_installations (installation_id);
-CREATE INDEX session_installations_user_idx ON session_installations (user_id);
+CREATE INDEX session_installations_user_idx ON session_installations (user_id, installation_id);
+
+-- The last GitHub authorization revocation per GitHub user, kept also before a user row exists.
+-- Sign-in and grant refresh lock this row first and refuse grants read at or before revoked_at.
+-- NULL marks a user with no recorded revocation. No policy: only the system role reads it.
+CREATE TABLE github_user_revocations (
+    github_id  BIGINT PRIMARY KEY,
+    revoked_at TIMESTAMPTZ
+);
+ALTER TABLE github_user_revocations ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE session_installations ENABLE ROW LEVEL SECURITY;
 CREATE POLICY session_scope ON session_installations TO gitorgasm_api, gitorgasm_worker
@@ -197,5 +212,7 @@ AS $function$
 $function$;
 -- +goose StatementEnd
 
+DROP TABLE github_user_revocations;
 DROP TABLE session_installations;
-ALTER TABLE sessions DROP COLUMN grants_generation, DROP COLUMN session_grants_verified_at;
+ALTER TABLE sessions DROP CONSTRAINT sessions_id_hash_user_id_key,
+    DROP COLUMN grants_generation, DROP COLUMN grants_read_at, DROP COLUMN session_grants_verified_at;

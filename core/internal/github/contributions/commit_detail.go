@@ -2,7 +2,6 @@ package contributions
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"time"
 
@@ -36,14 +35,14 @@ func (p *contributionPass) collectCommitDetail(ctx context.Context, commit model
 				return false, err
 			}
 			if response.SHA != commit.SHA || response.Stats == nil || response.Stats.Additions == nil || response.Stats.Deletions == nil {
-				return false, fmt.Errorf("github commits: missing immutable statistics")
+				return false, invalidf("github commits: missing immutable statistics")
 			}
 			detail = models.ContributionCommitDetail{SHA: commit.SHA, Additions: *response.Stats.Additions, Deletions: *response.Stats.Deletions}
 		}
 		details = []models.ContributionCommitDetail{detail}
 	}
 	if !validCommitDetail(commit.SHA, &detail) {
-		return false, fmt.Errorf("github commits: invalid immutable statistics")
+		return false, invalidf("github commits: invalid immutable statistics")
 	}
 	p.cache[commit.SHA] = detail
 	if answered && (fact.Merged || fact.Complete) {

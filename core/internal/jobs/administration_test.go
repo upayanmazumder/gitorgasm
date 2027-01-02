@@ -683,6 +683,24 @@ func TestAdministrationDurableCancellationBetweenTargets(t *testing.T) {
 	f.user("second", 21, "User")
 	a := newAdminFixture(t, f)
 	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
+	// As in production, a live River job backs the running operation, so cancellation reaches the worker.
+	err := store.WithInstallation(t.Context(), a.pool, a.principal(), instID, func(tx pgx.Tx) error {
+		client, err := queue.NewInsertClient(a.pool)
+		if err != nil {
+			return err
+		}
+		job, err := client.InsertTx(t.Context(), tx, queue.AdministerOrganization{OperationID: id, InstallationID: instID}, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(t.Context(), `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() WHERE id = $1`, job.Job.ID); err != nil {
+			return err
+		}
+		return adminstore.SetJobID(t.Context(), tx, id, a.userID, job.Job.ID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.onWrite = func(string) {
 		err := pgx.BeginFunc(t.Context(), a.pool, func(tx pgx.Tx) error {
 			_, err := adminstore.CancelOperation(t.Context(), tx, a.userID, instID, id, "cancel-fixture")
@@ -762,9 +780,36 @@ func TestAdministrationConfirmedPlanRechecksChangedMembershipAndIdempotency(t *t
 	}
 }
 
+// A write-time 404 names the resource the operation changes, and a 422 alone is not a name conflict.
+func TestAdministrationWriteErrorsNameTheChangedResource(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, body, result string
+		status                  int
+	}{
+		{"team update gone", "team", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"privacy":"secret"}}`, "core=failed:team_not_found", http.StatusNotFound},
+		{"team delete gone", "team", `{"kind":"team_delete","mode":"execute","targets":[{"kind":"team","slug":"core"}]}`, "core=failed:team_not_found", http.StatusNotFound},
+		{"invitation gone", "82", `{"kind":"invitation_cancellation","mode":"execute","targets":[{"kind":"invitation","id":82}]}`, "82=failed:invitation_absent", http.StatusNotFound},
+		{"team create invalid", "team", `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"New People","privacy":"secret"}}`, "New People=failed:github_invalid", http.StatusUnprocessableEntity},
+		{"team update conflict", "team", `{"kind":"team_update","mode":"execute","targets":[{"kind":"team","slug":"core"}],"payload":{"privacy":"secret"}}`, "core=failed:team_conflict", http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOrgGitHub()
+			f.writeStatus[tc.key] = tc.status
+			f.invitations[1] = []models.OrganizationInvitation{{ID: 82}}
+			a := newAdminFixture(t, f)
+			id := a.submit(t, tc.body)
+			a.run(t.Context(), t, id)
+			assertAdminResults(t, a, id, "completed", tc.result)
+			if writes, _ := f.recorded(); len(writes) != 1 {
+				t.Fatalf("writes = %v, want one", writes)
+			}
+		})
+	}
+}
+
 func TestAdministrationTeamWriteConflictDoesNotChooseExistingResource(t *testing.T) {
 	f := newOrgGitHub()
-	f.writeStatus["team"] = http.StatusUnprocessableEntity
+	f.writeStatus["team"] = http.StatusConflict
 	a := newAdminFixture(t, f)
 	id := a.submit(t, `{"kind":"team_create","mode":"execute","targets":[],"payload":{"name":"New People","privacy":"secret"}}`)
 	a.run(t.Context(), t, id)

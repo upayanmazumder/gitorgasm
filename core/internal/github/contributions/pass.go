@@ -3,7 +3,6 @@ package contributions
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -24,6 +23,9 @@ type nestedState struct {
 	Merged         bool                             `json:"merged,omitempty"`
 	RefreshCommits bool                             `json:"refresh_commits,omitempty"`
 	CommitRefresh  bool                             `json:"commit_refresh,omitempty"`
+	// IssueInventory marks the issue phase's complete listing; UnseenIssues are the stored issues it has not listed yet.
+	IssueInventory bool    `json:"issue_inventory,omitempty"`
+	UnseenIssues   []int64 `json:"unseen_issues,omitempty"`
 }
 
 // Parent snapshots prevent page movement or deletion from stranding a nested cursor.
@@ -56,7 +58,7 @@ func (p *contributionPass) add(batch *[]models.Contribution, since time.Time, ki
 		return nil
 	}
 	if user.ID <= 0 || user.Login == "" || source == "" {
-		return fmt.Errorf("github contributions: invalid %s identity", kind)
+		return invalidf("github contributions: invalid %s identity", kind)
 	}
 	metadata.IsBot = models.IsBotAccount(user.Type, user.Login)
 	*batch = append(*batch, models.Contribution{
@@ -93,7 +95,11 @@ func sinceParam(at time.Time) string {
 	return at.UTC().Truncate(time.Second).Add(-time.Second).Format(time.RFC3339)
 }
 
+// hasStatus matches one answer of one operation; an answer whose budget could not be recorded stays a budget failure.
 func hasStatus(err error, status int, operation string) bool {
+	if _, ok := errors.AsType[*github.BudgetError](err); ok {
+		return false
+	}
 	var apiErr *github.APIError
 	return errors.As(err, &apiErr) && apiErr.Status == status && apiErr.Operation == operation
 }
@@ -111,7 +117,7 @@ func resumeIndex[T any](items []T, cursor models.ContributionCursor, id func(T) 
 			return i, nil
 		}
 	}
-	return 0, fmt.Errorf("github contributions: checkpointed parent item is no longer on its page")
+	return 0, checkpointf("github contributions: checkpointed parent item is no longer on its page")
 }
 
 func number(v int64) string { return strconv.FormatInt(v, 10) }

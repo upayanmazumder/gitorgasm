@@ -59,7 +59,7 @@ func (f directoryFixture) start(t *testing.T) people.Run {
 	var run people.Run
 	err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
 		var err error
-		run, err = people.StartRun(t.Context(), tx, 11, directoryTime)
+		run, err = people.StartRun(t.Context(), tx, 11, directoryTime, 0)
 		return err
 	})
 	if err != nil {
@@ -403,7 +403,7 @@ func TestWorkerDirectoryRejectsMissingAndForeignContext(t *testing.T) {
 				t.Fatalf("unbound directory identity = %v", err)
 			}
 			if err := scoped(func(tx pgx.Tx) error {
-				_, err := people.StartRun(ctx, tx, 11, directoryTime)
+				_, err := people.StartRun(ctx, tx, 11, directoryTime, 0)
 				return err
 			}); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("unbound directory start = %v", err)
