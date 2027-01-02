@@ -54,6 +54,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - A contributor's analytics page loads faster in large organizations, because its totals and last
   activity read only that contributor's events.
 - The default 30-day score boards read recent activity instead of the organization's full history.
+- Score board pages in rank order load faster in large organizations, because each page reads
+  only its own rows instead of sorting the whole board.
 
 ### Fixed
 
@@ -64,6 +66,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - The period shown with an organization's score board now matches the activity it counts. Before,
   it could show the dates of newer activity that was not scored yet.
 - Score periods with a leap-second bound show the next whole second, matching the activity counted.
+- Team ranks count only the teams you can see, on the score board, its pages and the CSV export.
+  Teams with equal scores still share a rank.
 - Score boards pick up repository and team changes made while activity is still being collected.
   Before, those changes could wait until more activity arrived.
 - A repository sync no longer marks a repository as removed when GitHub's repository list changes

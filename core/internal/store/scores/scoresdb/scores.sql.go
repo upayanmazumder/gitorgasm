@@ -493,7 +493,7 @@ func (q *Queries) ListScoringPresets(ctx context.Context, db DBTX, arg ListScori
 const loadPublicSnapshotPage = `-- name: LoadPublicSnapshotPage :one
 WITH snap AS (
 	SELECT ss.result FROM score_snapshots ss
-	WHERE ss.installation_id = $3 AND ss.generation = $4 AND ss.query_key = 'public'
+	WHERE ss.installation_id = $7 AND ss.generation = $8 AND ss.query_key = 'public'
 ), matched AS (
 	SELECT a.value, a.ord, count(*) OVER () AS total,
 		CASE $5::text
@@ -504,37 +504,50 @@ WITH snap AS (
 			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
 		END AS sort_num,
 		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName')) AS sort_text
-	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $6::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
-	WHERE $7::text = '' OR CASE $6::text
-		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $7 ESCAPE '\'
-		ELSE a.value->>'repoName' ILIKE $7 ESCAPE '\' END
+	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $4::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
+	WHERE $6::text = '' OR CASE $4::text
+		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $6 ESCAPE '\'
+		ELSE a.value->>'repoName' ILIKE $6 ESCAPE '\' END
 ), ordered AS (
 	SELECT m.value, m.total, row_number() OVER (ORDER BY
-		CASE WHEN $8::boolean THEN m.sort_num END DESC NULLS LAST,
-		CASE WHEN NOT $8::boolean THEN m.sort_num END ASC NULLS LAST,
-		CASE WHEN $5::text = 'name' AND $8::boolean THEN m.sort_text END DESC,
-		CASE WHEN $5::text = 'name' AND NOT $8::boolean THEN m.sort_text END ASC,
-		CASE WHEN $5::text = 'rank' AND $8::boolean THEN m.ord END DESC,
+		CASE WHEN $3::boolean THEN m.sort_num END DESC NULLS LAST,
+		CASE WHEN NOT $3::boolean THEN m.sort_num END ASC NULLS LAST,
+		CASE WHEN $5::text = 'name' AND $3::boolean THEN m.sort_text END DESC,
+		CASE WHEN $5::text = 'name' AND NOT $3::boolean THEN m.sort_text END ASC,
+		CASE WHEN $5::text = 'rank' AND $3::boolean THEN m.ord END DESC,
 		m.ord) AS pos
 	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
-		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
-	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
-	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
-	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories
+SELECT CASE WHEN fast.length IS NOT NULL THEN fast.board_rows
+	ELSE COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)
+	END::jsonb AS board_rows,
+	COALESCE(fast.length, (SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
+	COALESCE(jsonb_array_length(stored.result->'contributors'), 0)::bigint AS contributors,
+	COALESCE(jsonb_array_length(stored.result->'repositories'), 0)::bigint AS repositories
 FROM snap
+CROSS JOIN LATERAL (SELECT snap.result || '{}'::jsonb AS result OFFSET 0) stored
+LEFT JOIN LATERAL (
+	SELECT b.length, COALESCE((SELECT jsonb_agg(e.value ORDER BY e.pos) FROM (
+		SELECT p.pos, b.board -> (CASE WHEN $3::boolean THEN b.length - 1 - p.pos ELSE p.pos END)::integer AS value
+		FROM generate_series($1::bigint, LEAST($1::bigint + $2::bigint, b.length) - 1) AS p(pos)
+		OFFSET 0) e), '[]'::jsonb) AS board_rows
+	FROM (SELECT v.board, jsonb_array_length(v.board)::bigint AS length
+		-- The condition stays inside, so a cached generic plan never builds the page for other requests.
+		FROM (SELECT COALESCE(stored.result -> $4::text, '[]'::jsonb) AS board
+			WHERE $5::text = 'rank' AND $6::text = '' OFFSET 0) v) b
+) fast ON true
 `
 
 type LoadPublicSnapshotPageParams struct {
 	PageOffset     int64
 	PageLimit      int64
+	Descending     bool
+	View           string
+	Sort           string
+	Search         string
 	InstallationID int64
 	Generation     int64
-	Sort           string
-	View           string
-	Search         string
-	Descending     bool
 }
 
 type LoadPublicSnapshotPageRow struct {
@@ -544,16 +557,19 @@ type LoadPublicSnapshotPageRow struct {
 	Repositories int64
 }
 
+// Concatenating an empty object returns the stored value decompressed once, for the counts and the page.
+// The stored boards are in rank order, so a rank page without a search reads its rows by position
+// instead of sorting the whole board.
 func (q *Queries) LoadPublicSnapshotPage(ctx context.Context, db DBTX, arg LoadPublicSnapshotPageParams) (LoadPublicSnapshotPageRow, error) {
 	row := db.QueryRow(ctx, loadPublicSnapshotPage,
 		arg.PageOffset,
 		arg.PageLimit,
+		arg.Descending,
+		arg.View,
+		arg.Sort,
+		arg.Search,
 		arg.InstallationID,
 		arg.Generation,
-		arg.Sort,
-		arg.View,
-		arg.Search,
-		arg.Descending,
 	)
 	var i LoadPublicSnapshotPageRow
 	err := row.Scan(
@@ -580,9 +596,11 @@ WITH snap AS (
 			AND o.github_user_id = $5 AND o.role = 'admin'))
 )
 SELECT jsonb_set(snap.result, '{teams}', COALESCE((
-	SELECT jsonb_agg(v.value - 'teamId' ORDER BY v.ord)
-	FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
-	WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams)), '[]'::jsonb))::jsonb AS result
+	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).
+	SELECT jsonb_agg(jsonb_set(v.value - 'teamId', '{rank}', to_jsonb(v.visible_rank)) ORDER BY v.ord) FROM (
+		SELECT t.value, t.ord, rank() OVER (ORDER BY (t.value->>'rank')::numeric) AS visible_rank
+		FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS t(value, ord)
+		WHERE t.value->'teamId' IN (SELECT team_id FROM visible_teams)) v), '[]'::jsonb))::jsonb AS result
 FROM snap
 `
 
@@ -609,16 +627,17 @@ func (q *Queries) LoadSnapshot(ctx context.Context, db DBTX, arg LoadSnapshotPar
 
 const loadSnapshotBoard = `-- name: LoadSnapshotBoard :one
 SELECT CASE WHEN $1::text = 'teams' THEN COALESCE((
-	SELECT jsonb_agg(v.value - 'teamId' ORDER BY v.ord)
-	FROM jsonb_array_elements(COALESCE(ss.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
-	WHERE v.value->'teamId' IN (
-		SELECT to_jsonb(t.github_id) FROM teams t
-		WHERE t.installation_id = ss.installation_id AND (t.privacy <> 'secret'
-			OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
-				AND m.team_id = t.github_id AND m.github_user_id = $2)
-			OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
-				AND o.github_user_id = $2 AND o.role = 'admin'))
-	)), '[]'::jsonb)
+	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).
+	SELECT jsonb_agg(jsonb_set(v.value - 'teamId', '{rank}', to_jsonb(v.visible_rank)) ORDER BY v.ord) FROM (
+		SELECT e.value, e.ord, rank() OVER (ORDER BY (e.value->>'rank')::numeric) AS visible_rank
+		FROM jsonb_array_elements(COALESCE(ss.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS e(value, ord)
+		WHERE e.value->'teamId' IN (
+			SELECT to_jsonb(t.github_id) FROM teams t
+			WHERE t.installation_id = ss.installation_id AND (t.privacy <> 'secret'
+				OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+					AND m.team_id = t.github_id AND m.github_user_id = $2)
+				OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+					AND o.github_user_id = $2 AND o.role = 'admin')))) v), '[]'::jsonb)
 	ELSE COALESCE(ss.result -> $1::text, '[]'::jsonb)
 END::jsonb AS board_rows
 FROM score_snapshots ss
@@ -655,65 +674,85 @@ WITH snap AS (
 	SELECT ss.result, ss.provisional, COALESCE(ss.data_as_of, (SELECT p.data_as_of FROM score_snapshots p
 		WHERE p.installation_id = ss.installation_id AND p.generation = ss.generation AND p.query_key = 'public')) AS data_as_of
 	FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $3
-	WHERE ss.installation_id = $4 AND ss.generation = $5 AND ss.query_key = $6
+	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = $7
+	WHERE ss.installation_id = $8 AND ss.generation = $9 AND ss.query_key = $10
 ), visible_teams AS (
 	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
 	SELECT to_jsonb(t.github_id) AS team_id FROM teams t
-	WHERE t.installation_id = $4 AND (t.privacy <> 'secret'
+	WHERE t.installation_id = $8 AND (t.privacy <> 'secret'
 		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
-			AND m.team_id = t.github_id AND m.github_user_id = $7)
+			AND m.team_id = t.github_id AND m.github_user_id = $11)
 		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
-			AND o.github_user_id = $7 AND o.role = 'admin'))
+			AND o.github_user_id = $11 AND o.role = 'admin'))
+), entries AS (
+	SELECT a.value, a.ord FROM snap, jsonb_array_elements(COALESCE(snap.result -> $4::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
+	WHERE $4::text <> 'teams'
+	UNION ALL
+	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).
+	SELECT jsonb_set(t.value, '{rank}', to_jsonb(rank() OVER (ORDER BY (t.value->>'rank')::numeric))), t.ord
+	FROM snap, jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS t(value, ord)
+	WHERE $4::text = 'teams' AND t.value->'teamId' IN (SELECT team_id FROM visible_teams)
 ), matched AS (
-	SELECT a.value, a.ord, count(*) OVER () AS total,
-		CASE $8::text
-			WHEN 'commits' THEN (a.value->'counts'->>'commits')::numeric
-			WHEN 'pull_requests' THEN (a.value->'counts'->>'pullRequests')::numeric
-			WHEN 'reviews' THEN (a.value->'counts'->>'reviews')::numeric
-			WHEN 'issues' THEN (a.value->'counts'->>'issues')::numeric
-			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
+	SELECT r.value, r.ord, count(*) OVER () AS total,
+		CASE $5::text
+			WHEN 'commits' THEN (r.value->'counts'->>'commits')::numeric
+			WHEN 'pull_requests' THEN (r.value->'counts'->>'pullRequests')::numeric
+			WHEN 'reviews' THEN (r.value->'counts'->>'reviews')::numeric
+			WHEN 'issues' THEN (r.value->'counts'->>'issues')::numeric
+			WHEN 'lines' THEN (r.value->>'additions')::numeric + (r.value->>'deletions')::numeric
 		END AS sort_num,
-		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
-	FROM snap, jsonb_array_elements(COALESCE(snap.result -> $9::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
-	WHERE ($9::text <> 'teams' OR a.value->'teamId' IN (SELECT team_id FROM visible_teams))
-		AND ($10::text = '' OR CASE $9::text
-		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE $10 ESCAPE '\'
-		WHEN 'repositories' THEN a.value->>'repoName' ILIKE $10 ESCAPE '\'
-		ELSE a.value->>'teamName' ILIKE $10 ESCAPE '\' OR a.value->>'teamSlug' ILIKE $10 ESCAPE '\' END)
+		lower(COALESCE(r.value->>'userLogin', r.value->>'repoName', r.value->>'teamName', r.value->>'teamSlug')) AS sort_text
+	FROM entries r
+	WHERE $6::text = '' OR CASE $4::text
+		WHEN 'contributors' THEN r.value->>'userLogin' ILIKE $6 ESCAPE '\'
+		WHEN 'repositories' THEN r.value->>'repoName' ILIKE $6 ESCAPE '\'
+		ELSE r.value->>'teamName' ILIKE $6 ESCAPE '\' OR r.value->>'teamSlug' ILIKE $6 ESCAPE '\' END
 ), ordered AS (
 	SELECT m.value, m.total, row_number() OVER (ORDER BY
-		CASE WHEN $11::boolean THEN m.sort_num END DESC NULLS LAST,
-		CASE WHEN NOT $11::boolean THEN m.sort_num END ASC NULLS LAST,
-		CASE WHEN $8::text = 'name' AND $11::boolean THEN m.sort_text END DESC,
-		CASE WHEN $8::text = 'name' AND NOT $11::boolean THEN m.sort_text END ASC,
-		CASE WHEN $8::text = 'rank' AND $11::boolean THEN m.ord END DESC,
+		CASE WHEN $3::boolean THEN m.sort_num END DESC NULLS LAST,
+		CASE WHEN NOT $3::boolean THEN m.sort_num END ASC NULLS LAST,
+		CASE WHEN $5::text = 'name' AND $3::boolean THEN m.sort_text END DESC,
+		CASE WHEN $5::text = 'name' AND NOT $3::boolean THEN m.sort_text END ASC,
+		CASE WHEN $5::text = 'rank' AND $3::boolean THEN m.ord END DESC,
 		m.ord) AS pos
 	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value - 'teamId' ORDER BY p.pos)
-		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
-	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
-	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
-	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
-	(SELECT count(*) FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) AS v(value)
+SELECT CASE WHEN fast.length IS NOT NULL THEN fast.board_rows
+	ELSE COALESCE((SELECT jsonb_agg(p.value - 'teamId' ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET $1::bigint LIMIT $2::bigint) p), '[]'::jsonb)
+	END::jsonb AS board_rows,
+	COALESCE(fast.length, (SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
+	COALESCE(jsonb_array_length(stored.result->'contributors'), 0)::bigint AS contributors,
+	COALESCE(jsonb_array_length(stored.result->'repositories'), 0)::bigint AS repositories,
+	(SELECT count(*) FROM jsonb_array_elements(COALESCE(stored.result->'teams', '[]'::jsonb)) AS v(value)
 		WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams))::bigint AS teams,
 	snap.provisional, snap.data_as_of
 FROM snap
+CROSS JOIN LATERAL (SELECT snap.result || '{}'::jsonb AS result OFFSET 0) stored
+LEFT JOIN LATERAL (
+	SELECT b.length, COALESCE((SELECT jsonb_agg(e.value ORDER BY e.pos) FROM (
+		SELECT p.pos, (b.board -> (CASE WHEN $3::boolean THEN b.length - 1 - p.pos ELSE p.pos END)::integer) - 'teamId' AS value
+		FROM generate_series($1::bigint, LEAST($1::bigint + $2::bigint, b.length) - 1) AS p(pos)
+		OFFSET 0) e), '[]'::jsonb) AS board_rows
+	FROM (SELECT v.board, jsonb_array_length(v.board)::bigint AS length
+		-- The condition stays inside, so a cached generic plan never builds the page for other requests.
+		FROM (SELECT COALESCE(stored.result -> $4::text, '[]'::jsonb) AS board
+			WHERE $5::text = 'rank' AND $6::text = '' AND $4::text <> 'teams' OFFSET 0) v) b
+) fast ON true
 `
 
 type LoadSnapshotPageParams struct {
 	PageOffset     int64
 	PageLimit      int64
+	Descending     bool
+	View           string
+	Sort           string
+	Search         string
 	UserID         int64
 	InstallationID int64
 	Generation     int64
 	QueryKey       string
 	ViewerGithubID int64
-	Sort           string
-	View           string
-	Search         string
-	Descending     bool
 }
 
 type LoadSnapshotPageRow struct {
@@ -726,19 +765,22 @@ type LoadSnapshotPageRow struct {
 	DataAsOf     *time.Time
 }
 
+// Concatenating an empty object returns the stored value decompressed once, for the counts and the page.
+// The stored contributor and repository boards are in rank order, so a rank page without a search
+// reads its rows by position instead of sorting the whole board.
 func (q *Queries) LoadSnapshotPage(ctx context.Context, db DBTX, arg LoadSnapshotPageParams) (LoadSnapshotPageRow, error) {
 	row := db.QueryRow(ctx, loadSnapshotPage,
 		arg.PageOffset,
 		arg.PageLimit,
+		arg.Descending,
+		arg.View,
+		arg.Sort,
+		arg.Search,
 		arg.UserID,
 		arg.InstallationID,
 		arg.Generation,
 		arg.QueryKey,
 		arg.ViewerGithubID,
-		arg.Sort,
-		arg.View,
-		arg.Search,
-		arg.Descending,
 	)
 	var i LoadSnapshotPageRow
 	err := row.Scan(
