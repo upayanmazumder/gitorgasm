@@ -18,7 +18,7 @@ const scoringTeams = `SELECT t.github_id, t.slug, t.name,
 func ScoringTeams(ctx context.Context, q store.DBTX, installationID, userID int64) (pgx.Rows, error) {
 	// sqlc cannot express: streams pgx.Rows to the scorer, while generated methods return slices
 	return q.Query(ctx, scoringTeams+`
-	JOIN user_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = $2
+	JOIN session_installations ui ON ui.installation_id = t.installation_id AND ui.user_id = $2
 	WHERE t.installation_id = $1 GROUP BY t.github_id, t.slug, t.name ORDER BY t.slug`, installationID, userID)
 }
 
@@ -36,7 +36,7 @@ const scoringMemberships = `SELECT m.github_user_id, t.github_id, t.slug, t.name
 func ScoringMemberships(ctx context.Context, q store.DBTX, installationID, userID int64) (pgx.Rows, error) {
 	// sqlc cannot express: streams pgx.Rows to the scorer, while generated methods return slices
 	return q.Query(ctx, scoringMemberships+`
-	JOIN user_installations ui ON ui.installation_id = m.installation_id AND ui.user_id = $2
+	JOIN session_installations ui ON ui.installation_id = m.installation_id AND ui.user_id = $2
 	WHERE m.installation_id = $1 ORDER BY t.slug, m.github_user_id`, installationID, userID)
 }
 

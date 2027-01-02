@@ -119,7 +119,7 @@ func TestContributorReadsKeepUserIndexInGenericPlans(t *testing.T) {
 	api := testdb.API(t, owner)
 	ctx := t.Context()
 	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
-	err := store.WithInstallationReadOnly(ctx, api, 1, 10, func(tx pgx.Tx) error {
+	err := store.WithInstallationReadOnly(ctx, api, testdb.Session(t, owner, 1, 10), 10, func(tx pgx.Tx) error {
 		rec := &recorder{DBTX: tx}
 		if _, err := analytics.ReadTotals(ctx, rec, 10, 1, 8, from, to); err != nil {
 			return err
@@ -151,7 +151,7 @@ const (
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
 WHERE e.installation_id = $2
 	AND ($3::bigint = 0 OR e.user_id = $3)
 	AND e.occurred_at >= $4::timestamptz AND e.occurred_at < $5::timestamptz
@@ -160,7 +160,7 @@ GROUP BY e.kind`
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
 WHERE d.installation_id = $2 AND ($3::bigint = 0 OR d.user_id = $3)
 ORDER BY d.day DESC LIMIT 1`
 )
@@ -182,8 +182,9 @@ func TestSplitReadsMatchSingleStatementReads(t *testing.T) {
 	// 9 absent, 2001 only in a deleted repository, 3000 only in another organization.
 	contributors := []int64{0, 7, 8, 9, 2001, 3000}
 	// Viewer 2 has no grant to installation 10, so every read must come back empty.
+	sessions := map[int64]store.Principal{1: testdb.Session(t, owner, 1, 10), 2: testdb.Session(t, owner, 2, 20)}
 	for _, viewer := range []int64{1, 2} {
-		err := store.WithInstallationReadOnly(ctx, api, viewer, 10, func(tx pgx.Tx) error {
+		err := store.WithInstallationReadOnly(ctx, api, sessions[viewer], 10, func(tx pgx.Tx) error {
 			for _, contributor := range contributors {
 				want, err := referenceLast(ctx, tx, viewer, contributor)
 				if err != nil {
@@ -217,7 +218,7 @@ func TestSplitReadsMatchSingleStatementReads(t *testing.T) {
 		}
 	}
 	// The fixture must exercise real rows, not only empty results.
-	err := store.WithInstallationReadOnly(ctx, api, 1, 10, func(tx pgx.Tx) error {
+	err := store.WithInstallationReadOnly(ctx, api, testdb.Session(t, owner, 1, 10), 10, func(tx pgx.Tx) error {
 		for _, contributor := range []int64{0, 7, 8} {
 			got, err := analytics.ReadTotals(ctx, tx, 10, 1, contributor, windows[1][0], windows[1][1])
 			if err != nil {

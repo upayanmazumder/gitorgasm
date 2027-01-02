@@ -1,6 +1,15 @@
--- name: PurgeExpiredSessions :execrows
-DELETE FROM sessions WHERE id_hash IN (
-  SELECT id_hash FROM sessions WHERE expires_at < sqlc.arg(before)::timestamptz LIMIT sqlc.arg(batch)::bigint);
+-- name: LockExpiredSessions :many
+-- A batch locks its sessions in id order, then their grants in session order, as a revocation
+-- and an installation removal do, before the cascade deletes the grants.
+SELECT id_hash FROM sessions WHERE expires_at < sqlc.arg(before)::timestamptz
+ ORDER BY id_hash LIMIT sqlc.arg(batch)::bigint FOR UPDATE;
+
+-- name: LockSessionInstallationsOf :exec
+SELECT FROM session_installations WHERE session_id_hash = ANY(sqlc.arg(id_hashes)::bytea[])
+ ORDER BY session_id_hash, installation_id FOR UPDATE;
+
+-- name: DeleteSessions :execrows
+DELETE FROM sessions WHERE id_hash = ANY(sqlc.arg(id_hashes)::bytea[]);
 
 -- name: PurgeWebhookDeliveries :execrows
 DELETE FROM webhook_deliveries WHERE delivery_id IN (

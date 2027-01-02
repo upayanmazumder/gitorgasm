@@ -93,7 +93,7 @@ ON CONFLICT (user_id, installation_id) DO UPDATE SET verified_at = now();
 -- name: ListUserOrganizations :many
 SELECT a.login, a.github_id, a.type, a.avatar_url, i.github_id AS installation_id, i.repository_selection,
 	(i.suspended_at IS NOT NULL)::boolean AS suspended
-FROM user_installations ui
+FROM session_installations ui
 JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 JOIN accounts a ON a.github_id = i.account_id
 WHERE ui.user_id = sqlc.arg(user_id)::bigint
@@ -102,17 +102,17 @@ ORDER BY lower(a.login);
 -- name: GetOrganizationSyncSummary :one
 SELECT
 	(SELECT count(*) FROM repositories r
-	 JOIN user_installations ui ON ui.installation_id = r.installation_id AND ui.user_id = sqlc.arg(user_id)::bigint
+	 JOIN session_installations ui ON ui.installation_id = r.installation_id AND ui.user_id = sqlc.arg(user_id)::bigint
 	 WHERE r.installation_id = sqlc.arg(installation_id)::bigint AND r.deleted_at IS NULL)::bigint AS repository_count,
 	(SELECT s.last_succeeded_at FROM sync_state s
-	 JOIN user_installations ui ON ui.installation_id = s.installation_id AND ui.user_id = sqlc.arg(user_id)::bigint
+	 JOIN session_installations ui ON ui.installation_id = s.installation_id AND ui.user_id = sqlc.arg(user_id)::bigint
 	 WHERE s.installation_id = sqlc.arg(installation_id)::bigint) AS last_synced_at;
 
 -- name: GetAccessibleInstallationID :one
 SELECT i.github_id
 FROM accounts a
 JOIN installations i ON i.account_id = a.github_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
 WHERE lower(a.login) = lower(sqlc.arg(login)::text)
 ORDER BY a.updated_at DESC, i.github_id DESC
 LIMIT 1;
@@ -120,7 +120,7 @@ LIMIT 1;
 -- name: GetInstallationLogin :one
 SELECT a.login FROM installations i
 JOIN accounts a ON a.github_id = i.account_id
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)::bigint
 WHERE i.github_id = sqlc.arg(installation_id)::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL;
 
 -- name: GetWorkerInstallationLogin :one

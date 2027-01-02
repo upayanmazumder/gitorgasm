@@ -62,10 +62,10 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, u *identity.
 		agent = &a
 	}
 	sub := storenotifications.PushSubscription{Endpoint: in.Endpoint, P256dh: p256dh, Auth: auth, UserAgent: agent}
-	err := h.saveSubscription(r, u.UserID, sub)
+	err := h.saveSubscription(r, u.Principal(), sub)
 	if errors.Is(err, storenotifications.ErrEndpointTaken) {
 		// Another account stored the endpoint between the claim and the save; the claim now finds it.
-		err = h.saveSubscription(r, u.UserID, sub)
+		err = h.saveSubscription(r, u.Principal(), sub)
 	}
 	if err != nil {
 		response.InternalError(h.Log, w, r, err)
@@ -75,13 +75,13 @@ func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request, u *identity.
 }
 
 // saveSubscription moves a stored endpoint to the caller, or stores a new one.
-func (h *Handler) saveSubscription(r *http.Request, userID int64, sub storenotifications.PushSubscription) error {
-	claimed, err := h.Notifications.ClaimEndpoint(r.Context(), userID, sub)
+func (h *Handler) saveSubscription(r *http.Request, p store.Principal, sub storenotifications.PushSubscription) error {
+	claimed, err := h.Notifications.ClaimEndpoint(r.Context(), p.UserID, sub)
 	if err != nil || claimed {
 		return err
 	}
-	return store.WithUser(r.Context(), h.Pool, userID, func(tx pgx.Tx) error {
-		return storenotifications.SaveSubscription(r.Context(), tx, userID, sub)
+	return store.WithUser(r.Context(), h.Pool, p, func(tx pgx.Tx) error {
+		return storenotifications.SaveSubscription(r.Context(), tx, p.UserID, sub)
 	})
 }
 
@@ -97,7 +97,7 @@ func (h *Handler) Unsubscribe(w http.ResponseWriter, r *http.Request, u *identit
 		response.Error(w, r, http.StatusBadRequest, "invalid_subscription", "endpoint must hold 1 to 1024 characters")
 		return
 	}
-	err := store.WithUser(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		return storenotifications.RemoveSubscription(r.Context(), tx, u.UserID, in.Endpoint)
 	})
 	if err != nil {

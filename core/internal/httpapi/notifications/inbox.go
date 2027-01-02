@@ -58,7 +58,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 	}
 	var result storenotifications.Page
 	// One snapshot keeps the page, its total and the unread count in agreement.
-	err = store.WithUserReadOnly(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
+	err = store.WithUserReadOnly(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		var err error
 		result, err = storenotifications.List(r.Context(), tx, u.UserID, unread, page.Offset(), page.PerPage)
 		return err
@@ -84,7 +84,7 @@ func (h *Handler) Read(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 		response.Error(w, r, http.StatusBadRequest, "invalid_notification_id", "id must be a positive integer")
 		return
 	}
-	err = store.WithUser(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
+	err = store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		return storenotifications.MarkRead(r.Context(), tx, u.UserID, id)
 	})
 	switch {
@@ -99,7 +99,7 @@ func (h *Handler) Read(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 
 // ReadAll marks every notification of the caller read.
 func (h *Handler) ReadAll(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
-	err := store.WithUser(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		return storenotifications.MarkAllRead(r.Context(), tx, u.UserID)
 	})
 	if err != nil {

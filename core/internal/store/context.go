@@ -11,22 +11,39 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// BindUser binds an authenticated internal user and clears any installation scope.
-// The settings expire when tx ends, including on a pooled connection.
-func BindUser(ctx context.Context, tx pgx.Tx, userID int64) error {
-	if userID <= 0 {
-		return errors.New("database user context requires a positive user ID")
-	}
-	return bind(ctx, tx, userID, 0)
+// Principal is a signed-in session acting for its user. Installation grants belong to the
+// session that verified them, so every user-bound transaction names both.
+type Principal struct {
+	UserID      int64
+	SessionHash []byte
 }
 
-// BindInstallation binds an authenticated user to one installation for tx.
-// RLS independently checks the user's current grant; this does not confer access.
-func BindInstallation(ctx context.Context, tx pgx.Tx, userID, installationID int64) error {
-	if userID <= 0 || installationID <= 0 {
-		return errors.New("database installation context requires positive user and installation IDs")
+func (p Principal) valid() error {
+	if p.UserID <= 0 || len(p.SessionHash) != 32 {
+		return errors.New("database user context requires a positive user ID and a session")
 	}
-	return bind(ctx, tx, userID, installationID)
+	return nil
+}
+
+// BindUser binds an authenticated session and clears any installation scope.
+// The settings expire when tx ends, including on a pooled connection.
+func BindUser(ctx context.Context, tx pgx.Tx, p Principal) error {
+	if err := p.valid(); err != nil {
+		return err
+	}
+	return bind(ctx, tx, p.UserID, p.SessionHash, 0)
+}
+
+// BindInstallation binds an authenticated session to one installation for tx.
+// RLS independently checks the session's current grant; this does not confer access.
+func BindInstallation(ctx context.Context, tx pgx.Tx, p Principal, installationID int64) error {
+	if err := p.valid(); err != nil {
+		return err
+	}
+	if installationID <= 0 {
+		return errors.New("database installation context requires a positive installation ID")
+	}
+	return bind(ctx, tx, p.UserID, p.SessionHash, installationID)
 }
 
 // BindWorker binds one installation only when the connection authenticated as the
@@ -42,42 +59,43 @@ func BindWorker(ctx context.Context, tx pgx.Tx, installationID int64) error {
 	if !worker {
 		return errors.New("database worker context requires the gitorgasm_worker login")
 	}
-	return bind(ctx, tx, 0, installationID)
+	return bind(ctx, tx, 0, nil, installationID)
 }
 
-func bind(ctx context.Context, tx pgx.Tx, userID, installationID int64) error {
+func bind(ctx context.Context, tx pgx.Tx, userID int64, sessionHash []byte, installationID int64) error {
 	_, err := tx.Exec(ctx, `SELECT
 		set_config('app.user_id', COALESCE(NULLIF($1::bigint, 0)::text, ''), true),
-		set_config('app.installation_id', COALESCE(NULLIF($2::bigint, 0)::text, ''), true)`,
-		userID, installationID)
+		set_config('app.session_id_hash', COALESCE(encode($2::bytea, 'hex'), ''), true),
+		set_config('app.installation_id', COALESCE(NULLIF($3::bigint, 0)::text, ''), true)`,
+		userID, sessionHash, installationID)
 	return err
 }
 
-// WithUser runs fn with a transaction-local authenticated user context.
-func WithUser(ctx context.Context, pool *pgxpool.Pool, userID int64, fn func(pgx.Tx) error) error {
-	return withContext(ctx, pool, func(tx pgx.Tx) error { return BindUser(ctx, tx, userID) }, fn)
+// WithUser runs fn with a transaction-local authenticated session context.
+func WithUser(ctx context.Context, pool *pgxpool.Pool, p Principal, fn func(pgx.Tx) error) error {
+	return withContext(ctx, pool, func(tx pgx.Tx) error { return BindUser(ctx, tx, p) }, fn)
 }
 
-// WithUserReadOnly runs fn in a RepeatableRead read-only transaction bound to one user, so every
-// statement reads one snapshot.
-func WithUserReadOnly(ctx context.Context, pool *pgxpool.Pool, userID int64, fn func(pgx.Tx) error) error {
+// WithUserReadOnly runs fn in a RepeatableRead read-only transaction bound to one session, so
+// every statement reads one snapshot.
+func WithUserReadOnly(ctx context.Context, pool *pgxpool.Pool, p Principal, fn func(pgx.Tx) error) error {
 	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := BindUser(ctx, tx, userID); err != nil {
+		if err := BindUser(ctx, tx, p); err != nil {
 			return err
 		}
 		return fn(tx)
 	})
 }
 
-// WithInstallation runs fn with a transaction-local user and installation context.
-func WithInstallation(ctx context.Context, pool *pgxpool.Pool, userID, installationID int64, fn func(pgx.Tx) error) error {
-	return withContext(ctx, pool, func(tx pgx.Tx) error { return BindInstallation(ctx, tx, userID, installationID) }, fn)
+// WithInstallation runs fn with a transaction-local session and installation context.
+func WithInstallation(ctx context.Context, pool *pgxpool.Pool, p Principal, installationID int64, fn func(pgx.Tx) error) error {
+	return withContext(ctx, pool, func(tx pgx.Tx) error { return BindInstallation(ctx, tx, p, installationID) }, fn)
 }
 
-// WithInstallationReadOnly runs fn in a RepeatableRead read-only transaction bound to one user and installation.
-func WithInstallationReadOnly(ctx context.Context, pool *pgxpool.Pool, userID, installationID int64, fn func(pgx.Tx) error) error {
+// WithInstallationReadOnly runs fn in a RepeatableRead read-only transaction bound to one session and installation.
+func WithInstallationReadOnly(ctx context.Context, pool *pgxpool.Pool, p Principal, installationID int64, fn func(pgx.Tx) error) error {
 	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := BindInstallation(ctx, tx, userID, installationID); err != nil {
+		if err := BindInstallation(ctx, tx, p, installationID); err != nil {
 			return err
 		}
 		return fn(tx)

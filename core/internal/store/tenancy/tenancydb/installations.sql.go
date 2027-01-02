@@ -31,7 +31,7 @@ const getAccessibleInstallationID = `-- name: GetAccessibleInstallationID :one
 SELECT i.github_id
 FROM accounts a
 JOIN installations i ON i.account_id = a.github_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
 WHERE lower(a.login) = lower($2::text)
 ORDER BY a.updated_at DESC, i.github_id DESC
 LIMIT 1
@@ -63,7 +63,7 @@ func (q *Queries) GetInstallationAccount(ctx context.Context, db DBTX, installat
 const getInstallationLogin = `-- name: GetInstallationLogin :one
 SELECT a.login FROM installations i
 JOIN accounts a ON a.github_id = i.account_id
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
 WHERE i.github_id = $2::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL
 `
 
@@ -98,10 +98,10 @@ func (q *Queries) GetInstallationRestriction(ctx context.Context, db DBTX, insta
 const getOrganizationSyncSummary = `-- name: GetOrganizationSyncSummary :one
 SELECT
 	(SELECT count(*) FROM repositories r
-	 JOIN user_installations ui ON ui.installation_id = r.installation_id AND ui.user_id = $1::bigint
+	 JOIN session_installations ui ON ui.installation_id = r.installation_id AND ui.user_id = $1::bigint
 	 WHERE r.installation_id = $2::bigint AND r.deleted_at IS NULL)::bigint AS repository_count,
 	(SELECT s.last_succeeded_at FROM sync_state s
-	 JOIN user_installations ui ON ui.installation_id = s.installation_id AND ui.user_id = $1::bigint
+	 JOIN session_installations ui ON ui.installation_id = s.installation_id AND ui.user_id = $1::bigint
 	 WHERE s.installation_id = $2::bigint) AS last_synced_at
 `
 
@@ -171,7 +171,7 @@ func (q *Queries) GetWorkerInstallationLogin(ctx context.Context, db DBTX, insta
 const listUserOrganizations = `-- name: ListUserOrganizations :many
 SELECT a.login, a.github_id, a.type, a.avatar_url, i.github_id AS installation_id, i.repository_selection,
 	(i.suspended_at IS NOT NULL)::boolean AS suspended
-FROM user_installations ui
+FROM session_installations ui
 JOIN installations i ON i.github_id = ui.installation_id AND i.deleted_at IS NULL
 JOIN accounts a ON a.github_id = i.account_id
 WHERE ui.user_id = $1::bigint

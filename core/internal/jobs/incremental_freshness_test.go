@@ -31,7 +31,7 @@ func (fx *failureFixture) freshness(t *testing.T, userID int64) freshnessView {
 		t.Fatal(err)
 	}
 	out.backlog = snapshot.DirtySources
-	if err := store.WithInstallation(ctx, testdb.API(t, fx.pool), userID, instID, func(tx pgx.Tx) error {
+	if err := store.WithInstallation(ctx, testdb.API(t, fx.pool), testdb.Session(t, fx.pool, userID, instID), instID, func(tx pgx.Tx) error {
 		if out.state, err = scores.GetScoringState(ctx, tx, instID, userID); err != nil {
 			return err
 		}

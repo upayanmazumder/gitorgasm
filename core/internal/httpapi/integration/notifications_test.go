@@ -273,7 +273,7 @@ func TestOrganizationNotificationsHideWhenAccessEnds(t *testing.T) {
 
 	// GitHub no longer confirms Alice's grant: the organization's notification, its body included,
 	// leaves her inbox and its counts, and she cannot touch it.
-	h.exec(`DELETE FROM user_installations WHERE user_id = $1`, aliceID)
+	h.dropGrants(`user_id = $1`, aliceID)
 	got := decode[notificationPage](t, h.do("GET", "/v1/notifications", alice, nil, nil))
 	if len(got.Data) != 1 || got.Data[0].Title != "Hello" || got.UnreadCount != 1 || got.Page.TotalItems != 1 {
 		t.Fatalf("after access ends = %+v", got)

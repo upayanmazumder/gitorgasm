@@ -25,15 +25,18 @@ sequenceDiagram
   B->>V: GET /api/v1/auth/callback?code&state (cookie)
   V->>API: forward
   API->>API: clear oauth cookie; constant-time compare state
+  API->>PG: read the database time (the time this sign-in reads GitHub after)
   API->>GH: POST /login/oauth/access_token (client_id, client_secret, code, redirect_uri, code_verifier)
   GH-->>API: access_token [, refresh_token, expires_in]
   API->>GH: GET /user (user token)
   API->>GH: GET /user/installations (user token, all pages)
   API->>GH: GET /user/memberships/orgs/{org} per organization installation (user token)
   API->>PG: BEGIN
+  API->>PG: lock the GitHub user's github_user_revocations row; refuse if revoked at or after that time
   API->>PG: upsert users; upsert accounts + installations (verified members and owners only)
   API->>PG: replace user_installations with the verified set
   API->>PG: insert sessions (SHA-256(id), sealed tokens, expires_at)
+  API->>PG: insert session_installations (the verified set, for this session only)
   API->>PG: InsertTx sync_installation per installation
   API->>PG: audit session.created; COMMIT
   API-->>B: 302 to APP_ORIGIN/organizations<br/>Set-Cookie __Host-gitorgasm_session=id (168h, HttpOnly, Secure, Lax, Path=/)
@@ -121,26 +124,29 @@ Emergency rotation: delete all sessions (`DELETE FROM sessions`). Users log in a
 
 **Decision** (decisions item 9): tenant = GitHub installation. A user may access an installation only if GitHub said so.
 
-- `user_installations` is written only by `tenancy.ReplaceUserInstallations`, at login and OAuth refresh, and when a session re-verifies its grants (below). The call replaces the full set. Grants that GitHub no longer confirms are deleted, including when the new set is empty. **Verified**.
+- Grants belong to the session whose token GitHub verified them with. `session_installations` holds one set per session; login and OAuth refresh write the new session's set, and re-verification (below) replaces only the verifying session's set. Grants that GitHub no longer confirms are deleted, including when the new set is empty. Another session of the same user keeps its own set, so a broader or narrower sign-in on one device never changes what another device can read. Sign-out, session expiry and revocation remove a session together with its grants. **Verified**: `integration/session_grants_test.go`.
+- Session-scoped writes. Saving notification preferences replaces only the rows that the saving session can see: account defaults and overrides for organizations in its own grants. Overrides that another session set for an organization outside those grants stay. An administration operation whose session has not published grants of its own yet (`sessions.session_grants_verified_at` NULL, as every session signed in before per-session grants) waits unclaimed until that session verifies on its next request; an expired session ends the operation instead. **Verified**: `integration/session_grants_test.go`, `jobs/administration_test.go`.
+- Upgrade lock order. Migration 36 locks `users` and `installations` before it alters `sessions`, the order in which a sign-in of the previous release writes them. A grant refresh of the previous release writes `sessions` before `installations`, so no single order suits both: every lock wait of the migration ends after 500 ms, before PostgreSQL's deadlock check (`deadlock_timeout`, 1 s by default). `Migrate` then applies the migration again after a 1 s pause, up to 10 attempts, and also retries a migration that a deadlock rolled back. **Verified**: `db/session_grants_lock_order_test.go`.
+- `user_installations` is the user-wide set that background jobs read (for example notification fan-out). `tenancy.ReplaceUserInstallations` writes it at the same points, last writer wins. It never authorizes a request.
 - `GET /user/installations` is the candidate list, not the grant. GitHub also lists an installation when the user only collaborates on one of its repositories: "repositories where they are a collaborator" (operation `apps/list-installations-for-authenticated-user`). Gitorgasm mirrors and scores whole installations, so `httpapi/auth/grants.go` `verifiedInstallations` keeps an entry only if the user is entitled to the whole account. **Verified**: <https://docs.github.com/en/rest/apps/installations#list-app-installations-accessible-to-the-user-access-token>.
   - Account type `Organization`: `GET /user/memberships/orgs/{org}` (`orgs/get-membership-for-authenticated-user`, UAT, organization permission "Members" read) must return `state: active` with role `admin` or `member`, for the same organization id and the same user id. GitHub documents 404 when the user is not affiliated, `state` `active` or `pending` otherwise, and 403 when the App is blocked by the organization. Pending and 403 are not grants, and neither is role `billing_manager`. **Verified**: <https://docs.github.com/en/rest/orgs/members#get-an-organization-membership-for-the-authenticated-user> and <https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps>.
   - Account type `User`: granted only when the account id equals the signed-in user's id. A collaborator on someone else's personal repository gets nothing. No membership exists to check.
   - Account type `Enterprise`, or no account: not granted.
   - Any other failure (5xx, rate limit, network) fails the whole login or re-verification; no partial set is stored.
-- Re-verification bound. `sessions.grants_verified_at` records when GitHub last confirmed the grants through that session's own sealed user token. `RequireSession` compares it with `GrantMaxAge` (15 minutes, `httpapi/auth/grants.go`) against the database clock. A stale session first repeats the login procedure with its token and replaces the user's grants in one transaction, then serves the request. A user removed from an organization therefore loses access on the first request made more than 15 minutes after the last confirmation. Requests inside that window use the stored grants. The check needs no webhook, so a missed or unsubscribed event cannot extend the bound. **Verified**: `integration/grants_test.go`.
+- Re-verification bound. `sessions.grants_verified_at` records when GitHub last confirmed the grants through that session's own sealed user token. `RequireSession` compares it with `GrantMaxAge` (15 minutes, `httpapi/auth/grants.go`) against the database clock. A session with no grants of its own yet is stale too. A stale session first repeats the login procedure with its token and replaces its own grants in one transaction, then serves the request. That transaction locks the GitHub user's row in `github_user_revocations`, then the user, then the exact live session row, the same order as sign-in and revocation. It publishes nothing when the session ended, when another verification or an expiry changed the session's grants (`sessions.grants_generation`) after this one started, or when a revocation was recorded at or after the time the GitHub read began (below). A user removed from an organization therefore loses access on the first request made more than 15 minutes after the last confirmation. Requests inside that window use the stored grants. The check needs no webhook, so a missed or unsubscribed event cannot extend the bound. **Verified**: `integration/grants_test.go`.
   - Fail closed. If GitHub cannot confirm the grants (5xx, rate limit), the request gets 503 `github_unavailable` or `github_rate_limited` and existing grants are untouched. A user cannot keep access by exhausting their own token's rate limit.
   - A token GitHub rejects (401) deletes the session and returns 401 `github_reauthentication_required`. An expired token, or a token that cannot be unsealed, returns the same 401 without deleting the session.
+  - Without a configured GitHub App, a stale session gets 503 `github_not_configured` and is never served with its old grants.
   - The cost is one `GET /user/installations` call per page, plus one membership call per organization, per session every 15 minutes of activity. It counts against the user's 5,000 requests per hour.
-- Installation deletion (webhook or App-authenticated 404 in sync) atomically marks the installation deleted and removes every user's grant through the narrow `webhooks.System.RevokeInstallation` store.
-- Every org-scoped handler calls `access.ResolveOrganization` → `tenancy.AccessibleInstallation`, which joins `user_installations` for the session user. Missing grant → 404. **Verified**.
+- Installation deletion (webhook or App-authenticated 404 in sync) atomically marks the installation deleted and removes every user's and every session's grant through the narrow `webhooks.System.RevokeInstallation` store.
+- Every org-scoped handler calls `access.ResolveOrganization` → `tenancy.AccessibleInstallation`, which joins `session_installations` for the requesting session. Missing grant → 404. **Verified**.
 - `GET /v1/auth/install` only redirects to GitHub. The Setup URL is `/api/v1/auth/login`, not the OAuth callback; any `installation_id` query value is ignored. No endpoint accepts an installation id as authorization. This removes the legacy installation-linking IDOR (SEC-2). **Verified**: `httpapi/auth/oauth.go`, `httpapi/routes.go`.
 
 ```mermaid
 flowchart LR
   S["session cookie"] -->|SHA-256| SE["sessions.id_hash"]
-  SE --> U["users.id"]
-  U --> UI["user_installations<br/>(written only from GET /user/installations)"]
-  UI --> I["installations (deleted_at IS NULL)"]
+  SE --> SI["session_installations<br/>(written only from GET /user/installations with this session's token)"]
+  SI --> I["installations (deleted_at IS NULL)"]
   I --> A["accounts.login = {login}"]
   I --> R["repositories.installation_id"]
 ```
@@ -153,8 +159,11 @@ API and worker authenticate as distinct nonowner NOBYPASSRLS logins; startup
 rejects owner/superuser/BYPASSRLS credentials and role memberships in every
 environment. API cannot assume worker/system/owner roles.
 
-`store.WithUser` binds the authenticated internal user. `WithInstallation` also
-binds one installation and requires a current grant in policy. `WithWorker`
+`store.WithUser` binds the authenticated internal user and its session
+(`store.Principal`; `app.session_id_hash`). `WithInstallation` also binds one
+installation and requires a current grant of that live session in policy. A
+transaction that binds no session, as the previous release does, is checked
+against `user_installations` until a later release removes that path. `WithWorker`
 verifies the actual `session_user` login and binds exactly one installation;
 `app.worker` is not an authorization flag. Both GUCs are LOCAL, unused context is
 cleared, and commit/rollback removes pooled connection state. Scoring uses the
@@ -227,7 +236,7 @@ See [local setup](../local-development.md#runtime-database-roles) and
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `POST /v1/auth/logout`         | delete the current session row, clear the session and pending OAuth cookies, 204; idempotent and guarded by the frontend Origin                                 | `httpapi/auth/sessions.go` `Logout`                        |
 | Session expiry                 | `LookupSession` ignores rows with `expires_at <= now()`. The handler clears the cookie.                                                                         | `auth.Handler.RequireSession`                              |
-| User revokes the App on GitHub | The `github_app_authorization` `revoked` webhook deletes the user's sessions and installation grants in one transaction. It audits `session.revoked_by_github`. | `internal/jobs/webhook`, `store/identity.RevokeGitHubUser` |
+| User revokes the App on GitHub | The `github_app_authorization` `revoked` webhook records the delivery's receipt time in `github_user_revocations` (kept also before a user row exists, never moved back), deletes the sessions whose grants were read at or before it, keeps only the user-wide grants that a remaining session proved, audits `session.revoked_by_github` and completes the delivery, in one transaction. Sign-in and re-verification read the database time before they ask GitHub (`sessions.grants_read_at`) and refuse grants read at or before a recorded revocation. A sign-in read after the receipt comes from a new authorization, so a late revocation does not end it. | `internal/jobs/webhook`, `store/webhooks.RevokeGitHubUser` |
 | Installation deleted           | Grants are deleted, so organization routes return 404.                                                                                                          | `store/tenancy.MarkInstallationDeleted`                    |
 
 - **Verified**: GitHub delivers `github_app_authorization` to every App and the App cannot unsubscribe. <https://docs.github.com/en/webhooks/webhook-events-and-payloads#github_app_authorization>

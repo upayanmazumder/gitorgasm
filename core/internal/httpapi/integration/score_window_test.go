@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
+	"github.com/upayanmazumder/gitorgasm/core/internal/secure"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
@@ -108,7 +110,7 @@ func TestScoreQueryWindowKeepsCompleteResults(t *testing.T) {
 				t.Fatal(err)
 			}
 			var input *scorer.Input
-			err = scorer.ReadOnlyUser(ctx, h.api, userID, 10, 5*time.Second, func(tx pgx.Tx) error {
+			err = scorer.ReadOnlyUser(ctx, h.api, store.Principal{UserID: userID, SessionHash: secure.Hash(session)}, 10, 5*time.Second, func(tx pgx.Tx) error {
 				input, err = full.PrepareUserInput(ctx, tx, res, 10, userID, "acme", envelope.Query, contributions.ScoreInputWindow{})
 				return err
 			})

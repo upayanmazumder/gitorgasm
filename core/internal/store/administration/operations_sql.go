@@ -3,7 +3,7 @@ package administration
 const publicScope = `
 	JOIN installations i ON i.github_id = o.installation_id
 		AND i.account_id = o.account_id AND i.deleted_at IS NULL
-	JOIN user_installations ui ON ui.installation_id = o.installation_id
+	JOIN session_installations ui ON ui.installation_id = o.installation_id
 		AND ui.user_id = o.actor_user_id`
 
 // A missing, terminal, or abandoned job can never leave a publicly active receipt.

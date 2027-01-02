@@ -181,7 +181,7 @@ func TestAdministrationEventsCloseOnAuthorizationLoss(t *testing.T) {
 			case "live owner":
 				gh.set(func(f *adminGitHub) { f.roles["token-owner"] = "member" })
 			case "grant":
-				h.exec(`DELETE FROM user_installations WHERE user_id = $1 AND installation_id = $2`, h.userID(1), adminInstallation)
+				h.dropGrants(`user_id = $1 AND installation_id = $2`, h.userID(1), adminInstallation)
 			case "members permission":
 				gh.set(func(f *adminGitHub) { f.members = "read" })
 			}

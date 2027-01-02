@@ -43,7 +43,7 @@ func (s *Handler) ListPresets(w http.ResponseWriter, r *http.Request, u *identit
 		return
 	}
 	var presets []scores.ScoringPreset
-	err := store.WithInstallation(r.Context(), s.Pool, u.UserID, id, func(tx pgx.Tx) error {
+	err := store.WithInstallation(r.Context(), s.Pool, u.Principal(), id, func(tx pgx.Tx) error {
 		var err error
 		presets, err = scores.ListScoringPresets(r.Context(), tx, id, u.UserID)
 		return err
@@ -109,7 +109,7 @@ func (s *Handler) SavePreset(w http.ResponseWriter, r *http.Request, u *identity
 	stored := decoded.withoutAsOf()
 	query := stored.encode()
 	var unchanged json.RawMessage
-	err := store.WithInstallation(r.Context(), s.Pool, u.UserID, id, func(tx pgx.Tx) error {
+	err := store.WithInstallation(r.Context(), s.Pool, u.Principal(), id, func(tx pgx.Tx) error {
 		var err error
 		unchanged, err = scores.GetScoringPresetQuery(r.Context(), tx, id, u.UserID, name)
 		return err
@@ -158,7 +158,7 @@ func (s *Handler) ActivatePreset(w http.ResponseWriter, r *http.Request, u *iden
 		return
 	}
 	var query json.RawMessage
-	err := store.WithInstallation(r.Context(), s.Pool, u.UserID, id, func(tx pgx.Tx) error {
+	err := store.WithInstallation(r.Context(), s.Pool, u.Principal(), id, func(tx pgx.Tx) error {
 		var err error
 		query, err = scores.GetScoringPresetQuery(r.Context(), tx, id, u.UserID, name)
 		return err
@@ -190,7 +190,7 @@ func (s *Handler) ActivatePreset(w http.ResponseWriter, r *http.Request, u *iden
 func (s *Handler) mutatePreset(w http.ResponseWriter, r *http.Request, u *identity.SessionUser, id int64, action string,
 	mutate func(pgx.Tx) (scores.ScoringPreset, int64, error)) (scores.ScoringPreset, bool) {
 	var preset scores.ScoringPreset
-	err := store.WithInstallation(r.Context(), s.Pool, u.UserID, id, func(tx pgx.Tx) error {
+	err := store.WithInstallation(r.Context(), s.Pool, u.Principal(), id, func(tx pgx.Tx) error {
 		var generation int64
 		var err error
 		preset, generation, err = mutate(tx)

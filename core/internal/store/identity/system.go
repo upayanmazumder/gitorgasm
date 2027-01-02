@@ -3,6 +3,7 @@ package identity
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -32,18 +33,37 @@ func (s *System) DeleteSession(ctx context.Context, hash []byte) error {
 	return deleteSession(ctx, s.pool, hash)
 }
 
-// RefreshGrants atomically bootstraps metadata and publishes upstream-verified grants.
-// It returns store.ErrNotFound and writes nothing when the session ended during the GitHub read.
-func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []byte, installations []models.Installation) error {
+// Now returns the database clock, read before GitHub confirms grants, so a publication can be
+// compared with a revocation time that the database recorded.
+func (s *System) Now(ctx context.Context) (time.Time, error) {
+	return queries.DatabaseNow(ctx, s.pool)
+}
+
+// RefreshGrants atomically bootstraps metadata and publishes grants that GitHub verified with
+// this session's token, read from GitHub after readAt. It publishes nothing when the session
+// ended (ErrSessionGone), when its grants changed after generation was read
+// (ErrGrantsSuperseded), or when GitHub revoked the authorization at or after readAt
+// (ErrAuthorizationRevoked). Locks follow revocation: revocation row, user, session.
+func (s *System) RefreshGrants(ctx context.Context, p store.Principal, generation int64, readAt time.Time, installations []models.Installation) error {
 	installations = byInstallationID(installations)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := store.BindUser(ctx, tx, userID); err != nil {
+		if err := store.BindUser(ctx, tx, p); err != nil {
 			return err
 		}
-		if err := queries.LockUser(ctx, tx, userID); err != nil {
+		revokedAt, err := queries.LockRevocationByUser(ctx, tx, p.UserID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrSessionGone
+		}
+		if err != nil {
 			return err
 		}
-		if err := MarkGrantsVerified(ctx, tx, sessionHash); err != nil {
+		if err := checkRevocation(revokedAt, readAt); err != nil {
+			return err
+		}
+		if err := queries.LockUser(ctx, tx, p.UserID); err != nil {
+			return err
+		}
+		if err := lockSessionGrants(ctx, tx, p, generation); err != nil {
 			return err
 		}
 		ids := make([]int64, 0, len(installations))
@@ -53,7 +73,11 @@ func (s *System) RefreshGrants(ctx context.Context, userID int64, sessionHash []
 			}
 			ids = append(ids, installations[i].ID)
 		}
-		return tenancy.ReplaceUserInstallations(ctx, tx, userID, ids)
+		// The previous release and background jobs still read the user-wide set.
+		if err := tenancy.ReplaceUserInstallations(ctx, tx, p.UserID, ids); err != nil {
+			return err
+		}
+		return publishSessionGrants(ctx, tx, p.UserID, p.SessionHash, ids, readAt)
 	})
 }
 
@@ -67,10 +91,18 @@ func byInstallationID(installations []models.Installation) []models.Installation
 // PublishOAuth atomically publishes identity, grants, sealed session, audit, and sync jobs.
 // It retires the browser's previous session (previousHash, may be nil) when it belongs to the same user.
 // seal receives only the resolved user ID, never a privileged transaction.
-// UpsertUser locks the user row first, as RefreshGrants and revocation do.
-func (s *System) PublishOAuth(ctx context.Context, user *models.User, installations []models.Installation, previousHash []byte, requestID string, jobs *river.Client[pgx.Tx], seal func(int64) NewSession) error {
+// GitHub read the grants after readAt; a revocation at or after that time refuses them
+// (ErrAuthorizationRevoked). Locks follow revocation: revocation row, then user (UpsertUser).
+func (s *System) PublishOAuth(ctx context.Context, user *models.User, installations []models.Installation, readAt time.Time, previousHash []byte, requestID string, jobs *river.Client[pgx.Tx], seal func(int64) NewSession) error {
 	installations = byInstallationID(installations)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		revokedAt, err := queries.LockRevocationByGitHubID(ctx, tx, user.ID)
+		if err != nil {
+			return err
+		}
+		if err := checkRevocation(revokedAt, readAt); err != nil {
+			return err
+		}
 		userID, err := UpsertUser(ctx, tx, user)
 		if err != nil {
 			return err
@@ -88,6 +120,9 @@ func (s *System) PublishOAuth(ctx context.Context, user *models.User, installati
 		session := seal(userID)
 		session.UserID = userID
 		if err := CreateSession(ctx, tx, session); err != nil {
+			return err
+		}
+		if err := publishSessionGrants(ctx, tx, userID, session.IDHash, ids, readAt); err != nil {
 			return err
 		}
 		if previousHash != nil {

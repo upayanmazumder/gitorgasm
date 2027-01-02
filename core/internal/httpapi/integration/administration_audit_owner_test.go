@@ -25,7 +25,7 @@ func TestAdministrationAuditIsOwnerOnlyByLiveRole(t *testing.T) {
 		t.Fatalf("demoted owner audit = %d %s, want 403", rec.Code, rec.Body)
 	}
 	gh.set(func(f *adminGitHub) { f.roles["token-owner"] = "admin" })
-	h.exec(`DELETE FROM user_installations WHERE user_id = $1`, h.userID(1))
+	h.dropGrants(`user_id = $1`, h.userID(1))
 	if rec := h.do("GET", path, owner, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("owner without grant = %d %s, want 404", rec.Code, rec.Body)
 	}

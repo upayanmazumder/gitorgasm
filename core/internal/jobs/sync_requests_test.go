@@ -301,7 +301,11 @@ func TestSignInDuringRunningSyncQueuesSuccessor(t *testing.T) {
 		seal := func(int64) identity.NewSession {
 			return identity.NewSession{IDHash: secure.Hash("session-" + strconv.Itoa(n)), KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}
 		}
-		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, nil, "request", client, seal); err != nil {
+		readAt, err := system.Now(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, readAt, nil, "request", client, seal); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -478,7 +482,11 @@ func TestSignInAfterPassRecordedNotFoundQueuesSync(t *testing.T) {
 		seal := func(int64) identity.NewSession {
 			return identity.NewSession{IDHash: secure.Hash("session-" + strconv.Itoa(n)), KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}
 		}
-		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, nil, "request", q.client, seal); err != nil {
+		readAt, err := system.Now(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, readAt, nil, "request", q.client, seal); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -497,4 +505,46 @@ func TestSignInAfterPassRecordedNotFoundQueuesSync(t *testing.T) {
 		suspended, deleted := installationState(t, pool)
 		return !suspended && !deleted
 	})
+}
+
+// An uninstall processed while the first sign-in reads GitHub finds no installation row to mark, and
+// the sign-in then publishes its grant. The pass that the sign-in queues reads the 404 and removes
+// the installation and that grant.
+func TestPassAfterFirstSignInRemovesInstallationUninstalledDuringIt(t *testing.T) {
+	f := &fakeGitHub{}
+	pool, gh := setup(t, f)
+	ctx := t.Context()
+	q := startLiveQueue(t, pool, gh)
+	system := identity.NewSystem(testdb.System(t, pool))
+	if _, err := pool.Exec(ctx, `DELETE FROM installations WHERE github_id = $1`, instID); err != nil {
+		t.Fatal(err)
+	}
+	readAt, err := system.Now(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.missing.Store(true)
+	q.deliver(t, pool, "d-deleted", "installation", `{"action":"deleted",`+acmeInstallation+`}}`)
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM installations WHERE github_id = $1`, instID).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("the uninstall left %d installation rows: %v", rows, err)
+	}
+	inst := models.Installation{ID: instID, RepositorySelection: "all", Account: &models.Account{ID: 100, Login: "acme", Type: "Organization"}}
+	seal := func(int64) identity.NewSession {
+		return identity.NewSession{IDHash: secure.Hash("session-1"), KeyVersion: 1, TokenSealed: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)}
+	}
+	if err := system.PublishOAuth(ctx, &models.User{ID: 7, Login: "alice"}, []models.Installation{inst}, readAt, nil, "request", q.client, seal); err != nil {
+		t.Fatal(err)
+	}
+	<-q.read
+	q.release()
+	waitFor(t, "the installation to be removed", func() bool {
+		_, deleted := installationState(t, pool)
+		return deleted
+	})
+	var grants int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_installations WHERE installation_id = $1)
+		+ (SELECT count(*) FROM user_installations WHERE installation_id = $1)`, instID).Scan(&grants); err != nil || grants != 0 {
+		t.Fatalf("grants after the pass = %d %v, want none", grants, err)
+	}
 }

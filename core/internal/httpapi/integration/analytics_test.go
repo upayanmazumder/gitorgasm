@@ -211,7 +211,7 @@ func TestAnalyticsValidationIsolationAndPending(t *testing.T) {
 	if state := decode[analyticsapi.OverviewResponse](t, rec).State; !state.Pending || !state.PendingWork || state.Fresh {
 		t.Fatalf("dirty pending state = %s", rec.Body)
 	}
-	h.exec(`DELETE FROM user_installations WHERE installation_id=10`)
+	h.dropGrants(`installation_id=10`)
 	for _, suffix := range []string{"/analytics/overview", "/contributors/11", "/contributors/11/heatmap"} {
 		if rec := h.do("GET", base+suffix, session, nil, nil); rec.Code != http.StatusNotFound {
 			t.Fatalf("grant loss = %d %s", rec.Code, rec.Body)

@@ -52,7 +52,7 @@ func (h *Handler) ExecutePlan(w http.ResponseWriter, r *http.Request, u *identit
 		return
 	}
 	var operation adminstore.Operation
-	err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err := store.WithInstallation(r.Context(), h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 		var created bool
 		var err error
 		operation, created, err = adminstore.ConfirmPlan(r.Context(), tx, adminstore.Confirmation{
@@ -70,7 +70,7 @@ func (h *Handler) ExecutePlan(w http.ResponseWriter, r *http.Request, u *identit
 		if err != nil {
 			return err
 		}
-		if err := adminstore.SetJobID(r.Context(), tx, operation.ID, job.Job.ID); err != nil {
+		if err := adminstore.SetJobID(r.Context(), tx, operation.ID, u.UserID, job.Job.ID); err != nil {
 			return err
 		}
 		return audit.Audit(r.Context(), tx, audit.AuditEvent{
@@ -100,7 +100,7 @@ func (h *Handler) CancelOperation(w http.ResponseWriter, r *http.Request, u *ide
 		return
 	}
 	var operation adminstore.Operation
-	err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err := store.WithInstallation(r.Context(), h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 		var err error
 		operation, err = adminstore.CancelOperation(r.Context(), tx, u.UserID, access.InstallationID, r.PathValue("id"), requestid.From(r.Context()))
 		return err

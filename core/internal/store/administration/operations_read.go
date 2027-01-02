@@ -59,6 +59,26 @@ func readOperation(ctx context.Context, q store.DBTX, id string, actorUserID, in
 	if err != nil {
 		return Operation{}, err
 	}
+	return rawOperation(rows)
+}
+
+// readSessionOperation is readOperation for the API: it reads only while the bound session itself
+// holds the grant. The worker keeps readOperation to finalize stopped work after access ended.
+func readSessionOperation(ctx context.Context, q store.DBTX, id string, actorUserID, installationID int64) (Operation, error) {
+	rows, err := queries.ReadSessionOperation(ctx, q, administrationdb.ReadSessionOperationParams{
+		ID: id, ActorUserID: actorUserID, InstallationID: installationID,
+	})
+	if err != nil {
+		return Operation{}, err
+	}
+	raw := make([]administrationdb.ReadRawOperationRow, len(rows))
+	for i := range rows {
+		raw[i] = administrationdb.ReadRawOperationRow(rows[i])
+	}
+	return rawOperation(raw)
+}
+
+func rawOperation(rows []administrationdb.ReadRawOperationRow) (Operation, error) {
 	if len(rows) == 0 {
 		return Operation{}, store.ErrNotFound
 	}

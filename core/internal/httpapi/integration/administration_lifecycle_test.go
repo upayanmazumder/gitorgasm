@@ -152,11 +152,11 @@ func TestAdministrationConfirmationRequiresReadyLiveExactActorAndCurrentSession(
 		t.Fatalf("lost owner = %d %s", rec.Code, rec.Body)
 	}
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"] = "admin" })
-	h.exec(`DELETE FROM user_installations WHERE user_id = $1`, h.userID(1))
+	h.dropGrants(`user_id = $1`, h.userID(1))
 	if rec := h.do("POST", path, alice, nil, headers); rec.Code != http.StatusNotFound {
 		t.Fatalf("lost grant = %d %s", rec.Code, rec.Body)
 	}
-	h.exec(`INSERT INTO user_installations (user_id, installation_id) VALUES ($1,10)`, h.userID(1))
+	h.addGrant(h.userID(1), 10)
 	h.seedTenant(4, "globex", 200, 20)
 	h.exec(`UPDATE installations SET account_id = 200 WHERE github_id = 10`)
 	if rec := h.do("POST", path, alice, nil, headers); rec.Code != http.StatusNotFound {

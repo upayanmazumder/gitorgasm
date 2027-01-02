@@ -16,6 +16,10 @@ func (f fixture) cancel(t *testing.T, actor, installation int64, id string) (adm
 	t.Helper()
 	var op adminstore.Operation
 	err := pgx.BeginFunc(t.Context(), f.pool, func(tx pgx.Tx) error {
+		// The API binds the requesting session; its grant statements check that session.
+		if err := store.BindInstallation(t.Context(), tx, store.Principal{UserID: actor, SessionHash: f.principal.SessionHash}, installation); err != nil {
+			return err
+		}
 		var err error
 		op, err = adminstore.CancelOperation(t.Context(), tx, actor, installation, id, "fixture-request")
 		return err
@@ -133,6 +137,9 @@ func TestCancellationRowLockPreventsConcurrentStart(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	if err := store.BindInstallation(ctx, tx, f.principal, 10); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := adminstore.CancelOperation(ctx, tx, f.actor, 10, op.ID, "fixture-request"); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +169,9 @@ func TestPlanningCancellationAndRollback(t *testing.T) {
 	}
 	stop := errors.New("fixture rollback")
 	err := pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+		if err := store.BindInstallation(ctx, tx, f.principal, 10); err != nil {
+			return err
+		}
 		if _, err := adminstore.CancelOperation(ctx, tx, f.actor, 10, op.ID, "request"); err != nil {
 			return err
 		}

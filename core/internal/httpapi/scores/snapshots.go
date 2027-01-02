@@ -104,7 +104,7 @@ func (s *Handler) Get(w http.ResponseWriter, r *http.Request, u *identity.Sessio
 	var out scoreResponse
 	var etag string
 	notModified := false
-	err := scorer.ReadOnlyUser(r.Context(), s.Pool, u.UserID, id, scoreStatementLimit, func(tx pgx.Tx) error {
+	err := scorer.ReadOnlyUser(r.Context(), s.Pool, u.Principal(), id, scoreStatementLimit, func(tx pgx.Tx) error {
 		state, err := scores.GetScoringState(r.Context(), tx, id, u.UserID)
 		if err != nil {
 			return err

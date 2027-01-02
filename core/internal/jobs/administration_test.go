@@ -179,7 +179,7 @@ func TestAdministrationReauthorizesEachTarget(t *testing.T) {
 						t.Error(err)
 					}
 				case "grant":
-					_, err := a.pool.Exec(t.Context(), `DELETE FROM user_installations WHERE user_id=$1`, a.userID)
+					_, err := a.pool.Exec(t.Context(), `DELETE FROM session_installations WHERE user_id=$1`, a.userID)
 					if err != nil {
 						t.Error(err)
 					}
@@ -470,13 +470,14 @@ func TestAdministrationLockDoesNotBlockAnotherInstallation(t *testing.T) {
 	if err := tenancy.ReplaceUserInstallations(ctx, a.pool, a.userID, []int64{instID, other}); err != nil {
 		t.Fatal(err)
 	}
+	grantActorSession(t, a.pool, other)
 	first := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
 	req, err := administration.ParseRequest([]byte(`{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	secondID := secure.RandomToken()
-	err = store.WithInstallation(ctx, a.pool, a.userID, other, func(tx pgx.Tx) error {
+	err = store.WithInstallation(ctx, a.pool, a.principal(), other, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, adminstore.NewOperation{
 			ID: secondID, InstallationID: other, AccountID: 200, ActorUserID: a.userID, SessionHash: secure.Hash(actorSession),
 			IdempotencyKey: "00000000-0000-4000-8000-0000000000aa", Fingerprint: req.Fingerprint(),
@@ -683,7 +684,7 @@ func TestAdministrationDurableCancellationBetweenTargets(t *testing.T) {
 	a := newAdminFixture(t, f)
 	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"},{"kind":"login","login":"second"}]}`)
 	// As in production, a live River job backs the running operation, so cancellation reaches the worker.
-	err := store.WithInstallation(t.Context(), a.pool, a.userID, instID, func(tx pgx.Tx) error {
+	err := store.WithInstallation(t.Context(), a.pool, a.principal(), instID, func(tx pgx.Tx) error {
 		client, err := queue.NewInsertClient(a.pool)
 		if err != nil {
 			return err
@@ -695,13 +696,16 @@ func TestAdministrationDurableCancellationBetweenTargets(t *testing.T) {
 		if _, err := tx.Exec(t.Context(), `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() WHERE id = $1`, job.Job.ID); err != nil {
 			return err
 		}
-		return adminstore.SetJobID(t.Context(), tx, id, job.Job.ID)
+		return adminstore.SetJobID(t.Context(), tx, id, a.userID, job.Job.ID)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.onWrite = func(string) {
 		err := pgx.BeginFunc(t.Context(), a.pool, func(tx pgx.Tx) error {
+			if err := store.BindInstallation(t.Context(), tx, a.principal(), instID); err != nil {
+				return err
+			}
 			_, err := adminstore.CancelOperation(t.Context(), tx, a.userID, instID, id, "cancel-fixture")
 			return err
 		})
@@ -752,7 +756,7 @@ func TestAdministrationConfirmedPlanRechecksChangedMembershipAndIdempotency(t *t
 	confirm := func() (adminstore.Operation, bool, error) {
 		var op adminstore.Operation
 		var created bool
-		err := store.WithInstallation(ctx, a.pool, a.userID, instID, func(tx pgx.Tx) error {
+		err := store.WithInstallation(ctx, a.pool, a.principal(), instID, func(tx pgx.Tx) error {
 			var err error
 			op, created, err = adminstore.ConfirmPlan(ctx, tx, adminstore.Confirmation{
 				ID: secure.RandomToken(), PlanID: planID, InstallationID: instID, AccountID: 100, ActorUserID: a.userID,
@@ -921,4 +925,40 @@ func TestAdministrationKeepsWriteOutcomeWhenJobEndsRightAfter(t *testing.T) {
 	if writes, _ := f.recorded(); len(writes) != 1 {
 		t.Fatalf("writes = %v, want only the first invitation", writes)
 	}
+}
+
+// An operation queued by a session signed in before per-session grants waits, unclaimed, until
+// that session verifies its grants on its next request, then runs. An expired session is not
+// waited for.
+func TestAdministrationWaitsForSessionToVerifyItsGrants(t *testing.T) {
+	f := newOrgGitHub()
+	f.user("first", 20, "User")
+	a := newAdminFixture(t, f)
+	id := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
+	// The upgrade leaves every existing session without grants of its own.
+	if _, err := a.pool.Exec(t.Context(), `DELETE FROM session_installations;
+		UPDATE sessions SET session_grants_verified_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	err := a.worker.Work(t.Context(), &river.Job[queue.AdministerOrganization]{Args: queue.AdministerOrganization{OperationID: id, InstallationID: instID}})
+	if _, ok := errors.AsType[*river.JobSnoozeError](err); !ok {
+		t.Fatalf("operation of an unverified session = %v; want snooze", err)
+	}
+	if status, results := a.results(t, id); status != "queued" || results != "first=queued:" {
+		t.Fatalf("snoozed operation = %s %s; want it queued and unclaimed", status, results)
+	}
+	if writes, _ := f.recorded(); len(writes) != 0 {
+		t.Fatalf("snoozed operation wrote: %v", writes)
+	}
+	grantActorSession(t, a.pool, instID)
+	a.run(t.Context(), t, id)
+	assertAdminResults(t, a, id, "completed", "first=invited:invitation_sent")
+
+	expired := a.submit(t, `{"kind":"invite","mode":"execute","targets":[{"kind":"login","login":"first"}]}`)
+	if _, err := a.pool.Exec(t.Context(), `DELETE FROM session_installations;
+		UPDATE sessions SET session_grants_verified_at = NULL, expires_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	a.run(t.Context(), t, expired)
+	assertAdminResults(t, a, expired, "interrupted", "first=not_attempted:session_expired")
 }

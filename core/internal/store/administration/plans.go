@@ -52,7 +52,7 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 	if mode != "plan" {
 		return Operation{}, false, ErrPlanNotReady
 	}
-	plan, err := readOperation(ctx, tx, in.PlanID, in.ActorUserID, in.InstallationID)
+	plan, err := readSessionOperation(ctx, tx, in.PlanID, in.ActorUserID, in.InstallationID)
 	if err != nil {
 		return Operation{}, false, err
 	}
@@ -83,7 +83,7 @@ func ConfirmPlan(ctx context.Context, tx pgx.Tx, in Confirmation) (Operation, bo
 		if !bytes.Equal(existing.Fingerprint, fingerprint[:]) {
 			return Operation{}, false, ErrIdempotencyConflict
 		}
-		op, err := readOperation(ctx, tx, existing.ID, in.ActorUserID, in.InstallationID)
+		op, err := readSessionOperation(ctx, tx, existing.ID, in.ActorUserID, in.InstallationID)
 		return op, false, err
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -138,7 +138,7 @@ func CancelOperation(ctx context.Context, tx pgx.Tx, userID, installationID int6
 	if current.Status == "completed" || current.Status == "interrupted" {
 		return current, nil
 	}
-	if err := queries.RequestCancellation(ctx, tx, administrationdb.RequestCancellationParams{ID: id, RequestID: requestID}); err != nil {
+	if err := queries.RequestCancellation(ctx, tx, administrationdb.RequestCancellationParams{ID: id, ActorUserID: userID, RequestID: requestID}); err != nil {
 		return Operation{}, err
 	}
 	if status == "queued" || status == "ready" {

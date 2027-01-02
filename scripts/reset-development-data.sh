@@ -64,18 +64,18 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 DO $reset$
 DECLARE
-  -- App migrations 1..35; River v0.51.1 main migrations 1..8.
+  -- App migrations 1..36; River v0.51.1 main migrations 1..8.
   -- River migration 7 dropped river_client / river_client_queue.
   data_tables constant text[] := ARRAY[
     'accounts', 'administration_operations', 'administration_targets', 'announcements', 'audit_events',
     'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
-    'contribution_events', 'contribution_run_repositories', 'contribution_runs',
+    'contribution_events', 'contribution_run_repositories', 'contribution_runs', 'github_user_revocations',
     'installation_graphql_budgets', 'installation_request_budgets', 'installations',
     'notification_preferences', 'notifications', 'organization_invitations', 'organization_members',
     'people_sync_pages', 'people_sync_runs', 'people_sync_state', 'public_reports', 'push_subscriptions',
     'repositories', 'repository_ingest_state',
     'river_job', 'river_leader', 'river_notification', 'river_queue',
-    'score_snapshots', 'scoring_presets', 'scoring_state', 'sessions',
+    'score_snapshots', 'scoring_presets', 'scoring_state', 'session_installations', 'sessions',
     'staged_contributions', 'sync_state', 'team_memberships', 'team_repositories', 'teams',
     'user_installations', 'users', 'webhook_deliveries'
   ];
@@ -85,7 +85,7 @@ DECLARE
     'notifications_id_seq', 'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq',
     'users_id_seq'
   ];
-  helper_hashes constant jsonb := '{"app_installation_allowed":"6563c541c691229f00bed132c3827a87","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"53ef7106bbc36b1fa87351e6da627111","app_administration_has_capacity":"77bbe98c38e2c15fb9e8b5158c3a1a16","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"6b1bd993fee4d748cb931adffaf4664c","app_transferred_repository_holders":"e20f0fbe3357d84517ff5c8cb5e44d75","app_release_confirmed_transfers":"7bda64f9ea9bf6736256e721156d636b","app_installation_actors":"5a743f3b19cf4b8114b8e702f04f1822"}';
+  helper_hashes constant jsonb := '{"app_installation_allowed":"d4a8b75030be9965ff305c1e98a5f410","app_tenant_allowed":"f6f4560e5c6d6eefd90292b6aeaa2168","app_account_allowed":"e888f38961f474fbdcfad432db65d724","app_administration_has_capacity":"7ecf8db107c30969d7ef86c4db0c7a55","app_public_installation_allowed":"23da935e06dc116c5f08cae4b247b8d3","app_release_transferred_repositories":"6b1bd993fee4d748cb931adffaf4664c","app_transferred_repository_holders":"e20f0fbe3357d84517ff5c8cb5e44d75","app_release_confirmed_transfers":"7bda64f9ea9bf6736256e721156d636b","app_installation_actors":"5a743f3b19cf4b8114b8e702f04f1822"}';
   trigger_hashes constant jsonb := '{
     "staged_contributions.count_staged_checkpoint_events":"fa9c0d0a8a7f156449eedac9ca1fbe1e",
     "score_snapshots.require_provisional_snapshot":"0d54a577e59596576aa12878698750ad",
@@ -205,6 +205,14 @@ DECLARE
     "polname": "tenant_scope",
     "check_hash": "51177f9e4c1bd9a531c5041ce8784dc8",
     "using_hash": "51177f9e4c1bd9a531c5041ce8784dc8"
+  },
+  {
+    "tables": [
+      "session_installations"
+    ],
+    "polname": "session_scope",
+    "check_hash": "30f4a27bf1f5541ebb621d74aea75f61",
+    "using_hash": "30f4a27bf1f5541ebb621d74aea75f61"
   },
   {
     "tables": [
@@ -499,7 +507,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Reset refused: missing, modified, or unexpected tenant isolation policy';
   END IF;
-  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35]::bigint[]
+  IF (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version) IS DISTINCT FROM ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36]::bigint[]
      OR EXISTS (SELECT FROM public.goose_db_version WHERE NOT is_applied)
      OR (SELECT array_agg(version ORDER BY version) FROM public.river_migration WHERE line = 'main') IS DISTINCT FROM ARRAY[1,2,3,4,5,6,7,8]::bigint[]
      OR EXISTS (SELECT FROM public.river_migration WHERE line <> 'main') THEN

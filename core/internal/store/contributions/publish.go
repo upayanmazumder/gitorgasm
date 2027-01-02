@@ -118,7 +118,7 @@ func ClearIncrementalFailure(ctx context.Context, q store.DBTX, installationID i
 // ContributionRows is an API-authorized deterministic stream within window; workers use WorkerContributionRows.
 func ContributionRows(ctx context.Context, q store.DBTX, installationID, userID int64, window ScoreInputWindow) (pgx.Rows, error) {
 	// sqlc cannot express: the scorer streams pgx.Rows, while generated :many methods buffer a slice.
-	return windowedContributionRows(ctx, q, contributionColumns+` JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $2
+	return windowedContributionRows(ctx, q, contributionColumns+` JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $2
 		WHERE e.installation_id = $1 AND r.deleted_at IS NULL`, window, installationID, userID)
 }
 

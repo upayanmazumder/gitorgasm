@@ -180,10 +180,10 @@ func (r *Runner) prepareFile(release func(), write func(io.Writer) error) (*Inpu
 	return input, nil
 }
 
-// ReadOnlyUser keeps one user's generation, rules, directory and events in one snapshot.
-func ReadOnlyUser(ctx context.Context, pool *pgxpool.Pool, userID, installationID int64, statementTimeout time.Duration, fn func(pgx.Tx) error) error {
+// ReadOnlyUser keeps one session's generation, rules, directory and events in one snapshot.
+func ReadOnlyUser(ctx context.Context, pool *pgxpool.Pool, p store.Principal, installationID int64, statementTimeout time.Duration, fn func(pgx.Tx) error) error {
 	return readOnly(ctx, pool, statementTimeout, func(tx pgx.Tx) error {
-		return store.BindInstallation(ctx, tx, userID, installationID)
+		return store.BindInstallation(ctx, tx, p, installationID)
 	}, fn)
 }
 

@@ -18,7 +18,7 @@ SELECT min(d.day)::date AS first_day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
 WHERE d.installation_id = $2 AND d.user_id = $3
 	AND d.day < ($4::timestamptz AT TIME ZONE 'UTC')::date
 `
@@ -48,7 +48,7 @@ SELECT d.day, COALESCE(sum(d.event_count), 0)::bigint AS event_count
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
 WHERE d.installation_id = $2 AND d.user_id = $3
 	AND d.day >= ($4::timestamptz AT TIME ZONE 'UTC')::date
 	AND d.day < ($5::timestamptz AT TIME ZONE 'UTC')::date
@@ -99,7 +99,7 @@ SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
 WHERE d.installation_id = $2 AND d.user_id = $3
 ORDER BY d.day DESC LIMIT 1
 `
@@ -122,14 +122,14 @@ SELECT candidate.login::text AS login FROM (
 	SELECT m.login, 0 AS priority, NULL::timestamptz AS occurred_at, 0::bigint AS repository_id, ''::text AS event_id
 	FROM organization_members m
 	JOIN installations i ON i.github_id = m.installation_id AND i.deleted_at IS NULL
-	JOIN user_installations ui ON ui.installation_id = m.installation_id AND ui.user_id = $1
+	JOIN session_installations ui ON ui.installation_id = m.installation_id AND ui.user_id = $1
 	WHERE m.installation_id = $2 AND m.github_user_id = $3
 	UNION ALL
 	SELECT e.user_login, 1, e.occurred_at, e.repository_id, e.event_id
 	FROM contribution_events e
 	JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 	JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-	JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+	JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
 	WHERE e.installation_id = $2 AND e.user_id = $3
 ) candidate
 ORDER BY priority, occurred_at DESC, repository_id DESC, event_id DESC LIMIT 1
@@ -156,7 +156,7 @@ WITH kinds AS (
 	FROM contribution_events e
 	JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 	JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-	JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $3
+	JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $3
 	WHERE e.installation_id = $4
 		AND e.user_id = $5 AND e.occurred_at >= $6::timestamptz AND e.occurred_at < $7::timestamptz
 	GROUP BY e.repository_id, r.name, r.full_name, e.kind
@@ -232,7 +232,7 @@ SELECT count(DISTINCT e.user_id)::bigint
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
 WHERE e.installation_id = $2
 	AND e.occurred_at >= $3::timestamptz AND e.occurred_at < $4::timestamptz
 `
@@ -261,7 +261,7 @@ SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = $1
 WHERE d.installation_id = $2
 ORDER BY d.day DESC LIMIT 1
 `
@@ -288,7 +288,7 @@ SELECT
 			AND m.team_id = t.github_id AND m.github_user_id = $1)
 		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
 			AND o.github_user_id = $1 AND o.role = 'admin')))::bigint AS team_count
-FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
+FROM installations i JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $2
 WHERE i.github_id = $3 AND i.deleted_at IS NULL
 `
 
@@ -386,7 +386,7 @@ SELECT e.kind, count(*)::bigint AS event_count,
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
 WHERE e.installation_id = $2
 	AND e.user_id = $3
 	AND e.occurred_at >= $4::timestamptz AND e.occurred_at < $5::timestamptz
@@ -446,7 +446,7 @@ SELECT e.kind, count(*)::bigint AS event_count,
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
 WHERE e.installation_id = $2
 	AND e.occurred_at >= $3::timestamptz AND e.occurred_at < $4::timestamptz
 GROUP BY e.kind
@@ -606,7 +606,7 @@ SELECT e.user_id,
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
 WHERE e.installation_id = $2
 GROUP BY e.user_id
 HAVING $3::text = '' OR bool_or(e.user_login ILIKE $3 ESCAPE '\')
@@ -660,7 +660,7 @@ SELECT e.user_id,
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = $1
 WHERE e.installation_id = $2
 	AND e.occurred_at >= $3::timestamptz AND e.occurred_at < $4::timestamptz
 GROUP BY e.user_id ORDER BY count(*) DESC, e.user_id LIMIT 10

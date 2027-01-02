@@ -49,6 +49,9 @@ func (s *System) Finish(ctx context.Context, deliveryID, errText string) error {
 
 // RevokeGitHubUser withdraws a user's sessions and grants and completes the delivery in one transaction.
 // A delivery that already completed changes nothing, so a retry cannot remove a later sign-in.
+// The delivery's receipt time is kept per GitHub user, also before a user row exists: sign-in and
+// grant refresh refuse grants read at or before it, and sessions whose grants were read after it
+// stay signed in. Locks: delivery, revocation row, user, as sign-in and refresh after the delivery.
 func (s *System) RevokeGitHubUser(ctx context.Context, deliveryID string, githubID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		processed, err := queries.LockWebhookDelivery(ctx, tx, deliveryID)
@@ -58,14 +61,32 @@ func (s *System) RevokeGitHubUser(ctx context.Context, deliveryID string, github
 		if err != nil || processed {
 			return err
 		}
+		revokedAt, err := queries.RecordGitHubUserRevocation(ctx, tx, webhooksdb.RecordGitHubUserRevocationParams{GithubID: githubID, DeliveryID: deliveryID})
+		if err != nil {
+			return err
+		}
+		if revokedAt == nil {
+			return errors.New("revocation recorded no time")
+		}
 		// The user row lock orders this after or before a whole grant refresh or sign-in.
 		if err := queries.LockGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
-		if err := queries.DeleteUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
+		// User-wide grants before session grants, in the order of an installation removal.
+		if err := queries.LockUserInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
 			return err
 		}
-		if err := queries.DeleteSessionsByGitHubUser(ctx, tx, githubID); err != nil {
+		if err := queries.LockSessionsByGitHubUser(ctx, tx, githubID); err != nil {
+			return err
+		}
+		if err := queries.LockSessionInstallationsByGitHubUser(ctx, tx, githubID); err != nil {
+			return err
+		}
+		if err := queries.DeleteSessionsReadBefore(ctx, tx, webhooksdb.DeleteSessionsReadBeforeParams{GithubID: githubID, RevokedAt: *revokedAt}); err != nil {
+			return err
+		}
+		// The user-wide set keeps only what a remaining session proved.
+		if err := queries.PruneUserInstallationsToSessions(ctx, tx, githubID); err != nil {
 			return err
 		}
 		if err := audit.Audit(ctx, tx, audit.AuditEvent{Action: "session.revoked_by_github", Target: fmt.Sprintf("github_user:%d", githubID)}); err != nil {
@@ -116,12 +137,18 @@ func (s *System) BootstrapInstallation(ctx context.Context, installation *models
 	return err
 }
 
-// RevokeInstallation atomically withdraws an installation and every user's authorization grant.
+// RevokeInstallation atomically withdraws an installation and every user's and session's grant.
 func (s *System) RevokeInstallation(ctx context.Context, installationID int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := queries.SoftDeleteInstallation(ctx, tx, installationID); err != nil {
 			return err
 		}
-		return queries.DeleteUserInstallationsByInstallation(ctx, tx, installationID)
+		if err := queries.DeleteUserInstallationsByInstallation(ctx, tx, installationID); err != nil {
+			return err
+		}
+		if err := queries.LockSessionInstallationsByInstallation(ctx, tx, installationID); err != nil {
+			return err
+		}
+		return queries.DeleteSessionInstallationsByInstallation(ctx, tx, installationID)
 	})
 }

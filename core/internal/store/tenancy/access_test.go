@@ -22,9 +22,7 @@ func TestStoreLiveAccessKeepsSuspensionRecordedDuringRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tenancy.ReplaceUserInstallations(ctx, owner, userID, []int64{10}); err != nil {
-		t.Fatal(err)
-	}
+	testdb.Session(t, owner, userID, 10)
 	suspendedAt := func() *time.Time {
 		t.Helper()
 		var at *time.Time

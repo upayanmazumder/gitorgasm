@@ -44,6 +44,17 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 	return err
 }
 
+const databaseNow = `-- name: DatabaseNow :one
+SELECT clock_timestamp()::timestamptz AS now
+`
+
+func (q *Queries) DatabaseNow(ctx context.Context, db DBTX) (time.Time, error) {
+	row := db.QueryRow(ctx, databaseNow)
+	var now time.Time
+	err := row.Scan(&now)
+	return now, err
+}
+
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE id_hash = $1
 `
@@ -67,6 +78,55 @@ func (q *Queries) DeleteUserSession(ctx context.Context, db DBTX, arg DeleteUser
 	return err
 }
 
+const lockRevocationByGitHubID = `-- name: LockRevocationByGitHubID :one
+INSERT INTO github_user_revocations (github_id) VALUES ($1)
+ON CONFLICT (github_id) DO UPDATE SET github_id = EXCLUDED.github_id
+RETURNING revoked_at
+`
+
+// Sign-in and grant refresh take the revocation row of the GitHub user before the user row, as
+// revocation does. The row exists before the user row, so a revocation that commits during a
+// first sign-in is seen.
+func (q *Queries) LockRevocationByGitHubID(ctx context.Context, db DBTX, githubID int64) (*time.Time, error) {
+	row := db.QueryRow(ctx, lockRevocationByGitHubID, githubID)
+	var revoked_at *time.Time
+	err := row.Scan(&revoked_at)
+	return revoked_at, err
+}
+
+const lockRevocationByUser = `-- name: LockRevocationByUser :one
+INSERT INTO github_user_revocations (github_id)
+SELECT github_id FROM users WHERE id = $1
+ON CONFLICT (github_id) DO UPDATE SET github_id = EXCLUDED.github_id
+RETURNING revoked_at
+`
+
+func (q *Queries) LockRevocationByUser(ctx context.Context, db DBTX, userID int64) (*time.Time, error) {
+	row := db.QueryRow(ctx, lockRevocationByUser, userID)
+	var revoked_at *time.Time
+	err := row.Scan(&revoked_at)
+	return revoked_at, err
+}
+
+const lockSessionGrants = `-- name: LockSessionGrants :one
+SELECT grants_generation FROM sessions
+ WHERE id_hash = $1 AND user_id = $2 AND expires_at > now()
+   FOR UPDATE
+`
+
+type LockSessionGrantsParams struct {
+	IDHash []byte
+	UserID int64
+}
+
+// Publication requires the exact live session of this user.
+func (q *Queries) LockSessionGrants(ctx context.Context, db DBTX, arg LockSessionGrantsParams) (int64, error) {
+	row := db.QueryRow(ctx, lockSessionGrants, arg.IDHash, arg.UserID)
+	var grants_generation int64
+	err := row.Scan(&grants_generation)
+	return grants_generation, err
+}
+
 const lockUser = `-- name: LockUser :exec
 SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
 `
@@ -83,8 +143,10 @@ WITH s AS (
    WHERE id_hash = $2 AND expires_at > now() AND last_seen_at < now() - interval '1 minute'
   RETURNING user_id
 )
-SELECT u.id, u.github_id, u.login, u.name, u.avatar_url,
-       (ss.grants_verified_at <= now() - make_interval(secs => $1::float8))::boolean AS grants_stale
+SELECT u.id, u.github_id, u.login, u.name, u.avatar_url, ss.grants_generation,
+       (ss.session_grants_verified_at IS NULL
+        OR ss.session_grants_verified_at <= now() - make_interval(secs => $1::float8)
+        OR ss.grants_verified_at <= now() - make_interval(secs => $1::float8))::boolean AS grants_stale
   FROM sessions ss JOIN users u ON u.id = ss.user_id
  WHERE ss.id_hash = $2 AND ss.expires_at > now()
 `
@@ -95,14 +157,17 @@ type LookupSessionParams struct {
 }
 
 type LookupSessionRow struct {
-	ID          int64
-	GithubID    int64
-	Login       string
-	Name        *string
-	AvatarUrl   *string
-	GrantsStale bool
+	ID               int64
+	GithubID         int64
+	Login            string
+	Name             *string
+	AvatarUrl        *string
+	GrantsGeneration int64
+	GrantsStale      bool
 }
 
+// A session that never published its own grants, or whose grants were expired by either
+// release, is stale and re-verifies before it reads anything private.
 func (q *Queries) LookupSession(ctx context.Context, db DBTX, arg LookupSessionParams) (LookupSessionRow, error) {
 	row := db.QueryRow(ctx, lookupSession, arg.MaxGrantAgeSecs, arg.IDHash)
 	var i LookupSessionRow
@@ -112,21 +177,75 @@ func (q *Queries) LookupSession(ctx context.Context, db DBTX, arg LookupSessionP
 		&i.Login,
 		&i.Name,
 		&i.AvatarUrl,
+		&i.GrantsGeneration,
 		&i.GrantsStale,
 	)
 	return i, err
 }
 
 const markGrantsVerified = `-- name: MarkGrantsVerified :execrows
-UPDATE sessions SET grants_verified_at = now() WHERE id_hash = $1 AND expires_at > now()
+UPDATE sessions SET grants_verified_at = now(), session_grants_verified_at = now(),
+       grants_read_at = $1::timestamptz, grants_generation = grants_generation + 1
+ WHERE id_hash = $2 AND user_id = $3 AND expires_at > now()
 `
 
-func (q *Queries) MarkGrantsVerified(ctx context.Context, db DBTX, idHash []byte) (int64, error) {
-	result, err := db.Exec(ctx, markGrantsVerified, idHash)
+type MarkGrantsVerifiedParams struct {
+	ReadAt time.Time
+	IDHash []byte
+	UserID int64
+}
+
+func (q *Queries) MarkGrantsVerified(ctx context.Context, db DBTX, arg MarkGrantsVerifiedParams) (int64, error) {
+	result, err := db.Exec(ctx, markGrantsVerified, arg.ReadAt, arg.IDHash, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const replaceSessionInstallations = `-- name: ReplaceSessionInstallations :exec
+WITH removed AS (
+  DELETE FROM session_installations
+   WHERE session_id_hash = $1
+     AND NOT (installation_id = ANY(coalesce($3::bigint[], '{}'::bigint[])))
+)
+INSERT INTO session_installations (session_id_hash, user_id, installation_id)
+SELECT $1, $2::bigint, ids.id
+FROM unnest(coalesce($3::bigint[], '{}'::bigint[])) AS ids(id)
+WHERE NOT EXISTS (SELECT FROM installations i WHERE i.github_id = ids.id AND i.deleted_at IS NOT NULL)
+ON CONFLICT (session_id_hash, installation_id) DO UPDATE SET verified_at = now()
+`
+
+type ReplaceSessionInstallationsParams struct {
+	IDHash          []byte
+	UserID          int64
+	InstallationIds []int64
+}
+
+// A removed installation gets no new grant, as in the user-wide set.
+func (q *Queries) ReplaceSessionInstallations(ctx context.Context, db DBTX, arg ReplaceSessionInstallationsParams) error {
+	_, err := db.Exec(ctx, replaceSessionInstallations, arg.IDHash, arg.UserID, arg.InstallationIds)
+	return err
+}
+
+const sessionAwaitsOwnGrants = `-- name: SessionAwaitsOwnGrants :one
+SELECT EXISTS (SELECT FROM sessions
+	WHERE id_hash = $1 AND user_id = $2 AND expires_at > now()
+		AND session_grants_verified_at IS NULL)
+`
+
+type SessionAwaitsOwnGrantsParams struct {
+	IDHash []byte
+	UserID int64
+}
+
+// A live session that has not published grants of its own yet, as a session of the previous
+// release: it verifies them on its next request.
+func (q *Queries) SessionAwaitsOwnGrants(ctx context.Context, db DBTX, arg SessionAwaitsOwnGrantsParams) (bool, error) {
+	row := db.QueryRow(ctx, sessionAwaitsOwnGrants, arg.IDHash, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const upsertUser = `-- name: UpsertUser :one

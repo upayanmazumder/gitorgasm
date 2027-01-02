@@ -17,7 +17,7 @@ repository_selection = $3::text,
 suspended_at = CASE WHEN i.suspended_at IS NOT DISTINCT FROM $4::timestamptz
 	THEN $5::timestamptz ELSE greatest(i.suspended_at, $5::timestamptz) END,
 permissions_checked_at = now(), updated_at = now()
-FROM user_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = $6::bigint
+FROM session_installations ui WHERE ui.installation_id = i.github_id AND ui.user_id = $6::bigint
 AND i.github_id = $7::bigint AND i.account_id = $8::bigint AND i.deleted_at IS NULL
 RETURNING i.permissions_checked_at, i.suspended_at
 `

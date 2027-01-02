@@ -35,7 +35,7 @@ func (s *Handler) Contributors(w http.ResponseWriter, r *http.Request, u *identi
 		return
 	}
 	var out ContributorsResponse
-	err = s.readOnly(r.Context(), id, u.UserID, func(tx pgx.Tx, _ scores.ScoringState) error {
+	err = s.readOnly(r.Context(), id, u.Principal(), func(tx pgx.Tx, _ scores.ScoringState) error {
 		var err error
 		out.Data, err = analyticsstore.SearchContributors(r.Context(), tx, id, u.UserID, search)
 		return err

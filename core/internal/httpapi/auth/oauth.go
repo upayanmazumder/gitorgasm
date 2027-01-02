@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -64,6 +65,12 @@ func (s *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The database time before GitHub is asked; a revocation received after it is newer than this sign-in.
+	readAt, err := s.Identity.Now(ctx)
+	if err != nil {
+		response.InternalError(s.Log, w, r, err)
+		return
+	}
 	tok, err := s.GitHub.ExchangeCode(ctx, code, verifier)
 	if err != nil {
 		s.githubError(w, r, err)
@@ -87,9 +94,13 @@ func (s *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		previousHash = secure.Hash(c.Value)
 	}
 	sessionID := secure.RandomToken()
-	err = s.Identity.PublishOAuth(ctx, user, insts, previousHash, requestid.From(ctx), s.Jobs, func(userID int64) identity.NewSession {
+	err = s.Identity.PublishOAuth(ctx, user, insts, readAt, previousHash, requestid.From(ctx), s.Jobs, func(userID int64) identity.NewSession {
 		return s.sealSession(sessionID, userID, tok)
 	})
+	if errors.Is(err, identity.ErrAuthorizationRevoked) {
+		response.Error(w, r, http.StatusBadRequest, "github_auth_failed", "GitHub rejected the authorization; start again")
+		return
+	}
 	if err != nil {
 		response.InternalError(s.Log, w, r, err)
 		return

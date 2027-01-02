@@ -17,7 +17,7 @@ func TestSyncRequestAfterGrantWithdrawnReturnsNotFound(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// The uncommitted delete stays invisible to resolution; the lock holds the status read until it commits.
-	if _, err := tx.Exec(ctx, `DELETE FROM user_installations WHERE installation_id = 10`); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM session_installations WHERE installation_id = 10`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, `LOCK TABLE sync_state IN ACCESS EXCLUSIVE MODE`); err != nil {

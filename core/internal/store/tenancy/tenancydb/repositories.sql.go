@@ -220,7 +220,7 @@ SELECT r.github_id, r.name, r.full_name, r.description, r.private, r.fork, r.arc
 	r.default_branch, r.language, r.stargazers, r.pushed_at, r.synced_at, count(*) OVER () AS total
 FROM repositories r
 JOIN installations i ON i.github_id = r.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
+JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = $1::bigint
 WHERE r.installation_id = $2::bigint AND r.deleted_at IS NULL
 AND ($3::text = '' OR lower(r.full_name) LIKE $3::text ESCAPE '\')
 AND ($4::text = 'all' OR ($4::text = 'public') = NOT r.private)

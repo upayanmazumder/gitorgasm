@@ -41,7 +41,7 @@ func TestOrganizationsAreTenantScoped(t *testing.T) {
 	}
 
 	// Revoking the grant (as a re-login with fewer installations does) removes access at once.
-	h.exec(`DELETE FROM user_installations WHERE installation_id = 10`)
+	h.dropGrants(`installation_id = 10`)
 	if rec := h.do("GET", "/v1/organizations/acme/repositories", alice, nil, nil); rec.Code != 404 {
 		t.Fatalf("after revocation = %d, want 404", rec.Code)
 	}
@@ -58,7 +58,7 @@ func TestReusedLoginResolvesToNewestAccount(t *testing.T) {
 	h.seedTenant(1, "acme", 100, 10, "stale")
 	h.exec(`UPDATE accounts SET updated_at = now() - interval '1 day' WHERE github_id = 100`)
 	session := h.seedTenant(1, "ACME", 300, 30, "fresh")
-	h.exec(`INSERT INTO user_installations (user_id, installation_id) SELECT id, 10 FROM users WHERE github_id = 1`)
+	h.addGrant(h.userID(1), 10)
 
 	rec := h.do("GET", "/v1/organizations/acme/repositories", session, nil, nil)
 	got := decode[page](t, rec)

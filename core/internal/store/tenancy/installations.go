@@ -122,8 +122,8 @@ type Organization struct {
 // ListOrganizations first resolves current grants, then binds each installation
 // before loading its directory metadata. It never widens repository RLS to an
 // unscoped multi-installation read.
-func ListOrganizations(ctx context.Context, q pgx.Tx, userID int64) ([]Organization, error) {
-	rows, err := queries.ListUserOrganizations(ctx, q, userID)
+func ListOrganizations(ctx context.Context, q pgx.Tx, p store.Principal) ([]Organization, error) {
+	rows, err := queries.ListUserOrganizations(ctx, q, p.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -136,11 +136,11 @@ func ListOrganizations(ctx context.Context, q pgx.Tx, userID int64) ([]Organizat
 	}
 	for idx := range orgs {
 		o := &orgs[idx]
-		if err := store.BindInstallation(ctx, q, userID, o.InstallationID); err != nil {
+		if err := store.BindInstallation(ctx, q, p, o.InstallationID); err != nil {
 			return nil, err
 		}
 		summary, err := queries.GetOrganizationSyncSummary(ctx, q, tenancydb.GetOrganizationSyncSummaryParams{
-			UserID: userID, InstallationID: o.InstallationID,
+			UserID: p.UserID, InstallationID: o.InstallationID,
 		})
 		if err != nil {
 			return nil, err

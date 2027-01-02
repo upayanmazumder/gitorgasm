@@ -13,13 +13,13 @@ const confirmation = 'RESET gitorgasm DEVELOPMENT DATA on reset-smoke';
 const dataTables = [
   'accounts', 'administration_operations', 'administration_targets', 'announcements', 'audit_events',
   'contribution_commit_details', 'contribution_daily_rollups', 'contribution_dirty_sources',
-  'contribution_events', 'contribution_run_repositories', 'contribution_runs',
+  'contribution_events', 'contribution_run_repositories', 'contribution_runs', 'github_user_revocations',
   'installation_graphql_budgets', 'installation_request_budgets', 'installations',
   'notification_preferences', 'notifications', 'organization_invitations', 'organization_members',
   'people_sync_pages', 'people_sync_runs', 'people_sync_state', 'public_reports', 'push_subscriptions',
   'repositories', 'repository_ingest_state', 'river_job', 'river_leader',
   'river_notification', 'river_queue', 'score_snapshots', 'scoring_presets', 'scoring_state',
-  'sessions', 'staged_contributions', 'sync_state', 'team_memberships', 'team_repositories', 'teams',
+  'session_installations', 'sessions', 'staged_contributions', 'sync_state', 'team_memberships', 'team_repositories', 'teams',
   'user_installations', 'users', 'webhook_deliveries',
 ];
 const dataSequences = ['announcements_id_seq', 'audit_events_id_seq', 'contribution_runs_id_seq', 'notifications_id_seq', 'people_sync_runs_id_seq', 'river_job_id_seq', 'river_notification_id_seq', 'users_id_seq'];
@@ -114,6 +114,8 @@ test('development reset: real PostgreSQL 18 atomicity and destructive safety', {
       INSERT INTO user_installations (user_id, installation_id) VALUES (1, 301);
       INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at)
         VALUES (decode(repeat('ab',32),'hex'), 1, 1, decode('ab','hex'), now() + interval '1 day');
+      INSERT INTO session_installations (session_id_hash, user_id, installation_id) VALUES (decode(repeat('ab',32),'hex'), 1, 301);
+      INSERT INTO github_user_revocations (github_id, revoked_at) VALUES (101, now());
       INSERT INTO repositories (github_id, installation_id, owner_id, name, full_name, private, fork, archived, synced_at)
         VALUES (401, 301, 201, 'fixture', 'reset-org/fixture', false, false, false, now());
       INSERT INTO sync_state (installation_id) VALUES (301);

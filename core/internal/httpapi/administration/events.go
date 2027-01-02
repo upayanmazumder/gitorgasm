@@ -46,7 +46,7 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	}
 	load := func(ctx context.Context) (adminstore.Operation, error) {
 		var operation adminstore.Operation
-		err := store.WithInstallation(ctx, h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+		err := store.WithInstallation(ctx, h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 			var err error
 			operation, err = adminstore.GetOperation(ctx, tx, u.UserID, access.InstallationID, id)
 			return err

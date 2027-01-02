@@ -6,7 +6,7 @@ WITH kinds AS (
 	FROM contribution_events e
 	JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 	JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-	JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+	JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE e.installation_id = sqlc.arg(installation_id)
 		AND e.user_id = sqlc.arg(contributor_id) AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 	GROUP BY e.repository_id, r.name, r.full_name, e.kind
@@ -24,7 +24,7 @@ SELECT min(d.day)::date AS first_day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE d.installation_id = sqlc.arg(installation_id) AND d.user_id = sqlc.arg(contributor_id)
 	AND d.day < (sqlc.arg(to_at)::timestamptz AT TIME ZONE 'UTC')::date;
 
@@ -33,7 +33,7 @@ SELECT d.day, COALESCE(sum(d.event_count), 0)::bigint AS event_count
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE d.installation_id = sqlc.arg(installation_id) AND d.user_id = sqlc.arg(contributor_id)
 	AND d.day >= (sqlc.arg(from_at)::timestamptz AT TIME ZONE 'UTC')::date
 	AND d.day < (sqlc.arg(to_at)::timestamptz AT TIME ZONE 'UTC')::date
@@ -118,7 +118,7 @@ SELECT
 			AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
 		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
 			AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin')))::bigint AS team_count
-FROM installations i JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)
+FROM installations i JOIN session_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)
 WHERE i.github_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL;
 
 -- name: CountActiveContributors :one
@@ -126,7 +126,7 @@ SELECT count(DISTINCT e.user_id)::bigint
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE e.installation_id = sqlc.arg(installation_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz;
 
@@ -137,7 +137,7 @@ SELECT e.user_id,
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE e.installation_id = sqlc.arg(installation_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 GROUP BY e.user_id ORDER BY count(*) DESC, e.user_id LIMIT 10;
@@ -148,7 +148,7 @@ SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE d.installation_id = sqlc.arg(installation_id)
 ORDER BY d.day DESC LIMIT 1;
 
@@ -157,7 +157,7 @@ SELECT (d.day::timestamp AT TIME ZONE 'UTC')::timestamptz AS day
 FROM contribution_daily_rollups d
 JOIN repositories r ON r.installation_id = d.installation_id AND r.github_id = d.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = d.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE d.installation_id = sqlc.arg(installation_id) AND d.user_id = sqlc.arg(contributor_id)
 ORDER BY d.day DESC LIMIT 1;
 
@@ -166,14 +166,14 @@ SELECT candidate.login::text AS login FROM (
 	SELECT m.login, 0 AS priority, NULL::timestamptz AS occurred_at, 0::bigint AS repository_id, ''::text AS event_id
 	FROM organization_members m
 	JOIN installations i ON i.github_id = m.installation_id AND i.deleted_at IS NULL
-	JOIN user_installations ui ON ui.installation_id = m.installation_id AND ui.user_id = sqlc.arg(user_id)
+	JOIN session_installations ui ON ui.installation_id = m.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE m.installation_id = sqlc.arg(installation_id) AND m.github_user_id = sqlc.arg(contributor_id)
 	UNION ALL
 	SELECT e.user_login, 1, e.occurred_at, e.repository_id, e.event_id
 	FROM contribution_events e
 	JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 	JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-	JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+	JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 	WHERE e.installation_id = sqlc.arg(installation_id) AND e.user_id = sqlc.arg(contributor_id)
 ) candidate
 ORDER BY priority, occurred_at DESC, repository_id DESC, event_id DESC LIMIT 1;
@@ -185,7 +185,7 @@ SELECT e.kind, count(*)::bigint AS event_count,
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE e.installation_id = sqlc.arg(installation_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
 GROUP BY e.kind;
@@ -197,7 +197,7 @@ SELECT e.kind, count(*)::bigint AS event_count,
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE e.installation_id = sqlc.arg(installation_id)
 	AND e.user_id = sqlc.arg(contributor_id)
 	AND e.occurred_at >= sqlc.arg(from_at)::timestamptz AND e.occurred_at < sqlc.arg(to_at)::timestamptz
@@ -241,7 +241,7 @@ SELECT e.user_id,
 FROM contribution_events e
 JOIN repositories r ON r.installation_id = e.installation_id AND r.github_id = e.repository_id AND r.deleted_at IS NULL
 JOIN installations i ON i.github_id = e.installation_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
+JOIN session_installations ui ON ui.installation_id = e.installation_id AND ui.user_id = sqlc.arg(user_id)
 WHERE e.installation_id = sqlc.arg(installation_id)
 GROUP BY e.user_id
 HAVING sqlc.arg(search)::text = '' OR bool_or(e.user_login ILIKE sqlc.arg(search) ESCAPE '\')

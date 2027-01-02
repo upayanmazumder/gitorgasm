@@ -60,7 +60,7 @@ func (h *Handler) Members(w http.ResponseWriter, r *http.Request, u *identity.Se
 		return
 	}
 	var out memberPage
-	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 		data, total, err := people.ListMembers(r.Context(), tx, u.UserID, access.InstallationID, role, search,
 			sort.Key, sort.Descending, page.Offset(), page.PerPage)
 		if err != nil {
@@ -95,7 +95,7 @@ func (h *Handler) Invitations(w http.ResponseWriter, r *http.Request, u *identit
 		return
 	}
 	var out invitationPage
-	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallationReadOnly(r.Context(), h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 		data, total, err := people.ListInvitations(r.Context(), tx, u.UserID, access.InstallationID, page.Offset(), page.PerPage)
 		if err != nil {
 			return err

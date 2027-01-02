@@ -69,6 +69,9 @@ func newTokenFixture(t *testing.T, respond http.HandlerFunc) *tokenFixture {
 	if err := identity.CreateSession(t.Context(), f.pool, identity.NewSession{IDHash: f.hash, UserID: f.userID, KeyVersion: old.Version(), TokenSealed: old.Seal([]byte("old-access"), ad), RefreshSealed: old.Seal([]byte("old-refresh"), ad), TokenExpiresAt: &expires, RefreshExpiresAt: &refreshExpires, ExpiresAt: f.now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE sessions SET session_grants_verified_at = now() WHERE id_hash = $1`, f.hash); err != nil {
+		t.Fatal(err)
+	}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +136,9 @@ func TestAPIAndWorkerRefreshExactOldKeySessionOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := tenancy.ReplaceUserInstallations(ctx, f.pool, f.userID, []int64{7}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO session_installations (session_id_hash, user_id, installation_id) VALUES ($1, $2, 7)`, f.hash, f.userID); err != nil {
 		t.Fatal(err)
 	}
 	handler := auth.Handler{Pool: f.api, Identity: f.system, Keyring: f.manager.Keyring, GitHub: f.manager.GitHub, Cfg: &config.Config{TokenRefreshSkew: 5 * time.Minute}, Log: slog.New(slog.DiscardHandler), Now: f.manager.Now}
@@ -342,6 +348,9 @@ func TestGrantVerificationReusesConcurrentWinningRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := tenancy.ReplaceUserInstallations(ctx, f.pool, f.userID, []int64{7}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO session_installations (session_id_hash, user_id, installation_id) VALUES ($1, $2, 7)`, f.hash, f.userID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(ctx, `UPDATE sessions SET github_token_expires_at=$1,grants_verified_at=now()-interval '16 minutes' WHERE id_hash=$2`, f.now.Add(10*time.Minute), f.hash); err != nil {

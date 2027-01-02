@@ -87,7 +87,7 @@ func (m *Manager) Valid(ctx context.Context, userID int64, sessionHash []byte) (
 	defer cancel()
 	var token string
 	var resultErr error
-	err = store.WithUser(refreshCtx, m.Pool, userID, func(tx pgx.Tx) error {
+	err = store.WithUser(refreshCtx, m.Pool, store.Principal{UserID: userID, SessionHash: sessionHash}, func(tx pgx.Tx) error {
 		current, err := identity.LockSessionCredential(refreshCtx, tx, userID, sessionHash, m.now())
 		if err != nil {
 			return err
@@ -188,7 +188,7 @@ func (m *Manager) Valid(ctx context.Context, userID int64, sessionHash []byte) (
 
 func (m *Manager) lookup(ctx context.Context, userID int64, sessionHash []byte) (*identity.SessionCredential, error) {
 	var credential *identity.SessionCredential
-	err := store.WithUser(ctx, m.Pool, userID, func(tx pgx.Tx) error {
+	err := store.WithUser(ctx, m.Pool, store.Principal{UserID: userID, SessionHash: sessionHash}, func(tx pgx.Tx) error {
 		var err error
 		credential, err = identity.LookupSessionCredential(ctx, tx, userID, sessionHash, m.now())
 		return err

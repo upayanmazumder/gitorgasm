@@ -31,7 +31,7 @@ func (s *Handler) SyncStatus(w http.ResponseWriter, r *http.Request, u *identity
 	var out syncStatusResponse
 	ctx := r.Context()
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := store.BindInstallation(ctx, tx, u.UserID, instID); err != nil {
+		if err := store.BindInstallation(ctx, tx, u.Principal(), instID); err != nil {
 			return err
 		}
 		var err error

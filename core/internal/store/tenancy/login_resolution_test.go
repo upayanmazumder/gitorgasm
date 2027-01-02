@@ -40,7 +40,7 @@ func resolveAll(t *testing.T, owner *pgxpool.Pool, userID int64, login string) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = store.WithUser(ctx, testdb.API(t, owner), userID, func(tx pgx.Tx) error {
+	err = store.WithUser(ctx, testdb.API(t, owner), testdb.Session(t, owner, userID, 10, 30), func(tx pgx.Tx) error {
 		var err error
 		if private, err = tenancy.AccessibleInstallation(ctx, tx, userID, login); err != nil {
 			return err

@@ -43,6 +43,7 @@ func newDirectoryFixture(t *testing.T) directoryFixture {
 		t.Fatal(err)
 	}
 	f.exec(t, `INSERT INTO user_installations (user_id, installation_id) VALUES ($1, 11)`, f.actor)
+	testdb.Session(t, f.pool, f.actor, 11)
 	return f
 }
 
@@ -335,7 +336,7 @@ func TestDirectoryReadsRequireGrantAndPageByLogin(t *testing.T) {
 	if _, _, err := people.ListMembers(ctx, f.pool, f.actor, 11, "", "", "login", false, 0, 101); !errors.Is(err, store.ErrInvalidPage) {
 		t.Fatalf("oversized page = %v", err)
 	}
-	f.exec(t, `DELETE FROM user_installations WHERE user_id = $1 AND installation_id = 11`, f.actor)
+	f.exec(t, `DELETE FROM session_installations WHERE user_id = $1 AND installation_id = 11`, f.actor)
 	if _, _, err := people.ListMembers(ctx, f.pool, f.actor, 11, "", "", "login", false, 0, 100); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("revoked grant members = %v", err)
 	}

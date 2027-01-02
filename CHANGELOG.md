@@ -180,6 +180,8 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - Rate-limit and token-expiry errors in organization administration now tell you when to retry.
 - If GitHub's answer breaks off while Gitorgasm renews your sign-in, you are asked to sign in again
   instead of seeing repeated errors.
+- On a deployment without a configured GitHub App, a signed-in request whose access needs a new
+  check with GitHub now answers that GitHub is not configured, instead of failing with a server error.
 - An administration plan can be confirmed only once. A second confirmation of the same plan is
   refused instead of running the changes twice.
 - Saving, deleting or activating a scoring preset while your organization's scores are being updated
@@ -225,6 +227,10 @@ Rules that `node scripts/changelog.mjs check` enforces:
   receives the server's environment, and the page after sign-in is checked in its final form.
 - Job errors, logs and traces now record fixed reasons and the host of a URL only.
 - Installation removals, suspensions and app authorization revocations are now recorded and reported consistently.
+- Access to an organization now comes only from the sign-in that GitHub confirmed it for.
+- After this update, each signed-in browser checks its access again on its next request.
+- A revocation from GitHub that Gitorgasm handles late no longer ends a sign-in made after
+  Gitorgasm received it.
 - Gitorgasm now deletes the contents of processed GitHub events 3 days after they arrive, instead
   of keeping them for 14 days.
 - Each server process now receives only the configuration values it reads.

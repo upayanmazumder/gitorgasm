@@ -59,7 +59,9 @@ Source: `core/internal/db/migrations/`. `00001_core.sql` is the immutable baseli
 | `sessions`           | Authoritative, ephemeral                 | `identity.CreateSession`, `identity.DeleteSession`, `identity.RevokeGitHubUser`   | `identity.LookupSession`                                    | Stores `SHA-256(session id)` and sealed GitHub tokens. Loss = users log in again.                       |
 | `accounts`           | Mirror                                   | `tenancy.UpsertInstallation`                                                      | `tenancy.ListOrganizations`, `tenancy.AccessibleInstallation` | Non-unique index `accounts_login_recent_idx` on `(lower(login), updated_at DESC)` (migration 3). GitHub frees a login on rename; another account can take it before the mirror resyncs. The member, administration and public lookups pick the most recently updated account, then the highest installation ID (tests `TestReusedLoginResolvesToNewestAccount`, `TestPublicLookupOfReusedLoginResolvesToNewestAccount`). |
 | `installations`      | Mirror                                   | `tenancy.UpsertInstallation`, `tenancy.MarkInstallationDeleted`                   | list and access queries                                     | Soft delete with `deleted_at`.                                                                          |
-| `user_installations` | Authoritative grant, sourced from GitHub | `tenancy.ReplaceUserInstallations` (login), `tenancy.MarkInstallationDeleted`     | every org-scoped query                                      | The tenant boundary. See section 6.                                                                     |
+| `session_installations` | Authoritative grant of one session, sourced from GitHub with that session's token | sign-in and re-verification (`identity.System`), `webhooks.RevokeInstallation` | every org-scoped query of a request | The tenant boundary. See section 6. Cascades from `sessions`. |
+| `user_installations` | User-wide grant set, sourced from GitHub | `tenancy.ReplaceUserInstallations` (login, re-verification), `webhooks.RevokeInstallation` | background jobs such as notification fan-out | Never authorizes a request. |
+| `github_user_revocations` | Authoritative, per GitHub user | sign-in and re-verification lock it; `webhooks.RevokeGitHubUser` records the time | sign-in, re-verification | Receipt time of the last authorization revocation, also before a user row exists. |
 | `repositories`       | Mirror                                   | `tenancy.UpsertRepositories`, `tenancy.TombstoneUnseenRepositories`               | `tenancy.ListRepositories`, repo count in `tenancy.ListOrganizations` | Tombstoned with `deleted_at`.                                                                           |
 | `sync_state`         | Derived (sync metadata)                  | `tenancy.SyncStarted`, `tenancy.SyncFinished`                                     | `tenancy.ListOrganizations` (`last_succeeded_at`)           | Safe to drop. Next sync recreates it.                                                                   |
 | `webhook_deliveries` | Authoritative inbox (short-lived)        | `webhooks.InsertWebhookDelivery`, `webhooks.FinishWebhookDelivery`                | `webhooks.GetWebhookDelivery`                               | Raw signed body as `BYTEA`. Dedupe key = `X-GitHub-Delivery`.                                           |
@@ -117,12 +119,12 @@ Not in one transaction (**Verified**, `jobs/sync` `Worker.Work`):
 
 ## 6. Tenant isolation in queries
 
-**Decision**: tenant = GitHub installation. The grant edge is `user_installations` (decisions item 9).
+**Decision**: tenant = GitHub installation. The grant edge is `session_installations`, the grants of the requesting session (decisions item 9). Row security limits it to the bound session (`store.Principal`).
 
 **Verified** (`core/internal/store/tenancy`):
 
-- `ListOrganizations` starts `FROM user_installations ui … WHERE ui.user_id = $1`. It also requires `i.deleted_at IS NULL`.
-- `AccessibleInstallation` joins `user_installations ui ON … AND ui.user_id = $1`. A missing grant returns `ErrNotFound`. The handler maps it to HTTP 404 `organization_not_found` (`httpapi/internal/access/organization.go` `ResolveOrganization`).
+- `ListOrganizations` starts `FROM session_installations ui … WHERE ui.user_id = $1`. It also requires `i.deleted_at IS NULL`.
+- `AccessibleInstallation` joins `session_installations ui ON … AND ui.user_id = $1`. A missing grant returns `ErrNotFound`. The handler maps it to HTTP 404 `organization_not_found` (`httpapi/internal/access/organization.go` `ResolveOrganization`).
 - `ListRepositories` filters by `installation_id = $1`. The handler passes only an id that `AccessibleInstallation` returned.
 - Every statement uses bind parameters (`$1`, `$2`, …). No handler builds SQL. All SQL lives in the domain packages under `core/internal/store`.
 - `ReplaceUserInstallations` deletes grants that GitHub no longer reports, in the login transaction.
@@ -130,7 +132,7 @@ Not in one transaction (**Verified**, `jobs/sync` `Worker.Work`):
 
 Rules for new code (**Decision**):
 
-1. Every org-scoped query takes an installation id that came from `AccessibleInstallation` or joins `user_installations` itself.
+1. Every org-scoped query takes an installation id that came from `AccessibleInstallation` or joins `session_installations` itself. A statement that only the API runs also matches the grant row of the bound session itself, not only through row security.
 2. Workers act on an installation id from a job argument. Workers never act on a user request directly.
 3. Code review rejects a new store function that reads tenant data without one of the two patterns above.
 

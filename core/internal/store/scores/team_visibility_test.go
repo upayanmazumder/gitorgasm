@@ -10,6 +10,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/analytics"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
+	"github.com/upayanmazumder/gitorgasm/core/internal/testdb"
 )
 
 // Every reader of teams applies the same visibility rule: a team that is not secret, a secret team the viewer
@@ -35,6 +36,8 @@ func TestEveryTeamReaderAppliesTheSameVisibility(t *testing.T) {
 		}
 		return id
 	}
+	// The outsider's grant belongs to a session, as the fixture's other users' grants do.
+	testdb.Session(t, owner, userID(7), boardInstallation)
 	slug := map[int64]string{50: "open", 51: "hidden", 52: "mine", 53: "tied"}
 	for _, tc := range []struct {
 		name     string

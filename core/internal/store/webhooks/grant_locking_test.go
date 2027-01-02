@@ -34,6 +34,20 @@ func sessionHash(name string) []byte {
 	return sum[:]
 }
 
+func principal(userID int64, name string) store.Principal {
+	return store.Principal{UserID: userID, SessionHash: sessionHash(name)}
+}
+
+// dbNow is the database time, as the handlers read it before asking GitHub.
+func dbNow(t *testing.T, system *identity.System) time.Time {
+	t.Helper()
+	now, err := system.Now(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
 func grantInstallation(id, accountID int64, login string) models.Installation {
 	return models.Installation{ID: id, RepositorySelection: "all", Account: &models.Account{ID: accountID, Login: login, Type: "Organization"}}
 }
@@ -62,6 +76,8 @@ func TestRefreshGrantsAfterRevocationWritesNoGrant(t *testing.T) {
 	owner := testdb.New(t)
 	ctx := t.Context()
 	userID := seedGrantUser(t, owner, 1, "session-a")
+	system := identity.NewSystem(testdb.System(t, owner))
+	readAt := dbNow(t, system)
 	if _, err := InsertWebhookDelivery(ctx, owner, WebhookDelivery{
 		DeliveryID: "delivery-1", Event: "github_app_authorization", Payload: []byte(`{}`), ReceivedAt: time.Now(),
 	}); err != nil {
@@ -71,9 +87,9 @@ func TestRefreshGrantsAfterRevocationWritesNoGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The grant read started before the revocation and finishes after it.
-	err := identity.NewSystem(testdb.System(t, owner)).RefreshGrants(ctx, userID, sessionHash("session-a"),
+	err := system.RefreshGrants(ctx, principal(userID, "session-a"), 0, readAt,
 		[]models.Installation{grantInstallation(10, 100, "acme")})
-	if !errors.Is(err, store.ErrNotFound) {
+	if !errors.Is(err, identity.ErrAuthorizationRevoked) {
 		t.Fatalf("refresh for a revoked session returned %v, want not found", err)
 	}
 	var grants int
@@ -92,7 +108,7 @@ func TestConcurrentGrantRefreshesLockInstallationsInOneOrder(t *testing.T) {
 	second := seedGrantUser(t, owner, 2, "session-b")
 	system := identity.NewSystem(testdb.System(t, owner))
 	acme, beta := grantInstallation(10, 100, "acme"), grantInstallation(20, 200, "beta")
-	if err := system.RefreshGrants(ctx, first, sessionHash("session-a"), []models.Installation{acme, beta}); err != nil {
+	if err := system.RefreshGrants(ctx, principal(first, "session-a"), 0, dbNow(t, system), []models.Installation{acme, beta}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -105,12 +121,13 @@ func TestConcurrentGrantRefreshesLockInstallationsInOneOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := make(chan error, 2)
+	readAt := dbNow(t, system)
 	go func() {
-		results <- system.RefreshGrants(ctx, first, sessionHash("session-a"), []models.Installation{acme, beta})
+		results <- system.RefreshGrants(ctx, principal(first, "session-a"), 1, readAt, []models.Installation{acme, beta})
 	}()
 	waitForLockWaits(t, owner, 1)
 	go func() {
-		results <- system.RefreshGrants(ctx, second, sessionHash("session-b"), []models.Installation{beta, acme})
+		results <- system.RefreshGrants(ctx, principal(second, "session-b"), 0, readAt, []models.Installation{beta, acme})
 	}()
 	waitForLockWaits(t, owner, 2)
 	if err := held.Commit(ctx); err != nil {
@@ -138,7 +155,7 @@ func TestGrantRefreshLetsSameUserRequestAuditWhileItWaits(t *testing.T) {
 	userID := seedGrantUser(t, owner, 1, "session-a")
 	system := identity.NewSystem(testdb.System(t, owner))
 	acme := grantInstallation(10, 100, "acme")
-	if err := system.RefreshGrants(ctx, userID, sessionHash("session-a"), []models.Installation{acme}); err != nil {
+	if err := system.RefreshGrants(ctx, principal(userID, "session-a"), 0, dbNow(t, system), []models.Installation{acme}); err != nil {
 		t.Fatal(err)
 	}
 	// Another request of the same user holds the default preset, as activating a preset does.
@@ -151,8 +168,9 @@ func TestGrantRefreshLetsSameUserRequestAuditWhileItWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	refreshed := make(chan error, 1)
+	readAt := dbNow(t, system)
 	go func() {
-		refreshed <- system.RefreshGrants(ctx, userID, sessionHash("session-a"), []models.Installation{acme})
+		refreshed <- system.RefreshGrants(ctx, principal(userID, "session-a"), 1, readAt, []models.Installation{acme})
 	}()
 	waitForLockWaits(t, owner, 1)
 	if err := auditAsUser(t, request, userID); err != nil {

@@ -93,9 +93,7 @@ func TestInstallationWritersKeepNewestSuspension(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := tenancy.ReplaceUserInstallations(ctx, owner, userID, []int64{10}); err != nil {
-			t.Fatal(err)
-		}
+		testdb.Session(t, owner, userID, 10)
 		if _, err := tenancy.StoreLiveAccess(ctx, owner, userID, suspendedInstallation(&newer), nil); err != nil {
 			t.Fatal(err)
 		}

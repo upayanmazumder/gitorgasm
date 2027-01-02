@@ -131,7 +131,7 @@ func TestRepositorySearchHidesInaccessibleTenants(t *testing.T) {
 			t.Fatalf("inaccessible search = %d %s, want 404", rec.Code, rec.Body)
 		}
 	}
-	h.exec(`DELETE FROM user_installations WHERE installation_id = 10`)
+	h.dropGrants(`installation_id = 10`)
 	rec := h.do("GET", "/v1/organizations/acme/repositories?q=api&page=2&per_page=10", session, nil, nil)
 	if rec.Code != 404 {
 		t.Fatalf("grant loss = %d %s, want 404", rec.Code, rec.Body)

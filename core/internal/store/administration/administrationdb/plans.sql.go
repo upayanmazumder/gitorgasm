@@ -13,8 +13,8 @@ const lockConfirmationByIdempotencyKey = `-- name: LockConfirmationByIdempotency
 SELECT o.id, o.fingerprint FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
-	AND ui.user_id = o.actor_user_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
+	AND ui.user_id = o.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 WHERE o.actor_user_id = $1::bigint AND o.installation_id = $2::bigint
 	AND o.account_id = $3::bigint
 	AND o.idempotency_key = $4::text FOR UPDATE OF o
@@ -48,8 +48,8 @@ const lockOperationForCancel = `-- name: LockOperationForCancel :one
 SELECT o.status FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
-	AND ui.user_id = o.actor_user_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
+	AND ui.user_id = o.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 WHERE o.id = $1 AND o.actor_user_id = $2::bigint
 	AND o.installation_id = $3::bigint FOR UPDATE OF o
 `
@@ -73,8 +73,8 @@ SELECT o.mode, o.status,
 FROM administration_operations o
 JOIN installations i ON i.github_id = o.installation_id
 	AND i.account_id = o.account_id AND i.deleted_at IS NULL
-JOIN user_installations ui ON ui.installation_id = o.installation_id
-	AND ui.user_id = o.actor_user_id
+JOIN session_installations ui ON ui.installation_id = o.installation_id
+	AND ui.user_id = o.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex')
 WHERE o.id = $1 AND o.actor_user_id = $2::bigint
 	AND o.installation_id = $3::bigint AND o.account_id = $4::bigint
 FOR UPDATE OF o
@@ -108,7 +108,9 @@ func (q *Queries) LockPlanForConfirmation(ctx context.Context, db DBTX, arg Lock
 const requestCancellation = `-- name: RequestCancellation :exec
 WITH cancelled AS (
 	UPDATE administration_operations ao SET cancel_requested_at = now()
-	WHERE ao.id = $2 AND ao.cancel_requested_at IS NULL
+	WHERE ao.id = $2 AND ao.actor_user_id = $3::bigint AND ao.cancel_requested_at IS NULL
+		AND EXISTS (SELECT FROM session_installations ui
+			WHERE ui.installation_id = ao.installation_id AND ui.user_id = ao.actor_user_id AND ui.session_id_hash = decode(NULLIF(current_setting('app.session_id_hash', true), ''), 'hex'))
 	RETURNING ao.id, ao.actor_user_id, ao.installation_id, ao.kind, ao.status
 )
 INSERT INTO audit_events (actor_user_id, installation_id, action, target, request_id, metadata)
@@ -118,11 +120,12 @@ FROM cancelled c
 `
 
 type RequestCancellationParams struct {
-	RequestID string
-	ID        string
+	RequestID   string
+	ID          string
+	ActorUserID int64
 }
 
 func (q *Queries) RequestCancellation(ctx context.Context, db DBTX, arg RequestCancellationParams) error {
-	_, err := db.Exec(ctx, requestCancellation, arg.RequestID, arg.ID)
+	_, err := db.Exec(ctx, requestCancellation, arg.RequestID, arg.ID, arg.ActorUserID)
 	return err
 }

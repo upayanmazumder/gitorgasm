@@ -35,7 +35,7 @@ func ResolveOrganization(pool *pgxpool.Pool, log *slog.Logger, w http.ResponseWr
 		return cached.id, true
 	}
 	var id int64
-	err := store.WithUser(r.Context(), pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), pool, u.Principal(), func(tx pgx.Tx) error {
 		var err error
 		id, err = tenancy.AccessibleInstallation(r.Context(), tx, u.UserID, r.PathValue("login"))
 		return err

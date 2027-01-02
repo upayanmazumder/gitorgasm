@@ -87,7 +87,7 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 		return
 	}
 	var res syncAccepted
-	err := store.WithInstallation(r.Context(), s.Pool, u.UserID, instID, func(tx pgx.Tx) error {
+	err := store.WithInstallation(r.Context(), s.Pool, u.Principal(), instID, func(tx pgx.Tx) error {
 		decision, err := decideSync(r.Context(), txReads{tx: tx, userID: u.UserID, installationID: instID})
 		if err != nil {
 			return err
@@ -100,7 +100,7 @@ func (s *Handler) Sync(w http.ResponseWriter, r *http.Request, u *identity.Sessi
 			res = syncAccepted{JobID: decision.joinJobID, Duplicate: true}
 		}
 		if !joined {
-			jobID, duplicate, err := tenancy.EnqueueSync(r.Context(), tx, s.Jobs, queue.SyncInstallation{InstallationID: instID, Refresh: true})
+			jobID, duplicate, err := tenancy.EnqueueSessionSync(r.Context(), tx, s.Jobs, u.UserID, queue.SyncInstallation{InstallationID: instID, Refresh: true})
 			if err != nil {
 				return err
 			}

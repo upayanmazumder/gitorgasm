@@ -40,7 +40,7 @@ func (s *Handler) Contributor(w http.ResponseWriter, r *http.Request, u *identit
 	}
 	out := ContributorResponse{UserID: contributor, Counts: analyticsstore.EmptyCounts(),
 		Repositories: paging.New([]analyticsstore.Repository{}, page, 0)}
-	err = s.readOnly(r.Context(), id, u.UserID, func(tx pgx.Tx, raw scores.ScoringState) error {
+	err = s.readOnly(r.Context(), id, u.Principal(), func(tx pgx.Tx, raw scores.ScoringState) error {
 		out.State = s.state(raw)
 		var err error
 		out.UserLogin, err = analyticsstore.ContributorLogin(r.Context(), tx, id, u.UserID, contributor)

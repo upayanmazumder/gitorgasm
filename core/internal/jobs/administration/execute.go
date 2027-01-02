@@ -7,11 +7,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	adminstore "github.com/upayanmazumder/gitorgasm/core/internal/store/administration"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	peoplestore "github.com/upayanmazumder/gitorgasm/core/internal/store/people"
 )
 
@@ -52,6 +54,9 @@ func (w *Worker) execute(ctx context.Context, conn *pgxpool.Conn, installationID
 	if err != nil || skip {
 		return err
 	}
+	if err := r.awaitSessionGrants(); err != nil {
+		return err
+	}
 	defer func() {
 		if err := r.interrupt(); err != nil {
 			resultErr = err
@@ -90,6 +95,30 @@ func (r *targetRunner) open() (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// unverifiedSessionSnooze is how long an operation waits for its session to verify its grants.
+const unverifiedSessionSnooze = 30 * time.Second
+
+// awaitSessionGrants snoozes an unclaimed operation whose session has not published grants of
+// its own yet, as a session signed in before per-session grants. Its next request verifies them;
+// until then an access check would report the organization as not found and end the operation.
+// An expired session is not snoozed: the access check then ends the operation.
+func (r *targetRunner) awaitSessionGrants() error {
+	var awaits bool
+	principal := store.Principal{UserID: r.op.ActorUserID, SessionHash: r.op.SessionHash}
+	err := store.WithInstallation(r.ctx, r.worker.Pool, principal, r.installationID, func(tx pgx.Tx) error {
+		var err error
+		awaits, err = identity.SessionAwaitsOwnGrants(r.ctx, tx, r.op.ActorUserID, r.op.SessionHash)
+		return err
+	})
+	if err != nil {
+		return failed(err)
+	}
+	if awaits {
+		return river.JobSnooze(unverifiedSessionSnooze)
+	}
+	return nil
 }
 
 func (r *targetRunner) claim() (bool, error) {

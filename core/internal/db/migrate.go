@@ -118,8 +118,8 @@ func migrateApp(ctx context.Context, sqlDB *sql.DB, log *slog.Logger) error {
 		if !lockTimedOut(err) || attempt == lockTimeoutAttempts {
 			return fmt.Errorf("apply migrations: %w", err)
 		}
-		// A migration that gave up waiting for a table lock rolled back; it is tried again once other queries ran.
-		log.Warn("migration lock wait timed out; retrying", "attempt", attempt)
+		// A migration that gave up waiting for a table lock, or lost a deadlock, rolled back; it is tried again once other queries ran.
+		log.Warn("migration lock wait ended; retrying", "attempt", attempt)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -134,8 +134,9 @@ const (
 	lockTimeoutPause    = time.Second
 )
 
-// lockTimedOut reports PostgreSQL's lock_not_available, raised when lock_timeout ends a lock wait.
+// lockTimedOut reports PostgreSQL's lock_not_available, raised when lock_timeout ends a lock wait,
+// and deadlock_detected. Either way the migration rolled back, so applying it again is safe.
 func lockTimedOut(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && pgErr.Code == "55P03"
+	return ok && (pgErr.Code == "55P03" || pgErr.Code == "40P01")
 }

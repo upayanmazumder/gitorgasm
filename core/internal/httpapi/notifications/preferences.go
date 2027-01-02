@@ -86,7 +86,7 @@ func (h *Handler) preferencesBody(p storenotifications.Preferences) preferencesR
 // Preferences returns the caller's preferences with built-in defaults filled in.
 func (h *Handler) Preferences(w http.ResponseWriter, r *http.Request, u *identity.SessionUser) {
 	var prefs storenotifications.Preferences
-	err := store.WithUser(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		var err error
 		prefs, err = storenotifications.LoadPreferences(r.Context(), tx, u.UserID)
 		return err
@@ -147,7 +147,7 @@ func (h *Handler) SavePreferences(w http.ResponseWriter, r *http.Request, u *ide
 		want.Organizations = append(want.Organizations, storenotifications.OrganizationPreference{Login: o.Login, Overrides: overrides})
 	}
 	var saved storenotifications.Preferences
-	err := store.WithUser(r.Context(), h.Pool, u.UserID, func(tx pgx.Tx) error {
+	err := store.WithUser(r.Context(), h.Pool, u.Principal(), func(tx pgx.Tx) error {
 		for i := range want.Organizations {
 			o := &want.Organizations[i]
 			id, err := tenancy.AccessibleInstallation(r.Context(), tx, u.UserID, o.Login)

@@ -28,7 +28,7 @@ func (s *Handler) Overview(w http.ResponseWriter, r *http.Request, u *identity.S
 		return
 	}
 	var out OverviewResponse
-	err = s.readOnly(r.Context(), id, u.UserID, func(tx pgx.Tx, raw scores.ScoringState) error {
+	err = s.readOnly(r.Context(), id, u.Principal(), func(tx pgx.Tx, raw scores.ScoringState) error {
 		out.State = s.state(raw)
 		var err error
 		out.LastActivityAt, err = analyticsstore.LastActivity(r.Context(), tx, id, u.UserID, 0)

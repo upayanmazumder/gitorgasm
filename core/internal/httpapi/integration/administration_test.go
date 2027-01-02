@@ -573,8 +573,7 @@ func TestAdministrationDirectoryCursorsCannotCrossActorsOrOrganizations(t *testi
 	alice := h.seedActor(1, "alice", "token-alice")
 	carol := h.seedActor(3, "carol", "token-carol")
 	h.seedTenant(4, "globex", 200, 20)
-	h.exec(`INSERT INTO user_installations (user_id, installation_id)
-		SELECT id, 20 FROM users WHERE github_id = 1`)
+	h.addGrant(h.userID(1), 20)
 	gh.set(func(f *adminGitHub) { f.roles["token-alice"], f.roles["token-carol"] = "admin", "admin" })
 	const path = "/v1/organizations/acme/administration/teams"
 	page := decode[struct {

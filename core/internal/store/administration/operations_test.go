@@ -18,8 +18,9 @@ import (
 )
 
 type fixture struct {
-	pool  *pgxpool.Pool
-	actor int64
+	pool      *pgxpool.Pool
+	actor     int64
+	principal store.Principal
 }
 
 func newFixture(t *testing.T) fixture {
@@ -36,6 +37,11 @@ func newFixture(t *testing.T) fixture {
 		f.exec(t, statement)
 	}
 	f.exec(t, `INSERT INTO user_installations (user_id, installation_id) VALUES ($1, 10), ($1, 20)`, f.actor)
+	hash := sha256.Sum256([]byte("session"))
+	f.principal = store.Principal{UserID: f.actor, SessionHash: hash[:]}
+	f.exec(t, `INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at, session_grants_verified_at)
+		VALUES ($1, $2, 1, '\x00'::bytea, now() + interval '1 hour', now())`, hash[:], f.actor)
+	f.exec(t, `INSERT INTO session_installations (session_id_hash, user_id, installation_id) VALUES ($1, $2, 10), ($1, $2, 20)`, hash[:], f.actor)
 	return f
 }
 
@@ -65,7 +71,7 @@ func (f fixture) insert(t *testing.T, n int, enqueue bool) adminstore.Operation 
 	t.Helper()
 	ctx := t.Context()
 	var op adminstore.Operation
-	err := store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.principal, 10, func(tx pgx.Tx) error {
 		var created bool
 		var err error
 		op, created, err = adminstore.InsertOperation(ctx, tx, f.input(n))
@@ -84,7 +90,7 @@ func (f fixture) insert(t *testing.T, n int, enqueue bool) adminstore.Operation 
 			if err != nil {
 				return err
 			}
-			return adminstore.SetJobID(ctx, tx, op.ID, job.Job.ID)
+			return adminstore.SetJobID(ctx, tx, op.ID, f.principal.UserID, job.Job.ID)
 		}
 		return nil
 	})
@@ -110,7 +116,7 @@ func TestInsertOperationConcurrentReplayAndConflict(t *testing.T) {
 			in := f.input(1)
 			in.ID = fmt.Sprintf("concurrent-%d", i)
 			var r result
-			r.err = store.WithInstallation(ctx, f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
+			r.err = store.WithInstallation(ctx, f.pool, f.principal, in.InstallationID, func(tx pgx.Tx) error {
 				var err error
 				r.op, r.created, err = adminstore.InsertOperation(ctx, tx, in)
 				return err
@@ -129,7 +135,7 @@ func TestInsertOperationConcurrentReplayAndConflict(t *testing.T) {
 	}
 	in := f.input(1)
 	in.Fingerprint = make([]byte, 32)
-	err := store.WithInstallation(ctx, f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.principal, in.InstallationID, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, in)
 		return err
 	})
@@ -155,14 +161,14 @@ func TestOperationActorTenantAndGrantIsolation(t *testing.T) {
 			t.Fatalf("scope %v list = %+v total %d (%v)", scope, list, total, err)
 		}
 	}
-	f.exec(t, `DELETE FROM user_installations WHERE user_id = $1 AND installation_id = 10`, f.actor)
+	f.exec(t, `DELETE FROM session_installations WHERE user_id = $1 AND installation_id = 10`, f.actor)
 	if _, err := adminstore.GetOperation(ctx, f.pool, f.actor, 10, op.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("revoked read = %v", err)
 	}
 	if _, err := adminstore.LoadExecution(ctx, f.pool, op.ID); err != nil {
 		t.Fatalf("revoked grant must not prevent worker finalization: %v", err)
 	}
-	err := store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.principal, 10, func(tx pgx.Tx) error {
 		_, _, err := adminstore.InsertOperation(ctx, tx, f.input(2))
 		return err
 	})
@@ -175,7 +181,7 @@ func TestOperationInsertRollbackAndKeyScope(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	stop := errors.New("rollback")
-	err := store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
+	err := store.WithInstallation(ctx, f.pool, f.principal, 10, func(tx pgx.Tx) error {
 		if _, _, err := adminstore.InsertOperation(ctx, tx, f.input(1)); err != nil {
 			return err
 		}
@@ -191,7 +197,7 @@ func TestOperationInsertRollbackAndKeyScope(t *testing.T) {
 	f.insert(t, 1, false)
 	in := f.input(1)
 	in.ID, in.InstallationID, in.AccountID = "other-tenant", 20, 200
-	err = store.WithInstallation(ctx, f.pool, in.ActorUserID, in.InstallationID, func(tx pgx.Tx) error {
+	err = store.WithInstallation(ctx, f.pool, f.principal, in.InstallationID, func(tx pgx.Tx) error {
 		_, created, err := adminstore.InsertOperation(ctx, tx, in)
 		if err == nil && !created {
 			return errors.New("key incorrectly shared across tenants")
@@ -426,10 +432,11 @@ func TestInsertOperationCapsOutstandingPerActorAndInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.exec(t, `INSERT INTO user_installations (user_id, installation_id) VALUES ($1, 10), ($1, 20)`, second)
+	principals := map[int64]store.Principal{f.actor: f.principal, second: testdb.Session(t, f.pool, second, 10, 20)}
 	try := func(n int, actor, installation, account int64) error {
 		in := f.input(n)
 		in.ActorUserID, in.InstallationID, in.AccountID = actor, installation, account
-		return store.WithInstallation(ctx, api, actor, installation, func(tx pgx.Tx) error {
+		return store.WithInstallation(ctx, api, principals[actor], installation, func(tx pgx.Tx) error {
 			op, _, err := adminstore.InsertOperation(ctx, tx, in)
 			if err != nil {
 				return err
@@ -442,7 +449,7 @@ func TestInsertOperationCapsOutstandingPerActorAndInstallation(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return adminstore.SetJobID(ctx, tx, op.ID, job.Job.ID)
+			return adminstore.SetJobID(ctx, tx, op.ID, actor, job.Job.ID)
 		})
 	}
 	n := 0
@@ -487,7 +494,7 @@ func TestInsertOperationSerializesConcurrentCapChecks(t *testing.T) {
 	for i := range attempts {
 		go func() {
 			<-start
-			results <- store.WithInstallation(ctx, f.pool, f.actor, 10, func(tx pgx.Tx) error {
+			results <- store.WithInstallation(ctx, f.pool, f.principal, 10, func(tx pgx.Tx) error {
 				op, _, err := adminstore.InsertOperation(ctx, tx, f.input(100+i))
 				if err != nil {
 					return err
@@ -500,7 +507,7 @@ func TestInsertOperationSerializesConcurrentCapChecks(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				return adminstore.SetJobID(ctx, tx, op.ID, job.Job.ID)
+				return adminstore.SetJobID(ctx, tx, op.ID, f.principal.UserID, job.Job.ID)
 			})
 		}()
 	}

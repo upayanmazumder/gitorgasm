@@ -59,7 +59,7 @@ func (h *Handler) probeTeam(w http.ResponseWriter, r *http.Request, u *identity.
 	var teamError error
 	if input.Kind == domain.KindTeamMembership {
 		var exists bool
-		err := store.WithInstallation(r.Context(), h.Pool, u.UserID, access.InstallationID, func(tx pgx.Tx) error {
+		err := store.WithInstallation(r.Context(), h.Pool, u.Principal(), access.InstallationID, func(tx pgx.Tx) error {
 			var err error
 			exists, err = adminstore.HasIdempotencyKey(r.Context(), tx, u.UserID, access.InstallationID, key)
 			return err

@@ -118,7 +118,7 @@ func TestScoringStateReportsOnlyItsOwnFailedSources(t *testing.T) {
 		       (11, 102, 'issue:2', now(), now() + interval '2 hours', NULL, 'github_forbidden'),
 		       (22, 202, 'issue:3', now(), NULL, now(), 'invalid_object')`)
 	var state scores.ScoringState
-	if err := store.WithInstallation(t.Context(), testdb.API(t, f.pool), f.userID, 11, func(tx pgx.Tx) error {
+	if err := store.WithInstallation(t.Context(), testdb.API(t, f.pool), testdb.Session(t, f.pool, f.userID, 11), 11, func(tx pgx.Tx) error {
 		var err error
 		state, err = scores.GetScoringState(t.Context(), tx, 11, f.userID)
 		return err

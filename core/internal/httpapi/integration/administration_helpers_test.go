@@ -325,6 +325,7 @@ func (h *harness) addSession(userID int64, token string) string {
 	}); err != nil {
 		h.t.Fatal(err)
 	}
+	h.verifySessionGrants(session)
 	return session
 }
 

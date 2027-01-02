@@ -60,8 +60,7 @@ func (s *Handler) RequireSession(next func(http.ResponseWriter, *http.Request, *
 		sessionHash := secure.Hash(c.Value)
 		u, err := s.Identity.LookupSession(r.Context(), sessionHash, GrantMaxAge)
 		if errors.Is(err, store.ErrNotFound) {
-			s.clearCookie(w, sessionCookie)
-			response.Error(w, r, http.StatusUnauthorized, "unauthenticated", "session expired")
+			s.sessionEnded(w, r)
 			return
 		}
 		if err != nil {
@@ -77,6 +76,11 @@ func (s *Handler) RequireSession(next func(http.ResponseWriter, *http.Request, *
 				return
 			}
 			orgID = id
+		}
+		// Without GitHub stale grants can never be confirmed, whatever state the token is in.
+		if u.GrantsStale && s.GitHub == nil {
+			response.Error(w, r, http.StatusServiceUnavailable, "github_not_configured", "The GitHub App is not configured on this deployment.")
+			return
 		}
 		if _, err := s.tokenManager().Valid(r.Context(), u.UserID, sessionHash); err != nil {
 			s.tokenFailure(w, r, err)
@@ -98,6 +102,12 @@ func (s *Handler) RequireSession(next func(http.ResponseWriter, *http.Request, *
 		}
 		next(w, r, u)
 	}
+}
+
+// sessionEnded clears the cookie of a session that no longer exists.
+func (s *Handler) sessionEnded(w http.ResponseWriter, r *http.Request) {
+	s.clearCookie(w, sessionCookie)
+	response.Error(w, r, http.StatusUnauthorized, "unauthenticated", "session expired")
 }
 
 func (s *Handler) Me(w http.ResponseWriter, _ *http.Request, u *identity.SessionUser) {
