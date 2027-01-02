@@ -265,8 +265,17 @@ func TestPublicationRewritesOnlyChangedEventsAndRollupsAndMatchesRebuild(t *test
 			})},
 		{name: "full pass absent covered event", ids: idsWithout("r2"),
 			publish: fullScenario(func(e map[string]models.Contribution) map[string]models.Contribution { return without(e, "r2") })},
-		{name: "full pass last event of a bucket disappears", ids: idsWithout("c3", "m1"),
-			publish: fullScenario(func(e map[string]models.Contribution) map[string]models.Contribution { return without(e, "c3", "m1") })},
+		{name: "full pass last event of a bucket disappears", ids: idsWithout("c3"),
+			publish: fullScenario(func(e map[string]models.Contribution) map[string]models.Contribution { return without(e, "c3", "m1") }),
+			check: func(t *testing.T, f fixture) {
+				t.Helper()
+				// An unseen comment stays until its own read confirms it, so only the commit leaves its bucket.
+				var queued bool
+				if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM contribution_dirty_sources
+					WHERE repository_id = 101 AND source_scope = 'comment:9')`).Scan(&queued); err != nil || !queued {
+					t.Fatalf("unseen comment queued = %t, %v", queued, err)
+				}
+			}},
 		{name: "full pass event moves to another user and empties its bucket", ids: allIDs, rewrittenEvents: []string{"11/101/m1"},
 			publish: fullScenario(func(e map[string]models.Contribution) map[string]models.Contribution {
 				return changed(e, "m1", func(c *models.Contribution) { c.UserID, c.Login = 1004, "dave" })

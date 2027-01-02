@@ -103,6 +103,24 @@ Rules that `node scripts/changelog.mjs check` enforces:
   or activate them. Before, they could be activated and then stop every new score.
 - Scores keep updating when a pull request gets an issue-style change, such as a new milestone or
   label. Before, that change could stop new activity from reaching your scores.
+- A comment that still exists on GitHub no longer loses its points when the daily update misses it.
+  Before, a comment deleted by someone else during the update could hide the next one.
+- Deleted issues stop counting within about a week, even when GitHub never told Gitorgasm about the
+  deletion.
+- Changing a repository's default branch now recounts its commits from the new branch's full
+  history. Before, older commits from the old branch kept counting and older commits of the new
+  branch were missed.
+- An issue or comment created moments before an update started is no longer skipped when the
+  server clock runs a little behind GitHub.
+- Organizations with more than one page of repositories keep all of them when GitHub splits its
+  page links in an unusual but valid way.
+- An issue or comment whose update time is wrongly set far in the future is now counted within
+  minutes. Before, it could wait until that date.
+- A repository whose GitHub page links cannot be read now shows as failed and is retried by the
+  next update, instead of being retried every minute without a visible error.
+- An issue moved to another repository, and its comments, no longer count for the old repository,
+  also when the new repository is not shared with Gitorgasm. An issue or comment whose new place
+  cannot be confirmed keeps counting until it can.
 - A score request must be one JSON object. An oversized score request now says it is too large
   instead of calling the filters invalid.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"

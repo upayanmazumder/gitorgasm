@@ -67,6 +67,10 @@ func replaceReadyRepositories(ctx context.Context, tx pgx.Tx, runID, installatio
 	if err != nil || len(repositories) == 0 {
 		return 0, err
 	}
+	if err := queries.MarkUnseenCommentSources(ctx, tx, contributionsdb.MarkUnseenCommentSourcesParams{
+		RunID: runID, InstallationID: installationID, RepositoryIds: repositories}); err != nil {
+		return 0, err
+	}
 	deleted, err := queries.DeleteReplacedEvents(ctx, tx, contributionsdb.DeleteReplacedEventsParams{
 		RunID: runID, InstallationID: installationID, RepositoryIds: repositories,
 		FullHistory: window.fullHistory, Until: window.until})

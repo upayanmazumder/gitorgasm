@@ -84,13 +84,19 @@ func (q *Queries) AdvanceScoringGeneration(ctx context.Context, db DBTX, arg Adv
 }
 
 const claimNextDirtySource = `-- name: ClaimNextDirtySource :one
-SELECT d.repository_id, d.source_scope, d.revision, d.is_deleted, d.full_history
+SELECT d.repository_id, d.source_scope, d.revision, d.is_deleted, d.full_history, d.event_time
 FROM contribution_dirty_sources d JOIN installations i ON i.github_id = d.installation_id
 JOIN repositories r ON r.github_id = d.repository_id AND r.installation_id = d.installation_id
 WHERE d.installation_id = $1 AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
 AND d.quarantined_at IS NULL AND (d.retry_at IS NULL OR d.retry_at <= now())
+AND (d.event_time < $2::timestamptz OR d.event_time >= $2::timestamptz + interval '10 minutes')
 ORDER BY d.first_requested_at, d.repository_id, d.source_scope LIMIT 1 FOR UPDATE OF d
 `
+
+type ClaimNextDirtySourceParams struct {
+	InstallationID int64
+	WindowEnd      time.Time
+}
 
 type ClaimNextDirtySourceRow struct {
 	RepositoryID int64
@@ -98,11 +104,15 @@ type ClaimNextDirtySourceRow struct {
 	Revision     int64
 	IsDeleted    bool
 	FullHistory  bool
+	EventTime    time.Time
 }
 
+// A hint at or after the window end cannot be covered by it, so the source waits for a later window.
+// Writes cap a hint at five minutes, so one ten minutes or more ahead (UncappedHintLead) was stored by an earlier
+// release from a wrong clock, not a pending change, and is claimed now.
 // The first request orders the queue: a re-mark moves requested_at, so a busy source would otherwise never get its turn.
-func (q *Queries) ClaimNextDirtySource(ctx context.Context, db DBTX, installationID int64) (ClaimNextDirtySourceRow, error) {
-	row := db.QueryRow(ctx, claimNextDirtySource, installationID)
+func (q *Queries) ClaimNextDirtySource(ctx context.Context, db DBTX, arg ClaimNextDirtySourceParams) (ClaimNextDirtySourceRow, error) {
+	row := db.QueryRow(ctx, claimNextDirtySource, arg.InstallationID, arg.WindowEnd)
 	var i ClaimNextDirtySourceRow
 	err := row.Scan(
 		&i.RepositoryID,
@@ -110,6 +120,7 @@ func (q *Queries) ClaimNextDirtySource(ctx context.Context, db DBTX, installatio
 		&i.Revision,
 		&i.IsDeleted,
 		&i.FullHistory,
+		&i.EventTime,
 	)
 	return i, err
 }
@@ -361,6 +372,8 @@ last_attempt_at = now(), last_error_code = $2::text,
 retry_at = CASE WHEN $3::boolean THEN NULL
 	WHEN $4::boolean THEN now() + interval '1 hour'
 	WHEN $1::boolean THEN now() + interval '1 minute'
+	WHEN attempts + 1 > 14 AND $2::text IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled')
+		THEN now() + interval '7 days'
 	WHEN attempts + 1 > 8 THEN now() + interval '1 day'
 	ELSE now() + LEAST(interval '1 minute' * power(2, LEAST(attempts, 16)), interval '6 hours') END,
 quarantined_at = CASE WHEN $3::boolean THEN now() END
@@ -381,6 +394,7 @@ type FailDirtySourceParams struct {
 }
 
 // Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
+// An object that stays missing or of unverified ownership keeps its events, so after 14 failures it is read weekly.
 // restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
 // hold retries after exactly one hour, for an answer that counts only if a read an hour later repeats it.
 func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySourceParams) (*time.Time, error) {
@@ -555,12 +569,14 @@ func (q *Queries) LockDirtySourceRevision(ctx context.Context, db DBTX, arg Lock
 const markDirtySource = `-- name: MarkDirtySource :execrows
 INSERT INTO contribution_dirty_sources
 (installation_id, repository_id, source_scope, event_time, is_deleted, full_history)
-SELECT i.github_id, r.github_id, $1::text, $2::timestamptz, $3::boolean, $4::boolean
+SELECT i.github_id, r.github_id, $1::text, LEAST($2::timestamptz, now() + interval '5 minutes'),
+$3::boolean, $4::boolean
 FROM installations i JOIN repositories r ON r.installation_id = i.github_id
 WHERE i.github_id = $5 AND r.github_id = $6::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
 ON CONFLICT (installation_id, repository_id, source_scope) DO UPDATE SET revision = contribution_dirty_sources.revision + 1,
-requested_at = now(), event_time = GREATEST(contribution_dirty_sources.event_time, EXCLUDED.event_time),
-is_deleted = CASE WHEN EXCLUDED.event_time >= contribution_dirty_sources.event_time THEN EXCLUDED.is_deleted ELSE contribution_dirty_sources.is_deleted END,
+requested_at = now(), event_time = GREATEST(LEAST(contribution_dirty_sources.event_time, now() + interval '5 minutes'), EXCLUDED.event_time),
+is_deleted = CASE WHEN EXCLUDED.event_time >= LEAST(contribution_dirty_sources.event_time, now() + interval '5 minutes')
+	THEN EXCLUDED.is_deleted ELSE contribution_dirty_sources.is_deleted END,
 full_history = contribution_dirty_sources.full_history OR EXCLUDED.full_history
 `
 
@@ -573,6 +589,8 @@ type MarkDirtySourceParams struct {
 	RepositoryID   int64
 }
 
+// A hint is capped five minutes past the database clock (MaxHintLead), so a wrong timestamp cannot hold its source back.
+// The stored hint is capped the same way, since an earlier release kept hints uncapped.
 func (q *Queries) MarkDirtySource(ctx context.Context, db DBTX, arg MarkDirtySourceParams) (int64, error) {
 	result, err := db.Exec(ctx, markDirtySource,
 		arg.SourceScope,
@@ -589,19 +607,30 @@ func (q *Queries) MarkDirtySource(ctx context.Context, db DBTX, arg MarkDirtySou
 }
 
 const nextDirtyRetry = `-- name: NextDirtyRetry :one
-SELECT d.retry_at FROM contribution_dirty_sources d
+SELECT GREATEST(d.retry_at, CASE WHEN d.event_time >= $1::timestamptz
+	AND d.event_time < $1::timestamptz + interval '10 minutes'
+	THEN now() + (d.event_time - $1::timestamptz) + interval '1 second' END)::timestamptz AS wake_at
+FROM contribution_dirty_sources d
 JOIN installations i ON i.github_id = d.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
 JOIN repositories r ON r.github_id = d.repository_id AND r.installation_id = d.installation_id AND r.deleted_at IS NULL
-WHERE d.installation_id = $1 AND d.quarantined_at IS NULL AND d.retry_at IS NOT NULL
-ORDER BY d.retry_at LIMIT 1
+WHERE d.installation_id = $2 AND d.quarantined_at IS NULL
+AND (d.retry_at IS NOT NULL OR (d.event_time >= $1::timestamptz
+	AND d.event_time < $1::timestamptz + interval '10 minutes'))
+ORDER BY wake_at LIMIT 1
 `
 
+type NextDirtyRetryParams struct {
+	WindowEnd      time.Time
+	InstallationID int64
+}
+
 // A retry that fell due after the drain's last claim still counts, so no backed-off source is left without a wake.
-func (q *Queries) NextDirtyRetry(ctx context.Context, db DBTX, installationID int64) (*time.Time, error) {
-	row := db.QueryRow(ctx, nextDirtyRetry, installationID)
-	var retry_at *time.Time
-	err := row.Scan(&retry_at)
-	return retry_at, err
+// A hint that waits for a later window (less than UncappedHintLead ahead) wakes one second after it, by the database clock.
+func (q *Queries) NextDirtyRetry(ctx context.Context, db DBTX, arg NextDirtyRetryParams) (time.Time, error) {
+	row := db.QueryRow(ctx, nextDirtyRetry, arg.WindowEnd, arg.InstallationID)
+	var wake_at time.Time
+	err := row.Scan(&wake_at)
+	return wake_at, err
 }
 
 const noteDirtySourceAttempt = `-- name: NoteDirtySourceAttempt :one

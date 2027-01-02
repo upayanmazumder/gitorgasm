@@ -3,6 +3,7 @@ package incremental
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,7 @@ type Worker struct {
 	Pool   *pgxpool.Pool
 	GitHub *github.Client
 	Now    func() time.Time
+	Log    *slog.Logger // optional
 }
 
 const attemptBudget = 40 * time.Minute
@@ -117,6 +119,11 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id int64, last 
 		}
 		if source == nil {
 			return w.wakeForRetry(ctx, conn, id)
+		}
+		if source.HintLead > 0 && w.Log != nil {
+			// Logged once per claimed revision: the source is collected now rather than woken again.
+			w.Log.WarnContext(ctx, "contribution hint is far ahead of the worker clock", "installation_id", id,
+				"repository_id", source.RepositoryID, "lead", source.HintLead.String())
 		}
 		retire, err := w.collectSource(ctx, conn, source, deadline)
 		if err != nil {

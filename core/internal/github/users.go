@@ -52,7 +52,9 @@ func (c *Client) ListUserInstallations(ctx context.Context, userToken string) ([
 			return nil, &APIError{Operation: "apps/list-installations-for-authenticated-user", Kind: KindTransient, Message: "invalid installation list response"}
 		}
 		all = append(all, *page.Installations...)
-		next = nextLink(hdr.Get("Link"))
+		if next, err = pageLink("apps/list-installations-for-authenticated-user", hdr); err != nil {
+			return nil, err
+		}
 	}
 	return all, nil
 }

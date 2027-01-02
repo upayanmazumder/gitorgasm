@@ -109,7 +109,15 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		if err != nil {
 			return err
 		}
-		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil)
+		if _, err := client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: generation}, nil); err != nil {
+			return err
+		}
+		// Sources the pass asked to confirm one by one, and any that waited behind it, drain now.
+		dirty, err := contributions.HasDirtySources(ctx, tx, id)
+		if err != nil || !dirty {
+			return err
+		}
+		_, err = client.InsertTx(ctx, tx, queue.IngestIncremental{InstallationID: id}, nil)
 		return err
 	})
 	if err != nil {

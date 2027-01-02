@@ -137,8 +137,8 @@ func (w *Worker) settle(ctx context.Context, conn *pgxpool.Conn, source *contrib
 	})
 }
 
-// wakeForRetry queues one job for the earliest backed-off source unless a queued job already runs by then.
-// Quarantined sources wait for a new revision, which queues its own job.
+// wakeForRetry queues one job for the earliest backed-off or future-hinted source unless a queued job
+// already runs by then. Quarantined sources wait for a new revision, which queues its own job.
 func (w *Worker) wakeForRetry(ctx context.Context, conn *pgxpool.Conn, id int64) error {
 	client, err := execution.InsertClient(ctx, w.Pool)
 	if err != nil {
@@ -151,7 +151,7 @@ func (w *Worker) wakeForRetry(ctx context.Context, conn *pgxpool.Conn, id int64)
 
 // wakeForRetryTx books the earliest retry, a future one within a minute after it; mid-drain (due false) a due retry is the running job's, covered on a crash by River's retry or the last-attempt continuation.
 func (w *Worker) wakeForRetryTx(ctx context.Context, client *river.Client[pgx.Tx], tx pgx.Tx, id int64, due bool) error {
-	next, err := contributions.NextDirtyRetry(ctx, tx, id)
+	next, err := contributions.NextDirtyRetry(ctx, tx, id, w.Now().UTC())
 	if err != nil || next == nil {
 		return err
 	}

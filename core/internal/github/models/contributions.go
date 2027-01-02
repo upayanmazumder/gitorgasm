@@ -84,4 +84,6 @@ type ContributionPage struct {
 	CommitDetails   []ContributionCommitDetail
 	CompletedScopes []string
 	CompletedKinds  []string
+	// RevalidateScopes are stored sources the pass could not find; each is confirmed by its own read.
+	RevalidateScopes []string
 }

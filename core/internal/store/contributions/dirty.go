@@ -23,8 +23,18 @@ type DirtySource struct {
 	Revision       int64
 	IsDeleted      bool
 	FullHistory    bool
-	Run            *ContributionRun
+	// HintLead is how far a newly claimed source's hint was ahead of the window end, from UncappedHintLead; otherwise 0.
+	HintLead time.Duration
+	Run      *ContributionRun
 }
+
+// MaxHintLead caps how far past the database clock a written hint may be, so a wrong timestamp cannot hold
+// its source back. A stored hint UncappedHintLead or more ahead was written uncapped and is claimed at once.
+// The dirty-source queries spell the same bounds as intervals.
+const (
+	MaxHintLead      = 5 * time.Minute
+	UncappedHintLead = 2 * MaxHintLead
+)
 
 // MarkDirtySource accepts only an active installation's live repository.
 // Force-push intent remains sticky until the final matching revision is acknowledged.
@@ -67,7 +77,7 @@ func ClaimDirtySource(ctx context.Context, tx pgx.Tx, installationID int64, now 
 		d.Run.ID, d.RepositoryID, d.SourceScope, d.Revision = open.ID, deref(open.SourceRepositoryID), deref(open.SourceScope), deref(open.DirtyRevision)
 		d.IsDeleted, d.FullHistory, d.Run.WindowEnd = open.SourceDeleted, open.FullHistory, open.WindowEnd
 	} else if errors.Is(err, pgx.ErrNoRows) {
-		next, err := queries.ClaimNextDirtySource(ctx, tx, installationID)
+		next, err := queries.ClaimNextDirtySource(ctx, tx, contributionsdb.ClaimNextDirtySourceParams{InstallationID: installationID, WindowEnd: now})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -75,6 +85,9 @@ func ClaimDirtySource(ctx context.Context, tx pgx.Tx, installationID int64, now 
 			return nil, err
 		}
 		d.RepositoryID, d.SourceScope, d.Revision, d.IsDeleted, d.FullHistory = next.RepositoryID, next.SourceScope, next.Revision, next.IsDeleted, next.FullHistory
+		if lead := next.EventTime.Sub(now); lead >= UncappedHintLead {
+			d.HintLead = lead
+		}
 		d.Run.WindowEnd = now
 		d.Run.ID, err = queries.InsertDirtyRun(ctx, tx, contributionsdb.InsertDirtyRunParams{
 			InstallationID: installationID, WindowEnd: now, InputVersion: InputVersion, FullHistory: d.FullHistory,
@@ -222,13 +235,17 @@ func NoteDirtySourceAttempt(ctx context.Context, tx pgx.Tx, d *DirtySource, code
 	return attempts, err
 }
 
-// NextDirtyRetry is the earliest retry time of a backed-off source of a live repository; it can be in the past.
-func NextDirtyRetry(ctx context.Context, q store.DBTX, installationID int64) (*time.Time, error) {
-	at, err := queries.NextDirtyRetry(ctx, q, installationID)
+// NextDirtyRetry is the earliest wake for a backed-off source of a live repository, or for a hint that is
+// not before now and so waits for a later window; it can be in the past.
+func NextDirtyRetry(ctx context.Context, q store.DBTX, installationID int64, now time.Time) (*time.Time, error) {
+	wake, err := queries.NextDirtyRetry(ctx, q, contributionsdb.NextDirtyRetryParams{InstallationID: installationID, WindowEnd: now})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-	return at, err
+	if err != nil {
+		return nil, err
+	}
+	return &wake, nil
 }
 
 // ReclassifyDirtySource moves a claimed issue revision that is a pull request to the pull source, keeping newer revisions.

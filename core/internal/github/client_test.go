@@ -51,12 +51,58 @@ func TestClassifyRateLimits(t *testing.T) {
 }
 
 func TestNextLink(t *testing.T) {
-	h := `<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=5>; rel="last"`
-	if got := nextLink(h); got != "https://api.github.com/x?page=2" {
-		t.Fatalf("next = %q", got)
+	const next = "https://api.github.com/x?page=2"
+	cases := []struct {
+		name   string
+		fields []string
+		want   string
+	}{
+		{"quoted", []string{`<https://api.github.com/x?page=2>; rel="next", <https://api.github.com/x?page=5>; rel="last"`}, next},
+		{"last page", []string{`<https://api.github.com/x?page=1>; rel="prev"`}, ""},
+		{"no header", nil, ""},
+		{"unquoted relation", []string{`<https://api.github.com/x?page=2>; rel=next`}, next},
+		{"several relations", []string{`<https://api.github.com/x?page=2>; rel="last next"`}, next},
+		{"relation case", []string{`<https://api.github.com/x?page=2>;REL="Next"`}, next},
+		{"other parameters first", []string{`<https://api.github.com/x?page=2> ; title="a, b; rel=prev" ; rel="next"`}, next},
+		{"later field", []string{`<https://api.github.com/x?page=5>; rel="last"`, `<https://api.github.com/x?page=2>; rel="next"`}, next},
+		{"comma in target", []string{`<https://api.github.com/x?page=2&a=1,2>; rel="next"`}, "https://api.github.com/x?page=2&a=1,2"},
+		{"first rel only", []string{`<https://api.github.com/x?page=2>; rel="prev"; rel="next"`}, ""},
+		{"repeated target", []string{`<https://api.github.com/x?page=2>; rel="next"`, `<https://api.github.com/x?page=2>; rel=next`}, next},
+		{"next relation prefix", []string{`<https://api.github.com/x?page=2>; rel="nextpage"`}, ""},
 	}
-	if got := nextLink(`<https://api.github.com/x?page=1>; rel="prev"`); got != "" {
-		t.Fatalf("next on last page = %q", got)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := nextLink(c.fields)
+			if err != nil || got != c.want {
+				t.Fatalf("next = %q, %v; want %q", got, err, c.want)
+			}
+		})
+	}
+}
+
+func TestNextLinkRejectsMalformedOrAmbiguousContinuation(t *testing.T) {
+	for _, fields := range [][]string{
+		{`https://api.github.com/x?page=2; rel="next"`},
+		{`<https://api.github.com/x?page=2; rel="next"`},
+		{`<https://api.github.com/x?page=2>; rel="next`},
+		{`<https://api.github.com/x?page=2> rel="next"`},
+		{`<https://api.github.com/x?page=2>; ="next"`},
+		{`<https://api.github.com/x?page=2>; rel="next", garbage`},
+		{`<https://api.github.com/x?page=2>; rel="next"`, `<https://api.github.com/x?page=3>; rel="next"`},
+	} {
+		if got, err := nextLink(fields); err == nil {
+			t.Errorf("nextLink(%q) = %q, want an error", fields, got)
+		}
+	}
+}
+
+func TestPageLinkFailsThePageOnMalformedLink(t *testing.T) {
+	hdr := http.Header{}
+	hdr.Add("Link", `<https://api.github.com/x?page=2>; rel="next`)
+	_, err := pageLink("repos/list", hdr)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Kind != KindTransient || apiErr.Operation != "repos/list" {
+		t.Fatalf("err = %v, want a transient invalid response", err)
 	}
 }
 

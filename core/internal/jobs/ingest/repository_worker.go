@@ -82,6 +82,17 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 			return detail, found, err
 		},
 	}
+	if contributions.IssueInventoryDue(progress.Window, key.RepositoryID) {
+		options.StoredIssues = func(ctx context.Context) ([]int64, error) {
+			var numbers []int64
+			err := withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
+				var err error
+				numbers, err = contributions.StoredIssueNumbers(ctx, tx, key.InstallationID, key.RepositoryID, progress.Window)
+				return err
+			})
+			return numbers, err
+		}
+	}
 	err = githubcontributions.Collect(ctx, w.GitHub.Installation(key.InstallationID), key.RepositoryID, owner, repo,
 		progress.Window, progress.Cursor, options, func(page models.ContributionPage) error {
 			if err := withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
@@ -108,6 +119,11 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 	if apiErr, ok := errors.AsType[*github.APIError](err); ok {
 		if apiErr.Kind == github.KindRateLimited {
 			return deferRepository(ctx, conn, key, max(time.Second, apiErr.RetryAfter), "")
+		}
+		// A Link header that cannot be read repeats for the same page, so it is a recorded repository failure:
+		// this coordinator stops dispatching the repository, and a later pass retries it from its checkpoint.
+		if errors.Is(err, github.ErrInvalidLink) {
+			return deferRepository(ctx, conn, key, contributions.RepositoryFailureCooldown, "invalid_pagination")
 		}
 		// A transient failure retries within the same run instead of blocking this coordinator.
 		if apiErr.Kind == github.KindTransient {
