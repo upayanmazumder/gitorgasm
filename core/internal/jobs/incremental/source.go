@@ -119,7 +119,7 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
 		return nil, river.JobSnooze(time.Second)
 	}
-	if jobFailure(err) {
+	if execution.InstallationFailure(err) {
 		return nil, err
 	}
 	if parent, ok := errors.AsType[*githubcontributions.ParentRepositoryError](err); ok {
@@ -151,7 +151,7 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 			return nil, river.JobSnooze(time.Second)
 		}
 		pe, ok := errors.AsType[*github.APIError](perr)
-		if jobFailure(perr) || !ok || pe.Operation != directSourceOperation(source.SourceScope) || !missingStatus(pe.Status) {
+		if execution.InstallationFailure(perr) || !ok || pe.Operation != directSourceOperation(source.SourceScope) || !missingStatus(pe.Status) {
 			return nil, perr
 		}
 		apiErr, err = pe, perr
@@ -203,7 +203,7 @@ func (w *Worker) confirmIssueGone(ctx context.Context, conn *pgxpool.Conn, sourc
 		return nil, river.JobSnooze(time.Second)
 	}
 	// A 410 joined with a budget or credential failure is the job's failure, not a confirmation.
-	if jobFailure(err) {
+	if execution.InstallationFailure(err) {
 		return nil, err
 	}
 	if apiErr, ok := errors.AsType[*github.APIError](err); !ok || apiErr.Operation != directSourceOperation(source.SourceScope) || apiErr.Status != http.StatusGone {
@@ -346,7 +346,7 @@ func (w *Worker) accessFailure(ctx context.Context, conn *pgxpool.Conn, source *
 	if fetchCtx.Err() != nil && ctx.Err() == nil {
 		return river.JobSnooze(time.Second)
 	}
-	if jobFailure(err) {
+	if execution.InstallationFailure(err) {
 		return err
 	}
 	if github.IsKind(err, github.KindNotFound) || github.IsKind(err, github.KindForbidden) || github.IsKind(err, github.KindUnauthorized) {

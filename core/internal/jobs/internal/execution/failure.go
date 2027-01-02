@@ -3,6 +3,10 @@ package execution
 import (
 	"context"
 	"errors"
+	"net"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github"
 )
@@ -31,4 +35,27 @@ func GitHubFailureCode(err error) string {
 		return "interrupted"
 	}
 	return "internal_error"
+}
+
+// InfrastructureError reports a database or network failure rather than a property of the object being read.
+func InfrastructureError(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		// Data and constraint errors come from one object's rows and repeat on every attempt.
+		return !strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")
+	}
+	_, ok := errors.AsType[net.Error](err)
+	return ok || pgconn.Timeout(err)
+}
+
+// InstallationFailure reports a failure of the installation's credential or of the request budget's storage:
+// no request for the object was answered, so nothing about the object may be concluded from it.
+func InstallationFailure(err error) bool {
+	if _, ok := errors.AsType[*github.CredentialError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*github.BudgetError](err)
+	return ok
 }

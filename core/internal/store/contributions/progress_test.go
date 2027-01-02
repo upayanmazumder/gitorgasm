@@ -201,3 +201,46 @@ func TestRepositoryCheckpointReplayPreservesTimeAndCountsUniqueEvents(t *testing
 		t.Fatalf("skip retained checkpoint: count = %v, time = %v", count, at)
 	}
 }
+
+// A scoped attempt older than a full run is neither pending nor resumed; its revision is claimed again.
+func TestScopedAttemptOlderThanAFullRunNeverResumes(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	kind := func(now time.Time) string {
+		t.Helper()
+		var got string
+		if err := store.WithWorker(ctx, f.worker, 11, func(tx pgx.Tx) error {
+			var err error
+			got, err = contributions.PendingRunKind(ctx, tx, 11, now)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	f.mark(t, "issue:3", false, false)
+	paused := f.dirty(t, sourceTime.Add(time.Minute))
+	if paused == nil {
+		t.Fatal("no scoped attempt")
+	}
+	// A full run begun after the attempt, as a pass that displaced it would leave if the attempt survived.
+	run := f.begin(t, sourceTime.Add(time.Hour))
+	if got := kind(sourceTime.Add(time.Hour)); got != "full" {
+		t.Fatalf("pending kind with a newer full run = %q, want full", got)
+	}
+	for _, repositoryID := range []int64{101, 102} {
+		f.claim(t, run, repositoryID)
+		f.stage(t, run.ID, repositoryID, models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}})
+	}
+	f.publish(t, run.ID)
+	if got := kind(sourceTime.Add(2 * time.Hour)); got != "" {
+		t.Fatalf("pending kind after the full run published = %q, want none", got)
+	}
+	again := f.dirty(t, sourceTime.Add(2*time.Hour))
+	if again == nil || again.Run.ID == paused.Run.ID || again.Revision != paused.Revision || f.runExists(t, paused.Run.ID) {
+		t.Fatalf("older scoped attempt resumed: %+v (paused run %d exists=%t)", again, paused.Run.ID, f.runExists(t, paused.Run.ID))
+	}
+	if !again.Run.WindowEnd.Equal(sourceTime.Add(2 * time.Hour)) {
+		t.Fatalf("new attempt window = %s, want the claim time", again.Run.WindowEnd)
+	}
+}

@@ -32,7 +32,8 @@ DELETE FROM contribution_runs cr WHERE cr.installation_id = sqlc.arg(installatio
 AND cr.completed_at IS NULL AND (cr.input_version <> sqlc.arg(input_version)::smallint OR cr.started_at < sqlc.arg(resume_cutoff)::timestamptz
 OR EXISTS (SELECT 1 FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = sqlc.arg(installation_id) AND r.deleted_at IS NOT NULL)
 OR NOT EXISTS (SELECT 1 FROM contribution_dirty_sources d WHERE d.installation_id = cr.installation_id
-	AND d.repository_id = cr.source_repository_id AND d.source_scope = cr.source_scope AND d.quarantined_at IS NULL));
+	AND d.repository_id = cr.source_repository_id AND d.source_scope = cr.source_scope AND d.quarantined_at IS NULL)
+OR EXISTS (SELECT 1 FROM contribution_runs f WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id));
 
 -- name: DeleteDirtySourcesOfDeletedRepositories :exec
 DELETE FROM contribution_dirty_sources d USING repositories r

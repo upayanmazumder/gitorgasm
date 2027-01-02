@@ -53,6 +53,8 @@ type APIError struct {
 	OAuthCode string
 	// Err is the transport error, kept so callers can tell a cancelled context from a GitHub fault.
 	Err error
+	// Malformed marks a successful status whose body did not decode, such as a proxy page or a cut-off body.
+	Malformed bool
 }
 
 // Unwrap exposes the transport error, such as context.Canceled.
@@ -83,6 +85,12 @@ func IsKind(err error, kind ErrorKind) bool {
 	return errors.As(err, &apiErr) && apiErr.Kind == kind
 }
 
+// IsMalformed reports whether err is a GitHub response whose body could not be decoded.
+func IsMalformed(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Malformed
+}
+
 // classify honors both a primary reset and a secondary Retry-After when GitHub reports both.
 func classify(op string, resp *http.Response, body []byte, now time.Time) *APIError {
 	e := &APIError{Operation: op, Status: resp.StatusCode}
@@ -102,6 +110,10 @@ func classify(op string, resp *http.Response, body []byte, now time.Time) *APIEr
 		e.Kind = KindNotFound
 	case resp.StatusCode >= 500:
 		e.Kind = KindTransient
+	case resp.StatusCode == http.StatusConflict && strings.Contains(strings.ToLower(summarize(body)), "repository is empty"):
+		// A fixed reason, so an empty repository can be told apart from other conflicts.
+		e.Kind = KindInvalid
+		e.Message = "repository is empty"
 	default:
 		e.Kind = KindInvalid
 	}
