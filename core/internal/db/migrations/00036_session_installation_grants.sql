@@ -1,4 +1,8 @@
 -- +goose Up
+-- The new foreign keys lock users and installations. A sign-in of the previous release writes
+-- users and installations before sessions, so both are locked before sessions: a sign-in in
+-- progress finishes first instead of ending in a deadlock.
+LOCK TABLE public.users, public.installations IN SHARE ROW EXCLUSIVE MODE;
 -- Installation grants belong to the session whose GitHub token proved them. A session that has
 -- not published its own grants yet re-verifies on its next request; nothing is copied from the
 -- user-wide set. user_installations stays readable and writable for the previous release and

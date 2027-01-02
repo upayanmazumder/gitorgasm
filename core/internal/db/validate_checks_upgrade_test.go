@@ -276,6 +276,7 @@ func TestFailingRowsQueryRefusesARoleThatRowSecurityFilters(t *testing.T) {
 }
 
 // Validation lets reads and writes go on: an open writer on every validated table does not stop the upgrade.
+// Only the validation migration runs here: later migrations that alter these tables wait for writers.
 func TestValidationDoesNotWaitForWriters(t *testing.T) {
 	ctx := t.Context()
 	pool, provider := openUpgradeDB(t, 4)
@@ -296,7 +297,7 @@ func TestValidationDoesNotWaitForWriters(t *testing.T) {
 	}
 	migrateCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := Migrate(migrateCtx, pool, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := provider.UpTo(migrateCtx, beforeCheckValidation+1); err != nil {
 		t.Fatalf("upgrade while writers hold their tables: %v", err)
 	}
 	if left := unvalidatedChecks(t, pool); len(left) != 0 {
@@ -304,6 +305,9 @@ func TestValidationDoesNotWaitForWriters(t *testing.T) {
 	}
 	if err := writer.Commit(ctx); err != nil {
 		t.Fatalf("writer after the upgrade: %v", err)
+	}
+	if err := Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("remaining migrations: %v", err)
 	}
 }
 
