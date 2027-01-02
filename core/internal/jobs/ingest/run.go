@@ -30,7 +30,7 @@ func PublishReady(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], 
 	return count, err
 }
 
-func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinatorID int64) error {
+func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinatorID int64, blockedSince *time.Time) error {
 	started := w.Now().UTC()
 	var run *contributions.ContributionRun
 	err := execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
@@ -100,11 +100,17 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 
 	var wait time.Duration
 	err = execution.WithWorkerConn(ctx, conn, id, func(tx pgx.Tx) error {
-		var incomplete bool
+		var incomplete, blocked bool
 		var err error
-		wait, incomplete, err = DispatchRepositories(ctx, tx, client, run, coordinatorID)
-		if err != nil || wait > 0 || incomplete {
+		wait, incomplete, blocked, err = DispatchRepositories(ctx, tx, client, run, coordinatorID)
+		if err != nil || wait > 0 {
 			return err
+		}
+		if blocked {
+			return w.resumeLater(ctx, tx, client, run, blockedSince)
+		}
+		if incomplete {
+			return nil
 		}
 		generation, err := contributions.PublishContributionRun(ctx, tx, run.ID, id)
 		if err != nil {
@@ -127,4 +133,37 @@ func (w *Worker) ingest(ctx context.Context, conn *pgxpool.Conn, id, coordinator
 		return river.JobSnooze(wait)
 	}
 	return nil
+}
+
+// resumeWaitLimit is the longest wait before a blocked run is resumed.
+const resumeWaitLimit = 6 * time.Hour
+
+// resumeLater queues the coordinator that resumes repositories this one may no longer retry, unless one is
+// already queued to start by then. A failure of one repository is skipped after its failure window, but an
+// installation failure, such as a refused token, holds every repository until it clears. So the first resume
+// waits for the repositories' cooldown, and each later one as long as the block has lasted, up to
+// resumeWaitLimit: a short block resumes within minutes, and a lasting one a few times a day until the run's
+// resume limit. blockedSince is when the coordinator that queued this one found the block, or nil. A
+// repository checkpoint after it shows that the block cleared, so this block counts from now.
+func (w *Worker) resumeLater(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], run *contributions.ContributionRun, blockedSince *time.Time) error {
+	id := run.InstallationID
+	now := w.Now()
+	since := now
+	if blockedSince != nil && blockedSince.Before(now) {
+		progressed, err := contributions.RunProgressedSince(ctx, tx, run.ID, *blockedSince)
+		if err != nil {
+			return err
+		}
+		if !progressed {
+			since = *blockedSince
+		}
+	}
+	at := now.Add(min(max(contributions.RepositoryFailureCooldown, now.Sub(since)), resumeWaitLimit))
+	full := queue.IngestContributions{InstallationID: id, BlockedSince: &since}
+	queued, err := contributions.LockQueuedIngestionJobBy(ctx, tx, id, full.Kind(), queue.GitHub, at)
+	if err != nil || queued {
+		return err
+	}
+	_, err = client.InsertTx(ctx, tx, full, &river.InsertOpts{ScheduledAt: at})
+	return err
 }

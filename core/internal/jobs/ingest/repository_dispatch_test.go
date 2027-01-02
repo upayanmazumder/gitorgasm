@@ -67,7 +67,7 @@ func (f repositoryFixture) dispatch(t *testing.T, coordinatorID int64) (time.Dur
 	var incomplete bool
 	err := store.WithWorker(t.Context(), f.worker, f.run.InstallationID, func(tx pgx.Tx) error {
 		var err error
-		wait, incomplete, err = DispatchRepositories(t.Context(), tx, f.client, f.run, coordinatorID)
+		wait, incomplete, _, err = DispatchRepositories(t.Context(), tx, f.client, f.run, coordinatorID)
 		return err
 	})
 	if err != nil {

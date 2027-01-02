@@ -434,3 +434,28 @@ func TestConfirmMoveRedirectWithBudgetFailureIsTheJobsFailure(t *testing.T) {
 		t.Fatalf("ConfirmMove = %v, want the budget failure", err)
 	}
 }
+
+// The commits source lists commits by the stored name, so it first proves that the name still answers this
+// repository: after a rename, another repository can own the old name.
+func TestCollectSourceCommitsRequiresTheRepositoryToOwnItsName(t *testing.T) {
+	var commitReads int
+	c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo":
+			_, _ = fmt.Fprint(w, `{"id":555,"full_name":"org/repo"}`)
+		default:
+			commitReads++
+			_, _ = fmt.Fprint(w, `[]`)
+		}
+	})
+	var pages int
+	err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "commits", Options{},
+		func(models.ContributionPage) error {
+			pages++
+			return nil
+		})
+	reassigned, ok := errors.AsType[*RepositoryReassignedError](err)
+	if !ok || reassigned.Scope != "commits" || reassigned.RepositoryID != 555 || commitReads != 0 || pages != 0 {
+		t.Fatalf("CollectSource = %v, commit reads %d, pages %d; want the name reported as another repository's before any read", err, commitReads, pages)
+	}
+}

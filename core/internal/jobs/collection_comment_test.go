@@ -25,7 +25,8 @@ import (
 
 // A comment that now belongs to another repository's issue, shown by that repository's ID, is retired only after
 // repos/get shows this repository's ID. A comment that answers 404, or whose parent repository cannot be shown,
-// keeps its event and backs off, since neither proves a deletion.
+// keeps its event and backs off, since neither proves a deletion. A comment whose issue moved to a repository that
+// GitHub does not show keeps counting, as such an issue does.
 func TestCommentSourceRetiresOnlyAVerifiedMovedComment(t *testing.T) {
 	var repoID atomic.Int64
 	var repoGets atomic.Int32
@@ -126,10 +127,11 @@ func TestCommentSourceRetiresOnlyAVerifiedMovedComment(t *testing.T) {
 		t.Fatal(err)
 	}
 	drain()
-	if got := published(); !slices.Equal(got, []string{"comment:22", "comment:24", "issue:31"}) {
-		t.Fatalf("published = %v; want the missing and the unverified sources kept", got)
+	if got := published(); !slices.Equal(got, []string{"comment:22", "comment:24", "comment:25", "issue:31"}) {
+		t.Fatalf("published = %v; want the missing, the unverified and the hidden sources kept", got)
 	}
-	for scope, want := range map[string]string{"comment:22": "github_not_found", "comment:24": "comment_parent_unverified", "issue:31": "unverified_redirect"} {
+	for scope, want := range map[string]string{"comment:22": "github_not_found", "comment:24": "comment_parent_unverified",
+		"comment:25": "moved_outside_installation", "issue:31": "unverified_redirect"} {
 		var code string
 		if err := pool.QueryRow(ctx, `SELECT last_error_code FROM contribution_dirty_sources WHERE source_scope = $1 AND quarantined_at IS NULL AND retry_at > now()`, scope).Scan(&code); err != nil || code != want {
 			t.Fatalf("%s source: code = %q, %v; want a source backed off with %s", scope, code, err, want)

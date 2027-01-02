@@ -9,22 +9,56 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 )
 
-// LockQueuedIngestionJob holds runnable work until the requesting transaction commits.
-func LockQueuedIngestionJob(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string) (bool, error) {
+// LockQueuedFullPass holds a queued full pass of the installation until the requesting transaction commits,
+// as a request for a pass starting by by. A pass that has run and snoozed between the dispatch rounds of an open
+// run absorbs the request whenever it resumes. Any other pass absorbs it only if it starts by then and keeps a
+// retry after its next attempt, so neither a pass held to the end of the collection gap nor a resume coordinator
+// queued hours ahead delays it. A by earlier than the database clock, including the zero time, means now.
+func LockQueuedFullPass(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) (bool, error) {
 	var queued bool
 	// sqlc cannot express: river_job tables are not in the migrations schema.
-	// Skip rows River may already be claiming. Pending jobs require external activation.
+	// Skip rows River may already be claiming. A snoozed job keeps its attempted_at; a job that never ran has none.
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT FROM river_job WHERE kind = $2 AND queue = $3
 		AND args @> jsonb_build_object('installation_id', $1::bigint)
 		AND state IN ('available', 'scheduled', 'retryable')
+		AND ((state = 'scheduled' AND attempted_at IS NOT NULL)
+			OR (scheduled_at <= greatest($4::timestamptz, statement_timestamp()) AND attempt < max_attempts - 1))
 		LIMIT 1 FOR UPDATE SKIP LOCKED
-	)`, installationID, kind, queueName).Scan(&queued)
+	)`, installationID, kind, queueName, by).Scan(&queued)
 	return queued, err
 }
 
-// LockQueuedIngestionJobBy is LockQueuedIngestionJob limited to jobs that become runnable no later than by
-// and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
+// LockPendingResumeJobs locks the resume coordinators of the installation that have not run yet and start
+// after by, and returns their IDs. A pass queued or absorbed by LockQueuedFullPass makes them redundant.
+func LockPendingResumeJobs(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) ([]int64, error) {
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	rows, err := tx.Query(ctx, `SELECT id FROM river_job WHERE kind = $2 AND queue = $3
+		AND args @> jsonb_build_object('installation_id', $1::bigint)
+		AND state IN ('available', 'scheduled', 'retryable')
+		AND args ? 'blocked_since' AND attempted_at IS NULL AND scheduled_at > greatest($4::timestamptz, statement_timestamp())
+		ORDER BY id FOR UPDATE SKIP LOCKED`, installationID, kind, queueName, by)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// ForgetBlockedSince drops the block's start from every queued full pass of the installation, so a resume
+// coordinator counts its next block from then instead of backing off. Rows River is claiming are skipped.
+func ForgetBlockedSince(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string) error {
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	_, err := tx.Exec(ctx, `UPDATE river_job j SET args = j.args - 'blocked_since'
+		FROM (SELECT id FROM river_job WHERE kind = $2 AND queue = $3
+			AND args @> jsonb_build_object('installation_id', $1::bigint)
+			AND state IN ('available', 'scheduled', 'retryable') AND args ? 'blocked_since'
+			ORDER BY id FOR UPDATE SKIP LOCKED) w
+		WHERE j.id = w.id`, installationID, kind, queueName)
+	return err
+}
+
+// LockQueuedIngestionJobBy holds a queued job of kind for the installation until the requesting transaction
+// commits. It counts only jobs that become runnable no later than by and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
 // The lock lasts until commit, so call it last in a short transaction.
 func LockQueuedIngestionJobBy(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) (bool, error) {
 	return LockQueuedIngestionJobBetween(ctx, tx, installationID, kind, queueName, time.Time{}, by)

@@ -26,6 +26,8 @@ func checkpointf(format string, args ...any) error {
 type ParentRepositoryError struct {
 	Scope string
 	Moved bool
+	// Hidden marks a move to a repository that GitHub does not show to this installation.
+	Hidden bool
 }
 
 func (e *ParentRepositoryError) Error() string {

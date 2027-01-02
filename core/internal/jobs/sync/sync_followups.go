@@ -49,27 +49,24 @@ func (w *Worker) enqueueFollowups(ctx context.Context, conn *pgxpool.Conn, id in
 				return err
 			}
 		}
-		full := queue.IngestContributions{InstallationID: id}
-		queued, err := contributions.LockQueuedIngestionJob(ctx, tx, id, full.Kind(), queue.GitHub)
+		// A full pass starts no sooner than store.SyncGap after the last one. Hold it until that time,
+		// whatever the wait: a prior collection that ran late leaves a valid refresh far from it, and a
+		// pass dropped here would not come back. The ingest worker applies the same gate, so an early pass
+		// would only do nothing. Queued passes coalesce, but a coordinator queued hours ahead to resume a
+		// blocked run must not hold back the pass this sync starts: the sync succeeding with the same token
+		// shows that the block has cleared.
+		last, err := contributions.LastFullCollection(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if !queued {
-			// A full pass starts no sooner than store.SyncGap after the last one. Hold it until that time,
-			// whatever the wait: a prior collection that ran late leaves a valid refresh far from it, and
-			// a pass dropped here would not come back. The ingest worker applies the same gate, so an
-			// early pass would only do nothing. Queued passes coalesce, so repeated syncs add no more.
-			last, err := contributions.LastFullCollection(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			var opts *river.InsertOpts
-			if contributions.CollectionWait(last, started) > 0 {
-				opts = &river.InsertOpts{ScheduledAt: last.WindowEnd.Add(store.SyncGap)}
-			}
-			if _, err := client.InsertTx(ctx, tx, full, opts); err != nil {
-				return err
-			}
+		startAt := started
+		var opts *river.InsertOpts
+		if contributions.CollectionWait(last, started) > 0 {
+			startAt = last.WindowEnd.Add(store.SyncGap)
+			opts = &river.InsertOpts{ScheduledAt: startAt}
+		}
+		if err := execution.RequestFullPass(ctx, tx, client, id, startAt, opts, true); err != nil {
+			return err
 		}
 		if err := people.EnqueueSync(ctx, tx, client, id); err != nil {
 			return err

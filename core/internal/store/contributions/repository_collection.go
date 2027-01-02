@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+
 	"github.com/jackc/pgx/v5"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
@@ -63,3 +65,8 @@ func MarkRepositoryStatusFailure(ctx context.Context, tx pgx.Tx, key RepositoryC
 
 // RepositoryFailureCooldown is the minimum time before another coordinator can resume a failed collection.
 const RepositoryFailureCooldown = time.Minute
+
+// RunProgressedSince reports whether any repository of the run moved its checkpoint after since.
+func RunProgressedSince(ctx context.Context, q store.DBTX, runID int64, since time.Time) (bool, error) {
+	return queries.RunProgressedSince(ctx, q, contributionsdb.RunProgressedSinceParams{RunID: runID, Since: since})
+}

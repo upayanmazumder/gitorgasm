@@ -35,32 +35,45 @@ func (w *Worker) persistPage(ctx context.Context, conn *pgxpool.Conn, id int64, 
 			return err
 		}
 		delta.Added += pageDelta.Added
-		if err := refreshBranchHistory(ctx, tx, client, id, pageDelta.BranchChanged, started); err != nil {
+		marked, err := markBranchHistory(ctx, tx, id, pageDelta.BranchChanged, started)
+		if err != nil {
 			return err
 		}
-		if !pageDelta.ScoreAffected && !pageDelta.PublicExposed {
+		if err := w.invalidatePageScores(ctx, tx, client, id, pageDelta); err != nil {
+			return err
+		}
+		if !marked {
 			return nil
 		}
-		// Invalidate and book scoring with the page: a retry after a later failure sees these rows
-		// already updated and would no longer detect the change. Public snapshots are fenced too.
-		update, changed, err := tenancy.InvalidateMetadataSnapshots(ctx, tx, id, pageDelta)
-		if err != nil || !changed {
-			return err
-		}
-		if update.InputProvisional {
-			return scoring.ScheduleProvisional(ctx, tx, client, id, w.Now())
-		}
-		_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: update.Generation}, nil)
-		return err
+		// The wake lock comes last, after scoring_state, in the same order as a publication takes them.
+		return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
 	}); err != nil {
 		return err
 	}
 	return w.resolveForkParents(ctx, conn, id, page)
 }
 
-// refreshBranchHistory recollects the whole commit history of a repository whose default branch changed,
-// since commits reachable from only one of the two branches may be older than the ordinary lookback.
-func refreshBranchHistory(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, repositories []int64, at time.Time) error {
+// invalidatePageScores invalidates and books scoring with the page: a retry after a later failure sees these
+// rows already updated and would no longer detect the change. Public snapshots are fenced too.
+func (w *Worker) invalidatePageScores(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx], id int64, pageDelta tenancy.RepositorySyncDelta) error {
+	if !pageDelta.ScoreAffected && !pageDelta.PublicExposed {
+		return nil
+	}
+	update, changed, err := tenancy.InvalidateMetadataSnapshots(ctx, tx, id, pageDelta)
+	if err != nil || !changed {
+		return err
+	}
+	if update.InputProvisional {
+		return scoring.ScheduleProvisional(ctx, tx, client, id, w.Now())
+	}
+	_, err = client.InsertTx(ctx, tx, queue.ScoreOrganization{InstallationID: id, Generation: update.Generation}, nil)
+	return err
+}
+
+// markBranchHistory marks the whole commit history of a repository whose default branch changed for
+// recollection, since commits reachable from only one of the two branches may be older than the ordinary
+// lookback. It reports whether it marked a source; the caller then wakes the drain.
+func markBranchHistory(ctx context.Context, tx pgx.Tx, id int64, repositories []int64, at time.Time) (bool, error) {
 	marked := false
 	for _, repositoryID := range repositories {
 		err := contributions.MarkDirtySource(ctx, tx, id, repositoryID, "commits", at, false, true)
@@ -68,14 +81,11 @@ func refreshBranchHistory(ctx context.Context, tx pgx.Tx, client *river.Client[p
 			continue
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		marked = true
 	}
-	if !marked {
-		return nil
-	}
-	return execution.EnsureIncrementalWake(ctx, tx, client, id, time.Time{})
+	return marked, nil
 }
 
 // resolveForkParents looks up each newly seen fork's parent once; an inaccessible parent is stored as "".
