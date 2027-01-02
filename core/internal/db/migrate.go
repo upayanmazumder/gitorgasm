@@ -25,7 +25,7 @@ var migrations embed.FS
 // migrationLockWait bounds how long a run waits for another pod's migrate run to finish.
 const migrationLockWait = 10 * time.Minute
 
-// Migrate applies goose and River migrations, then grants; one session advisory lock serializes whole runs.
+// Migrate applies goose migrations, checks concurrently built indexes, applies River migrations, then grants; one session advisory lock serializes whole runs.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
@@ -72,6 +72,9 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer func() { _ = sqlDB.Close() }()
 	if err := migrateApp(ctx, sqlDB, log); err != nil {
+		return err
+	}
+	if err := ensureIndexes(ctx, pool, log, waitForIndexBuild); err != nil {
 		return err
 	}
 	migrator, err := rivermigrate.New(riverpgxv5.New(pool), nil)
