@@ -9,6 +9,7 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/github/models"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 )
 
 // seedEvent publishes one event of scope for repository 30 of installation 11.
@@ -156,5 +157,76 @@ func TestRepositoryPassPublicationRetiresTheIssueAlias(t *testing.T) {
 				t.Fatalf("issue:5 events = %d; retired should be %v", got, tc.retired)
 			}
 		})
+	}
+}
+
+// The wake for a kept issue is booked under the producers' wake lock, so a producer that is queueing the drain at the
+// same moment leaves one job, not two.
+func TestFullHistoryPassWakesKeptSourcesUnderTheWakeLock(t *testing.T) {
+	f := newRepositoryFixture(t, models.Repository{ID: 30, Name: "repo", FullName: "org/repo"})
+	f.seedEvent(t, "30:issue_open:7007", "issue_open", "issue:7")
+	at := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	f.dispatch(t, 500)
+	kind := queue.IngestIncremental{}.Kind()
+	held, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(t.Context()) }()
+	if err := contributions.LockIngestionWakes(t.Context(), held, 11, kind); err != nil {
+		t.Fatal(err)
+	}
+	// This test holds the lock while it waits, so it lifts the producer's short idle limit.
+	if _, err := held.Exec(t.Context(), `SELECT set_config('idle_in_transaction_session_timeout', '0', true)`); err != nil {
+		t.Fatal(err)
+	}
+	worker := &RepositoryWorker{Pool: f.worker, GitHub: repositoryTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/issues":
+			_, _ = fmt.Fprintf(w, `[{"id":7007,"number":7,"updated_at":%q}]`, at)
+		case "/repos/org/repo/issues/7":
+			w.Header().Set("Location", "/somewhere/else")
+			w.WriteHeader(http.StatusMovedPermanently)
+		default:
+			_, _ = io.WriteString(w, `[]`)
+		}
+	}), Now: time.Now}
+	job := f.job(t, 30)
+	done := make(chan error, 1)
+	go func() { done <- worker.Work(t.Context(), job) }()
+	// Either the pass waits for the lock, or it has already booked its own wake without it.
+	var finished bool
+	for waiting := false; !waiting && !finished; {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			finished = true
+		case <-time.After(10 * time.Millisecond):
+			if err := f.owner.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := f.client.InsertTx(t.Context(), held, queue.IngestIncremental{InstallationID: 11}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := held.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !finished {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wakes int
+	if err := f.owner.QueryRow(t.Context(), `SELECT count(*) FROM river_job WHERE kind = $1 AND state IN ('available', 'scheduled')
+		AND (args->>'installation_id')::bigint = 11`, kind).Scan(&wakes); err != nil {
+		t.Fatal(err)
+	}
+	if wakes != 1 {
+		t.Fatalf("wakes = %d; want the pass to count the job the other producer queued", wakes)
 	}
 }
