@@ -86,3 +86,6 @@ WHERE cr.installation_id = sqlc.arg(installation_id) AND cr.input_version = sqlc
       SELECT 1 FROM repositories r
       WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
 ORDER BY cr.id LIMIT 1;
+
+-- name: HasStagedRepositoryEvents :one
+SELECT EXISTS (SELECT FROM staged_contributions WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id))::boolean;

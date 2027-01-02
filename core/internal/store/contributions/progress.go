@@ -227,3 +227,8 @@ func PendingRunKind(ctx context.Context, q store.DBTX, installationID int64, now
 	}
 	return kind, err
 }
+
+// HasStagedRepositoryEvents reports whether the run staged any event of the repository.
+func HasStagedRepositoryEvents(ctx context.Context, q store.DBTX, runID, repositoryID int64) (bool, error) {
+	return queries.HasStagedRepositoryEvents(ctx, q, contributionsdb.HasStagedRepositoryEventsParams{RunID: runID, RepositoryID: repositoryID})
+}

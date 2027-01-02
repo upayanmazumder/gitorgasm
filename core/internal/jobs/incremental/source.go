@@ -58,6 +58,20 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 		return false, errSourceDeferred
 	}
 	if progress.Finished() {
+		// An earlier release could finish a run empty on an unproven 404 just before it stopped, so an empty resumed run is read again.
+		var staged bool
+		if err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
+			var err error
+			if staged, err = contributions.HasStagedRepositoryEvents(ctx, tx, source.Run.ID, source.RepositoryID); err != nil || staged {
+				return err
+			}
+			return contributions.DropDirtyRun(ctx, tx, source)
+		}); err != nil {
+			return false, err
+		}
+		if !staged {
+			return false, errSourceDeferred
+		}
 		return false, nil
 	}
 	fetchCtx, cancel := context.WithDeadline(ctx, deadline)
