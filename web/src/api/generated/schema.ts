@@ -1920,7 +1920,7 @@ export interface paths {
          * @description The payload is the whole preference set. A category outside the enum, or a non-`org_*` category
          *     inside an organization override, returns 400 `invalid_category`. An organization the caller
          *     cannot access returns 404 `organization_not_found`. A missing or null field returns 400
-         *     `invalid_request` and changes nothing.
+         *     `invalid_request` and changes nothing. The body must contain one JSON object with no trailing data.
          */
         put: {
             parameters: {
@@ -2016,7 +2016,7 @@ export interface paths {
          * @description Saving an endpoint again moves it to the caller and resets its failure count. The endpoint must
          *     be an https URL on a browser push service (Google FCM, Mozilla, Windows, Apple). Any other
          *     endpoint, or a malformed key, returns 400 `invalid_subscription`. 503 `push_not_configured`
-         *     when the server has no Web Push keys.
+         *     when the server has no Web Push keys. The body must contain one JSON object with no trailing data.
          */
         post: {
             parameters: {
@@ -2063,7 +2063,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove one of the caller's push subscriptions. An unknown endpoint changes nothing. */
+        /**
+         * Remove one of the caller's push subscriptions. An unknown endpoint changes nothing.
+         * @description The body must contain one JSON object with no trailing data.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -2156,7 +2159,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish a product announcement to every user. Operators only; everyone else gets 404. */
+        /**
+         * Publish a product announcement to every user. Operators only; everyone else gets 404.
+         * @description The body must contain one JSON object with no trailing data.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -2592,7 +2598,11 @@ export interface components {
             data: components["schemas"]["ScoreRow"][];
             page: components["schemas"]["PageInfo"];
             totals: components["schemas"]["ScoreTotals"];
-            /** @description Resolved half-open UTC bounds of the scored period; null bounds mean all time. */
+            /**
+             * @description Resolved half-open UTC bounds of the scored period; null bounds mean all time.
+             *     A bound inside a leap second is returned as the start of the next whole second,
+             *     so the interval describes the ordinary timestamps included in the score.
+             */
             period: {
                 /** Format: date-time */
                 start: string | null;
