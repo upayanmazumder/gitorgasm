@@ -291,6 +291,35 @@ func (q *Queries) DirtySourceCovers(ctx context.Context, db DBTX, arg DirtySourc
 	return column_1, err
 }
 
+const dirtySourceHeldAnHour = `-- name: DirtySourceHeldAnHour :one
+SELECT EXISTS (SELECT 1 FROM contribution_dirty_sources
+WHERE installation_id = $1 AND repository_id = $2::bigint
+AND source_scope = $3::text AND revision = $4::bigint AND quarantined_at IS NULL
+AND last_error_code = $5::text AND last_attempt_at <= statement_timestamp() - interval '1 hour')::boolean
+`
+
+type DirtySourceHeldAnHourParams struct {
+	InstallationID int64
+	RepositoryID   int64
+	SourceScope    string
+	Revision       int64
+	Code           string
+}
+
+// The claimed revision last failed with code at least an hour ago by the database clock, with no failure since.
+func (q *Queries) DirtySourceHeldAnHour(ctx context.Context, db DBTX, arg DirtySourceHeldAnHourParams) (bool, error) {
+	row := db.QueryRow(ctx, dirtySourceHeldAnHour,
+		arg.InstallationID,
+		arg.RepositoryID,
+		arg.SourceScope,
+		arg.Revision,
+		arg.Code,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const ensureDirtySourceCovers = `-- name: EnsureDirtySourceCovers :exec
 INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, requested_at, first_requested_at, event_time)
 SELECT i.github_id, r.github_id, $1::text, $2::timestamptz, $3::timestamptz, $4::timestamptz
@@ -330,12 +359,13 @@ const failDirtySource = `-- name: FailDirtySource :one
 UPDATE contribution_dirty_sources SET attempts = CASE WHEN $1::boolean THEN 1 ELSE attempts + 1 END,
 last_attempt_at = now(), last_error_code = $2::text,
 retry_at = CASE WHEN $3::boolean THEN NULL
+	WHEN $4::boolean THEN now() + interval '1 hour'
 	WHEN $1::boolean THEN now() + interval '1 minute'
 	WHEN attempts + 1 > 8 THEN now() + interval '1 day'
 	ELSE now() + LEAST(interval '1 minute' * power(2, LEAST(attempts, 16)), interval '6 hours') END,
 quarantined_at = CASE WHEN $3::boolean THEN now() END
-WHERE installation_id = $4 AND repository_id = $5::bigint
-AND source_scope = $6::text AND revision = $7::bigint
+WHERE installation_id = $5 AND repository_id = $6::bigint
+AND source_scope = $7::text AND revision = $8::bigint
 RETURNING retry_at
 `
 
@@ -343,6 +373,7 @@ type FailDirtySourceParams struct {
 	Restart        bool
 	Code           string
 	Quarantine     bool
+	Hold           bool
 	InstallationID int64
 	RepositoryID   int64
 	SourceScope    string
@@ -351,11 +382,13 @@ type FailDirtySourceParams struct {
 
 // Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
 // restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
+// hold retries after exactly one hour, for an answer that counts only if a read an hour later repeats it.
 func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySourceParams) (*time.Time, error) {
 	row := db.QueryRow(ctx, failDirtySource,
 		arg.Restart,
 		arg.Code,
 		arg.Quarantine,
+		arg.Hold,
 		arg.InstallationID,
 		arg.RepositoryID,
 		arg.SourceScope,

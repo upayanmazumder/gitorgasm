@@ -27,6 +27,11 @@ func LockQueuedIngestionJob(ctx context.Context, tx pgx.Tx, installationID int64
 // and keep a retry after their next attempt. A by earlier than the database clock, including the zero time, means now.
 // The lock lasts until commit, so call it last in a short transaction.
 func LockQueuedIngestionJobBy(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, by time.Time) (bool, error) {
+	return LockQueuedIngestionJobBetween(ctx, tx, installationID, kind, queueName, time.Time{}, by)
+}
+
+// LockQueuedIngestionJobBetween is LockQueuedIngestionJobBy limited to jobs that become runnable no earlier than from.
+func LockQueuedIngestionJobBetween(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, from, by time.Time) (bool, error) {
 	var queued bool
 	// sqlc cannot express: river_job tables are not in the migrations schema.
 	// River stamps an immediate job with its inserting transaction's now(), which precedes this statement.
@@ -36,12 +41,36 @@ func LockQueuedIngestionJobBy(ctx context.Context, tx pgx.Tx, installationID int
 		SELECT FROM river_job WHERE kind = $2 AND queue = $3
 		AND args @> jsonb_build_object('installation_id', $1::bigint)
 		AND state IN ('available', 'scheduled', 'retryable')
-		AND scheduled_at <= greatest($4::timestamptz, statement_timestamp())
+		AND scheduled_at <= greatest($4::timestamptz, statement_timestamp()) AND scheduled_at >= $5::timestamptz
 		AND attempt < max_attempts - 1
 		ORDER BY CASE WHEN state = 'available' THEN 0 WHEN scheduled_at > statement_timestamp() THEN 1 ELSE 2 END
 		LIMIT 1 FOR UPDATE SKIP LOCKED
-	)`, installationID, kind, queueName, by).Scan(&queued)
+	)`, installationID, kind, queueName, by, from).Scan(&queued)
 	return queued, err
+}
+
+// LatestQueuedIngestionJobBetween returns the start of the latest job that LockQueuedIngestionJobBetween would count
+// between from and by, without locking it, or nil. Call it under LockIngestionWakes.
+func LatestQueuedIngestionJobBetween(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, from, by time.Time) (*time.Time, error) {
+	var latest *time.Time
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	err := tx.QueryRow(ctx, `SELECT max(scheduled_at) FROM river_job WHERE kind = $2 AND queue = $3
+		AND args @> jsonb_build_object('installation_id', $1::bigint)
+		AND state IN ('available', 'scheduled', 'retryable')
+		AND scheduled_at <= $4::timestamptz AND scheduled_at >= $5::timestamptz
+		AND attempt < max_attempts - 1`, installationID, kind, queueName, by, from).Scan(&latest)
+	return latest, err
+}
+
+// OtherRunningIngestionJob reports a running job of the kind for the installation other than self.
+func OtherRunningIngestionJob(ctx context.Context, tx pgx.Tx, installationID int64, kind, queueName string, self int64) (bool, error) {
+	var running bool
+	// sqlc cannot express: river_job tables are not in the migrations schema.
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT FROM river_job WHERE kind = $2 AND queue = $3 AND state = 'running' AND id <> $4
+		AND args @> jsonb_build_object('installation_id', $1::bigint)
+	)`, installationID, kind, queueName, self).Scan(&running)
+	return running, err
 }
 
 // wakeIdleTimeout ends a producer that stalls before commit, so the job row it locked is not held for long.
