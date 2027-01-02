@@ -98,6 +98,8 @@ func (f fixture) stage(t *testing.T, runID, repositoryID int64, page models.Cont
 
 func (f fixture) publish(t *testing.T, runID int64) int64 {
 	t.Helper()
+	// Rollups that matched a full rebuild before a publication must still match one after it.
+	consistent := f.rollupsMatchRebuild(t)
 	var generation int64
 	if err := store.WithWorker(t.Context(), f.worker, 11, func(tx pgx.Tx) error {
 		var err error
@@ -105,6 +107,9 @@ func (f fixture) publish(t *testing.T, runID int64) int64 {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if consistent {
+		f.assertRollupsMatchRebuild(t)
 	}
 	return generation
 }
@@ -204,8 +209,8 @@ func TestNestedCheckpointEventsAndCommitFactsAreAtomic(t *testing.T) {
 	if !errors.Is(err, rollback) {
 		t.Fatal(err)
 	}
-	if _, found, err := contributions.CommitDetail(ctx, f.pool, 11, 101, "abc"); err != nil || found {
-		t.Fatalf("rolled-back commit facts survived: found=%t err=%v", found, err)
+	if details, err := contributions.CommitDetails(ctx, f.pool, 11, 101, []string{"abc"}); err != nil || len(details) != 0 {
+		t.Fatalf("rolled-back commit facts survived: %v err=%v", details, err)
 	}
 	f.stage(t, run.ID, 101, page)
 	f.stage(t, run.ID, 101, page)
@@ -221,16 +226,16 @@ func TestNestedCheckpointEventsAndCommitFactsAreAtomic(t *testing.T) {
 	if err := json.Unmarshal(got.Cursor.NestedState, &state); err != nil || !state["hasLinkedIssue"] {
 		t.Fatalf("accumulator lost: %s err=%v", got.Cursor.NestedState, err)
 	}
-	detail, found, err := contributions.CommitDetail(ctx, f.pool, 11, 101, "abc")
-	if err != nil || !found || detail.Additions != 8 || detail.Deletions != 3 {
-		t.Fatalf("successful immutable facts missing: %+v %t %v", detail, found, err)
+	details, err := contributions.CommitDetails(ctx, f.pool, 11, 101, []string{"abc", "def"})
+	if detail, found := details["abc"]; err != nil || !found || len(details) != 1 || detail.Additions != 8 || detail.Deletions != 3 {
+		t.Fatalf("successful immutable facts missing: %+v %v", details, err)
 	}
 	var count int
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM staged_contributions WHERE run_id = $1`, run.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("page replay duplicated events: count=%d err=%v", count, err)
 	}
-	if _, found, err := contributions.CommitDetail(ctx, f.pool, 22, 101, "abc"); err != nil || found {
-		t.Fatalf("foreign cache visible: %t %v", found, err)
+	if details, err := contributions.CommitDetails(ctx, f.pool, 22, 101, []string{"abc"}); err != nil || len(details) != 0 {
+		t.Fatalf("foreign cache visible: %v %v", details, err)
 	}
 }
 
@@ -243,7 +248,9 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 		(11, 101, 'dismissed', 1001, 'alice', 'review', $1, false, 'pull:8'),
 		(11, 101, 'keep', 1001, 'alice', 'issue_open', $1, false, 'issue:2')`, sourceTime.AddDate(-1, 0, 0))
 	f.exec(t, `INSERT INTO contribution_daily_rollups (installation_id, repository_id, user_id, day, kind, is_bot, event_count, additions, deletions)
-		VALUES (11,101,1001,($1::timestamptz AT TIME ZONE 'UTC')::date,'comment',false,1,0,0)`, sourceTime.AddDate(-1, 0, 0))
+		VALUES (11,101,1001,($1::timestamptz AT TIME ZONE 'UTC')::date,'comment',false,1,0,0),
+		(11,101,1001,($1::timestamptz AT TIME ZONE 'UTC')::date,'review',false,1,0,0),
+		(11,101,1001,($1::timestamptz AT TIME ZONE 'UTC')::date,'issue_open',false,1,0,0)`, sourceTime.AddDate(-1, 0, 0))
 	run := f.begin(t, sourceTime.Add(time.Hour))
 	f.claim(t, run, 101)
 	f.claim(t, run, 102)
@@ -255,10 +262,14 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 	f.stage(t, run.ID, 101, models.ContributionPage{Events: []models.Contribution{b, a}, CompletedScopes: []string{"pull:8"}, CompletedKinds: []string{"comment", "review_comment"}, Next: models.ContributionCursor{Phase: models.PhaseDone}})
 	f.stage(t, run.ID, 102, models.ContributionPage{Next: models.ContributionCursor{Phase: models.PhaseDone}})
 	f.publish(t, run.ID)
-	if got := f.ids(t); !reflect.DeepEqual(got, []string{"a", "b", "keep"}) {
+	// The unlisted comment waits for its own read instead of being deleted with its kind.
+	if got := f.ids(t); !reflect.DeepEqual(got, []string{"a", "b", "deleted-comment", "keep"}) {
 		t.Fatalf("complete source/kind replacement failed: %v", got)
 	}
-	rows, err := contributions.ContributionRows(ctx, f.pool, 11, f.userID)
+	if got := f.dirtyScopes(t); !reflect.DeepEqual(got, []string{"11/101/comment:9"}) {
+		t.Fatalf("unlisted comment was not queued for its own read: %v", got)
+	}
+	rows, err := contributions.ContributionRows(ctx, f.pool, 11, f.userID, contributions.ScoreInputWindow{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,10 +295,10 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(kinds, []string{"issue_open", "commit", "review_comment"}) {
+	if !reflect.DeepEqual(kinds, []string{"comment", "issue_open", "commit", "review_comment"}) {
 		t.Fatalf("unstable equal-time event order: %v", kinds)
 	}
-	rows, err = contributions.ContributionRows(ctx, f.pool, 11, 0)
+	rows, err = contributions.ContributionRows(ctx, f.pool, 11, 0, contributions.ScoreInputWindow{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,12 +307,30 @@ func TestCompleteKindsMetadataOrderingAndRollupRemoval(t *testing.T) {
 		t.Fatal("user zero bypassed API grant")
 	}
 	rows.Close()
+	future := time.Now().AddDate(1, 0, 0)
+	for _, window := range []struct {
+		window contributions.ScoreInputWindow
+		want   int
+	}{{contributions.NewScoreInputWindow(&future, nil), 0}, {contributions.NewScoreInputWindow(nil, &future), 4}} {
+		rows, err := contributions.ContributionRows(ctx, f.pool, 11, f.userID, window.window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for rows.Next() {
+			n++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil || n != window.want {
+			t.Fatalf("one-sided window streamed %d rows (%v), want %d", n, err, window.want)
+		}
+	}
 	var removed, count, adds, dels int64
-	if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind IN ('comment', 'review')), COALESCE(sum(event_count),0), COALESCE(sum(additions),0), COALESCE(sum(deletions),0)
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'review'), COALESCE(sum(event_count),0), COALESCE(sum(additions),0), COALESCE(sum(deletions),0)
 		FROM contribution_daily_rollups WHERE installation_id = 11`).Scan(&removed, &count, &adds, &dels); err != nil {
 		t.Fatal(err)
 	}
-	if removed != 0 || count != 3 || adds != 12 || dels != 4 {
+	if removed != 0 || count != 4 || adds != 12 || dels != 4 {
 		t.Fatalf("rollups retained removed dates or lost facts: removed=%d count=%d +%d -%d", removed, count, adds, dels)
 	}
 }

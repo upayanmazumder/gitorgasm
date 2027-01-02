@@ -31,7 +31,7 @@ func (a TokenAPI) GetPage(ctx context.Context, path, operation string, dst any) 
 	if err != nil {
 		return "", err
 	}
-	return nextLink(hdr.Get("Link")), nil
+	return pageLink(operation, hdr)
 }
 
 // QueryPartial runs one read-only GraphQL query; see QueryInstallationPartial for ignore.

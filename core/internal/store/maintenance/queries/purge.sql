@@ -9,6 +9,14 @@ DELETE FROM webhook_deliveries WHERE delivery_id IN (
      AND (processed_at IS NOT NULL OR received_at < sqlc.arg(unprocessed_before)::timestamptz)
    LIMIT sqlc.arg(batch)::bigint);
 
+-- name: ClearProcessedWebhookPayloads :execrows
+-- Keeps the row, so its delivery GUID still deduplicates redeliveries; only processed bodies are emptied.
+UPDATE webhook_deliveries SET payload = ''::bytea
+ WHERE processed_at IS NOT NULL AND octet_length(payload) > 0 AND delivery_id IN (
+  SELECT delivery_id FROM webhook_deliveries
+   WHERE received_at < sqlc.arg(before)::timestamptz AND processed_at IS NOT NULL AND octet_length(payload) > 0
+   LIMIT sqlc.arg(batch)::bigint);
+
 -- name: PurgeStalePublicReports :execrows
 -- The outer age check is re-evaluated against a row a concurrent re-request refreshed, so it survives.
 DELETE FROM public_reports WHERE requested_at < sqlc.arg(before)::timestamptz AND login_key IN (

@@ -66,12 +66,28 @@ WITH snap AS (
 		m.ord) AS pos
 	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
-		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
-	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
-	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
-	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories
-FROM snap;
+SELECT CASE WHEN fast.length IS NOT NULL THEN fast.board_rows
+	ELSE COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)
+	END::jsonb AS board_rows,
+	COALESCE(fast.length, (SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
+	COALESCE(jsonb_array_length(stored.result->'contributors'), 0)::bigint AS contributors,
+	COALESCE(jsonb_array_length(stored.result->'repositories'), 0)::bigint AS repositories
+FROM snap
+-- Concatenating an empty object returns the stored value decompressed once, for the counts and the page.
+CROSS JOIN LATERAL (SELECT snap.result || '{}'::jsonb AS result OFFSET 0) stored
+-- The stored boards are in rank order, so a rank page without a search reads its rows by position
+-- instead of sorting the whole board.
+LEFT JOIN LATERAL (
+	SELECT b.length, COALESCE((SELECT jsonb_agg(e.value ORDER BY e.pos) FROM (
+		SELECT p.pos, b.board -> (CASE WHEN sqlc.arg(descending)::boolean THEN b.length - 1 - p.pos ELSE p.pos END)::integer AS value
+		FROM generate_series(sqlc.arg(page_offset)::bigint, LEAST(sqlc.arg(page_offset)::bigint + sqlc.arg(page_limit)::bigint, b.length) - 1) AS p(pos)
+		OFFSET 0) e), '[]'::jsonb) AS board_rows
+	FROM (SELECT v.board, jsonb_array_length(v.board)::bigint AS length
+		-- The condition stays inside, so a cached generic plan never builds the page for other requests.
+		FROM (SELECT COALESCE(stored.result -> sqlc.arg(view)::text, '[]'::jsonb) AS board
+			WHERE sqlc.arg(sort)::text = 'rank' AND sqlc.arg(search)::text = '' OFFSET 0) v) b
+) fast ON true;
 
 -- name: ListPublicReportRepositories :one
 WITH rep AS (

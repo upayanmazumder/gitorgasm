@@ -16,6 +16,7 @@ import (
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
+	"github.com/upayanmazumder/gitorgasm/core/internal/store/contributions"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/identity"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/scores"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store/tenancy"
@@ -161,7 +162,9 @@ func (s *Handler) snapshotAttempt(ctx context.Context, id, userID int64, decoded
 			if err != nil {
 				return err
 			}
-			run.input, err = s.Scorer.PrepareUserInput(ctx, tx, run.reserved, id, userID, login, query)
+			// The scorer selects the period's events; the padded window only skips the rest of the history.
+			window := contributions.NewScoreInputWindow(run.ref.Period.Start, run.ref.Period.End)
+			run.input, err = s.Scorer.PrepareUserInput(ctx, tx, run.reserved, id, userID, login, query, window)
 			if err != nil {
 				return err
 			}

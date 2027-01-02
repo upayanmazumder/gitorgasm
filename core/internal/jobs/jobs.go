@@ -59,10 +59,10 @@ type WorkerOptions struct {
 // NewWorkerClient returns a River client that executes jobs.
 func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &sync.Worker{Pool: pool, Revocations: opts.Deliveries, GitHub: gh, Now: time.Now})
+	river.AddWorker(workers, &sync.Worker{Pool: pool, Revocations: opts.Deliveries, GitHub: gh, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &ingest.Worker{Pool: pool, Now: time.Now})
 	river.AddWorker(workers, &ingest.RepositoryWorker{Pool: pool, GitHub: gh, Now: time.Now})
-	river.AddWorker(workers, &incremental.Worker{Pool: pool, GitHub: gh, Now: time.Now})
+	river.AddWorker(workers, &incremental.Worker{Pool: pool, GitHub: gh, Now: time.Now, Log: opts.Logger})
 	river.AddWorker(workers, &people.Worker{Pool: pool, GitHub: gh, Now: time.Now})
 	river.AddWorker(workers, &scoring.Worker{Pool: pool, Scorer: opts.Scorer, Log: opts.Logger})
 	river.AddWorker(workers, &scoring.ProvisionalWorker{Pool: pool, Scorer: opts.Scorer, Log: opts.Logger})
@@ -88,9 +88,12 @@ func NewWorkerClient(pool *pgxpool.Pool, gh *github.Client, opts WorkerOptions) 
 	if opts.Logger != nil {
 		riverLog = slog.New(obs.QuietRiverHandler(opts.Logger.Handler()))
 	}
+	errs, middleware := jobLogging(opts.Logger)
 	repositoryWorkers := min(2, max(1, opts.Concurrency-1))
 	return river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Logger:          riverLog,
+		ErrorHandler:    errs,
+		Middleware:      middleware,
 		Workers:         workers,
 		SoftStopTimeout: opts.SoftStopTimeout,
 		Queues: map[string]river.QueueConfig{

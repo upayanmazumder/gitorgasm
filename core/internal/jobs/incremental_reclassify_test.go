@@ -60,7 +60,7 @@ func newReclassifyFixture(t *testing.T) *reclassifyFixture {
 				`"pull_request":{"url":"http://%s/repos/acme/api/pulls/7"},"created_at":%q,"updated_at":%q,"state":"open"}`, r.Host, r.Host, fx.createdAt, fx.updatedAt)
 		case "/repos/acme/api/pulls/7":
 			fx.pullGets.Add(1)
-			_, _ = fmt.Fprintf(w, `{"id":7070,"number":7,"user":{"id":7,"login":"alice","type":"User"},"created_at":%q,"updated_at":%q,"state":"open"}`, fx.createdAt, fx.updatedAt)
+			_, _ = fmt.Fprintf(w, `{"id":7070,"number":7,"user":{"id":7,"login":"alice","type":"User"},"created_at":%q,"updated_at":%q,"state":"open","base":{"repo":{"id":%d}}}`, fx.createdAt, fx.updatedAt, apiRepoID)
 		case "/repos/acme/web/issues/8":
 			fx.healthyGets.Add(1)
 			_, _ = fmt.Fprintf(w, `{"id":8008,"number":8,"user":{"id":7,"login":"alice","type":"User"},"repository_url":"http://%s/repos/acme/web","created_at":%q,"updated_at":%q,"state":"open"}`, r.Host, fx.createdAt, fx.updatedAt)

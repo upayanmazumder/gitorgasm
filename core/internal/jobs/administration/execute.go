@@ -10,9 +10,9 @@ import (
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/administration"
 	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/internal/execution"
-	"github.com/upayanmazumder/gitorgasm/core/internal/jobs/queue"
 	"github.com/upayanmazumder/gitorgasm/core/internal/store"
 	adminstore "github.com/upayanmazumder/gitorgasm/core/internal/store/administration"
+	peoplestore "github.com/upayanmazumder/gitorgasm/core/internal/store/people"
 )
 
 type targetRunner struct {
@@ -292,8 +292,7 @@ func (r *targetRunner) recordOutcome(position int, outcome targetOutcome) error 
 		if err != nil {
 			return err
 		}
-		_, err = client.InsertTx(ctx, tx, queue.SyncPeople{InstallationID: r.op.InstallationID}, nil)
-		return err
+		return peoplestore.EnqueueSync(ctx, tx, client, r.op.InstallationID)
 	}
 	if r.active() {
 		return r.withWorker(func(tx pgx.Tx) error { return record(r.ctx, tx) })

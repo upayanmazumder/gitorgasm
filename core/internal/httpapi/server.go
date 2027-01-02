@@ -41,7 +41,7 @@ type Server struct {
 
 // Handler returns the routed and instrumented handler.
 func (s *Server) Handler() http.Handler {
-	var h http.Handler = s.routes()
+	h := unrouted(s.routes())
 	h = security.CheckOrigin(s.Cfg.AppOrigin.Scheme+"://"+s.Cfg.AppOrigin.Host, h)
 	// Recover inside the access log so a panic still produces an access line and a 500 metric.
 	h = observability.Recoverer(s.Log, h)

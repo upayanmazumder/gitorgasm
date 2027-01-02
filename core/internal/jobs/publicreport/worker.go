@@ -91,6 +91,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[queue.CollectPublicRep
 		return w.abort(ctx, job, key, err)
 	}
 	scoreboards, err := w.score(ctx, org.Login, events, targets, now)
+	if errors.Is(err, scorer.ErrInputTooLarge) || errors.Is(err, scorer.ErrOutputTooLarge) {
+		return w.cancel(ctx, key, codeCollectFailure, err)
+	}
 	if err != nil {
 		return w.abort(ctx, job, key, err)
 	}

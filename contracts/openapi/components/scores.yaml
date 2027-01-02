@@ -21,8 +21,12 @@ schemas:
       period:
         type: object
         description: |
-          All time, a custom range (start inclusive, end exclusive), or a named UTC period.
-          Named periods use as_of as the exclusive end; the server fills it in when absent.
+          Omit `period` or send `kind: all` for all time; `all` ignores bounds.
+          `kind: custom` requires both `start` (inclusive) and `end` (exclusive), with
+          `start` strictly before `end`. Do not send `preset` or `as_of` for a custom range.
+          `kind: preset` requires a `preset` name and accepts `as_of` as its exclusive end,
+          but not `start` or `end`. Omit `as_of` to anchor to the generation's `data_as_of`;
+          the server also treats explicit null as omitted. Saving a preset drops `as_of`.
         additionalProperties: false
         required: [kind]
         properties:
@@ -45,7 +49,16 @@ schemas:
           search: { type: string, nullable: true }
       rules:
         type: object
-        description: A complete custom scoring ruleset.
+        description: |
+          Supply the entire ruleset, not a patch. All eight keys are required:
+          `basePoints` (items with `type` and `points`), `multipliers` (`kind`, `factor`,
+          `appliesTo`), `reviewStateWeights` (`state`, `weight`), `dailyQuotas` (`type`, `limit`),
+          `diminishingReturns` (`weeklyThreshold`, `decayFactor`, `floorFraction`),
+          `zeroPointConditions` (`kind`, `enabled`), `spamPenalty`, and `prClosedNoMergePenalty`.
+          The five arrays may be empty. Unknown fields are rejected. Limits and thresholds
+          are unsigned integers. Points, factors and weights must be finite and nonnegative;
+          decay and floor fractions must be in [0, 1]. Penalties must be finite and nonpositive.
+          The scorer rejects combinations whose effective points or penalties exceed its limits.
   ScorePreset:
     type: object
     required: [name, query, is_active]
@@ -71,7 +84,10 @@ schemas:
         type: object
         additionalProperties: false
         required: [start, end]
-        description: Resolved half-open UTC bounds of the scored period; null bounds mean all time.
+        description: |
+          Resolved half-open UTC bounds of the scored period; null bounds mean all time.
+          A bound inside a leap second is returned as the start of the next whole second,
+          so the interval describes the ordinary timestamps included in the score.
         properties:
           start: { type: string, format: date-time, nullable: true }
           end: { type: string, format: date-time, nullable: true }

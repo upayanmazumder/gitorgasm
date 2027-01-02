@@ -14,8 +14,15 @@ import (
 
 // Options supplies successful immutable commit facts from durable storage and collection mode flags.
 type Options struct {
-	CommitDetail     func(context.Context, string) (models.ContributionCommitDetail, bool, error)
+	// CommitDetails returns the stored statistics of the given SHAs in one read; a SHA without a record is absent.
+	CommitDetails    func(context.Context, []string) (map[string]models.ContributionCommitDetail, error)
 	WindowedComments bool
+	// StoredIssues, when set, lists the stored issue numbers for a complete issue inventory after the issue phase.
+	StoredIssues func(context.Context) ([]int64, error)
+	// VerifyRepository makes each call read repos/get by the stored name before it emits anything, and stop with a
+	// RepositoryReassignedError unless GitHub answers repoID: a repository that took a renamed repository's old name
+	// is answered by that name without a redirect.
+	VerifyRepository bool
 }
 
 // Collect emits facts and resumable progress after every parent or nested page.
@@ -23,6 +30,11 @@ func Collect(ctx context.Context, api API, repoID int64, owner, repo string, w m
 	p, err := newPass(api, repoID, owner, repo, w, from, options, emit)
 	if err != nil {
 		return err
+	}
+	if options.VerifyRepository && p.cursor.Phase != models.PhaseDone {
+		if err := p.ownName(ctx, "repository"); err != nil {
+			return err
+		}
 	}
 	for {
 		switch p.cursor.Phase {
@@ -39,7 +51,7 @@ func Collect(ctx context.Context, api API, repoID int64, owner, repo string, w m
 		case models.PhaseDone:
 			return nil
 		default:
-			return fmt.Errorf("github contributions: invalid phase")
+			return checkpointf("github contributions: invalid phase")
 		}
 		if err != nil {
 			return err
@@ -71,7 +83,7 @@ func CollectSource(ctx context.Context, api API, repoID int64, owner, repo strin
 	kind, ref, ok := strings.Cut(sourceScope, ":")
 	id, parseErr := strconv.ParseInt(ref, 10, 64)
 	if !ok || parseErr != nil || id <= 0 || number(id) != ref {
-		return fmt.Errorf("github contributions: invalid source scope")
+		return invalidf("github contributions: invalid source scope")
 	}
 	switch kind {
 	case "pull":
@@ -110,7 +122,7 @@ func CollectSource(ctx context.Context, api API, repoID int64, owner, repo strin
 			return err
 		}
 	default:
-		return fmt.Errorf("github contributions: invalid source scope")
+		return invalidf("github contributions: invalid source scope")
 	}
 	return p.advance(models.PhaseDone)
 }
@@ -127,7 +139,7 @@ func newPass(api API, repoID int64, owner, repo string, w models.ContributionWin
 	}
 	if len(from.NestedState) != 0 {
 		if string(from.NestedState) == "null" || json.Unmarshal(from.NestedState, &p.state) != nil {
-			return nil, fmt.Errorf("github contributions: invalid nested state")
+			return nil, checkpointf("github contributions: invalid nested state")
 		}
 	}
 	p.floor = historyFloor(w)

@@ -70,29 +70,51 @@ WHERE scoring_presets.installation_id = sqlc.arg(installation_id) AND scoring_pr
 
 -- name: GetScoringState :one
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
-	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
+	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL OR dirty.quarantined > 0)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
 	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
 	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	    OR dirty.unresolved > 0)::boolean AS pending_work,
 	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
-	state.provisional_bucket
+	state.provisional_bucket,
+	dirty.quarantined AS quarantined_sources, dirty.deferred AS deferred_sources, dirty.next_retry_at
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
+CROSS JOIN LATERAL (
+	-- A quarantined source is not runnable work, but its data is incomplete; a backed-off source stays pending unless parked (missing, unverified or not confirmed deleted on GitHub).
+	SELECT count(*) FILTER (WHERE ds.quarantined_at IS NULL AND NOT (ds.attempts > 0 AND ds.retry_at > now()
+		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending', 'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation')))::bigint AS unresolved,
+		count(*) FILTER (WHERE ds.quarantined_at IS NOT NULL)::bigint AS quarantined,
+		count(*) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now())::bigint AS deferred,
+		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
+	FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+	WHERE ds.installation_id = i.github_id
+) dirty
 JOIN user_installations ui ON ui.installation_id = i.github_id AND ui.user_id = sqlc.arg(user_id)
 WHERE i.github_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL;
 
 -- name: GetWorkerScoringState :one
 SELECT COALESCE(state.generation, 0)::bigint AS generation, COALESCE(state.scored_generation, 0)::bigint AS scored_generation,
-	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL)::boolean AS ingestion_failed,
+	state.last_ingested_at, state.last_scored_at, (state.last_failed_at IS NOT NULL OR dirty.quarantined > 0)::boolean AS ingestion_failed,
 	COALESCE(state.input_version, 0)::smallint AS input_version, state.data_as_of,
 	(EXISTS (SELECT FROM contribution_runs cr WHERE cr.installation_id = i.github_id AND cr.completed_at IS NULL
 	        AND (cr.source_repository_id IS NULL OR EXISTS (SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL)))
-	    OR EXISTS (SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL WHERE ds.installation_id = i.github_id))::boolean AS pending_work,
+	    OR dirty.unresolved > 0)::boolean AS pending_work,
 	COALESCE(state.input_provisional, false)::boolean AS input_provisional,
-	state.provisional_bucket
+	state.provisional_bucket,
+	dirty.quarantined AS quarantined_sources, dirty.deferred AS deferred_sources, dirty.next_retry_at
 FROM installations i
 LEFT JOIN scoring_state state ON state.installation_id = i.github_id
+CROSS JOIN LATERAL (
+	-- A quarantined source is not runnable work, but its data is incomplete; a backed-off source stays pending unless parked (missing, unverified or not confirmed deleted on GitHub).
+	SELECT count(*) FILTER (WHERE ds.quarantined_at IS NULL AND NOT (ds.attempts > 0 AND ds.retry_at > now()
+		AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending', 'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation')))::bigint AS unresolved,
+		count(*) FILTER (WHERE ds.quarantined_at IS NOT NULL)::bigint AS quarantined,
+		count(*) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now())::bigint AS deferred,
+		min(ds.retry_at) FILTER (WHERE ds.quarantined_at IS NULL AND ds.retry_at > now()) AS next_retry_at
+	FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+	WHERE ds.installation_id = i.github_id
+) dirty
 WHERE i.github_id = sqlc.arg(installation_id) AND i.deleted_at IS NULL;
 
 -- name: GetUnpublishedGeneration :one
@@ -184,25 +206,24 @@ SELECT last.generation, last.query_key, last.provisional, last.data_as_of::times
 WHERE last.data_as_of IS NOT NULL
 ORDER BY last.generation DESC LIMIT 1;
 
--- name: LoadSnapshot :one
-WITH snap AS (
-	SELECT ss.result FROM score_snapshots ss
-	JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
-	WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key)
-), visible_teams AS (
-	-- Stored team rows are authorized by GitHub team id; a row without one is not served.
-	SELECT to_jsonb(t.github_id) AS team_id FROM teams t
-	WHERE t.installation_id = sqlc.arg(installation_id) AND (t.privacy <> 'secret'
-		OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
-			AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
-		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
-			AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin'))
-)
-SELECT jsonb_set(snap.result, '{teams}', COALESCE((
-	SELECT jsonb_agg(v.value - 'teamId' ORDER BY v.ord)
-	FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS v(value, ord)
-	WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams)), '[]'::jsonb))::jsonb AS result
-FROM snap;
+-- name: LoadSnapshotBoard :one
+SELECT CASE WHEN sqlc.arg(view)::text = 'teams' THEN COALESCE((
+	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).
+	SELECT jsonb_agg(jsonb_set(v.value - 'teamId', '{rank}', to_jsonb(v.visible_rank)) ORDER BY v.ord) FROM (
+		SELECT e.value, e.ord, rank() OVER (ORDER BY (e.value->>'rank')::numeric) AS visible_rank
+		FROM jsonb_array_elements(COALESCE(ss.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS e(value, ord)
+		WHERE e.value->'teamId' IN (
+			SELECT to_jsonb(t.github_id) FROM teams t
+			WHERE t.installation_id = ss.installation_id AND (t.privacy <> 'secret'
+				OR EXISTS (SELECT FROM team_memberships m WHERE m.installation_id = t.installation_id
+					AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
+				OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
+					AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin')))) v), '[]'::jsonb)
+	ELSE COALESCE(ss.result -> sqlc.arg(view)::text, '[]'::jsonb)
+END::jsonb AS board_rows
+FROM score_snapshots ss
+JOIN user_installations ui ON ui.installation_id = ss.installation_id AND ui.user_id = sqlc.arg(user_id)
+WHERE ss.installation_id = sqlc.arg(installation_id) AND ss.generation = sqlc.arg(generation) AND ss.query_key = sqlc.arg(query_key);
 
 -- name: VisibleTeamsDigest :one
 SELECT COALESCE(md5(string_agg(t.github_id::text, ',' ORDER BY t.github_id)), '')::text AS digest
@@ -235,22 +256,29 @@ WITH snap AS (
 			AND m.team_id = t.github_id AND m.github_user_id = sqlc.arg(viewer_github_id))
 		OR EXISTS (SELECT FROM organization_members o WHERE o.installation_id = t.installation_id
 			AND o.github_user_id = sqlc.arg(viewer_github_id) AND o.role = 'admin'))
+), entries AS (
+	SELECT a.value, a.ord FROM snap, jsonb_array_elements(COALESCE(snap.result -> sqlc.arg(view)::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
+	WHERE sqlc.arg(view)::text <> 'teams'
+	UNION ALL
+	-- Ranks count only the visible teams; equal stored ranks stay equal (1, 1, 3).
+	SELECT jsonb_set(t.value, '{rank}', to_jsonb(rank() OVER (ORDER BY (t.value->>'rank')::numeric))), t.ord
+	FROM snap, jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) WITH ORDINALITY AS t(value, ord)
+	WHERE sqlc.arg(view)::text = 'teams' AND t.value->'teamId' IN (SELECT team_id FROM visible_teams)
 ), matched AS (
-	SELECT a.value, a.ord, count(*) OVER () AS total,
+	SELECT r.value, r.ord, count(*) OVER () AS total,
 		CASE sqlc.arg(sort)::text
-			WHEN 'commits' THEN (a.value->'counts'->>'commits')::numeric
-			WHEN 'pull_requests' THEN (a.value->'counts'->>'pullRequests')::numeric
-			WHEN 'reviews' THEN (a.value->'counts'->>'reviews')::numeric
-			WHEN 'issues' THEN (a.value->'counts'->>'issues')::numeric
-			WHEN 'lines' THEN (a.value->>'additions')::numeric + (a.value->>'deletions')::numeric
+			WHEN 'commits' THEN (r.value->'counts'->>'commits')::numeric
+			WHEN 'pull_requests' THEN (r.value->'counts'->>'pullRequests')::numeric
+			WHEN 'reviews' THEN (r.value->'counts'->>'reviews')::numeric
+			WHEN 'issues' THEN (r.value->'counts'->>'issues')::numeric
+			WHEN 'lines' THEN (r.value->>'additions')::numeric + (r.value->>'deletions')::numeric
 		END AS sort_num,
-		lower(COALESCE(a.value->>'userLogin', a.value->>'repoName', a.value->>'teamName', a.value->>'teamSlug')) AS sort_text
-	FROM snap, jsonb_array_elements(COALESCE(snap.result -> sqlc.arg(view)::text, '[]'::jsonb)) WITH ORDINALITY AS a(value, ord)
-	WHERE (sqlc.arg(view)::text <> 'teams' OR a.value->'teamId' IN (SELECT team_id FROM visible_teams))
-		AND (sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
-		WHEN 'contributors' THEN a.value->>'userLogin' ILIKE sqlc.arg(search) ESCAPE '\'
-		WHEN 'repositories' THEN a.value->>'repoName' ILIKE sqlc.arg(search) ESCAPE '\'
-		ELSE a.value->>'teamName' ILIKE sqlc.arg(search) ESCAPE '\' OR a.value->>'teamSlug' ILIKE sqlc.arg(search) ESCAPE '\' END)
+		lower(COALESCE(r.value->>'userLogin', r.value->>'repoName', r.value->>'teamName', r.value->>'teamSlug')) AS sort_text
+	FROM entries r
+	WHERE sqlc.arg(search)::text = '' OR CASE sqlc.arg(view)::text
+		WHEN 'contributors' THEN r.value->>'userLogin' ILIKE sqlc.arg(search) ESCAPE '\'
+		WHEN 'repositories' THEN r.value->>'repoName' ILIKE sqlc.arg(search) ESCAPE '\'
+		ELSE r.value->>'teamName' ILIKE sqlc.arg(search) ESCAPE '\' OR r.value->>'teamSlug' ILIKE sqlc.arg(search) ESCAPE '\' END
 ), ordered AS (
 	SELECT m.value, m.total, row_number() OVER (ORDER BY
 		CASE WHEN sqlc.arg(descending)::boolean THEN m.sort_num END DESC NULLS LAST,
@@ -261,15 +289,31 @@ WITH snap AS (
 		m.ord) AS pos
 	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value - 'teamId' ORDER BY p.pos)
-		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
-	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
-	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
-	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories,
-	(SELECT count(*) FROM jsonb_array_elements(COALESCE(snap.result->'teams', '[]'::jsonb)) AS v(value)
+SELECT CASE WHEN fast.length IS NOT NULL THEN fast.board_rows
+	ELSE COALESCE((SELECT jsonb_agg(p.value - 'teamId' ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)
+	END::jsonb AS board_rows,
+	COALESCE(fast.length, (SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
+	COALESCE(jsonb_array_length(stored.result->'contributors'), 0)::bigint AS contributors,
+	COALESCE(jsonb_array_length(stored.result->'repositories'), 0)::bigint AS repositories,
+	(SELECT count(*) FROM jsonb_array_elements(COALESCE(stored.result->'teams', '[]'::jsonb)) AS v(value)
 		WHERE v.value->'teamId' IN (SELECT team_id FROM visible_teams))::bigint AS teams,
 	snap.provisional, snap.data_as_of
-FROM snap;
+FROM snap
+-- Concatenating an empty object returns the stored value decompressed once, for the counts and the page.
+CROSS JOIN LATERAL (SELECT snap.result || '{}'::jsonb AS result OFFSET 0) stored
+-- The stored contributor and repository boards are in rank order, so a rank page without a search
+-- reads its rows by position instead of sorting the whole board.
+LEFT JOIN LATERAL (
+	SELECT b.length, COALESCE((SELECT jsonb_agg(e.value ORDER BY e.pos) FROM (
+		SELECT p.pos, (b.board -> (CASE WHEN sqlc.arg(descending)::boolean THEN b.length - 1 - p.pos ELSE p.pos END)::integer) - 'teamId' AS value
+		FROM generate_series(sqlc.arg(page_offset)::bigint, LEAST(sqlc.arg(page_offset)::bigint + sqlc.arg(page_limit)::bigint, b.length) - 1) AS p(pos)
+		OFFSET 0) e), '[]'::jsonb) AS board_rows
+	FROM (SELECT v.board, jsonb_array_length(v.board)::bigint AS length
+		-- The condition stays inside, so a cached generic plan never builds the page for other requests.
+		FROM (SELECT COALESCE(stored.result -> sqlc.arg(view)::text, '[]'::jsonb) AS board
+			WHERE sqlc.arg(sort)::text = 'rank' AND sqlc.arg(search)::text = '' AND sqlc.arg(view)::text <> 'teams' OFFSET 0) v) b
+) fast ON true;
 
 -- name: GetPublicScoringState :one
 SELECT COALESCE(pub.generation, 0)::bigint AS scored_generation,
@@ -313,9 +357,25 @@ WITH snap AS (
 		m.ord) AS pos
 	FROM matched m
 )
-SELECT COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
-		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)::jsonb AS board_rows,
-	COALESCE((SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
-	COALESCE(jsonb_array_length(snap.result->'contributors'), 0)::bigint AS contributors,
-	COALESCE(jsonb_array_length(snap.result->'repositories'), 0)::bigint AS repositories
-FROM snap;
+SELECT CASE WHEN fast.length IS NOT NULL THEN fast.board_rows
+	ELSE COALESCE((SELECT jsonb_agg(p.value ORDER BY p.pos)
+		FROM (SELECT value, pos FROM ordered ORDER BY pos OFFSET sqlc.arg(page_offset)::bigint LIMIT sqlc.arg(page_limit)::bigint) p), '[]'::jsonb)
+	END::jsonb AS board_rows,
+	COALESCE(fast.length, (SELECT total FROM matched LIMIT 1), 0)::bigint AS total,
+	COALESCE(jsonb_array_length(stored.result->'contributors'), 0)::bigint AS contributors,
+	COALESCE(jsonb_array_length(stored.result->'repositories'), 0)::bigint AS repositories
+FROM snap
+-- Concatenating an empty object returns the stored value decompressed once, for the counts and the page.
+CROSS JOIN LATERAL (SELECT snap.result || '{}'::jsonb AS result OFFSET 0) stored
+-- The stored boards are in rank order, so a rank page without a search reads its rows by position
+-- instead of sorting the whole board.
+LEFT JOIN LATERAL (
+	SELECT b.length, COALESCE((SELECT jsonb_agg(e.value ORDER BY e.pos) FROM (
+		SELECT p.pos, b.board -> (CASE WHEN sqlc.arg(descending)::boolean THEN b.length - 1 - p.pos ELSE p.pos END)::integer AS value
+		FROM generate_series(sqlc.arg(page_offset)::bigint, LEAST(sqlc.arg(page_offset)::bigint + sqlc.arg(page_limit)::bigint, b.length) - 1) AS p(pos)
+		OFFSET 0) e), '[]'::jsonb) AS board_rows
+	FROM (SELECT v.board, jsonb_array_length(v.board)::bigint AS length
+		-- The condition stays inside, so a cached generic plan never builds the page for other requests.
+		FROM (SELECT COALESCE(stored.result -> sqlc.arg(view)::text, '[]'::jsonb) AS board
+			WHERE sqlc.arg(sort)::text = 'rank' AND sqlc.arg(search)::text = '' OFFSET 0) v) b
+) fast ON true;

@@ -12,6 +12,21 @@ schemas:
       input_version: { type: integer, minimum: 0 }
       data_as_of: { type: string, format: date-time, nullable: true }
       pending_work: { type: boolean }
+      quarantined_sources:
+        type: integer
+        format: int64
+        minimum: 0
+        description: Changed objects whose data could not be read and that wait for a new change on GitHub. While any remain, ingestion_failed is true and the data is incomplete.
+      deferred_sources:
+        type: integer
+        format: int64
+        minimum: 0
+        description: Changed objects that failed and wait for a later retry. An object that waits after a read failure keeps pending_work true. An object parked until GitHub shows a change, for example one GitHub does not show, one whose place could not be confirmed or one whose issues are turned off, does not.
+      next_retry_at:
+        type: string
+        format: date-time
+        nullable: true
+        description: Earliest future retry of a deferred object in UTC, or null if none is waiting.
       fresh: { type: boolean }
       pending: { type: boolean }
   AnalyticsOverview:

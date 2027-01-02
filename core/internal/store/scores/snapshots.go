@@ -19,14 +19,20 @@ var ErrStaleGeneration = errors.New("scoring generation changed")
 const MaxQuerySnapshots = 200
 
 type ScoringState struct {
-	Generation        int64      `json:"generation"`
-	ScoredGeneration  int64      `json:"scored_generation"`
-	LastIngestedAt    *time.Time `json:"last_ingested_at"`
-	LastScoredAt      *time.Time `json:"last_scored_at"`
-	IngestionFailed   bool       `json:"ingestion_failed"`
-	InputVersion      int16      `json:"input_version"`
-	DataAsOf          *time.Time `json:"data_as_of"`
-	PendingWork       bool       `json:"pending_work"`
+	Generation       int64      `json:"generation"`
+	ScoredGeneration int64      `json:"scored_generation"`
+	LastIngestedAt   *time.Time `json:"last_ingested_at"`
+	LastScoredAt     *time.Time `json:"last_scored_at"`
+	IngestionFailed  bool       `json:"ingestion_failed"`
+	InputVersion     int16      `json:"input_version"`
+	DataAsOf         *time.Time `json:"data_as_of"`
+	PendingWork      bool       `json:"pending_work"`
+	// QuarantinedSources wait for a new delivery; their data is missing, which IngestionFailed reports.
+	QuarantinedSources int64 `json:"quarantined_sources"`
+	// DeferredSources back off after failures. Those that wait after a read failure keep PendingWork set until their retry;
+	// parked ones (waiting for a change on GitHub, see the codes in GetScoringState) do not.
+	DeferredSources   int64      `json:"deferred_sources"`
+	NextRetryAt       *time.Time `json:"next_retry_at"`
 	InputProvisional  bool       `json:"-"`
 	ProvisionalBucket *time.Time `json:"-"`
 }
@@ -51,12 +57,19 @@ func scoringState(row scoresdb.GetWorkerScoringStateRow, err error) (ScoringStat
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScoringState{}, store.ErrNotFound
 	}
-	return ScoringState{
+	out := ScoringState{
 		Generation: row.Generation, ScoredGeneration: row.ScoredGeneration,
 		LastIngestedAt: row.LastIngestedAt, LastScoredAt: row.LastScoredAt, IngestionFailed: row.IngestionFailed,
 		InputVersion: row.InputVersion, DataAsOf: row.DataAsOf, PendingWork: row.PendingWork,
+		QuarantinedSources: row.QuarantinedSources, DeferredSources: row.DeferredSources,
 		InputProvisional: row.InputProvisional, ProvisionalBucket: row.ProvisionalBucket,
-	}, err
+	}
+	// sqlc types a filtered aggregate timestamp as interface{}; pgx yields time.Time or nil.
+	if at, ok := row.NextRetryAt.(time.Time); ok {
+		at = at.UTC()
+		out.NextRetryAt = &at
+	}
+	return out, err
 }
 
 // QuerySnapshot names a custom result stored for a user request.
@@ -209,10 +222,11 @@ func writeSnapshot(ctx context.Context, tx pgx.Tx, installationID, generation in
 	return queries.TrimQuerySnapshots(ctx, tx, scoresdb.TrimQuerySnapshotsParams{InstallationID: installationID, Keep: MaxQuerySnapshots})
 }
 
-// LoadSnapshot returns a full authorized snapshot, or nil when it does not exist.
-func LoadSnapshot(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey string) (json.RawMessage, error) {
-	data, err := queries.LoadSnapshot(ctx, q, scoresdb.LoadSnapshotParams{
-		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey, ViewerGithubID: viewerGitHubID})
+// LoadSnapshotBoard returns one complete authorized board, or nil when its snapshot does not exist.
+func LoadSnapshotBoard(ctx context.Context, q store.DBTX, installationID, generation, userID, viewerGitHubID int64, queryKey, view string) (json.RawMessage, error) {
+	data, err := queries.LoadSnapshotBoard(ctx, q, scoresdb.LoadSnapshotBoardParams{
+		UserID: userID, InstallationID: installationID, Generation: generation, QueryKey: queryKey,
+		View: view, ViewerGithubID: viewerGitHubID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

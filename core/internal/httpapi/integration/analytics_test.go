@@ -22,7 +22,7 @@ func seedAnalyticsCoverage(h *harness, installationID int64, end time.Time) {
 func rebuildAnalytics(t *testing.T, h *harness, installationID int64, repositories ...int64) {
 	t.Helper()
 	if err := pgx.BeginFunc(t.Context(), h.pool, func(tx pgx.Tx) error {
-		return analyticsstore.RebuildRepositories(t.Context(), tx, installationID, repositories)
+		return analyticsstore.ReconcileRepositories(t.Context(), tx, installationID, repositories)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestAnalyticsExactBoundsProfilesAndHeatmap(t *testing.T) {
 	if rec.Code != http.StatusOK || len(heatmap.Days) != 7 || heatmap.Days[0].Date != "2026-10-26" || heatmap.Days[6].Date != "2026-11-01" || heatmap.Days[6].Count != 10 {
 		t.Fatalf("week heatmap = %d %s", rec.Code, rec.Body)
 	}
-	if rec = h.do("GET", "/v1/organizations/acme/contributors/11/heatmap?start=2026-11-02T00:00:00Z&end=2026-11-01T00:00:00Z", session, nil, nil); rec.Code != http.StatusBadRequest {
+	if rec = h.doRefused("GET", "/v1/organizations/acme/contributors/11/heatmap?start=2026-11-02T00:00:00Z&end=2026-11-01T00:00:00Z", session, nil, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("start after end = %d %s, want 400", rec.Code, rec.Body)
 	}
 	rec = h.do("GET", "/v1/organizations/acme/contributors/44", session, nil, nil)
@@ -160,27 +160,31 @@ func TestAnalyticsValidationIsolationAndPending(t *testing.T) {
 			t.Fatalf("unknown or foreign contributor = %d %s", rec.Code, rec.Body)
 		}
 	}
-	cases := []struct{ name, path string }{
-		{"unknown", "/analytics/overview?unknown=1"},
-		{"repeated", "/analytics/overview?from=2026-01-01T00:00:00Z&from=2026-01-02T00:00:00Z"},
-		{"malformed", "/analytics/overview?from=yesterday"},
-		{"empty", "/analytics/overview?from="},
-		{"query string over 4096 bytes", "/analytics/overview" + "?" + strings.Repeat("&", 4100)},
-		{"equal", "/analytics/overview?from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00Z"},
-		{"reversed", "/analytics/overview?from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z"},
-		{"wildcard", "/contributors/%25"}, {"negative", "/contributors/-1"}, {"zero", "/contributors/0"},
-		{"overflow", "/contributors/9223372036854775808"}, {"login", "/contributors/alice"},
-		{"profile unknown", "/contributors/11?extra=1"}, {"profile cursor", "/contributors/11?cursor=not-a-cursor"},
-		{"profile limit", "/contributors/11?limit=10"}, {"profile repeated page", "/contributors/11?page=1&page=2"},
-		{"heatmap malformed", "/contributors/11/heatmap?end=2026-01-01"},
-		{"heatmap repeated", "/contributors/11/heatmap?end=2026-01-01T00:00:00Z&end=2026-01-02T00:00:00Z"},
-		{"heatmap unknown", "/contributors/11/heatmap?from=2026-01-01T00:00:00Z"},
-		{"heatmap early date", "/contributors/11/heatmap?end=0001-01-01T00:00:00Z"},
+	// byContract marks requests that the contract rejects; the others break server rules only.
+	cases := []struct {
+		name, path string
+		byContract bool
+	}{
+		{"unknown", "/analytics/overview?unknown=1", false},
+		{"repeated", "/analytics/overview?from=2026-01-01T00:00:00Z&from=2026-01-02T00:00:00Z", false},
+		{"malformed", "/analytics/overview?from=yesterday", true},
+		{"empty", "/analytics/overview?from=", true},
+		{"query string over 4096 bytes", "/analytics/overview" + "?" + strings.Repeat("&", 4100), false},
+		{"equal", "/analytics/overview?from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00Z", false},
+		{"reversed", "/analytics/overview?from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z", false},
+		{"wildcard", "/contributors/%25", true}, {"negative", "/contributors/-1", true}, {"zero", "/contributors/0", true},
+		{"overflow", "/contributors/9223372036854775808", true}, {"login", "/contributors/alice", true},
+		{"profile unknown", "/contributors/11?extra=1", false}, {"profile cursor", "/contributors/11?cursor=not-a-cursor", false},
+		{"profile limit", "/contributors/11?limit=10", false}, {"profile repeated page", "/contributors/11?page=1&page=2", false},
+		{"heatmap malformed", "/contributors/11/heatmap?end=2026-01-01", true},
+		{"heatmap repeated", "/contributors/11/heatmap?end=2026-01-01T00:00:00Z&end=2026-01-02T00:00:00Z", false},
+		{"heatmap unknown", "/contributors/11/heatmap?from=2026-01-01T00:00:00Z", false},
+		{"heatmap early date", "/contributors/11/heatmap?end=0001-01-01T00:00:00Z", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := h.with(t)
-			rec := h.do("GET", base+tc.path, session, nil, nil)
+			rec := h.sendInvalid(tc.byContract)("GET", base+tc.path, session, nil, nil)
 			if rec.Code != http.StatusBadRequest || decode[struct {
 				Error struct {
 					Code string `json:"code"`

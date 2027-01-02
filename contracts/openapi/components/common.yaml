@@ -24,7 +24,41 @@ parameters:
     in: query
     schema: { type: string, enum: [rank, name, commits, pull_requests, reviews, issues, lines], default: rank }
     description: Board column to sort by; `name` sorts by login, repository name or team name. `order` defaults to asc for rank and name, desc otherwise. Other values return 400 invalid_sort.
+headers:
+  ETag:
+    description: Weak validator for the current representation.
+    required: true
+    schema: { type: string, minLength: 1 }
+  Location:
+    description: The redirect target or the relative URL of the operation receipt.
+    required: true
+    schema: { type: string, minLength: 1 }
 responses:
+  NotModified:
+    description: Not modified; no response body.
+    headers:
+      ETag: { $ref: '#/headers/ETag' }
+      Cache-Control: { required: true, schema: { type: string } }
+      Vary: { required: true, schema: { type: string } }
+  TooManyRequests:
+    description: Too many requests; retry after the indicated delay.
+    headers:
+      Retry-After:
+        description: Seconds before retrying.
+        required: true
+        schema: { type: integer, minimum: 1 }
+    content:
+      application/json:
+        schema: { $ref: '#/schemas/Error' }
+  TemporarilyUnavailable:
+    description: Service temporarily unavailable.
+    headers:
+      Retry-After:
+        description: Seconds before retrying, when the server supplies a delay.
+        schema: { type: integer, minimum: 1 }
+    content:
+      application/json:
+        schema: { $ref: '#/schemas/Error' }
   Error:
     description: Error
     content:
@@ -113,6 +147,21 @@ schemas:
         nullable: true
         description: Latest scoped or full data publication exclusive end; not a full-organization coverage watermark.
       pending_work: { type: boolean }
+      quarantined_sources:
+        type: integer
+        format: int64
+        minimum: 0
+        description: Changed objects whose data could not be read and that wait for a new change on GitHub. While any remain, ingestion_failed is true and the data is incomplete.
+      deferred_sources:
+        type: integer
+        format: int64
+        minimum: 0
+        description: Changed objects that failed and wait for a later retry. An object that waits after a read failure keeps pending_work true. An object parked until GitHub shows a change, for example one GitHub does not show, one whose place could not be confirmed or one whose issues are turned off, does not.
+      next_retry_at:
+        type: string
+        format: date-time
+        nullable: true
+        description: Earliest future retry of a deferred object in UTC, or null if none is waiting.
   ContributionKindCounts:
     type: object
     additionalProperties: false

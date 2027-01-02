@@ -1,7 +1,9 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/getkin/kin-openapi/openapi3filter"
 
 	"github.com/upayanmazumder/gitorgasm/core/internal/config"
 	"github.com/upayanmazumder/gitorgasm/core/internal/scorer"
@@ -89,6 +93,24 @@ func TestScoreCalculationsAreRateLimitedPerUser(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || decode[adminError](t, rec).Error.Code != "score_rate_limited" {
 		t.Fatalf("seventh calculation returned %d %s Retry-After %q, want 429 score_rate_limited", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 	}
+	t.Run("contract_requires_retry_after", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/organizations/acme/scores/query", nil)
+		route, params, err := h.router.FindRoute(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := rec.Header().Clone()
+		header.Del("Retry-After")
+		input := &openapi3filter.ResponseValidationInput{
+			RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, Route: route, PathParams: params},
+			Status:                 rec.Code,
+			Header:                 header,
+			Body:                   io.NopCloser(bytes.NewReader(rec.Body.Bytes())),
+		}
+		if err := openapi3filter.ValidateResponse(t.Context(), input); err == nil || !strings.Contains(err.Error(), "Retry-After") {
+			t.Fatalf("contract accepted the rate-limit response without Retry-After: %v", err)
+		}
+	})
 	if got := calls().calculations; got != 6 {
 		t.Fatalf("scorer ran %d times, want 6: a refused request must not start a process", got)
 	}
@@ -134,5 +156,28 @@ func TestScoreRequestWaitsForScorerWithoutHoldingConnection(t *testing.T) {
 	rec := <-done
 	if rec.Code != http.StatusOK {
 		t.Fatalf("request after the slot freed = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestScoreQueryAboveTheScorerLimitsIsRefusedAsTooLarge(t *testing.T) {
+	bin := os.Getenv("SCORING_BIN")
+	if bin == "" {
+		t.Fatal("SCORING_BIN required")
+	}
+	for name, plan := range map[string]scorer.MemoryPlan{
+		"input":  {Slots: 2, InputBytes: 1024, OutputBytes: 1 << 20},
+		"output": {Slots: 2, InputBytes: 1 << 20, OutputBytes: 1024},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, session := newScoreProcessHarness(t, scorer.NewPlanned(bin, plan, time.Second))
+			h.exec(`INSERT INTO contribution_events(installation_id,repository_id,event_id,user_id,user_login,kind,occurred_at,is_bot,source_scope)
+				SELECT 10,10000,'e'||i,10+i,'user'||i,'commit',now()-interval '1 day',false,'commits' FROM generate_series(1,40) AS i`)
+			for _, endpoint := range []string{"query", "export?view=contributors", "query"} {
+				rec := h.do(http.MethodPost, "/v1/organizations/acme/scores/"+endpoint, session, []byte(`{"filter":{"search":"user"}}`), map[string]string{"Origin": appOrigin})
+				if rec.Code != http.StatusUnprocessableEntity || decode[adminError](t, rec).Error.Code != "period_too_large" || rec.Header().Get("Retry-After") != "" {
+					t.Fatalf("%s returned %d %s, want 422 period_too_large without Retry-After", endpoint, rec.Code, rec.Body)
+				}
+			}
+		})
 	}
 }

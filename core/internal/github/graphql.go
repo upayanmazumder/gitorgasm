@@ -42,7 +42,7 @@ func (c *Client) QueryInstallationPartial(ctx context.Context, installationID in
 	for attempt := 0; ; attempt++ {
 		token, err := c.installationToken(ctx, installationID)
 		if err != nil {
-			return err
+			return credentialFailure(ctx, err)
 		}
 		req, err := c.newRequest(ctx, http.MethodPost, "/graphql", bytes.NewReader(body))
 		if err != nil {
@@ -84,10 +84,10 @@ func (r *graphQLResponse) failure(operation string, hdr http.Header, ignore func
 // decodeGraphQLData unwraps a successful envelope into data.
 func decodeGraphQLData(operation string, response graphQLResponse, data any) error {
 	if len(response.Data) == 0 || bytes.Equal(response.Data, []byte("null")) {
-		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "graphql response missing data"}
+		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "graphql response missing data", Malformed: true}
 	}
 	if err := json.Unmarshal(response.Data, data); err != nil {
-		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "invalid response data", Err: err}
+		return &APIError{Operation: operation, Status: http.StatusOK, Kind: KindInvalid, Message: "invalid response data", Err: err, Malformed: true}
 	}
 	return nil
 }

@@ -10,22 +10,27 @@
     responses:
       '200':
         description: Overview and coverage/freshness state; unanchored pending bounds are null
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/analytics.yaml#/schemas/AnalyticsOverview' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/contributors:
   get:
     operationId: searchContributors
     summary: Find all-time contributors by login, busiest first
     description: |
-      Optional q is a non-empty, trimmed case-insensitive literal substring of any login the contributor
-      used, at most 100 Unicode characters without controls. Returns at most 20 contributors,
-      ordered by recorded events, then GitHub ID.
+      Optional `q` is a case-insensitive literal substring of any login the contributor used.
+      Before trimming, it must contain 1 to 100 Unicode characters without control characters.
+      If trimming whitespace leaves it blank, the result is the same as omitting `q`.
+      Returns at most 20 contributors, ordered by recorded events, then GitHub ID.
     parameters:
       - { name: login, in: path, required: true, schema: { type: string } }
       - { name: q, in: query, schema: { type: string, minLength: 1, maxLength: 100 } }
@@ -39,6 +44,8 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/contributors/{userID}:
   get:
     operationId: getContributorAnalytics
@@ -53,14 +60,18 @@
     responses:
       '200':
         description: Exact contributor identity, activity totals and one repository page
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/analytics.yaml#/schemas/ContributorAnalytics' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/contributors/{userID}/heatmap:
   get:
     operationId: getContributorHeatmap
@@ -80,11 +91,15 @@
     responses:
       '200':
         description: UTC date buckets; to is the exclusive UTC day after the requested end date
+        headers:
+          ETag: { $ref: '../components/common.yaml#/headers/ETag' }
         content:
           application/json:
             schema: { $ref: '../components/analytics.yaml#/schemas/ContributorHeatmap' }
-      '304': { description: Not modified }
+      '304': { $ref: '../components/common.yaml#/responses/NotModified' }
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
       default: { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }

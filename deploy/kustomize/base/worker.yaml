@@ -7,12 +7,10 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 5
-  # One worker at a time: a surge pod would double the River pool on a single node.
+  # One worker at a time: the new pod starts only after the old one has terminated. A rolling update does not
+  # count a terminating pod, so the old worker could still run jobs next to the new one for its grace period.
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxSurge: 0
-      maxUnavailable: 1
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: worker
@@ -74,7 +72,13 @@ spec:
                 name: gitorgasm-core
           env:
             - name: GOMEMLIMIT
-              value: 224MiB
+              value: 64MiB
+            - name: WORKER_MEMORY_LIMIT_BYTES
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+                  # Kubernetes stores "0" when it is unset, and Argo CD then never reports this Deployment as synced.
+                  divisor: "1"
             # Only the Secret keys that core/internal/config reads for this role (see deploycheck).
             - name: DATABASE_URL
               valueFrom:
@@ -96,11 +100,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: GITHUB_APP_ID
-            - name: GITHUB_APP_SLUG
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: GITHUB_APP_SLUG
             - name: GITHUB_CLIENT_ID
               valueFrom:
                 secretKeyRef:
@@ -116,11 +115,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: GITHUB_PRIVATE_KEY
-            - name: GITHUB_WEBHOOK_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: GITHUB_WEBHOOK_SECRET
             - name: GITHUB_PUBLIC_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -150,12 +144,6 @@ spec:
                 secretKeyRef:
                   name: gitorgasm-core
                   key: VAPID_PRIVATE_KEY
-                  optional: true
-            - name: ADMIN_GITHUB_IDS
-              valueFrom:
-                secretKeyRef:
-                  name: gitorgasm-core
-                  key: ADMIN_GITHUB_IDS
                   optional: true
           volumeMounts:
             - name: scoring-input

@@ -53,6 +53,8 @@ type APIError struct {
 	OAuthCode string
 	// Err is the transport error, kept so callers can tell a cancelled context from a GitHub fault.
 	Err error
+	// Malformed marks a successful status whose body did not decode, such as a proxy page or a cut-off body.
+	Malformed bool
 }
 
 // Unwrap exposes the transport error, such as context.Canceled.
@@ -65,10 +67,28 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("github %s: status %d: %s", e.Operation, e.Status, e.Message)
 }
 
+// CredentialError reports that no installation token could be minted, so no request for the object was sent.
+type CredentialError struct{ Err error }
+
+func (e *CredentialError) Error() string { return "github installation credential: " + e.Err.Error() }
+func (e *CredentialError) Unwrap() error { return e.Err }
+
+// BudgetError reports that the shared installation request budget could not be read or settled in storage.
+type BudgetError struct{ Err error }
+
+func (e *BudgetError) Error() string { return e.Err.Error() }
+func (e *BudgetError) Unwrap() error { return e.Err }
+
 // IsKind reports whether err is an APIError of the given kind.
 func IsKind(err error, kind ErrorKind) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Kind == kind
+}
+
+// IsMalformed reports whether err is a GitHub response whose body could not be decoded.
+func IsMalformed(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Malformed
 }
 
 // classify honors both a primary reset and a secondary Retry-After when GitHub reports both.
@@ -90,6 +110,10 @@ func classify(op string, resp *http.Response, body []byte, now time.Time) *APIEr
 		e.Kind = KindNotFound
 	case resp.StatusCode >= 500:
 		e.Kind = KindTransient
+	case resp.StatusCode == http.StatusConflict && strings.Contains(strings.ToLower(summarize(body)), "repository is empty"):
+		// A fixed reason, so an empty repository can be told apart from other conflicts.
+		e.Kind = KindInvalid
+		e.Message = "repository is empty"
 	default:
 		e.Kind = KindInvalid
 	}

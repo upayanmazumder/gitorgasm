@@ -48,8 +48,8 @@ func assertTransientIngestionFailure(t *testing.T, pool *pgxpool.Pool, err error
 	if err := pool.QueryRow(t.Context(), `SELECT last_error FROM scoring_state WHERE installation_id = $1`, instID).Scan(&code); err != nil {
 		t.Fatal(err)
 	}
-	if code != "github_unavailable" {
-		t.Errorf("stored failure = %q, want github_unavailable without upstream text", code)
+	if code != "incremental:github_unavailable" {
+		t.Errorf("stored failure = %q, want the drain's github_unavailable without upstream text", code)
 	}
 }
 
@@ -124,6 +124,15 @@ func expireRepositoryDeferrals(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
+// ageRepositoryFailures moves the first failure of every failing repository past the failure window.
+func ageRepositoryFailures(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `UPDATE contribution_run_repositories
+		SET failure_started_at = now() - interval '2 hours' WHERE failure_started_at IS NOT NULL AND phase NOT IN ('done', 'skipped')`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testing.T) {
 	f := &fakeGitHub{contributions: true}
 	pool, gh := setup(t, f)
@@ -189,34 +198,56 @@ func TestIngestionSkipsGoneRepositoriesAndPublishesCompletedCheckpoints(t *testi
 		t.Fatalf("rate-limited run did not expose other finished repositories: state=%+v events=%d", partial, eventCount(t, pool))
 	}
 
-	// A permanent GitHub error is recorded; published scores stay unchanged.
+	// A failure that repeats for "infra" closes the run without full coverage; published scores stay unchanged.
+	infraUntil := func() (until *time.Time) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT (SELECT s.ingested_until FROM repository_ingest_state s JOIN repositories r ON r.github_id = s.repository_id
+			WHERE r.installation_id = $1 AND r.name = 'infra')`, instID).Scan(&until); err != nil {
+			t.Fatal(err)
+		}
+		return until
+	}
+	infraBefore := infraUntil()
 	f.setRepoStatus("infra", http.StatusUnprocessableEntity)
+	expireRepositoryDeferrals(t, pool)
+	// A 422 may be temporary, so it first retries within the run and is recorded.
+	if err := drainRepositoryJobs(t, pool, ingester, collector, 4); !isSnooze(err) {
+		t.Fatalf("first GitHub 422: err = %v, want a snooze", err)
+	}
+	var code string
+	if err := pool.QueryRow(ctx, `SELECT last_error FROM scoring_state WHERE installation_id=$1`, instID).Scan(&code); err != nil || code != "github_invalid" {
+		t.Fatalf("retried failure code = %q, %v", code, err)
+	}
+	ageRepositoryFailures(t, pool)
 	expireRepositoryDeferrals(t, pool)
 	if err := drainRepositoryJobs(t, pool, ingester, collector, 4); err != nil {
 		t.Fatalf("collecting another repository after GitHub 422: %v", err)
 	}
-	var code string
-	if err := pool.QueryRow(ctx, `SELECT last_error FROM scoring_state WHERE installation_id=$1`, instID).Scan(&code); err != nil || code != "github_invalid" {
+	if err := pool.QueryRow(ctx, `SELECT last_error FROM scoring_state WHERE installation_id=$1`, instID).Scan(&code); err != nil || code != "incomplete_repository_coverage" {
 		t.Fatalf("last failure code = %q, %v", code, err)
 	}
-	if state := scoringState(t, pool); state.Generation != partial.Generation || !state.InputProvisional || !state.IngestionFailed {
-		t.Fatalf("after failure: %+v", state)
+	closed := scoringState(t, pool)
+	if closed.Generation <= partial.Generation || closed.InputProvisional || !closed.IngestionFailed || closed.InputVersion != 0 {
+		t.Fatalf("after failure: %+v", closed)
+	}
+	if after := infraUntil(); infraBefore == nil || after == nil || !after.Equal(*infraBefore) {
+		t.Fatalf("failed repository watermark moved: %v -> %v", infraBefore, after)
 	}
 	if unchanged, _ := scoringSnapshot(ctx, pool, initial.Generation); string(unchanged) != string(original) {
 		t.Fatal("failed ingestion changed scores")
 	}
 
-	// The retry resumes: "api" finished in the first attempt and is not fetched again.
+	// The next pass collects "infra" again and completes coverage.
 	f.setRepoStatus("infra", 0)
-	expireRepositoryDeferrals(t, pool)
+	ingester.Now = func() time.Time { return at.Add(50 * time.Hour) }
 	if err := drainRepositoryJobs(t, pool, ingester, collector, 5); err != nil {
-		t.Fatalf("resumed ingestion: %v", err)
+		t.Fatalf("next ingestion: %v", err)
 	}
-	if got := f.calls("api") - apiCalls; got != 1 {
-		t.Fatalf("api fetched %d times across resumed attempts, want 1", got)
+	if got := f.calls("api") - apiCalls; got != 2 {
+		t.Fatalf("api fetched %d times across two passes, want 2", got)
 	}
 	state := scoringState(t, pool)
-	if state.Generation <= partial.Generation || state.InputProvisional || state.IngestionFailed || state.InputVersion != contributions.InputVersion {
+	if state.Generation <= closed.Generation || state.InputProvisional || state.IngestionFailed || state.InputVersion != contributions.InputVersion {
 		t.Fatalf("after resume: %+v", state)
 	}
 	var finalScheduled bool

@@ -66,6 +66,8 @@ func OutcomeMessage(code string) string {
 		return "This account is not a GitHub user."
 	case "team_not_found":
 		return "The selected team could not be found."
+	case "team_or_user_not_found":
+		return "GitHub could not find the selected team or the user."
 	case "github_reauthentication_required":
 		return "Sign in with GitHub again before submitting another operation."
 	case "not_owner":
@@ -83,7 +85,7 @@ func OutcomeMessage(code string) string {
 	case "github_forbidden":
 		return "GitHub did not allow this action."
 	case "github_invalid":
-		return "GitHub could not accept this action for the selected user."
+		return "GitHub did not accept this change for the selected target."
 	case "outcome_unknown":
 		return "The outcome is unknown. Check GitHub before retrying; the action may have succeeded."
 	case "membership_changed":

@@ -157,7 +157,8 @@ schemas:
         enum: [idle, queued, running, retrying, recovering, failed, complete]
         description: |
           A queued stage can include a scheduled continuation. A retrying stage waits for
-          another attempt after a failure. A recovering stage has exceeded its attempt timeout
+          another attempt after a failure, including ingestion that waits only for failed
+          objects to be retried. A recovering stage has exceeded its attempt timeout
           and still awaits queue recovery. Complete means published data is available and no
           work for this stage remains outstanding.
       retry_at:

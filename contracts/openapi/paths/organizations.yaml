@@ -16,6 +16,8 @@
                   type: array
                   items: { $ref: '../components/organizations.yaml#/schemas/Organization' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/repositories:
   get:
     summary: Repositories of an organization, sortable and filterable
@@ -50,6 +52,8 @@
       '400': { $ref: '../components/common.yaml#/responses/Error' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
 /v1/organizations/{login}/access:
   get:
     summary: Check live GitHub App permissions and webhook subscriptions.
@@ -65,11 +69,12 @@
             schema: { $ref: '../components/organizations.yaml#/schemas/InstallationAccess' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
       '502': { $ref: '../components/common.yaml#/responses/Error' }
       '503':
         description: GitHub unavailable, unconfigured or rate limited
         headers:
-          Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds before retrying a rate-limited request. }
+          Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds before retrying when the server supplies a delay. }
         content:
           application/json:
             schema: { $ref: '../components/common.yaml#/schemas/Error' }
@@ -91,6 +96,8 @@
             schema: { $ref: '../components/organizations.yaml#/schemas/InstallationSyncStatus' }
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }
   post:
     summary: Queue a repository sync. Pending syncs for the same organization are deduplicated.
     description: |
@@ -119,4 +126,6 @@
       '401': { $ref: '../components/common.yaml#/responses/Error' }
       '403': { $ref: '../components/common.yaml#/responses/Error' }
       '404': { $ref: '../components/common.yaml#/responses/Error' }
-      '429': { $ref: '../components/common.yaml#/responses/Error' }
+      '429': { $ref: '../components/common.yaml#/responses/TooManyRequests' }
+      '500': { $ref: '../components/common.yaml#/responses/Error' }
+      '503': { $ref: '../components/common.yaml#/responses/TemporarilyUnavailable' }

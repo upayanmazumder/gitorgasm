@@ -101,14 +101,20 @@ type ContributionDailyRollup struct {
 }
 
 type ContributionDirtySource struct {
-	InstallationID int64
-	RepositoryID   int64
-	SourceScope    string
-	Revision       int64
-	RequestedAt    time.Time
-	EventTime      time.Time
-	IsDeleted      bool
-	FullHistory    bool
+	InstallationID   int64
+	RepositoryID     int64
+	SourceScope      string
+	Revision         int64
+	RequestedAt      time.Time
+	EventTime        time.Time
+	IsDeleted        bool
+	FullHistory      bool
+	FirstRequestedAt time.Time
+	Attempts         int32
+	LastAttemptAt    *time.Time
+	LastErrorCode    *string
+	RetryAt          *time.Time
+	QuarantinedAt    *time.Time
 }
 
 type ContributionEvent struct {
@@ -160,6 +166,7 @@ type ContributionRunRepository struct {
 	DispatchNotBefore     *time.Time
 	DispatchFailedAt      *time.Time
 	CollectionStartedAt   *time.Time
+	FailureStartedAt      *time.Time
 }
 
 type Installation struct {

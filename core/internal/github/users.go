@@ -41,14 +41,20 @@ func (c *Client) ListUserInstallations(ctx context.Context, userToken string) ([
 		}
 		req.Header.Set("Authorization", "Bearer "+userToken)
 		var page struct {
-			Installations []models.Installation `json:"installations"`
+			Installations *[]models.Installation `json:"installations"`
 		}
 		hdr, err := c.do(ctx, "apps/list-installations-for-authenticated-user", "user", req, &page)
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, page.Installations...)
-		next = nextLink(hdr.Get("Link"))
+		// A missing or null list is not an empty one; accepting it would drop valid grants.
+		if page.Installations == nil {
+			return nil, &APIError{Operation: "apps/list-installations-for-authenticated-user", Kind: KindTransient, Message: "invalid installation list response"}
+		}
+		all = append(all, *page.Installations...)
+		if next, err = pageLink("apps/list-installations-for-authenticated-user", hdr); err != nil {
+			return nil, err
+		}
 	}
 	return all, nil
 }

@@ -49,14 +49,18 @@ type Config struct {
 	TokenRefreshSkew   time.Duration
 	OTLPEndpoint       string // empty disables trace export
 	WorkerCount        int
+	WorkerMemoryLimit  int64 // container budget (bytes), used to size scorer inputs
+	APIMemoryLimit     int64 // container budget (bytes), used to size scorer inputs
 	ReconcileEvery     time.Duration
 	ShutdownTimeout    time.Duration
 	ScoringBin         string  // Rust score binary run by the api and worker
 	GitHub             *GitHub // nil when the integration is not configured
-	GitHubPublicToken  string  // fine-grained PAT with read-only public access; empty disables public reports
-	VAPID              *VAPID  // nil when Web Push is off; the inbox still works
-	AdminGitHubIDs     []int64 // GitHub user ids that may publish announcements
-	ReleaseRepository  string  // owner/repo whose GitHub Releases become release notes
+	GitHubPublicToken  string  // worker only: fine-grained PAT with read-only public access for public reports
+	VAPID              *VAPID  // nil when Web Push is off; the inbox still works. The api keeps only the public key
+	AdminGitHubIDs     []int64 // api only: GitHub user ids that may publish announcements
+
+	PublicReportsEnabled bool   // api only: accept public report requests (PUBLIC_REPORTS_ENABLED, else GITHUB_PUBLIC_TOKEN is set)
+	ReleaseRepository    string // owner/repo whose GitHub Releases become release notes
 
 	TrustForwardedClientIP bool // leftmost X-Forwarded-For is the visitor; set only when every proxy in front of the API overwrites it
 }

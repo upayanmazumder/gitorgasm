@@ -6,7 +6,8 @@
   "scripts": {
     "prepare": "husky",
     "test:hooks": "node --test .husky/*.test.mjs",
-    "test:changelog": "node --test scripts/changelog.test.mjs && node scripts/changelog.mjs check"
+    "test:changelog": "node --test scripts/changelog.test.mjs && node scripts/changelog.mjs check",
+    "test:ci": "node --test scripts/image-promotion.test.mjs"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",

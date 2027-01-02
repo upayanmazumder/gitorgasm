@@ -39,6 +39,19 @@ func invalidResponse(operation string) error {
 	return &github.APIError{Operation: operation, Kind: github.KindTransient, Message: "invalid directory response"}
 }
 
+// readList reads one directory list page. JSON null is invalid, so it cannot publish an empty list; [] is a valid empty page.
+func readList[T any](ctx context.Context, gh *github.Client, id int64, path, operation string) ([]T, string, error) {
+	var page *[]T
+	next, err := gh.GetInstallationPage(ctx, id, path, operation, &page)
+	if err != nil {
+		return nil, "", err
+	}
+	if page == nil {
+		return nil, "", invalidResponse(operation)
+	}
+	return *page, next, nil
+}
+
 func (w *Worker) readPage(ctx context.Context, id int64, org string, cursor peoplestore.Cursor) (any, string, error) {
 	path, operation, err := endpoint(org, cursor)
 	if err != nil {
@@ -49,8 +62,7 @@ func (w *Worker) readPage(ctx context.Context, id int64, org string, cursor peop
 	}
 	switch cursor.Resource {
 	case "teams":
-		var page []models.DirectoryTeam
-		next, err := w.GitHub.GetInstallationPage(ctx, id, path, operation, &page)
+		page, next, err := readList[models.DirectoryTeam](ctx, w.GitHub, id, path, operation)
 		if err != nil {
 			return nil, "", err
 		}
@@ -64,8 +76,7 @@ func (w *Worker) readPage(ctx context.Context, id int64, org string, cursor peop
 		}
 		return rows, next, nil
 	case "members", "owners", "team_members", "team_maintainers":
-		var page []models.DirectoryUser
-		next, err := w.GitHub.GetInstallationPage(ctx, id, path, operation, &page)
+		page, next, err := readList[models.DirectoryUser](ctx, w.GitHub, id, path, operation)
 		if err != nil {
 			return nil, "", err
 		}
@@ -85,8 +96,7 @@ func (w *Worker) readPage(ctx context.Context, id int64, org string, cursor peop
 		}
 		return rows, next, nil
 	case "team_repositories":
-		var page []models.DirectoryRepository
-		next, err := w.GitHub.GetInstallationPage(ctx, id, path, operation, &page)
+		page, next, err := readList[models.DirectoryRepository](ctx, w.GitHub, id, path, operation)
 		if err != nil {
 			return nil, "", err
 		}
@@ -99,8 +109,7 @@ func (w *Worker) readPage(ctx context.Context, id int64, org string, cursor peop
 		}
 		return rows, next, nil
 	case "invitations":
-		var page []models.OrganizationInvitation
-		next, err := w.GitHub.GetInstallationPage(ctx, id, path, operation, &page)
+		page, next, err := readList[models.OrganizationInvitation](ctx, w.GitHub, id, path, operation)
 		if err != nil {
 			return nil, "", err
 		}

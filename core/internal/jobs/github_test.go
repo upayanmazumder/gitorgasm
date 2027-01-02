@@ -24,18 +24,36 @@ const privateContributionError = "private contribution outage details"
 // fakeGitHub serves the endpoints used by a sync. It checks App JWTs and installation tokens.
 type fakeGitHub struct {
 	key                *rsa.PrivateKey
-	rateLimitPage      int // when > 0, this repository page answers with a primary rate limit
+	rateLimitPage      int          // when > 0, this repository page answers with a primary rate limit
+	limitPage          atomic.Int32 // rateLimitPage that a test may change while the server runs
 	gone               bool
+	missing            atomic.Bool // the installation endpoint answers 404 until cleared
 	installationStatus int
 	installationDown   atomic.Bool  // the installation endpoint answers 502
 	suspended          atomic.Bool  // the installation endpoint reports it suspended
 	repositoryLists    atomic.Int32 // calls to list the installation's repositories
 	tokenMints         atomic.Int32
 	contributions      bool
+	splitLink          atomic.Bool  // page 1 sends its last and its unquoted next relation in separate Link fields
+	defaultBranch      atomic.Value // string; "main" when unset
 	failEvents         atomic.Bool
 	mu                 sync.Mutex
 	repoStatus         map[string]int // per repository commits status override, for example 404 or 403
 	commitCalls        map[string]int
+	// listing, when set, answers listing number (from 1) and page with a JSON body; "" answers 502.
+	listing func(call int32, page int) (body string, hasNext bool)
+	// installedAt maps a full name to the installation GET /repos/{owner}/{repo}/installation reports; others are 404.
+	installedAt map[string]int64
+	// lookupStatus answers the lookup of a full name with this status; lookupRedirect redirects it there.
+	lookupStatus   map[string]int
+	lookupRedirect map[string]string
+	lookupHang     map[string]bool // the lookup of a full name answers only when the request is cancelled
+	lookups        atomic.Int32    // calls to GET /repos/{owner}/{repo}/installation
+	listings       atomic.Int32    // repository listings started (first-page requests)
+	duringRead     func()          // runs while the installation read is in flight
+	// repoAnswer answers GET /repos/{owner}/{repo} for a full name with a status and a JSON body; see handler when nil.
+	repoAnswer func(fullName string) (status int, body string)
+	repoGets   atomic.Int32 // calls to GET /repos/{owner}/{repo}
 }
 
 func (f *fakeGitHub) handler(t *testing.T) http.Handler {
@@ -56,7 +74,7 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if f.gone {
+		if f.gone || f.missing.Load() {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
 			return
@@ -70,6 +88,9 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 			w.WriteHeader(f.installationStatus)
 			_, _ = w.Write([]byte(`{"message":"private installation failure"}`))
 			return
+		}
+		if f.duringRead != nil {
+			f.duringRead()
 		}
 		suspendedAt := "null"
 		if f.suspended.Load() {
@@ -96,27 +117,106 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		if pageNo == 0 {
 			pageNo = 1
 		}
-		if pageNo == f.rateLimitPage {
+		if pageNo == 1 {
+			f.listings.Add(1)
+		}
+		call := f.listings.Load()
+		if f.listing != nil {
+			body, hasNext := f.listing(call, pageNo)
+			if body == "" {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{"message":"private listing failure"}`))
+				return
+			}
+			if hasNext {
+				w.Header().Set("Link", `<http://`+r.Host+`/installation/repositories?per_page=100&page=`+strconv.Itoa(pageNo+1)+`>; rel="next"`)
+			}
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		if pageNo == f.rateLimitPage || int32(pageNo) == f.limitPage.Load() {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(2*time.Minute).Unix(), 10))
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
 			return
 		}
+		branch, _ := f.defaultBranch.Load().(string)
+		if branch == "" {
+			branch = "main"
+		}
 		pages := map[int][]string{1: {"api", "web"}, 2: {"infra"}}
 		var repos []map[string]any
 		for i, n := range pages[pageNo] {
 			repos = append(repos, map[string]any{
 				"id": pageNo*100 + i, "name": n, "full_name": "acme/" + n, "owner": map[string]any{"id": 100, "login": "acme"},
-				"private": true, "fork": false, "archived": false, "visibility": "private", "default_branch": "main",
+				"private": true, "fork": false, "archived": false, "visibility": "private", "default_branch": branch,
 				"stargazers_count": 3, "pushed_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-02T00:00:00Z",
 			})
 		}
 		if pageNo == 1 {
 			next := "http://" + r.Host + "/installation/repositories?per_page=100&page=2"
-			w.Header().Set("Link", `<`+next+`>; rel="next", <`+next+`>; rel="last"`)
+			if f.splitLink.Load() {
+				w.Header().Add("Link", `<`+next+`>; rel="last"`)
+				w.Header().Add("Link", `<`+next+`>; rel=next`)
+			} else {
+				w.Header().Set("Link", `<`+next+`>; rel="next", <`+next+`>; rel="last"`)
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 3, "repository_selection": "all", "repositories": repos})
+	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/installation", func(w http.ResponseWriter, r *http.Request) {
+		if !appAuth(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		f.lookups.Add(1)
+		fullName := r.PathValue("owner") + "/" + r.PathValue("repo")
+		f.mu.Lock()
+		installed, ok := f.installedAt[fullName]
+		status, redirect := f.lookupStatus[fullName], f.lookupRedirect[fullName]
+		hang := f.lookupHang[fullName]
+		f.mu.Unlock()
+		if hang {
+			<-r.Context().Done()
+			return
+		}
+		if redirect != "" {
+			http.Redirect(w, r, redirect, http.StatusMovedPermanently)
+			return
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"message":"lookup refused"}`))
+			return
+		}
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%d,"repository_selection":"selected","account":{"id":100,"login":"acme","type":"Organization"}}`, installed)
+	})
+	// repos/get answers with repoAnswer when set, else with the listing ID of a contribution fixture, else 404.
+	mux.HandleFunc("GET /repos/{owner}/{repo}", func(w http.ResponseWriter, r *http.Request) {
+		f.repoGets.Add(1)
+		if f.repoAnswer != nil {
+			if r.Header.Get("Authorization") != "Bearer ghs_test" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			status, body := f.repoAnswer(r.PathValue("owner") + "/" + r.PathValue("repo"))
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		id, ok := map[string]int{"api": 100, "web": 101, "infra": 200}[r.PathValue("repo")]
+		if !f.contributions || r.PathValue("owner") != "acme" || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%d,"name":%q,"full_name":"acme/%s","has_issues":true}`, id, r.PathValue("repo"), r.PathValue("repo"))
 	})
 	if f.contributions {
 		mux.HandleFunc("GET /repos/{owner}/{repo}/commits", func(w http.ResponseWriter, r *http.Request) {

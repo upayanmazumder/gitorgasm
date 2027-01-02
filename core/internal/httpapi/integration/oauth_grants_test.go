@@ -106,9 +106,13 @@ func TestInstallationReturnRefreshesOnlyGitHubGrants(t *testing.T) {
 	if responseCookie(t, rec, oauthCookieName).MaxAge != -1 {
 		t.Fatal("callback did not consume OAuth cookie")
 	}
-	assertAuthRows(t, h, 3, 3, 2)
+	// The browser's previous session of the same user is retired with the new one.
+	assertAuthRows(t, h, 2, 3, 2)
 	if rec := h.do("GET", "/v1/me", newCookie.Value, nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("new session = %d %s", rec.Code, rec.Body)
+	}
+	if rec := h.do("GET", "/v1/me", oldSession, nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("previous session = %d, want 401", rec.Code)
 	}
 	orgs := decode[page](t, h.do("GET", "/v1/organizations", newCookie.Value, nil, nil))
 	if len(orgs.Data) != 2 || orgs.Data[0].Login != "fresh" || orgs.Data[1].Login != "second" {
@@ -123,14 +127,14 @@ func TestInstallationReturnRefreshesOnlyGitHubGrants(t *testing.T) {
 		t.Fatal("refresh affected another user's grants")
 	}
 
-	// Refreshing with no installations is authoritative, including for already-issued sessions.
+	// Refreshing with no installations is authoritative, including for sessions issued to other browsers.
 	emptyGrants.Store(true)
-	cookie, state, verifier = startOAuth(t, h, newCookie.Value)
-	rec = completeOAuth(t, h, cookie, state, newCookie.Value)
+	cookie, state, verifier = startOAuth(t, h, "")
+	rec = completeOAuth(t, h, cookie, state, "")
 	if rec.Code != http.StatusFound {
 		t.Fatalf("empty grant refresh = %d %s", rec.Code, rec.Body)
 	}
-	for _, session := range []string{oldSession, newCookie.Value, responseCookie(t, rec, "__Host-gitorgasm_session").Value} {
+	for _, session := range []string{newCookie.Value, responseCookie(t, rec, "__Host-gitorgasm_session").Value} {
 		if rec := h.do("GET", "/v1/organizations/fresh/repositories", session, nil, nil); rec.Code != http.StatusNotFound {
 			t.Fatalf("revoked grant = %d", rec.Code)
 		}

@@ -25,5 +25,12 @@ SELECT u.id, u.github_id, u.login, u.name, u.avatar_url,
 -- name: DeleteSession :exec
 DELETE FROM sessions WHERE id_hash = sqlc.arg(id_hash);
 
--- name: MarkGrantsVerified :exec
-UPDATE sessions SET grants_verified_at = now() WHERE id_hash = sqlc.arg(id_hash);
+-- name: DeleteUserSession :exec
+DELETE FROM sessions WHERE id_hash = sqlc.arg(id_hash) AND user_id = sqlc.arg(user_id);
+
+-- name: MarkGrantsVerified :execrows
+UPDATE sessions SET grants_verified_at = now() WHERE id_hash = sqlc.arg(id_hash) AND expires_at > now();
+
+-- name: LockUser :exec
+-- Every writer of a user's sessions and grants takes this row lock first; it still admits foreign key checks.
+SELECT id FROM users WHERE id = sqlc.arg(id) FOR NO KEY UPDATE;

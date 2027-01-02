@@ -67,7 +67,16 @@ func deleteSession(ctx context.Context, q store.DBTX, idHash []byte) error {
 	return queries.DeleteSession(ctx, q, idHash)
 }
 
+// deleteUserSession retires one session only when it belongs to userID.
+func deleteUserSession(ctx context.Context, q store.DBTX, idHash []byte, userID int64) error {
+	return queries.DeleteUserSession(ctx, q, identitydb.DeleteUserSessionParams{IDHash: idHash, UserID: userID})
+}
+
 // MarkGrantsVerified records that GitHub just confirmed the grants for this session.
 func MarkGrantsVerified(ctx context.Context, q store.DBTX, idHash []byte) error {
-	return queries.MarkGrantsVerified(ctx, q, idHash)
+	n, err := queries.MarkGrantsVerified(ctx, q, idHash)
+	if err == nil && n == 0 {
+		return store.ErrNotFound
+	}
+	return err
 }

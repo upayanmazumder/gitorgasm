@@ -90,9 +90,9 @@ Source for capacity: `docs/architecture/cluster-audit.md` §2 and §8 (**Verifie
 
 | Workload       | Replicas          | CPU req  | CPU limit | Mem req   | Mem limit | Notes                                                                                                         |
 | -------------- | ----------------- | -------- | --------- | --------- | --------- | ------------------------------------------------------------------------------------------------------------- |
-| api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=256MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                          |
+| api            | 1                 | 50m      | 500m      | 192Mi     | 384Mi     | `GOMEMLIMIT=64MiB`, `DB_MAX_CONNS=8`, ephemeral storage 100Mi / 1Gi                                           |
 | migrate (init) | per pod start     | 20m      | 500m      | 32Mi      | 128Mi     | runs to completion before `api` or `worker` starts; lower than app requests, adds nothing to the pod sum      |
-| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=224MiB`, config default pool 16, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi            |
+| worker         | 1                 | 50m      | 500m      | 192Mi     | 320Mi     | `GOMEMLIMIT=64MiB`, config default pool 16, `WORKER_CONCURRENCY=4`, ephemeral storage 100Mi / 1Gi             |
 | pgbouncer      | 1                 | 10m      | 250m      | 16Mi      | 64Mi      | transaction pooling for the api pool only (ADR 0015), `default_pool_size=20`                                  |
 | postgres       | 1                 | 100m     | 1000m     | 256Mi     | 512Mi     | `shared_buffers=64MB`, `max_connections=80`, `work_mem=2MB`, `maintenance_work_mem=32MB`, `updateStrategy: OnDelete` |
 | **Total**      |                   | **210m** | 2250m     | **656Mi** | 1280Mi    |                                                                                                               |
@@ -101,7 +101,7 @@ Fit (**Verified** inputs, arithmetic here):
 
 - Free requests before Gitorgasm: 1120m CPU, 1508Mi memory.
 - After Gitorgasm: 910m CPU and 852Mi memory free (about 89% memory requested).
-- During an api rollout, the surge pod adds 192Mi for a short time. The worker does not surge (`maxSurge: 0`, `maxUnavailable: 1`).
+- During an api rollout, the surge pod adds 192Mi for a short time. The worker does not surge (`Recreate`).
 - If all five KEDA scale-to-zero apps wake, free memory requests fall to about 212Mi (**Assumption** from `cluster-audit.md` §2: 128Mi each).
 
 **Decision**: memory is the binding constraint. Do not add replicas, Redis, or NATS. Reclaim memory from other apps first if requests stay above 85% (`cluster-audit.md` §8 Proposal).
@@ -122,7 +122,7 @@ The migration pool has 3 connections. The worst case leaves at least 35 PostgreS
 
 ## 4. Argo CD and change path
 
-The Argo CD Application `gitorgasm` is registered in `upayanmazumder/cluster` (`k8s/argocd/applications/apps/gitorgasm.yaml`). Its source is this repository, `targetRevision: main`, path `deploy/argocd`. Sync is automatic with prune and selfHeal. `deploy/argocd/kustomization.yaml` uses `../kustomize/overlays/production` and a ksops generator for `secrets.sops.yaml`.
+The Argo CD Application `gitorgasm` is registered in `upayanmazumder/cluster` (`k8s/argocd/applications/apps/gitorgasm.yaml`). Its source is this repository, `targetRevision: main`, path `deploy/argocd`. Sync is automatic with prune and selfHeal. The hashed ConfigMaps from `configMapGenerator` carry the annotation `argocd.argoproj.io/sync-options: PruneLast=true`, so a replaced ConfigMap is pruned only after the new pods are healthy. `deploy/argocd/kustomization.yaml` uses `../kustomize/overlays/production` and a ksops generator for `secrets.sops.yaml`.
 
 The AppProject `gitorgasm` allows only this repository as a source and only namespace `gitorgasm` as a destination. Cluster-scoped kinds are limited to Namespace and PersistentVolume.
 
@@ -182,9 +182,41 @@ prerequisite, not a claim of live provisioning. Follow the reviewed
 only SOPS-encrypted values. Startup rejects owner/bypass/superuser runtime roles;
 never work around missing credentials by reusing the migration DSN.
 The API/worker source manifests add a UID/GID-65532 private `/tmp` emptyDir
-(1 GiB) for mode-0600 coherent scoring input, removed after execution. Root filesystems
+(1 GiB) for mode-0600 coherent scoring input. The worker and API unlink each input
+as soon as it is created and pass its open descriptor to the scorer. Root filesystems
 remain read-only. These manifest changes require a pull request and were not
 applied to a live cluster.
+
+One budget function in `core/internal/scorer/budget.go` sizes the scorer of the
+worker and the API. It leaves a tenth of the container limit (at least 12 MiB)
+unassigned and gives the Go soft target its `GOMEMLIMIT`. Per scorer slot it
+reserves 4 MiB plus nine times the input for the Rust child, one input size for
+the file cache, and one input size for the output that Go reads, which is also
+the output limit. Go reads the output in fixed 1 MiB chunks and joins them once,
+after the child has exited, so a growing output is never copied while the child
+runs. Go passes the input cap to Rust.
+
+The 320 MiB worker runs one calculation at a time with `GOMEMLIMIT=64MiB`. It
+keeps the default board while it calculates the public board, so its budget holds
+one more output: the input and output caps are about 18 MiB. The API runs two
+calculations at once from `API_MEMORY_LIMIT_BYTES` (384 MiB by default). Each
+slot keeps at least 12 MiB of input.
+
+A `GOMEMLIMIT` that leaves less than the 12 MiB minimum, such as an older setting
+that reaches a new image first, does not stop either process: it lowers its own
+Go target until the minimum fits and logs one warning with both values. An API
+that still has `GOMEMLIMIT=256MiB` lowers it to about 74 MiB this way. Only a
+container limit that cannot fit the minimum above a 32 MiB Go target stops the process.
+
+An input or output above its cap is not retried: scoring jobs and public reports
+are canceled, and a score query or export gets 422 `period_too_large`.
+
+Measured in a memory cgroup without swap, with the largest allowed input, a Go
+process that holds 18 MiB (worker) or 30 MiB (API) of other live memory, and
+two queries at once in the API: the worker peaked at 102 MiB (realistic
+activity), 167 MiB (one contributor and repository per event, output limit
+reached) and 248 MiB (team definitions only) of 320 MiB; the API peaked at
+137 MiB, 227 MiB and 316 MiB of 384 MiB. No run reached the limit.
 
 ## 8. Migration coordination
 
@@ -194,14 +226,14 @@ applied to a live cluster.
 
 **Alternative considered**: an Argo CD `PreSync` hook Job. Rejected for now. The hook runs on every sync, also when only the worker changes, and failed hook Jobs need manual cleanup. Revisit if migrations become long-running.
 
-**Worker ordering**: a new worker pod starts only after its own `migrate` initContainer succeeds, so it never runs ahead of the schema it needs. The worker rollout uses `maxUnavailable: 1` and `maxSurge: 0`, so while the new worker pod waits for the migration lock or stays in `Init:Error` after a failed migration, no worker runs and jobs wait in the queue. Rule for all schema changes: expand → deploy → contract. A migration must stay compatible with the previous binary for one release, because the previous worker and api keep running against the new schema until they are replaced.
+**Worker ordering**: a new worker pod starts only after its own `migrate` initContainer succeeds, so it never runs ahead of the schema it needs. The worker rollout uses `Recreate`, so the new worker pod is created only after the old pod has terminated, and while it waits for the migration lock or stays in `Init:Error` after a failed migration, no worker runs and jobs wait in the queue. Rule for all schema changes: expand → deploy → contract. A migration must stay compatible with the previous binary for one release, because the previous worker and api keep running against the new schema until they are replaced.
 
 ## 9. Rollout and rollback
 
-- `api` (**Verified**): `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`, `revisionHistoryLimit: 5`. The startup and readiness probes gate traffic. `terminationGracePeriodSeconds: 35`, including a 5 s `preStop` drain.
-- `worker` (**Verified**): `RollingUpdate`, `maxSurge: 0`, `maxUnavailable: 1`, so the old pod stops before the new one starts and two workers never run at once. `terminationGracePeriodSeconds: 40`.
+- `api` (**Verified**): `RollingUpdate`, `maxSurge: 1`, `maxUnavailable: 0`, `revisionHistoryLimit: 5`. The startup and readiness probes gate traffic. `terminationGracePeriodSeconds: 40`: a 5 s `preStop` drain, `SHUTDOWN_TIMEOUT` (25 s), a separate 5 s trace flush and 5 s margin.
+- `worker` (**Verified**): `Recreate`, so the new pod is created only after the old one has terminated and two workers never run at once. A rolling update with `maxSurge: 0` would not ensure this, because Kubernetes does not count a terminating pod, which can still run jobs for its grace period. `terminationGracePeriodSeconds: 40`, so a rollout pauses jobs for up to that long plus the new pod's start.
 - `postgres` (**Verified**): `terminationGracePeriodSeconds: 60` for a clean shutdown.
-- Graceful shutdown (**Verified** `main.go` `serve`): on SIGTERM the process stops HTTP servers, then stops River (`client.Stop`) and flushes traces within `SHUTDOWN_TIMEOUT` (`25s` in the ConfigMap). Both grace periods are longer than 25 s.
+- Graceful shutdown (**Verified** `main.go` `serve`): on SIGTERM the process stops HTTP servers, then stops River (`client.Stop`) within `SHUTDOWN_TIMEOUT` (`25s` in the ConfigMap). The api then flushes traces in its own 5 s after that deadline. Both grace periods are longer than 25 s.
 - Rollback: revert the commit on `main`. For an image, revert the code commit so that CI pushes a new `latest`. Because of expand/contract, the previous binary must work on the new schema. Never roll back with a down migration in production.
 
 ## 10. Autoscaling

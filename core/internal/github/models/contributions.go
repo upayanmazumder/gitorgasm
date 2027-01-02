@@ -84,4 +84,11 @@ type ContributionPage struct {
 	CommitDetails   []ContributionCommitDetail
 	CompletedScopes []string
 	CompletedKinds  []string
+	// KeptScopes are sources this pass could not read; their published facts stay and their own source retries them.
+	KeptScopes []string
+	// RevalidateScopes are stored sources the pass could not find; each is confirmed by its own read.
+	RevalidateScopes []string
+	// UnlistedIssues are the stored issues a complete issue inventory did not list; with an earlier 404 of their own
+	// read, publication retires them.
+	UnlistedIssues []string
 }

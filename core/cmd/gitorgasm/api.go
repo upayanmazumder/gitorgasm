@@ -20,14 +20,19 @@ import (
 )
 
 const (
-	// tracingFlushTimeout fits inside the pod grace period after SHUTDOWN_TIMEOUT (35s vs 25s+5s).
+	// tracingFlushTimeout runs after SHUTDOWN_TIMEOUT; the api grace period covers both with margin (see deploycheck).
 	tracingFlushTimeout = 5 * time.Second
-	apiScorerSlots      = 2
 	apiScorerWait       = 2 * time.Second
 )
 
 func runAPI(ctx context.Context, log *slog.Logger) error {
 	cfg, err := config.Load(config.ModeAPI)
+	if err != nil {
+		return err
+	}
+	plan, err := applyScorerMemoryPlan(log, func(goLimit int64) (scorer.MemoryPlan, error) {
+		return scorer.APIPlan(cfg.APIMemoryLimit, goLimit)
+	})
 	if err != nil {
 		return err
 	}
@@ -68,7 +73,7 @@ func runAPI(ctx context.Context, log *slog.Logger) error {
 		Draining: draining,
 		Pool:     pool, SystemPool: systemPool, Jobs: jobClient, Keyring: keyring, Cfg: cfg, Log: log, Now: time.Now,
 		Identity: identity.NewSystem(systemPool), Deliveries: webhooks.NewSystem(systemPool),
-		Scorer: scorer.New(cfg.ScoringBin, apiScorerSlots, apiScorerWait),
+		Scorer: scorer.NewPlanned(cfg.ScoringBin, plan, apiScorerWait),
 	}
 	if cfg.GitHub != nil {
 		srv.GitHub = github.New(cfg.GitHub)

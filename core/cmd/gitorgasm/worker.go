@@ -30,6 +30,13 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	if cfg.GitHub == nil {
 		return errors.New("the worker requires the GitHub App configuration (GITHUB_* variables)")
 	}
+	plan, err := applyScorerMemoryPlan(log, func(goLimit int64) (scorer.MemoryPlan, error) {
+		return scorer.WorkerPlan(cfg.WorkerMemoryLimit, goLimit)
+	})
+	if err != nil {
+		return err
+	}
+	runner := scorer.NewPlanned(cfg.ScoringBin, plan, time.Minute)
 	shutdownTracing, err := obs.InitTracing(ctx, "worker", cfg.OTLPEndpoint)
 	if err != nil {
 		return err
@@ -76,7 +83,7 @@ func runWorker(ctx context.Context, log *slog.Logger) error {
 	gh.SetInstallationRequestBudget(githubbudget.New(systemPool))
 	client, err := jobs.NewWorkerClient(pool, gh, jobs.WorkerOptions{
 		Concurrency: cfg.WorkerCount, ReconcileEvery: cfg.ReconcileEvery, Logger: log,
-		Scorer:  scorer.New(cfg.ScoringBin, 2, time.Minute),
+		Scorer:  runner,
 		Keyring: keyring, TokenRefreshSkew: cfg.TokenRefreshSkew,
 		Deliveries: webhooks.NewSystem(systemPool), Maintenance: maintenanceStore,
 		SoftStopTimeout: softStop, PublicToken: cfg.GitHubPublicToken,

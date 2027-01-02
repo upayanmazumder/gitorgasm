@@ -8,7 +8,25 @@ package contributionsdb
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const clearIncrementalFailure = `-- name: ClearIncrementalFailure :exec
+UPDATE scoring_state SET last_failed_at = NULL, last_error = NULL
+WHERE installation_id = $1 AND starts_with(last_error, $2::text)
+`
+
+type ClearIncrementalFailureParams struct {
+	InstallationID int64
+	Prefix         string
+}
+
+// Only a failure that an incremental drain recorded; a full pass clears its own when it completes.
+func (q *Queries) ClearIncrementalFailure(ctx context.Context, db DBTX, arg ClearIncrementalFailureParams) error {
+	_, err := db.Exec(ctx, clearIncrementalFailure, arg.InstallationID, arg.Prefix)
+	return err
+}
 
 const completeRun = `-- name: CompleteRun :exec
 UPDATE contribution_runs SET completed_at = now() WHERE id = $1 AND installation_id = $2
@@ -60,18 +78,41 @@ func (q *Queries) HasUnfinishedRepositories(ctx context.Context, db DBTX, runID 
 	return column_1, err
 }
 
-const insertStagedEvents = `-- name: InsertStagedEvents :exec
-INSERT INTO contribution_events
-(installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, metadata, source_scope)
-SELECT $1, s.repository_id, s.event_id, s.user_id, s.user_login, s.kind, s.occurred_at, s.is_bot, s.metadata, s.source_scope
-FROM staged_contributions s JOIN contribution_run_repositories rr
-ON rr.run_id = s.run_id AND rr.repository_id = s.repository_id AND rr.phase = 'done'
-JOIN contribution_runs cr ON cr.id = s.run_id AND cr.installation_id = $1
-JOIN repositories r ON r.github_id = s.repository_id AND r.installation_id = $1
-WHERE s.run_id = $2 AND ($3::bigint[] IS NULL OR s.repository_id = ANY($3::bigint[]))
-ON CONFLICT (installation_id, repository_id, event_id) DO UPDATE SET user_id = EXCLUDED.user_id,
-user_login = EXCLUDED.user_login, kind = EXCLUDED.kind, occurred_at = EXCLUDED.occurred_at,
-is_bot = EXCLUDED.is_bot, metadata = EXCLUDED.metadata, source_scope = EXCLUDED.source_scope
+const insertStagedEvents = `-- name: InsertStagedEvents :many
+WITH staged AS (
+	-- The deletes keep each event staged in the run, so every such row must pass these filters; both delete only in done repositories listed here.
+	SELECT s.repository_id, s.event_id, s.user_id, s.user_login, s.kind, s.occurred_at, s.is_bot, s.metadata, s.source_scope
+	FROM staged_contributions s JOIN contribution_run_repositories rr
+	ON rr.run_id = s.run_id AND rr.repository_id = s.repository_id AND rr.phase = 'done'
+	JOIN contribution_runs cr ON cr.id = s.run_id AND cr.installation_id = $1
+	JOIN repositories r ON r.github_id = s.repository_id AND r.installation_id = $1
+	WHERE s.run_id = $2 AND ($3::bigint[] IS NULL OR s.repository_id = ANY($3::bigint[]))
+	AND NOT EXISTS (SELECT 1 FROM contribution_events e
+		WHERE e.installation_id = $1 AND e.repository_id = s.repository_id AND e.event_id = s.event_id
+		AND (e.user_id, e.user_login, e.kind, e.occurred_at, e.is_bot, e.metadata, e.source_scope)
+			IS NOT DISTINCT FROM (s.user_id, s.user_login, s.kind, s.occurred_at, s.is_bot, s.metadata, s.source_scope))
+), previous AS (
+	-- Every part of this statement reads the events as they were before the upsert below.
+	SELECT e.repository_id, e.user_id, (e.occurred_at AT TIME ZONE 'UTC')::date AS day, e.kind, e.is_bot
+	FROM contribution_events e JOIN staged s
+	ON e.installation_id = $1 AND e.repository_id = s.repository_id AND e.event_id = s.event_id
+), written AS (
+	INSERT INTO contribution_events
+	(installation_id, repository_id, event_id, user_id, user_login, kind, occurred_at, is_bot, metadata, source_scope)
+	SELECT $1, s.repository_id, s.event_id, s.user_id, s.user_login, s.kind, s.occurred_at, s.is_bot, s.metadata, s.source_scope
+	FROM staged s
+	ON CONFLICT (installation_id, repository_id, event_id) DO UPDATE SET user_id = EXCLUDED.user_id,
+	user_login = EXCLUDED.user_login, kind = EXCLUDED.kind, occurred_at = EXCLUDED.occurred_at,
+	is_bot = EXCLUDED.is_bot, metadata = EXCLUDED.metadata, source_scope = EXCLUDED.source_scope
+	WHERE (contribution_events.user_id, contribution_events.user_login, contribution_events.kind, contribution_events.occurred_at,
+		contribution_events.is_bot, contribution_events.metadata, contribution_events.source_scope)
+		IS DISTINCT FROM (EXCLUDED.user_id, EXCLUDED.user_login, EXCLUDED.kind, EXCLUDED.occurred_at,
+		EXCLUDED.is_bot, EXCLUDED.metadata, EXCLUDED.source_scope)
+	RETURNING repository_id, user_id, (occurred_at AT TIME ZONE 'UTC')::date AS day, kind, is_bot
+)
+SELECT p.repository_id, p.user_id, p.day, p.kind, p.is_bot FROM previous p
+UNION
+SELECT w.repository_id, w.user_id, w.day, w.kind, w.is_bot FROM written w
 `
 
 type InsertStagedEventsParams struct {
@@ -80,9 +121,39 @@ type InsertStagedEventsParams struct {
 	RepositoryIds  []int64
 }
 
-func (q *Queries) InsertStagedEvents(ctx context.Context, db DBTX, arg InsertStagedEventsParams) error {
-	_, err := db.Exec(ctx, insertStagedEvents, arg.InstallationID, arg.RunID, arg.RepositoryIds)
-	return err
+type InsertStagedEventsRow struct {
+	RepositoryID int64
+	UserID       int64
+	Day          pgtype.Date
+	Kind         string
+	IsBot        bool
+}
+
+// Writes only new or changed staged events and returns the rollup bucket of each written event before and after the change.
+func (q *Queries) InsertStagedEvents(ctx context.Context, db DBTX, arg InsertStagedEventsParams) ([]InsertStagedEventsRow, error) {
+	rows, err := db.Query(ctx, insertStagedEvents, arg.InstallationID, arg.RunID, arg.RepositoryIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InsertStagedEventsRow{}
+	for rows.Next() {
+		var i InsertStagedEventsRow
+		if err := rows.Scan(
+			&i.RepositoryID,
+			&i.UserID,
+			&i.Day,
+			&i.Kind,
+			&i.IsBot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const isRunCoverageComplete = `-- name: IsRunCoverageComplete :one
@@ -102,6 +173,31 @@ func (q *Queries) IsRunCoverageComplete(ctx context.Context, db DBTX, arg IsRunC
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const recordIncrementalFailure = `-- name: RecordIncrementalFailure :exec
+INSERT INTO scoring_state (installation_id, last_failed_at, last_error)
+VALUES ($1, now(), left($2::text, $3::integer))
+ON CONFLICT (installation_id) DO UPDATE SET last_failed_at = EXCLUDED.last_failed_at, last_error = EXCLUDED.last_error
+WHERE scoring_state.last_error IS NULL OR starts_with(scoring_state.last_error, $4::text)
+`
+
+type RecordIncrementalFailureParams struct {
+	InstallationID int64
+	Code           string
+	MaxLength      int32
+	Prefix         string
+}
+
+// A full pass failure stays, with its time, until a full pass completes; a drain replaces only its own.
+func (q *Queries) RecordIncrementalFailure(ctx context.Context, db DBTX, arg RecordIncrementalFailureParams) error {
+	_, err := db.Exec(ctx, recordIncrementalFailure,
+		arg.InstallationID,
+		arg.Code,
+		arg.MaxLength,
+		arg.Prefix,
+	)
+	return err
 }
 
 const recordIngestionFailure = `-- name: RecordIngestionFailure :exec

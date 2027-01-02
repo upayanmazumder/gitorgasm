@@ -43,6 +43,13 @@ func purgeWebhookDeliveries(ctx context.Context, q store.DBTX, processedBefore, 
 	})
 }
 
+// clearProcessedWebhookPayloads empties the bodies of deliveries processed and received before the cutoff and returns the row count.
+func clearProcessedWebhookPayloads(ctx context.Context, q store.DBTX, before time.Time) (int64, error) {
+	return purge(ctx, func(ctx context.Context) (int64, error) {
+		return queries.ClearProcessedWebhookPayloads(ctx, q, maintenancedb.ClearProcessedWebhookPayloadsParams{Before: before, Batch: purgeBatch})
+	})
+}
+
 // purgeStalePublicReports deletes public reports requested before the cutoff and returns the row count.
 func purgeStalePublicReports(ctx context.Context, q store.DBTX, before time.Time) (int64, error) {
 	return purge(ctx, func(ctx context.Context) (int64, error) {

@@ -18,8 +18,9 @@ type scorerCalls struct {
 // countingScorer wraps the real binary and records which mode each process ran.
 func countingScorer(t *testing.T) (*scorer.Runner, func() scorerCalls) {
 	t.Helper()
-	if os.Getenv("SCORING_BIN") == "" {
-		t.Fatal("SCORING_BIN required")
+	bin := os.Getenv("SCORING_BIN")
+	if bin == "" || strings.Contains(bin, "'") {
+		t.Fatal("SCORING_BIN required, without single quotes")
 	}
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
@@ -30,7 +31,7 @@ if [ "$1" = "--validate-query" ]; then
 else
 	echo calculate >> "${0%/*}/calls"
 fi
-exec "$SCORING_BIN" "$@"
+exec '` + bin + `' "$@"
 `
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -75,7 +76,7 @@ func TestSavingUnchangedPresetSkipsValidation(t *testing.T) {
 	if n := save(`{"filter":{"search":"bob"}}`); n != 2 {
 		t.Fatalf("changed save validated %d times in total, want 2", n)
 	}
-	if rec := h.do("PUT", "/v1/organizations/acme/scores/presets/mine", alice, []byte(`{"filter":{"preset":"nope"}}`), map[string]string{"Origin": appOrigin}); rec.Code != 400 {
+	if rec := h.doInvalid("PUT", "/v1/organizations/acme/scores/presets/mine", alice, []byte(`{"filter":{"preset":"nope"}}`), map[string]string{"Origin": appOrigin}); rec.Code != 400 {
 		t.Fatalf("invalid changed body = %d %s", rec.Code, rec.Body)
 	}
 	for _, rules := range []string{
@@ -83,7 +84,7 @@ func TestSavingUnchangedPresetSkipsValidation(t *testing.T) {
 		`{"basePoints":[{"type":"commit","points":4}]}`,
 		strings.TrimSuffix(presetRules(4), "}") + `,"unknown":true}`,
 	} {
-		rec := h.do("PUT", "/v1/organizations/acme/scores/presets/invalid-rules", alice, []byte(`{"rules":`+rules+`}`), map[string]string{"Origin": appOrigin})
+		rec := h.doRefused("PUT", "/v1/organizations/acme/scores/presets/invalid-rules", alice, []byte(`{"rules":`+rules+`}`), map[string]string{"Origin": appOrigin})
 		if rec.Code != 400 {
 			t.Fatalf("invalid/incomplete rules %s = %d %s", rules, rec.Code, rec.Body)
 		}

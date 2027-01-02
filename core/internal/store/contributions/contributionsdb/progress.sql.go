@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+const abandonScopedRuns = `-- name: AbandonScopedRuns :exec
+DELETE FROM contribution_runs WHERE installation_id = $1 AND source_scope IS NOT NULL AND completed_at IS NULL
+`
+
+// Unpublished scoped attempts only; their dirty revisions stay pending.
+func (q *Queries) AbandonScopedRuns(ctx context.Context, db DBTX, installationID int64) error {
+	_, err := db.Exec(ctx, abandonScopedRuns, installationID)
+	return err
+}
+
 const beginRun = `-- name: BeginRun :one
 INSERT INTO contribution_runs (installation_id, window_end, input_version, full_history)
 SELECT $1::bigint, $2::timestamptz, $3::smallint,
@@ -161,28 +171,41 @@ func (q *Queries) DeleteStaleRuns(ctx context.Context, db DBTX, arg DeleteStaleR
 	return err
 }
 
-const getCommitDetail = `-- name: GetCommitDetail :one
+const getCommitDetails = `-- name: GetCommitDetails :many
 SELECT sha, additions, deletions FROM contribution_commit_details
-WHERE installation_id = $1 AND repository_id = $2 AND sha = $3
+WHERE installation_id = $1 AND repository_id = $2 AND sha = ANY($3::text[])
 `
 
-type GetCommitDetailParams struct {
+type GetCommitDetailsParams struct {
 	InstallationID int64
 	RepositoryID   int64
-	Sha            string
+	Shas           []string
 }
 
-type GetCommitDetailRow struct {
+type GetCommitDetailsRow struct {
 	Sha       string
 	Additions int64
 	Deletions int64
 }
 
-func (q *Queries) GetCommitDetail(ctx context.Context, db DBTX, arg GetCommitDetailParams) (GetCommitDetailRow, error) {
-	row := db.QueryRow(ctx, getCommitDetail, arg.InstallationID, arg.RepositoryID, arg.Sha)
-	var i GetCommitDetailRow
-	err := row.Scan(&i.Sha, &i.Additions, &i.Deletions)
-	return i, err
+func (q *Queries) GetCommitDetails(ctx context.Context, db DBTX, arg GetCommitDetailsParams) ([]GetCommitDetailsRow, error) {
+	rows, err := db.Query(ctx, getCommitDetails, arg.InstallationID, arg.RepositoryID, arg.Shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetCommitDetailsRow{}
+	for rows.Next() {
+		var i GetCommitDetailsRow
+		if err := rows.Scan(&i.Sha, &i.Additions, &i.Deletions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getIngestionInputVersion = `-- name: GetIngestionInputVersion :one
@@ -230,6 +253,10 @@ WHERE cr.installation_id = $1 AND cr.input_version = $2::smallint
   AND (cr.source_repository_id IS NULL OR EXISTS (
       SELECT 1 FROM repositories r
       WHERE r.github_id = cr.source_repository_id AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
+  -- A scoped attempt older than any full run never resumes; the full pass discards it.
+  AND (cr.source_scope IS NULL OR NOT EXISTS (
+      SELECT 1 FROM contribution_runs f
+      WHERE f.installation_id = cr.installation_id AND f.source_scope IS NULL AND f.id > cr.id))
 ORDER BY cr.id LIMIT 1
 `
 
@@ -244,6 +271,22 @@ func (q *Queries) GetPendingRunKind(ctx context.Context, db DBTX, arg GetPending
 	var kind string
 	err := row.Scan(&kind)
 	return kind, err
+}
+
+const hasStagedRepositoryEvents = `-- name: HasStagedRepositoryEvents :one
+SELECT EXISTS (SELECT FROM staged_contributions WHERE run_id = $1 AND repository_id = $2)::boolean
+`
+
+type HasStagedRepositoryEventsParams struct {
+	RunID        int64
+	RepositoryID int64
+}
+
+func (q *Queries) HasStagedRepositoryEvents(ctx context.Context, db DBTX, arg HasStagedRepositoryEventsParams) (bool, error) {
+	row := db.QueryRow(ctx, hasStagedRepositoryEvents, arg.RunID, arg.RepositoryID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const lastFullCollection = `-- name: LastFullCollection :one
@@ -265,6 +308,37 @@ func (q *Queries) LastFullCollection(ctx context.Context, db DBTX, installationI
 	return i, err
 }
 
+const listStoredIssueNumbers = `-- name: ListStoredIssueNumbers :many
+SELECT DISTINCT substr(source_scope, 7)::bigint AS number FROM contribution_events
+WHERE installation_id = $1 AND repository_id = $2::bigint
+AND kind IN ('issue_open', 'issue_close') AND source_scope ~ '^issue:[1-9][0-9]*$' ORDER BY number
+`
+
+type ListStoredIssueNumbersParams struct {
+	InstallationID int64
+	RepositoryID   int64
+}
+
+func (q *Queries) ListStoredIssueNumbers(ctx context.Context, db DBTX, arg ListStoredIssueNumbersParams) ([]int64, error) {
+	rows, err := db.Query(ctx, listStoredIssueNumbers, arg.InstallationID, arg.RepositoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var number int64
+		if err := rows.Scan(&number); err != nil {
+			return nil, err
+		}
+		items = append(items, number)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockRunRepository = `-- name: LockRunRepository :one
 SELECT cr.installation_id FROM contribution_runs cr
 JOIN contribution_run_repositories rr ON rr.run_id = cr.id
@@ -282,6 +356,51 @@ func (q *Queries) LockRunRepository(ctx context.Context, db DBTX, arg LockRunRep
 	var installation_id int64
 	err := row.Scan(&installation_id)
 	return installation_id, err
+}
+
+const markRevalidatedSources = `-- name: MarkRevalidatedSources :exec
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT cr.installation_id, r.github_id, scope, cr.window_end
+FROM contribution_runs cr
+JOIN installations i ON i.github_id = cr.installation_id AND i.deleted_at IS NULL AND i.suspended_at IS NULL
+JOIN repositories r ON r.installation_id = cr.installation_id AND r.github_id = $1::bigint AND r.deleted_at IS NULL
+CROSS JOIN unnest($2::text[]) AS scope
+WHERE cr.id = $3 AND cr.completed_at IS NULL AND scope ~ '^(pull|issue|comment|review_comment):[1-9][0-9]*$'
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING
+`
+
+type MarkRevalidatedSourcesParams struct {
+	RepositoryID int64
+	Scopes       []string
+	RunID        int64
+}
+
+// Stored sources a full pass could not find are read on their own before anything is retired.
+func (q *Queries) MarkRevalidatedSources(ctx context.Context, db DBTX, arg MarkRevalidatedSourcesParams) error {
+	_, err := db.Exec(ctx, markRevalidatedSources, arg.RepositoryID, arg.Scopes, arg.RunID)
+	return err
+}
+
+const reopenUnlistedQuarantinedSources = `-- name: ReopenUnlistedQuarantinedSources :exec
+UPDATE contribution_dirty_sources d SET revision = d.revision + 1, requested_at = now()
+FROM contribution_runs cr
+JOIN contribution_run_repositories rr ON rr.run_id = cr.id AND rr.repository_id = $3::bigint
+WHERE cr.id = $1 AND cr.completed_at IS NULL AND d.installation_id = cr.installation_id
+AND d.repository_id = rr.repository_id AND d.source_scope = ANY($2::text[])
+AND d.quarantined_at IS NOT NULL AND d.quarantined_at < COALESCE(rr.collection_started_at, cr.started_at)
+`
+
+type ReopenUnlistedQuarantinedSourcesParams struct {
+	RunID        int64
+	Scopes       []string
+	RepositoryID int64
+}
+
+// A quarantined source that a complete listing did not find waits for a delivery that may never come, so a new revision
+// reads it once more; a row quarantined after this repository's collection began is not reopened by the same listing.
+func (q *Queries) ReopenUnlistedQuarantinedSources(ctx context.Context, db DBTX, arg ReopenUnlistedQuarantinedSourcesParams) error {
+	_, err := db.Exec(ctx, reopenUnlistedQuarantinedSources, arg.RunID, arg.Scopes, arg.RepositoryID)
+	return err
 }
 
 const resetRunRepository = `-- name: ResetRunRepository :exec
@@ -302,10 +421,16 @@ func (q *Queries) ResetRunRepository(ctx context.Context, db DBTX, arg ResetRunR
 
 const saveRunRepositoryProgress = `-- name: SaveRunRepositoryProgress :exec
 UPDATE contribution_run_repositories SET phase = $1::text, next_url = $2::text,
-item_id = $3::text, nested_step = $4::text, nested_url = $5::text, nested_state = $6::jsonb,
-completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || $7::text[]) scope ORDER BY scope),
-completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || $8::text[]) kind ORDER BY kind)
-WHERE run_id = $9 AND repository_id = $10
+item_id = $3::text, nested_step = $4::text, nested_url = $5::text,
+nested_state = ($6::jsonb - 'kept_scopes' - 'unlisted_issues') || CASE WHEN nested_state->'kept_scopes' IS NULL AND COALESCE(cardinality($7::text[]), 0) = 0 THEN '{}'::jsonb
+	ELSE jsonb_build_object('kept_scopes', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(ARRAY(SELECT jsonb_array_elements_text(nested_state->'kept_scopes')) || $7::text[]) scope ORDER BY scope))) END
+	|| CASE WHEN COALESCE(cardinality($8::text[]), 0) > 0
+		THEN jsonb_build_object('unlisted_issues', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest($8::text[]) scope ORDER BY scope)))
+	WHEN jsonb_typeof(nested_state->'unlisted_issues') = 'array' THEN jsonb_build_object('unlisted_issues', nested_state->'unlisted_issues')
+	ELSE '{}'::jsonb END,
+completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || $9::text[]) scope ORDER BY scope),
+completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || $10::text[]) kind ORDER BY kind)
+WHERE run_id = $11 AND repository_id = $12
 `
 
 type SaveRunRepositoryProgressParams struct {
@@ -315,12 +440,16 @@ type SaveRunRepositoryProgressParams struct {
 	NestedStep      string
 	NestedUrl       string
 	NestedState     json.RawMessage
+	KeptScopes      []string
+	UnlistedIssues  []string
 	CompletedScopes []string
 	CompletedKinds  []string
 	RunID           int64
 	RepositoryID    int64
 }
 
+// kept_scopes lives beside the pass's own nested state and accumulates until the repository's run is reset.
+// unlisted_issues, the issues the run's complete inventory did not list, is kept the same way until publication reads it.
 func (q *Queries) SaveRunRepositoryProgress(ctx context.Context, db DBTX, arg SaveRunRepositoryProgressParams) error {
 	_, err := db.Exec(ctx, saveRunRepositoryProgress,
 		arg.Phase,
@@ -329,6 +458,8 @@ func (q *Queries) SaveRunRepositoryProgress(ctx context.Context, db DBTX, arg Sa
 		arg.NestedStep,
 		arg.NestedUrl,
 		arg.NestedState,
+		arg.KeptScopes,
+		arg.UnlistedIssues,
 		arg.CompletedScopes,
 		arg.CompletedKinds,
 		arg.RunID,

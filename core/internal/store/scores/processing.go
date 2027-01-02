@@ -72,6 +72,7 @@ func GetProcessingStatus(ctx context.Context, q store.DBTX, installationID, user
 	return out, nil
 }
 
+// A queued drain that only wakes backed-off sources is a retry after failure, and none when they are all parked; with no live job any unparked dirty source fails ingestion.
 // River's 1h rescue window is not a retry schedule. Running rows stay recovering after the worker timeout
 // until River reschedules or finalizes them. A scheduled checkpoint is not a failed attempt.
 // The oldest run the worker would resume owns ingestion (GetPendingRunKind). The other job kind snoozes until it finishes.
@@ -92,7 +93,7 @@ const processingStatusSQL = `WITH tenant AS (
 	) owner ON true
 	WHERE i.github_id = $1 AND i.deleted_at IS NULL
 ), live_jobs AS (
-	SELECT j.kind IN ($7, $10) AS scoring,
+	SELECT j.kind IN ($7, $10) AS scoring, j.kind,
 		CASE WHEN j.state = 'running' THEN CASE
 			WHEN j.attempted_at > now() - make_interval(secs => CASE WHEN j.kind IN ($7, $10) THEN $4::float8 ELSE $3::float8 END)
 				THEN 'running'
@@ -119,23 +120,24 @@ const processingStatusSQL = `WITH tenant AS (
 				AND j.args->>'bucket' = to_char(t.provisional_bucket AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 		)))
 ), current_jobs AS (
-	SELECT DISTINCT ON (scoring) scoring, state, retry_at FROM live_jobs
+	SELECT DISTINCT ON (scoring) scoring, kind, state, retry_at FROM live_jobs
 	ORDER BY scoring,
 		CASE WHEN state = 'running' THEN 0 WHEN state = 'recovering' THEN 1 ELSE 2 END,
 		retry_at NULLS FIRST, (state = 'queued') DESC
 )
-SELECT COALESCE(ingestion.state, CASE
+SELECT COALESCE(CASE WHEN ingestion.state = 'queued' AND ingestion.kind = $6 AND t.active_run_id IS NULL
+		AND NOT dirty.due AND dirty.next_retry_at IS NULL AND dirty.parked THEN NULL
+		WHEN ingestion.state = 'queued' AND ingestion.kind = $6 AND t.active_run_id IS NULL
+		AND NOT dirty.due AND dirty.next_retry_at IS NOT NULL THEN 'retrying' ELSE ingestion.state END, CASE
 		WHEN t.last_failed_at IS NOT NULL OR EXISTS (
 			SELECT FROM contribution_runs cr
 			WHERE cr.installation_id = t.github_id AND cr.completed_at IS NULL AND (cr.source_scope IS NULL OR EXISTS (
 				SELECT FROM repositories r WHERE r.github_id = cr.source_repository_id
 					AND r.installation_id = cr.installation_id AND r.deleted_at IS NULL))
-		) OR EXISTS (
-			SELECT FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id
-				AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
-			WHERE ds.installation_id = t.github_id
-		) THEN 'failed'
-		WHEN t.last_ingested_at IS NOT NULL THEN 'complete' ELSE 'idle' END), ingestion.retry_at,
+		) OR dirty.unresolved THEN 'failed'
+		WHEN t.last_ingested_at IS NOT NULL THEN 'complete' ELSE 'idle' END),
+	CASE WHEN ingestion.state = 'queued' AND ingestion.kind = $6 AND t.active_run_id IS NULL
+		AND NOT dirty.due AND dirty.next_retry_at IS NULL AND dirty.parked THEN NULL ELSE ingestion.retry_at END,
 	COALESCE(scoring.state, CASE WHEN t.generation > t.scored_generation THEN 'failed'
 		WHEN t.scored_generation > 0 THEN 'complete' ELSE 'idle' END), scoring.retry_at,
 	full_run.id IS NOT NULL, progress.completed, progress.total, checkpoints.active_repositories
@@ -148,6 +150,19 @@ LEFT JOIN LATERAL (
 		AND cr.input_version = $8 AND cr.started_at >= $11
 	ORDER BY cr.id DESC LIMIT 1
 ) full_run ON true
+CROSS JOIN LATERAL (
+	SELECT count(*) FILTER (WHERE NOT d.parked) > 0 AS unresolved, COALESCE(bool_or(d.parked), false) AS parked,
+		COALESCE(bool_or(d.quarantined_at IS NULL AND (d.retry_at IS NULL OR d.retry_at <= now())), false) AS due,
+		min(d.retry_at) FILTER (WHERE d.quarantined_at IS NULL AND d.retry_at > now() AND NOT d.parked) AS next_retry_at
+	FROM (
+		-- A parked source keeps its events and waits for a retry: GitHub did not show it or its new place, confirm its repository or confirm its deletion.
+		SELECT ds.quarantined_at, ds.retry_at, ds.quarantined_at IS NULL AND ds.attempts > 0 AND ds.retry_at > now()
+			AND ds.last_error_code IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled', 'gone_unconfirmed', 'gone_pending', 'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation') AS parked
+		FROM contribution_dirty_sources ds JOIN repositories r ON r.github_id = ds.repository_id
+			AND r.installation_id = ds.installation_id AND r.deleted_at IS NULL
+		WHERE ds.installation_id = t.github_id
+	) d
+) dirty
 CROSS JOIN LATERAL (
 	SELECT count(*) FILTER (WHERE rr.phase IN ('done', 'skipped')) AS completed, count(*) AS total
 	FROM repositories r LEFT JOIN contribution_run_repositories rr

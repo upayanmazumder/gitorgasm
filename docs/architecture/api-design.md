@@ -10,7 +10,7 @@ Labels: **Verified** (file path or command), **Assumption**, **Decision**, **Alt
 
 1. Public API = REST + JSON over HTTPS. No public GraphQL API.
 2. The OpenAPI file is the contract. Code follows the contract. A contract change and a code change ship in the same pull request.
-3. Tests validate real responses against the contract. **Verified**: `core/internal/httpapi/integration/test_helpers_test.go` imports `kin-openapi/openapi3filter`.
+3. Integration tests validate each request before dispatch and each real response against the contract. A negative test names why its request fails: `doInvalid` for a request that the contract rejects, which the harness checks, or `doRefused` for one that only a server rule refuses, such as a repeated query parameter. **Verified**: `core/internal/httpapi/integration/test_helpers_test.go`.
 4. Resources are nouns under `/v1`. Organizations are addressed by GitHub login (`/v1/organizations/{login}`). Login match is case-insensitive (`lower(a.login) = lower($2)` in `tenancy.AccessibleInstallation`).
 5. Inaccessible and unknown organizations both return 404 `organization_not_found`. This prevents tenant enumeration. **Verified**: `httpapi/internal/access/organization.go` `ResolveOrganization`.
 6. Long work is asynchronous. The API enqueues a job and returns `202`. **Verified**: `POST /v1/organizations/{login}/sync`.
@@ -32,7 +32,7 @@ Labels: **Verified** (file path or command), **Assumption**, **Decision**, **Alt
 | `POST /v1/auth/logout`                       | cookie (optional) | 204       | delete session and clear pending OAuth |
 | `GET /v1/me`                                 | session           | 200       | current user                       |
 | `GET /v1/organizations`                      | session           | 200       | accessible organizations           |
-| `GET /v1/organizations/{login}/repositories?q=&cursor=&limit=` | session | 200 | literal substring search and stable name/ID pagination |
+| `GET /v1/organizations/{login}/repositories?q=&sort=&order=&visibility=&kind=&page=&per_page=` | session | 200 | literal substring search, sort and filters, numbered pages with totals |
 | `POST /v1/organizations/{login}/sync`        | session           | 202       | queue a repository sync            |
 | `GET /v1/organizations/{login}/sync` | session | 200 | metadata and directory status, contribution collection, scoring, and publication progress |
 | `GET /v1/organizations/{login}/access` | session | 200 / 502 / 503 | live grants, subscriptions and feature requirements |
@@ -60,6 +60,10 @@ always contain 365 dates. Before any full coverage, omitted anchors return
 coverage timestamps, input version, pending work, generations and freshness.
 Malformed/repeated/unknown parameters, invalid IDs and zero/reversed bounds return
 `400 invalid_query`.
+
+Score queries publish half-open UTC bounds. An explicit leap-second bound is
+shown as the start of the next whole second so the displayed interval matches
+the ordinary timestamps included in the score.
 
 CSV uses the same validated calculation, active rules, readiness, timeout and
 generation guard as JSON queries. `view` is contributors (default), repositories
@@ -92,8 +96,8 @@ Queued/running require a live matching River job; abandoned attempts become
 `failed/interrupted` without repairing data on GET. Requested/start/finish/success
 timestamps remain distinct, failed attempts preserve the last success, and
 `error` is a fixed code, never upstream text. Metadata success does not claim
-completed directory or contribution coverage. Live refresh jobs coalesce within
-the minute; a completed sync/People pass cannot absorb a new request.
+completed directory or contribution coverage. A request joins a sync or People
+job that has not started yet; a running or completed pass cannot absorb it.
 
 
 
@@ -130,8 +134,8 @@ Codes in use. **Verified** in HTTP handlers and `httpapi/response`:
 | `github_auth_failed`     | 400                 | `githubError`                |
 | `github_unavailable`     | 502                 | `githubError`                |
 | `organization_not_found` | 404                 | `resolveOrg`                 |
-| `invalid_limit`          | 400                 | `listRepositories`           |
-| `invalid_cursor`         | 400                 | `listRepositories`           |
+| `invalid_page`           | 400                 | `paging.WriteError`          |
+| `invalid_cursor`         | 400                 | administration directories   |
 | `payload_too_large`      | 413                 | `webhook`                    |
 | `invalid_signature`      | 401                 | `webhook`                    |
 | `invalid_delivery`       | 400                 | `webhook`                    |
@@ -141,32 +145,27 @@ Codes in use. **Verified** in HTTP handlers and `httpapi/response`:
 
 Known contract gaps (**Verified** by comparing the contract with code):
 
-- Closed: every non-probe operation in `v1.yaml` now has a shared `default` response that references `#/components/responses/Error` (**Verified** `contracts/openapi/v1.yaml`). This covers 500 `internal`, 503 `github_not_configured`, and other error codes that a path does not list explicitly.
+- The shared `default` describes the generic error shape. The integration harness requires an explicit response for each status it sees and checks that a 304 has no body and includes its required headers (`ETag`, `Cache-Control`, and `Vary`).
 - `GET /v1/auth/callback` returns JSON errors to the browser. **Planned** (Stage 2): redirect to a frontend error page with the `code` as a query parameter.
 
 ## 4. Pagination
 
-**Verified** (`httpapi/organization`, `tenancy.ListRepositories`):
+ADR 0016 replaced the keyset cursor on stored lists. **Verified** (`contracts/openapi/components/common.yaml`, `core/internal/httpapi/internal/paging`):
 
-- Keyset pagination. Response shape: `{"data": [...], "next_cursor": "<opaque>" | null}`.
-- `limit` default 50, range 1 to 100. Out of range returns 400 `invalid_limit`.
-- `cursor` is base64url JSON of the last key `(lower(name), github_id)`. Clients must treat it as opaque. Malformed returns 400 `invalid_cursor`.
-- The server fetches `limit + 1` rows to know if another page exists. No `COUNT(*)` per page.
-- The index `repositories_listing_idx (installation_id, lower(name), github_id) WHERE deleted_at IS NULL` serves the query.
-- `GET /v1/organizations` returns the same envelope. `next_cursor` is always `null` now, because the list is small. The envelope lets pagination arrive later without a breaking change.
+- Stored lists take a one-based `page` (at most 1,000,000) and `per_page` of 10, 25, 50 or 100. Other values return 400 `invalid_page`.
+- The response is `{"data": [...], "page": {"page", "per_page", "total_items", "total_pages"}}`. A page past the end returns empty `data` with the true totals.
+- Order is stable inside one snapshot: each sort ends with the row's ID as a tie-break. Two separate page requests can still see a list that changed between them.
+- `GET /v1/organizations` returns the whole list in `data`, ordered by login, without a `page` object.
+- Live GitHub directories under administration (`users`, `teams`) keep an opaque `cursor`; `next_cursor` is null on the last supported page, and a cursor from another request returns 400 `invalid_cursor`.
 
-**Decision**: no offset pagination. Offsets drift under concurrent sync writes and cost O(offset).
+## 5. Filtering and sorting
 
-**Planned**: sign or MAC the cursor if it ever carries data that the client must not change. The current cursor carries only a sort key. A forged cursor can only skip rows inside the caller's own tenant.
+**Verified** (`contracts/openapi/paths/organizations.yaml`, `core/internal/httpapi/internal/query`):
 
-## 5. Filtering and sorting (Planned)
-
-Conventions for Stage 2 and later. Nothing below is implemented.
-
-- Filters are query parameters named after the field: `?archived=false&visibility=private`.
-- Text search: `?q=` with PostgreSQL `pg_trgm` (decisions item 4).
-- Sorting: `?sort=name` or `?sort=-pushed_at`. Each sortable field needs a matching keyset index. The cursor encodes the sort key, so a cursor is valid only with the same `sort`.
-- Unknown filter or sort values return 400 `invalid_filter` / `invalid_sort`. The server never ignores an unknown parameter silently.
+- Filters are query parameters named after the field, for example `?visibility=private&kind=source`.
+- Text search `?q=` is a literal, case-insensitive substring match; `%`, `_` and the escape character match themselves.
+- Sorting uses `sort` and `order` (`asc`, `desc`). Each sort ends with the row's ID, so equal keys keep a stable order.
+- Unknown filter or sort values return 400 `invalid_filter` / `invalid_sort`. The server never ignores an unknown value silently.
 
 ## 6. Versioning
 
@@ -179,7 +178,7 @@ Conventions for Stage 2 and later. Nothing below is implemented.
 
 **Verified** now:
 
-- Path and query parameters are parsed and range-checked in handlers (`limit`, `cursor`).
+- Path and query parameters are parsed and range-checked in handlers (`page`, `per_page`, `sort`, filters, directory `cursor`).
 - Webhook body: size cap, signature, required headers, JSON parse.
 - Response shapes are validated against the contract in tests (`additionalProperties: false` on response schemas).
 
@@ -189,7 +188,7 @@ Conventions for Stage 2 and later. Nothing below is implemented.
 
 **Verified** now:
 
-- `POST …/sync`: River unique job by args. A repeated request while a sync is pending returns the same `job_id` with `duplicate: true`.
+- `POST …/sync`: a repeated request while a sync is queued or running returns the same `job_id` with `duplicate: true`.
 - `POST /webhooks/github`: primary key on `X-GitHub-Delivery`.
 - `POST /v1/auth/logout`: deleting a missing session is a no-op.
 

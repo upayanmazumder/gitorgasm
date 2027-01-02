@@ -2,7 +2,6 @@ package contributions
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -35,7 +34,7 @@ func (p *contributionPass) listPulls(ctx context.Context) error {
 		stop := false
 		for _, pull := range pulls[start:] {
 			if pull.ID <= 0 || pull.Number <= 0 || pull.UpdatedAt.IsZero() {
-				return false, fmt.Errorf("github pulls: missing identity or timestamp")
+				return false, invalidf("github pulls: missing identity or timestamp")
 			}
 			if pull.UpdatedAt.Before(p.window.ActivitySince) {
 				stop = true
@@ -70,14 +69,19 @@ func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 		if _, err := p.api.GetPage(ctx, p.base+"/pulls/"+number(id), "pulls/get", &pull); err != nil {
 			return err
 		}
+		if p.scope != "" && (pull.Base == nil || pull.Base.Repo == nil || pull.Base.Repo.ID <= 0) {
+			// An answer without base.repo does not show whose pull request it is, so the source keeps its events.
+			return &RepositoryReassignedError{Scope: "pull:" + number(id)}
+		}
+		if pull.Base != nil && pull.Base.Repo != nil && pull.Base.Repo.ID > 0 && pull.Base.Repo.ID != p.repoID {
+			// GitHub stops redirecting an old name once another repository takes it, so the answer is that repository's.
+			return &RepositoryReassignedError{Scope: "pull:" + number(id), RepositoryID: pull.Base.Repo.ID}
+		}
 		if pull.ID <= 0 || pull.Number != id || pull.CreatedAt.IsZero() || pull.UpdatedAt.IsZero() || (pull.State != "open" && pull.State != "closed") {
-			return fmt.Errorf("github pulls: invalid detail")
+			return invalidf("github pulls: invalid detail")
 		}
 		if pull.State == "closed" && pull.ClosedAt == nil {
-			return fmt.Errorf("github pulls: missing closure timestamp")
-		}
-		if pull.MergedAt != nil && pull.MergeCommitSHA == "" {
-			return fmt.Errorf("github pulls: missing merge commit SHA")
+			return invalidf("github pulls: missing closure timestamp")
 		}
 		p.state.Pull = &pull
 		p.state.RefreshCommits = p.state.RefreshCommits || pull.MergedAt != nil
@@ -88,11 +92,11 @@ func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 		}
 	}
 	if p.state.Pull == nil {
-		return fmt.Errorf("github pulls: missing durable detail")
+		return checkpointf("github pulls: missing durable detail")
 	}
 	if p.cursor.NestedStep == "reviews" {
 		if p.cursor.NestedURL == "" {
-			return fmt.Errorf("github pulls: missing review checkpoint")
+			return checkpointf("github pulls: missing review checkpoint")
 		}
 		if err := contributionPages(ctx, p.api, p.cursor.NestedURL, "pulls/list-reviews", func(reviews []models.ContributionReview, next string) (bool, error) {
 			var events []models.Contribution
@@ -102,7 +106,7 @@ func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 					continue
 				}
 				if review.ID <= 0 || review.SubmittedAt.IsZero() {
-					return false, fmt.Errorf("github reviews: missing submitted identity")
+					return false, invalidf("github reviews: missing submitted identity")
 				}
 				metadata := models.ContributionMetadata{State: state, IsSelfReview: p.state.Pull.User != nil && p.state.Pull.User.ID == review.User.ID}
 				if err := p.add(&events, p.floor, "review", number(review.ID), "pull:"+number(id), review.User, *review.SubmittedAt, metadata); err != nil {
@@ -121,7 +125,7 @@ func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 		}
 	}
 	if p.cursor.NestedStep != "timeline" {
-		return fmt.Errorf("github pulls: invalid nested step")
+		return checkpointf("github pulls: invalid nested step")
 	}
 	return p.timeline(ctx, id, true)
 }
@@ -144,6 +148,11 @@ func (p *contributionPass) finishPull(id int64) error {
 			return err
 		}
 	}
+	scopes := []string{scope}
+	if pull.Base != nil && pull.Base.Repo != nil && pull.Base.Repo.ID == p.repoID {
+		// Issues and pull requests share one number sequence, so an issue scope with this number is the same object's retired alias.
+		scopes = append(scopes, "issue:"+number(id))
+	}
 	p.resetItem()
-	return p.checkpoint(events, nil, []string{scope}, nil)
+	return p.checkpoint(events, nil, scopes, nil)
 }

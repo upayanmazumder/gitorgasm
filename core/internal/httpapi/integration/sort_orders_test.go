@@ -67,13 +67,16 @@ func TestScoreBoardSorting(t *testing.T) {
 	if first.Header().Get("ETag") == "" || first.Header().Get("ETag") == second.Header().Get("ETag") {
 		t.Fatalf("ETags = %q and %q", first.Header().Get("ETag"), second.Header().Get("ETag"))
 	}
-	for _, tc := range []struct{ query, code string }{
-		{"sort=score", "invalid_sort"},
-		{"sort=", "invalid_sort"},
-		{"order=sideways", "invalid_sort"},
-		{"sort=commits&sort=issues", "invalid_query"},
+	for _, tc := range []struct {
+		query, code string
+		byContract  bool
+	}{
+		{"sort=score", "invalid_sort", true},
+		{"sort=", "invalid_sort", true},
+		{"order=sideways", "invalid_sort", true},
+		{"sort=commits&sort=issues", "invalid_query", false},
 	} {
-		rec := h.do("GET", "/v1/organizations/acme/scores?"+tc.query, session, nil, nil)
+		rec := h.sendInvalid(tc.byContract)("GET", "/v1/organizations/acme/scores?"+tc.query, session, nil, nil)
 		if rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != tc.code {
 			t.Errorf("%q = %d %s, want 400 %s", tc.query, rec.Code, rec.Body, tc.code)
 		}
@@ -122,7 +125,7 @@ func TestMemberAndAuditSorting(t *testing.T) {
 		{"sort=id", "invalid_sort"},
 		{"order=none", "invalid_sort"},
 	} {
-		rec := h.do("GET", "/v1/organizations/acme/administration/members?"+tc.query, alice, nil, nil)
+		rec := h.doInvalid("GET", "/v1/organizations/acme/administration/members?"+tc.query, alice, nil, nil)
 		if rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != tc.code {
 			t.Errorf("members %q = %d %s, want 400 %s", tc.query, rec.Code, rec.Body, tc.code)
 		}
@@ -154,7 +157,7 @@ func TestMemberAndAuditSorting(t *testing.T) {
 	if got := audit("order=asc"); !slices.Equal(got, []string{newestFirst[2], newestFirst[1], newestFirst[0]}) {
 		t.Errorf("asc audit order = %v", got)
 	}
-	rec := h.do("GET", "/v1/organizations/acme/administration/audit?order=newest", alice, nil, nil)
+	rec := h.doInvalid("GET", "/v1/organizations/acme/administration/audit?order=newest", alice, nil, nil)
 	if rec.Code != http.StatusBadRequest || decode[adminError](t, rec).Error.Code != "invalid_sort" {
 		t.Errorf("bad audit order = %d %s", rec.Code, rec.Body)
 	}
