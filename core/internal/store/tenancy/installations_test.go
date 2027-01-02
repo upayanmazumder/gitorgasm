@@ -38,6 +38,7 @@ func TestInstallationWritersKeepNewestSuspension(t *testing.T) {
 	older := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	newer := older.Add(time.Hour)
 	seed := func(t *testing.T) *pgxpool.Pool {
+		t.Helper()
 		owner := testdb.New(t)
 		if err := tenancy.UpsertInstallation(t.Context(), owner, suspendedInstallation(&older)); err != nil {
 			t.Fatal(err)
