@@ -134,8 +134,9 @@ const (
 	lockTimeoutPause    = time.Second
 )
 
-// lockTimedOut reports PostgreSQL's lock_not_available, raised when lock_timeout ends a lock wait.
+// lockTimedOut reports PostgreSQL's lock_not_available, raised when lock_timeout ends a lock wait,
+// and deadlock_detected. Either way the migration rolled back, so applying it again is safe.
 func lockTimedOut(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && pgErr.Code == "55P03"
+	return ok && (pgErr.Code == "55P03" || pgErr.Code == "40P01")
 }

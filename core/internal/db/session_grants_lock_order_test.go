@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // A sign-in of the previous release upserts its user, then creates its session. The grant
@@ -35,23 +37,7 @@ func TestGrantMigrationWaitsForSignInHoldingUser(t *testing.T) {
 	migrated := make(chan error, 1)
 	go func() { migrated <- Migrate(ctx, pool, slog.New(slog.DiscardHandler)) }()
 	// The migration reaches a table lock that the open sign-in holds.
-	for {
-		var waiting bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock')`, signInPID).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		select {
-		case err := <-migrated:
-			t.Fatalf("migration finished while the sign-in held its user row: %v", err)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	waitForMigrationLockWait(ctx, t, pool, signInPID, migrated)
 
 	if _, err := signIn.Exec(ctx, `INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at)
 		VALUES (decode(repeat('01', 32), 'hex'), $1, 1, '\x01', now() + interval '1 day')`, userID); err != nil {
@@ -71,5 +57,87 @@ func TestGrantMigrationWaitsForSignInHoldingUser(t *testing.T) {
 	}
 	if version < 36 || sessions != 1 {
 		t.Fatalf("version %d with %d unverified sessions; want at least 36 with the sign-in's session", version, sessions)
+	}
+}
+
+// A grant refresh of the previous release locks its user, marks its session verified, then
+// upserts the installations it read. When the migration locked users and installations between
+// the session update and the upsert, the migration gives up its lock wait before a deadlock,
+// the refresh finishes, and the migration applies on its next attempt.
+func TestGrantMigrationYieldsToRefreshHoldingSession(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	pool, provider := openUpgradeDB(t, 6)
+	if _, err := provider.UpTo(ctx, 35); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, github_id, login) OVERRIDING SYSTEM VALUE VALUES (1, 1, 'alice');
+		INSERT INTO accounts (github_id, login, type) VALUES (100, 'acme', 'Organization');
+		INSERT INTO installations (github_id, account_id, repository_selection) VALUES (10, 100, 'all');
+		INSERT INTO sessions (id_hash, user_id, key_version, github_token_sealed, expires_at)
+		    VALUES (decode(repeat('01', 32), 'hex'), 1, 1, '\x01', now() + interval '1 day');`); err != nil {
+		t.Fatal(err)
+	}
+	refresh, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = refresh.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := refresh.Exec(ctx, `SELECT id FROM users WHERE id = 1 FOR NO KEY UPDATE;
+		UPDATE sessions SET grants_verified_at = now() WHERE id_hash = decode(repeat('01', 32), 'hex')`); err != nil {
+		t.Fatal(err)
+	}
+	var refreshPID int
+	if err := refresh.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&refreshPID); err != nil {
+		t.Fatal(err)
+	}
+
+	migrated := make(chan error, 1)
+	go func() { migrated <- Migrate(ctx, pool, slog.New(slog.DiscardHandler)) }()
+	// The migration holds users and installations and waits for the session row's table.
+	waitForMigrationLockWait(ctx, t, pool, refreshPID, migrated)
+
+	if _, err := refresh.Exec(ctx, `INSERT INTO installations (github_id, account_id, repository_selection)
+		VALUES (10, 100, 'selected') ON CONFLICT (github_id) DO UPDATE SET repository_selection = EXCLUDED.repository_selection`); err != nil {
+		t.Fatalf("refresh installation upsert: %v", err)
+	}
+	if err := refresh.Commit(ctx); err != nil {
+		t.Fatalf("refresh commit: %v", err)
+	}
+	if err := <-migrated; err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	var version int64
+	var selection string
+	if err := pool.QueryRow(ctx, `SELECT (SELECT max(version_id) FROM goose_db_version),
+		(SELECT repository_selection FROM installations WHERE github_id = 10)`).Scan(&version, &selection); err != nil {
+		t.Fatal(err)
+	}
+	if version < 36 || selection != "selected" {
+		t.Fatalf("version %d with repository selection %q; want at least 36 after the refresh", version, selection)
+	}
+}
+
+// waitForMigrationLockWait returns once a backend other than holder waits for a lock, and fails
+// if the migration ends first.
+func waitForMigrationLockWait(ctx context.Context, t *testing.T, pool *pgxpool.Pool, holder int, migrated <-chan error) {
+	t.Helper()
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> $1 AND wait_event_type = 'Lock')`, holder).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		select {
+		case err := <-migrated:
+			t.Fatalf("migration finished while another transaction held its locks: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 }

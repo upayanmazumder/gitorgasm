@@ -1,7 +1,10 @@
 -- +goose Up
--- The new foreign keys lock users and installations. A sign-in of the previous release writes
--- users and installations before sessions, so both are locked before sessions: a sign-in in
--- progress finishes first instead of ending in a deadlock.
+-- The new foreign keys lock users and installations, and the new columns lock sessions. A
+-- sign-in of the previous release writes users and installations before sessions, so both are
+-- locked first. Its grant refresh writes sessions before installations, so no single order suits
+-- both: each lock wait here ends before PostgreSQL's deadlock check (deadlock_timeout, 1s by
+-- default), and Migrate applies the migration again after the other transaction finished.
+SET LOCAL lock_timeout = '500ms';
 LOCK TABLE public.users, public.installations IN SHARE ROW EXCLUSIVE MODE;
 -- Installation grants belong to the session whose GitHub token proved them. A session that has
 -- not published its own grants yet re-verifies on its next request; nothing is copied from the
