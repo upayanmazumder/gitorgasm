@@ -16,7 +16,8 @@ import (
 var queries = tenancydb.New()
 
 // StoreLiveAccess never changes the account identity resolved before the upstream request.
-func StoreLiveAccess(ctx context.Context, q store.DBTX, userID int64, inst *models.Installation) (time.Time, error) {
+// seenSuspendedAt is the suspension read before that request; only it may be lifted.
+func StoreLiveAccess(ctx context.Context, q store.DBTX, userID int64, inst *models.Installation, seenSuspendedAt *time.Time) (time.Time, error) {
 	var checked time.Time
 	perms := inst.Permissions
 	if perms == nil {
@@ -37,7 +38,7 @@ func StoreLiveAccess(ctx context.Context, q store.DBTX, userID int64, inst *mode
 	checkedAt, err := queries.StoreLiveAccess(ctx, q, tenancydb.StoreLiveAccessParams{
 		UserID: userID, InstallationID: inst.ID, AccountID: inst.Account.ID,
 		Permissions: permissionsJSON, Events: eventsJSON,
-		RepositorySelection: inst.RepositorySelection, SuspendedAt: inst.SuspendedAt,
+		RepositorySelection: inst.RepositorySelection, SuspendedAt: inst.SuspendedAt, SeenSuspendedAt: seenSuspendedAt,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return checked, store.ErrNotFound

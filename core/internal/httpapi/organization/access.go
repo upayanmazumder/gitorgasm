@@ -62,7 +62,7 @@ func (s *Handler) Access(w http.ResponseWriter, r *http.Request, u *identity.Ses
 	var checked time.Time
 	err = store.WithInstallation(r.Context(), s.Pool, u.UserID, stored.InstallationID, func(tx pgx.Tx) error {
 		var err error
-		checked, err = tenancy.StoreLiveAccess(r.Context(), tx, u.UserID, inst)
+		checked, err = tenancy.StoreLiveAccess(r.Context(), tx, u.UserID, inst, stored.SuspendedAt)
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
