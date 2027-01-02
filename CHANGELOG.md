@@ -128,8 +128,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - An issue moved to another repository of your organization no longer counts in both repositories.
   Its credit moves to the new repository.
 - An issue turned into a pull request counts once, as the pull request.
-- When GitHub does not show where a moved issue went, its credit stays where it was, also during a
-  full rebuild, and the issue is checked again later.
+- When GitHub does not show where a moved issue went, or Gitorgasm cannot read the issue in its new
+  repository, its credit stays where it was, also during a full rebuild, and the issue is checked
+  again later.
 - When a repository is renamed and a new repository takes its old name, an update that arrives before
   Gitorgasm sees the rename no longer replaces the renamed repository's issues or pull requests with
   the new repository's. They are read again once the rename is recorded.

@@ -77,35 +77,60 @@ func TestIncrementalRetiresAMovedIssueAndQueuesItsDestination(t *testing.T) {
 	}
 }
 
-// A destination outside the installation is still another repository by GitHub's own ID, so the old scope is
-// published empty, but nothing is queued or read for the other installation.
-func TestIncrementalMovedIssueOutsideTheInstallationRetiresWithoutQueueing(t *testing.T) {
-	fx := newFailureFixture(t)
-	ctx := t.Context()
-	other := &models.Installation{ID: 20, RepositorySelection: "all", Account: &models.Account{ID: 200, Login: "globex", Type: "Organization"}}
-	if err := tenancy.UpsertInstallation(ctx, fx.pool, other); err != nil {
-		t.Fatal(err)
-	}
-	if err := tenancy.UpsertRepositories(ctx, fx.pool, 20, []models.Repository{{ID: 555, Name: "site", FullName: "globex/site", Owner: models.Owner{ID: 200}}}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	var followed atomic.Int32
-	fx.redirect5("/repositories/555/issues/3", &followed)
-	fx.seedEvent(t, apiRepoID, "old-open", "issue_open", "issue:5")
-	fx.markQueued(t)
-	if err := fx.work(t); err != nil {
-		t.Fatalf("drain: %v", err)
-	}
-	if fx.state(t, "issue:5") != nil || fx.eventsOf(t, apiRepoID, "issue:5") != 0 || !fx.published(t, "issue:8") {
-		t.Fatal("the moved issue's old scope must be published empty and the queue drained")
-	}
-	var dirty, jobs int
-	if err := fx.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM contribution_dirty_sources WHERE repository_id = 555 OR installation_id = 20),
-		(SELECT count(*) FROM river_job WHERE (args->>'installation_id')::bigint = 20)`).Scan(&dirty, &jobs); err != nil {
-		t.Fatal(err)
-	}
-	if dirty != 0 || jobs != 0 || followed.Load() != 0 {
-		t.Fatalf("other installation: dirty %d, jobs %d, reads %d; want nothing", dirty, jobs, followed.Load())
+// A destination outside the installation: the old scope is published empty only when GitHub's Location answers the
+// issue with its number in another repository; a refused Location keeps the events with a backoff. Nothing is
+// queued for the other installation either way.
+func TestIncrementalMovedIssueOutsideTheInstallation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		retired bool
+	}{{"readable", http.StatusOK, true}, {"not found", http.StatusNotFound, false}, {"forbidden", http.StatusForbidden, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFailureFixture(t)
+			ctx := t.Context()
+			other := &models.Installation{ID: 20, RepositorySelection: "all", Account: &models.Account{ID: 200, Login: "globex", Type: "Organization"}}
+			if err := tenancy.UpsertInstallation(ctx, fx.pool, other); err != nil {
+				t.Fatal(err)
+			}
+			if err := tenancy.UpsertRepositories(ctx, fx.pool, 20, []models.Repository{{ID: 555, Name: "site", FullName: "globex/site", Owner: models.Owner{ID: 200}}}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			var followed atomic.Int32
+			fx.redirect5("/repositories/555/issues/3", &followed)
+			fx.routes["/repositories/555/issues/3"] = func(w http.ResponseWriter, r *http.Request) {
+				followed.Add(1)
+				if tc.status != http.StatusOK {
+					answer(tc.status, `{"message":"refused"}`)(w, r)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"id":3003,"number":3,"user":{"id":7,"login":"alice","type":"User"},"repository_url":"http://%s/repos/globex/site",`+
+					`"created_at":"2026-10-26T10:00:00Z","updated_at":"2026-10-26T20:00:00Z","state":"open"}`, r.Host)
+			}
+			fx.routes["/repos/globex/site"] = func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, `{"id":555,"name":"site","full_name":"globex/site"}`)
+			}
+			fx.seedEvent(t, apiRepoID, "old-open", "issue_open", "issue:5")
+			fx.markQueued(t)
+			if err := fx.work(t); err != nil {
+				t.Fatalf("drain: %v", err)
+			}
+			s := fx.state(t, "issue:5")
+			if followed.Load() != 1 || (fx.eventsOf(t, apiRepoID, "issue:5") == 0) != tc.retired || (s == nil) != tc.retired || !fx.published(t, "issue:8") {
+				t.Fatalf("destination reads %d, events %d, state %+v; retired should be %v", followed.Load(), fx.eventsOf(t, apiRepoID, "issue:5"), s, tc.retired)
+			}
+			if !tc.retired && (s.Quarantined || s.RetryAt == nil || s.OpenRun || s.Code == nil || *s.Code != "moved_outside_installation") {
+				t.Fatalf("source state = %+v, want a backoff with its reason", s)
+			}
+			var dirty, jobs int
+			if err := fx.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM contribution_dirty_sources WHERE repository_id = 555 OR installation_id = 20),
+				(SELECT count(*) FROM river_job WHERE (args->>'installation_id')::bigint = 20)`).Scan(&dirty, &jobs); err != nil {
+				t.Fatal(err)
+			}
+			if dirty != 0 || jobs != 0 {
+				t.Fatalf("other installation: dirty %d, jobs %d; want nothing", dirty, jobs)
+			}
+		})
 	}
 }
 
@@ -305,7 +330,7 @@ func TestIncrementalPullPublicationRetiresTheIssueAlias(t *testing.T) {
 		name    string
 		base    int64
 		retired bool
-	}{{"same repository", apiRepoID, true}, {"no base repository", 0, false}} {
+	}{{"same repository", apiRepoID, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newFailureFixture(t)
 			at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second).Format(time.RFC3339)
@@ -332,6 +357,33 @@ func TestIncrementalPullPublicationRetiresTheIssueAlias(t *testing.T) {
 				t.Fatalf("issue:5 events = %d; retired should be %v", got, tc.retired)
 			}
 		})
+	}
+}
+
+// A pull request answered without its base repository shows no repository, so it is not taken as this
+// source's: the events stay and the source backs off.
+func TestIncrementalKeepsPullFactsWhenTheAnswerNamesNoRepository(t *testing.T) {
+	fx := newFailureFixture(t)
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second).Format(time.RFC3339)
+	fx.routes = map[string]http.HandlerFunc{
+		"/repos/acme/api/pulls/5": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"id":5050,"number":5,"user":{"id":8,"login":"bob","type":"User"},"created_at":%q,"updated_at":%q,"state":"open"}`, at, at)
+		},
+		"/repos/acme/api/pulls/5/reviews": func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, `[]`) },
+	}
+	fx.seedEvent(t, apiRepoID, "kept-pull", "pr_open", "pull:5")
+	if err := contributions.MarkDirtySource(t.Context(), fx.pool, instID, apiRepoID, "pull:5", time.Now().UTC(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.work(t); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if !fx.hasEvent(t, "kept-pull") || fx.eventsOf(t, apiRepoID, "pull:5") != 1 {
+		t.Fatal("an answer without its repository replaced this source's events")
+	}
+	s := fx.state(t, "pull:5")
+	if s == nil || s.Quarantined || s.RetryAt == nil || s.OpenRun || s.Code == nil || *s.Code != "repository_reassigned" {
+		t.Fatalf("source state = %+v, want a backoff with its reason", s)
 	}
 }
 
@@ -396,12 +448,16 @@ func TestIncrementalRefusedRedirectTargetKeepsFactsAndBacksOff(t *testing.T) {
 	}
 }
 
-// A target hidden from this installation is another repository when this one still answers under its own ID
-// and its own name, so the old scope is published empty with nothing queued elsewhere.
-func TestIncrementalRedirectToAHiddenRepositoryRetiresTheSource(t *testing.T) {
+// A target hidden from this installation does not show where the issue went: GitHub's Location is read once,
+// answers 404, and the events stay with a backoff, nothing queued elsewhere.
+func TestIncrementalRedirectToAHiddenRepositoryKeepsTheSource(t *testing.T) {
 	fx := newFailureFixture(t)
 	var followed atomic.Int32
 	fx.redirect5("/repos/globex/hidden/issues/3", &followed)
+	fx.routes["/repos/globex/hidden/issues/3"] = func(w http.ResponseWriter, r *http.Request) {
+		followed.Add(1)
+		answer(http.StatusNotFound, `{"message":"Not Found"}`)(w, r)
+	}
 	fx.routes["/repos/globex/hidden"] = func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
@@ -411,11 +467,15 @@ func TestIncrementalRedirectToAHiddenRepositoryRetiresTheSource(t *testing.T) {
 	if err := fx.work(t); err != nil {
 		t.Fatalf("drain: %v", err)
 	}
-	if fx.state(t, "issue:5") != nil || fx.eventsOf(t, apiRepoID, "issue:5") != 0 || followed.Load() != 0 || !fx.published(t, "issue:8") {
-		t.Fatal("the moved issue's old scope must be published empty, its target not read, and the queue drained")
+	s := fx.state(t, "issue:5")
+	if fx.eventsOf(t, apiRepoID, "issue:5") != 1 || followed.Load() != 1 || !fx.published(t, "issue:8") {
+		t.Fatalf("events %d, destination reads %d; the events must stay and the Location be read once", fx.eventsOf(t, apiRepoID, "issue:5"), followed.Load())
 	}
-	if wakes := fx.queuedWakes(t); len(wakes) != 0 {
-		t.Fatalf("wakes = %v, want none for an unknown destination", wakes)
+	if s == nil || s.Quarantined || s.RetryAt == nil || s.OpenRun || s.Code == nil || *s.Code != "moved_outside_installation" {
+		t.Fatalf("source state = %+v, want a backoff with its reason", s)
+	}
+	if wakes := fx.queuedWakes(t); len(wakes) != 1 {
+		t.Fatalf("wakes = %v, want only the backoff's own wake", wakes)
 	}
 }
 

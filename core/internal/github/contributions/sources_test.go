@@ -23,6 +23,7 @@ func TestCollectSourceReopenDismissalAndEditedComments(t *testing.T) {
 			if open {
 				body = `{"id":9,"number":4,"user":{"id":2,"login":"bob"},"created_at":"2009-01-01T00:00:00Z","updated_at":"2026-10-26T20:00:00Z","state":"open"}`
 			}
+			body = strings.TrimSuffix(body, "}") + `,"base":{"repo":{"id":99}}}`
 		case "/repos/org/repo/pulls/4/reviews":
 			state := "APPROVED"
 			if dismissed {

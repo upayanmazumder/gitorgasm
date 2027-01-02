@@ -261,26 +261,37 @@ type retirement struct {
 
 // verifyMove accepts GitHub's redirect of an issue to another repository as a transfer only when repos/get
 // still proves the source repository. A destination that is a live repository of this same installation is
-// queued with the retirement; any other destination only ends the source here.
+// queued with the retirement. Any other destination ends the source here only when GitHub shows the issue at its
+// Location; otherwise the events stay and the source backs off.
 func (w *Worker) verifyMove(ctx context.Context, conn *pgxpool.Conn, source *contributions.DirtySource, fetchCtx context.Context,
 	owner, name string, moved *githubcontributions.MovedError) (*retirement, error) {
 	if _, err := w.repositoryAccess(fetchCtx, source, owner, name); err != nil {
 		return nil, w.accessFailure(ctx, conn, source, fetchCtx, err)
 	}
-	if moved.RepositoryID <= 0 || moved.Number <= 0 {
-		return &retirement{}, nil
+	if moved.RepositoryID > 0 && moved.Number > 0 {
+		err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
+			_, err := contributions.DirtyRepository(ctx, tx, source.InstallationID, moved.RepositoryID)
+			return err
+		})
+		if err == nil {
+			return &retirement{destinationRepositoryID: moved.RepositoryID, destinationScope: "issue:" + strconv.FormatInt(moved.Number, 10)}, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
 	}
-	err := execution.WithWorkerConn(ctx, conn, source.InstallationID, func(tx pgx.Tx) error {
-		_, err := contributions.DirtyRepository(ctx, tx, source.InstallationID, moved.RepositoryID)
-		return err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return &retirement{}, nil
+	err := githubcontributions.ConfirmMove(fetchCtx, w.GitHub.Installation(source.InstallationID), source.RepositoryID, moved)
+	if fetchCtx.Err() != nil && ctx.Err() == nil {
+		return nil, river.JobSnooze(time.Second)
+	}
+	if _, ok := errors.AsType[*githubcontributions.MoveUnconfirmedError](err); ok {
+		// The new place is not confirmed, so the events keep counting until it is.
+		return nil, w.preserveSource(ctx, conn, source, "moved_outside_installation")
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &retirement{destinationRepositoryID: moved.RepositoryID, destinationScope: "issue:" + strconv.FormatInt(moved.Number, 10)}, nil
+	return &retirement{}, nil
 }
 
 // sourceObject re-reads the source's own issue or pull request.

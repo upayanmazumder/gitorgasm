@@ -273,7 +273,8 @@ func TestCollectIssuePhaseKeepsAnIssueItCannotLocate(t *testing.T) {
 }
 
 // A pull request whose base repository is this one retires the issue scope of its number. Another base is
-// another repository's pull request, read by a name that repository took, so nothing is completed.
+// another repository's pull request, read by a name that repository took, and an answer without a base shows no
+// repository at all, so in both nothing is completed.
 func TestCollectSourcePullRetiresTheIssueAliasOfTheSameRepository(t *testing.T) {
 	for _, tc := range []struct {
 		name, base string
@@ -295,9 +296,10 @@ func TestCollectSourcePullRetiresTheIssueAliasOfTheSameRepository(t *testing.T) 
 			var scopes []string
 			err := CollectSource(t.Context(), c.Installation(42), 99, "org", "repo", testWindow(t), models.ContributionCursor{}, "pull:4", Options{},
 				func(p models.ContributionPage) error { scopes = append(scopes, p.CompletedScopes...); return nil })
-			if tc.name == "other repository" {
+			if tc.name != "same repository" {
+				want := map[string]int64{"other repository": 555, "no base": 0}[tc.name]
 				reassigned, ok := errors.AsType[*RepositoryReassignedError](err)
-				if !ok || reassigned.Scope != "pull:4" || reassigned.RepositoryID != 555 || len(scopes) != 0 {
+				if !ok || reassigned.Scope != "pull:4" || reassigned.RepositoryID != want || len(scopes) != 0 {
 					t.Fatalf("CollectSource = %v, completed %v; want the reassigned name refused", err, scopes)
 				}
 				return
@@ -334,5 +336,46 @@ func TestCollectSourceRefusesAnIssueReadByANameThatNowBelongsToAnotherRepository
 	}
 	if len(events) != 0 || len(scopes) != 0 || timeline != 0 {
 		t.Fatalf("events %v, scopes %v, timeline reads %d; want nothing read or published", events, scopes, timeline)
+	}
+}
+
+// A move out of reach is confirmed only by a 200 at GitHub's Location with the same number in another repository.
+func TestConfirmMoveNeedsTheIssueAtItsLocation(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		status          int
+		number, repoID  int64
+		redirect, moved bool
+	}{
+		{name: "readable", status: http.StatusOK, number: 3, repoID: 555, moved: true},
+		{name: "not found", status: http.StatusNotFound, number: 3, repoID: 555},
+		{name: "forbidden", status: http.StatusForbidden, number: 3, repoID: 555},
+		{name: "other number", status: http.StatusOK, number: 4, repoID: 555},
+		{name: "this repository", status: http.StatusOK, number: 3, repoID: 99},
+		{name: "another ID than the Location", status: http.StatusOK, number: 3, repoID: 556},
+		{name: "redirected again", redirect: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := contributionClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repositories/555/issues/3":
+					if tc.redirect {
+						http.Redirect(w, r, "/repositories/556/issues/3", http.StatusMovedPermanently)
+						return
+					}
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprintf(w, `{"id":33,"number":%d,"repository_url":"https://api.github.com/repos/globex/site"}`, tc.number)
+				case "/repos/globex/site":
+					_, _ = fmt.Fprintf(w, `{"id":%d}`, tc.repoID)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			err := ConfirmMove(t.Context(), c.Installation(42), 99, &MovedError{Scope: "issue:5", RepositoryID: 555, Number: 3, Location: "/repositories/555/issues/3"})
+			if _, unconfirmed := errors.AsType[*MoveUnconfirmedError](err); (err == nil) != tc.moved || (!tc.moved && !unconfirmed) {
+				t.Fatalf("ConfirmMove = %v; moved should be %v", err, tc.moved)
+			}
+		})
 	}
 }

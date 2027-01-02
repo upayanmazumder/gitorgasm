@@ -69,6 +69,10 @@ func (p *contributionPass) collectPull(ctx context.Context, id int64) error {
 		if _, err := p.api.GetPage(ctx, p.base+"/pulls/"+number(id), "pulls/get", &pull); err != nil {
 			return err
 		}
+		if p.scope != "" && (pull.Base == nil || pull.Base.Repo == nil || pull.Base.Repo.ID <= 0) {
+			// An answer without base.repo does not show whose pull request it is, so the source keeps its events.
+			return &RepositoryReassignedError{Scope: "pull:" + number(id)}
+		}
 		if pull.Base != nil && pull.Base.Repo != nil && pull.Base.Repo.ID > 0 && pull.Base.Repo.ID != p.repoID {
 			// GitHub stops redirecting an old name once another repository takes it, so the answer is that repository's.
 			return &RepositoryReassignedError{Scope: "pull:" + number(id), RepositoryID: pull.Base.Repo.ID}

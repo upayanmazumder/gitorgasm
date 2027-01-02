@@ -23,9 +23,9 @@ func TestIssueSourceChecksTheRepositoryOfARedirectedIssue(t *testing.T) {
 		wantMoved                     *MovedError
 	}{
 		{name: "transferred to a visible repository", location: "/repos/other/place/issues/9", repositoryURL: "/repos/other/place", number: 9,
-			otherStatus: http.StatusOK, otherID: 500, wantMoved: &MovedError{Scope: "issue:4", RepositoryID: 500, Number: 9}},
+			otherStatus: http.StatusOK, otherID: 500, wantMoved: &MovedError{Scope: "issue:4", RepositoryID: 500, Number: 9, Location: "/repos/other/place/issues/9"}},
 		{name: "transferred to a hidden repository", location: "/repos/other/place/issues/9", repositoryURL: "/repos/other/place", number: 9,
-			otherStatus: http.StatusNotFound, ownStatus: http.StatusOK, ownName: "org/repo", wantMoved: &MovedError{Scope: "issue:4"}},
+			otherStatus: http.StatusNotFound, ownStatus: http.StatusOK, ownName: "org/repo", wantMoved: &MovedError{Scope: "issue:4", Location: "/repos/other/place/issues/9"}},
 		{name: "transferred, ownership unverified", location: "/repos/other/place/issues/9", repositoryURL: "/repos/other/place", number: 9,
 			otherStatus: http.StatusNotFound, ownStatus: http.StatusForbidden, wantUnavailable: true},
 		{name: "repository renamed", location: "/repos/org/renamed/issues/4", repositoryURL: "/repos/org/renamed", number: 4,
