@@ -59,8 +59,11 @@ JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = cr
 WHERE cr.id = sqlc.arg(run_id) AND rr.repository_id = sqlc.arg(repository_id) AND cr.completed_at IS NULL FOR UPDATE OF rr;
 
 -- name: SaveRunRepositoryProgress :exec
+-- kept_scopes lives beside the pass's own nested state and accumulates until the repository's run is reset.
 UPDATE contribution_run_repositories SET phase = sqlc.arg(phase)::text, next_url = sqlc.arg(next_url)::text,
-item_id = sqlc.arg(item_id)::text, nested_step = sqlc.arg(nested_step)::text, nested_url = sqlc.arg(nested_url)::text, nested_state = sqlc.arg(nested_state)::jsonb,
+item_id = sqlc.arg(item_id)::text, nested_step = sqlc.arg(nested_step)::text, nested_url = sqlc.arg(nested_url)::text,
+nested_state = (sqlc.arg(nested_state)::jsonb - 'kept_scopes') || CASE WHEN nested_state->'kept_scopes' IS NULL AND COALESCE(cardinality(sqlc.arg(kept_scopes)::text[]), 0) = 0 THEN '{}'::jsonb
+	ELSE jsonb_build_object('kept_scopes', to_jsonb(ARRAY(SELECT DISTINCT scope FROM unnest(ARRAY(SELECT jsonb_array_elements_text(nested_state->'kept_scopes')) || sqlc.arg(kept_scopes)::text[]) scope ORDER BY scope))) END,
 completed_scopes = ARRAY(SELECT DISTINCT scope FROM unnest(completed_scopes || sqlc.arg(completed_scopes)::text[]) scope ORDER BY scope),
 completed_kinds = ARRAY(SELECT DISTINCT kind FROM unnest(completed_kinds || sqlc.arg(completed_kinds)::text[]) kind ORDER BY kind)
 WHERE run_id = sqlc.arg(run_id) AND repository_id = sqlc.arg(repository_id);

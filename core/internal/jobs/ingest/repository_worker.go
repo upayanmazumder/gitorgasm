@@ -94,10 +94,18 @@ func (w *RepositoryWorker) collect(ctx context.Context, conn *pgxpool.Conn, key 
 			return numbers, err
 		}
 	}
+	client, err := execution.InsertClient(ctx, w.Pool)
+	if err != nil {
+		return err
+	}
 	err = githubcontributions.Collect(ctx, w.GitHub.Installation(key.InstallationID), key.RepositoryID, owner, repo,
 		progress.Window, progress.Cursor, options, func(page models.ContributionPage) error {
 			if err := withRepositoryCollection(ctx, conn, key, func(tx pgx.Tx) error {
-				return contributions.StageContributionPage(ctx, tx, key.RunID, key.RepositoryID, page)
+				if err := contributions.StageContributionPage(ctx, tx, key.RunID, key.RepositoryID, page); err != nil || len(page.KeptScopes) == 0 {
+					return err
+				}
+				// The kept sources were just queued, so the drain is woken in the same transaction, as every producer does.
+				return execution.EnsureIncrementalWake(ctx, tx, client, key.InstallationID, time.Time{})
 			}); err != nil {
 				return err
 			}

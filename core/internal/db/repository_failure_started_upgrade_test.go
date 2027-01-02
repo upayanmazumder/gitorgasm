@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Upgrading a populated version 28 database through migrations 29, 30 and 34 adds an empty failure clock to each
+// Upgrading a populated version 28 database through migrations 29 to 32 adds an empty failure clock to each
 // run repository, and the previous release's cursor writes, which never name it, still clear it.
 func TestUpgradeAddsRepositoryFailureClockToAPopulatedDatabase(t *testing.T) {
 	ctx := t.Context()
@@ -58,8 +58,8 @@ func TestUpgradeAddsRepositoryFailureClockToAPopulatedDatabase(t *testing.T) {
 	if !progressed || !skipped || !deferred {
 		t.Fatalf("cleared on progress = %v, cleared on skip = %v, kept on defer = %v", progressed, skipped, deferred)
 	}
-	if _, err := provider.DownTo(ctx, 30); err != nil {
-		t.Fatalf("down to 30: %v", err)
+	if _, err := provider.DownTo(ctx, 31); err != nil {
+		t.Fatalf("down to 31: %v", err)
 	}
 	// The restored trigger of the previous release still stamps checkpoints.
 	if _, err := pool.Exec(ctx, `UPDATE contribution_run_repositories SET next_url = '/commits?page=3' WHERE repository_id = 103`); err != nil {

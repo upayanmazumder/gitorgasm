@@ -170,8 +170,9 @@ func (q *Queries) DeleteDirtySourcesOfDeletedRepositories(ctx context.Context, d
 const deleteSourceEvents = `-- name: DeleteSourceEvents :many
 DELETE FROM contribution_events WHERE installation_id = $1 AND repository_id = $2::bigint
 AND ((source_scope = $3::text AND $3::text <> 'commits') OR ($3::text = 'commits' AND kind = 'commit'
-AND ($4::boolean OR (occurred_at >= $5::timestamptz AND occurred_at < $6::timestamptz))))
-AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = $7
+AND ($4::boolean OR (occurred_at >= $5::timestamptz AND occurred_at < $6::timestamptz)))
+OR ($7::text <> '' AND source_scope = $7::text))
+AND NOT EXISTS (SELECT 1 FROM staged_contributions s WHERE s.run_id = $8
 	AND s.repository_id = contribution_events.repository_id AND s.event_id = contribution_events.event_id)
 RETURNING repository_id, user_id, (occurred_at AT TIME ZONE 'UTC')::date AS day, kind, is_bot
 `
@@ -183,6 +184,7 @@ type DeleteSourceEventsParams struct {
 	FullHistory    bool
 	Since          time.Time
 	Until          time.Time
+	RetiredScope   string
 	RunID          int64
 }
 
@@ -195,6 +197,7 @@ type DeleteSourceEventsRow struct {
 }
 
 // Deletes covered events the run did not stage and returns their rollup buckets; InsertStagedEvents updates the rest in place.
+// retired_scope is another scope of the same object that publication replaces with none, or ”.
 // The staged row is kept for InsertStagedEvents, whose staged CTE filters must pass it.
 func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSourceEventsParams) ([]DeleteSourceEventsRow, error) {
 	rows, err := db.Query(ctx, deleteSourceEvents,
@@ -204,6 +207,7 @@ func (q *Queries) DeleteSourceEvents(ctx context.Context, db DBTX, arg DeleteSou
 		arg.FullHistory,
 		arg.Since,
 		arg.Until,
+		arg.RetiredScope,
 		arg.RunID,
 	)
 	if err != nil {
@@ -367,13 +371,35 @@ func (q *Queries) EnsureDirtySourceCovers(ctx context.Context, db DBTX, arg Ensu
 	return err
 }
 
+const ensureDirtySourcePending = `-- name: EnsureDirtySourcePending :exec
+INSERT INTO contribution_dirty_sources (installation_id, repository_id, source_scope, event_time)
+SELECT i.github_id, r.github_id, $1::text, now()
+FROM installations i JOIN repositories r ON r.installation_id = i.github_id
+WHERE i.github_id = $2 AND r.github_id = $3::bigint AND i.deleted_at IS NULL AND i.suspended_at IS NULL AND r.deleted_at IS NULL
+ON CONFLICT (installation_id, repository_id, source_scope) DO NOTHING
+`
+
+type EnsureDirtySourcePendingParams struct {
+	SourceScope    string
+	InstallationID int64
+	RepositoryID   int64
+}
+
+// Queues a source that a full pass could not read, keeping the failure state of one already pending.
+func (q *Queries) EnsureDirtySourcePending(ctx context.Context, db DBTX, arg EnsureDirtySourcePendingParams) error {
+	_, err := db.Exec(ctx, ensureDirtySourcePending, arg.SourceScope, arg.InstallationID, arg.RepositoryID)
+	return err
+}
+
 const failDirtySource = `-- name: FailDirtySource :one
 UPDATE contribution_dirty_sources SET attempts = CASE WHEN $1::boolean THEN 1 ELSE attempts + 1 END,
 last_attempt_at = now(), last_error_code = $2::text,
 retry_at = CASE WHEN $3::boolean THEN NULL
 	WHEN $4::boolean THEN now() + interval '1 hour'
 	WHEN $1::boolean THEN now() + interval '1 minute'
-	WHEN attempts + 1 > 14 AND $2::text IN ('github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled')
+	WHEN attempts + 1 > 14 AND $2::text IN (
+		'github_not_found', 'comment_parent_unverified', 'issue_repository_unverified', 'issues_disabled',
+		'unverified_redirect', 'redirect_target_unavailable', 'moved_outside_installation')
 		THEN now() + interval '7 days'
 	WHEN attempts + 1 > 8 THEN now() + interval '1 day'
 	ELSE now() + LEAST(interval '1 minute' * power(2, LEAST(attempts, 16)), interval '6 hours') END,
@@ -395,7 +421,8 @@ type FailDirtySourceParams struct {
 }
 
 // Backoff: 1 minute, doubling for each of eight failures, then daily; a quarantine waits for a new revision.
-// An object that stays missing or of unverified ownership keeps its events, so after 14 failures it is read weekly.
+// An object that stays missing, of unverified ownership or moved to a place GitHub does not show keeps its events,
+// so after 14 failures it is read weekly.
 // restart counts the first backoff after failed attempts that kept the run, so those attempts set no exponent.
 // hold retries after exactly one hour, for an answer that counts only if a read an hour later repeats it.
 func (q *Queries) FailDirtySource(ctx context.Context, db DBTX, arg FailDirtySourceParams) (*time.Time, error) {
@@ -498,7 +525,7 @@ func (q *Queries) InsertDirtyRun(ctx context.Context, db DBTX, arg InsertDirtyRu
 }
 
 const lockDirtyRunForPublish = `-- name: LockDirtyRunForPublish :one
-SELECT cr.window_end, rr.commits_since, cr.full_history FROM contribution_runs cr
+SELECT cr.window_end, rr.commits_since, cr.full_history, rr.completed_scopes FROM contribution_runs cr
 JOIN contribution_run_repositories rr ON rr.run_id = cr.id AND rr.repository_id = cr.source_repository_id
 JOIN repositories r ON r.github_id = rr.repository_id AND r.installation_id = cr.installation_id
 JOIN installations i ON i.github_id = cr.installation_id
@@ -517,9 +544,10 @@ type LockDirtyRunForPublishParams struct {
 }
 
 type LockDirtyRunForPublishRow struct {
-	WindowEnd    time.Time
-	CommitsSince time.Time
-	FullHistory  bool
+	WindowEnd       time.Time
+	CommitsSince    time.Time
+	FullHistory     bool
+	CompletedScopes []string
 }
 
 func (q *Queries) LockDirtyRunForPublish(ctx context.Context, db DBTX, arg LockDirtyRunForPublishParams) (LockDirtyRunForPublishRow, error) {
@@ -532,7 +560,12 @@ func (q *Queries) LockDirtyRunForPublish(ctx context.Context, db DBTX, arg LockD
 		arg.InputVersion,
 	)
 	var i LockDirtyRunForPublishRow
-	err := row.Scan(&i.WindowEnd, &i.CommitsSince, &i.FullHistory)
+	err := row.Scan(
+		&i.WindowEnd,
+		&i.CommitsSince,
+		&i.FullHistory,
+		&i.CompletedScopes,
+	)
 	return i, err
 }
 

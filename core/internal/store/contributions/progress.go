@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -144,6 +146,16 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 	if err != nil {
 		return err
 	}
+	for _, scope := range page.KeptScopes {
+		if !keptScope(scope) {
+			return fmt.Errorf("contributions: cannot keep scope %q", scope)
+		}
+		// The source's own retries record why it could not be read, and publish it once it can.
+		if err := queries.EnsureDirtySourcePending(ctx, tx, contributionsdb.EnsureDirtySourcePendingParams{
+			InstallationID: installationID, RepositoryID: repositoryID, SourceScope: scope}); err != nil {
+			return err
+		}
+	}
 	if len(page.Events) > 0 {
 		n := len(page.Events)
 		ids, users, logins, kinds := make([]string, n), make([]int64, n), make([]string, n), make([]string, n)
@@ -199,7 +211,14 @@ func StageContributionPage(ctx context.Context, tx pgx.Tx, runID, repositoryID i
 	return queries.SaveRunRepositoryProgress(ctx, tx, contributionsdb.SaveRunRepositoryProgressParams{
 		RunID: runID, RepositoryID: repositoryID, Phase: page.Next.Phase, NextUrl: page.Next.Next,
 		ItemID: page.Next.ItemID, NestedStep: page.Next.NestedStep, NestedUrl: page.Next.NestedURL, NestedState: state,
-		CompletedScopes: page.CompletedScopes, CompletedKinds: page.CompletedKinds})
+		CompletedScopes: page.CompletedScopes, CompletedKinds: page.CompletedKinds, KeptScopes: page.KeptScopes})
+}
+
+// keptScope accepts only an issue source, the one kind a pass keeps.
+func keptScope(scope string) bool {
+	ref, ok := strings.CutPrefix(scope, "issue:")
+	n, err := strconv.ParseInt(ref, 10, 64)
+	return ok && err == nil && n > 0 && strconv.FormatInt(n, 10) == ref
 }
 
 // issueInventoryEvery spreads complete issue inventories over a week of daily full passes.
