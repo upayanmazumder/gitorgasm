@@ -183,6 +183,16 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 		_, _ = fmt.Fprintf(w, `{"id":%d,"repository_selection":"selected","account":{"id":100,"login":"acme","type":"Organization"}}`, installed)
 	})
 	if f.contributions {
+		// repos/get answers each listed repository with its listing ID.
+		mux.HandleFunc("GET /repos/{owner}/{repo}", func(w http.ResponseWriter, r *http.Request) {
+			id, ok := map[string]int{"api": 100, "web": 101, "infra": 200}[r.PathValue("repo")]
+			if r.PathValue("owner") != "acme" || !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"id":%d,"name":%q,"full_name":"acme/%s","has_issues":true}`, id, r.PathValue("repo"), r.PathValue("repo"))
+		})
 		mux.HandleFunc("GET /repos/{owner}/{repo}/commits", func(w http.ResponseWriter, r *http.Request) {
 			repo := r.PathValue("repo")
 			f.mu.Lock()

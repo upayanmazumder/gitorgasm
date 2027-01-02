@@ -296,3 +296,31 @@ func TestCollectSourcePullRetiresTheIssueAliasOfTheSameRepository(t *testing.T) 
 		})
 	}
 }
+
+// A direct answer by the stored name counts only while that name still resolves to this repository ID: after a
+// rename whose old name another repository took, GitHub answers that repository's issue without a redirect.
+func TestCollectSourceRefusesAnIssueReadByANameThatNowBelongsToAnotherRepository(t *testing.T) {
+	var timeline int
+	events, scopes, err := collectIssueSeven(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/issues/7":
+			_, _ = fmt.Fprint(w, `{"id":8007,"number":7,"user":{"id":3,"login":"carol","type":"User"},"repository_url":"https://api.github.com/repos/org/repo",`+
+				`"created_at":"2026-10-26T10:00:00Z","updated_at":"2026-10-26T20:00:00Z","state":"open"}`)
+		case "/repos/org/repo":
+			_, _ = fmt.Fprint(w, `{"id":555}`)
+		case "/repos/org/repo/issues/7/timeline":
+			timeline++
+			_, _ = fmt.Fprint(w, `[]`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	reassigned, ok := errors.AsType[*RepositoryReassignedError](err)
+	if !ok || reassigned.Scope != "issue:7" || reassigned.RepositoryID != 555 {
+		t.Fatalf("CollectSource = %v, want the name reported as another repository's", err)
+	}
+	if len(events) != 0 || len(scopes) != 0 || timeline != 0 {
+		t.Fatalf("events %v, scopes %v, timeline reads %d; want nothing read or published", events, scopes, timeline)
+	}
+}

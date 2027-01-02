@@ -376,3 +376,28 @@ func TestIncrementalRefusedRedirectTargetKeepsFactsAndBacksOff(t *testing.T) {
 		})
 	}
 }
+
+// The repository was renamed and a new repository took its old name before the stored name was synced:
+// the read by the old name answers the other repository's issue, which must not replace this source's events.
+func TestIncrementalKeepsFactsWhenTheStoredNameNowNamesAnotherRepository(t *testing.T) {
+	fx := newFailureFixture(t)
+	const otherRepoID = 777
+	fx.routes["/repos/acme/api"] = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"id":%d,"name":"api","full_name":"acme/api","has_issues":true}`, otherRepoID)
+	}
+	fx.issue5 = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, issueJSON(9005, 5, time.Now().Add(-time.Hour)))
+	}
+	fx.seedEvent(t, apiRepoID, "kept", "issue_open", "issue:5")
+	fx.markQueued(t)
+	if err := fx.work(t); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	if !fx.hasEvent(t, "kept") || fx.hasEvent(t, fmt.Sprintf("%d:issue_open:9005", apiRepoID)) || !fx.published(t, "issue:8") {
+		t.Fatalf("kept %v, other %v; the other repository's issue replaced this source's events", fx.hasEvent(t, "kept"), fx.hasEvent(t, fmt.Sprintf("%d:issue_open:9005", apiRepoID)))
+	}
+	s := fx.state(t, "issue:5")
+	if s == nil || s.Quarantined || s.RetryAt == nil || s.OpenRun || s.Code == nil || *s.Code != "repository_reassigned" {
+		t.Fatalf("source state = %+v, want a backoff with its reason", s)
+	}
+}

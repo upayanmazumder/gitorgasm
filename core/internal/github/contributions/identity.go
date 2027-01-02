@@ -44,6 +44,17 @@ func (e *RedirectTargetUnavailableError) Error() string {
 	return "github contributions: source " + e.Scope + " redirected to a repository that answered " + strconv.Itoa(e.Status)
 }
 
+// RepositoryReassignedError reports that the stored repository name now resolves to another repository ID,
+// as after a rename whose old name a new repository took, so a read by that name is not this source's.
+type RepositoryReassignedError struct {
+	Scope        string
+	RepositoryID int64
+}
+
+func (e *RepositoryReassignedError) Error() string {
+	return "github contributions: source " + e.Scope + " is read by a name that now belongs to repository " + number(e.RepositoryID)
+}
+
 // issueTarget is a redirect target named by repository ID and issue number; zero values mean unknown.
 type issueTarget struct{ repositoryID, number int64 }
 
@@ -59,6 +70,11 @@ func (p *contributionPass) getIssue(ctx context.Context, id int64, issue *models
 		err := p.api.GetObject(ctx, path, "issues/get", issue)
 		redirect, ok := errors.AsType[*github.RedirectError](err)
 		if !ok {
+			if err == nil && hop == 0 && p.scope != "" {
+				// A direct answer by name proves nothing about the repository ID: GitHub stops redirecting an old
+				// name once another repository takes it, so the name must still resolve to this repository.
+				err = p.ownName(ctx, scope)
+			}
 			return hop > 0, err
 		}
 		if hop == maxIssueRedirects {
@@ -108,6 +124,21 @@ func (p *contributionPass) issueTarget(ctx context.Context, scope, path string) 
 	}
 	target.number = positiveNumber(segments[len(segments)-1])
 	return target, nil
+}
+
+// ownName requires repos/get for the stored name, which follows a rename redirect, to answer this pass's repository ID.
+// https://docs.github.com/en/rest/repos/repos#get-a-repository
+func (p *contributionPass) ownName(ctx context.Context, scope string) error {
+	var repo struct {
+		ID int64 `json:"id"`
+	}
+	if _, err := p.api.GetPage(ctx, p.base, "repos/get", &repo); err != nil {
+		return err
+	}
+	if repo.ID != p.repoID {
+		return &RepositoryReassignedError{Scope: scope, RepositoryID: repo.ID}
+	}
+	return nil
 }
 
 // positiveNumber parses a canonical positive decimal, or returns 0.

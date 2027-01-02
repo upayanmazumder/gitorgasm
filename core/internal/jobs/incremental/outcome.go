@@ -54,6 +54,10 @@ func (w *Worker) dispose(ctx context.Context, conn *pgxpool.Conn, source *contri
 		// Not proof that the issue is gone: keep its facts and retry on the normal backoff.
 		return w.fail(ctx, conn, source, "redirect_target_unavailable", false)
 	}
+	if _, ok := errors.AsType[*githubcontributions.RepositoryReassignedError](err); ok {
+		// The stored name names another repository until the metadata sync records the rename; keep the facts.
+		return w.fail(ctx, conn, source, "repository_reassigned", false)
+	}
 	if _, ok := errors.AsType[*githubcontributions.CheckpointError](err); ok {
 		return w.fail(ctx, conn, source, "invalid_checkpoint", false)
 	}

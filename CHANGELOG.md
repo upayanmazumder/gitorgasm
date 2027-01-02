@@ -109,6 +109,9 @@ Rules that `node scripts/changelog.mjs check` enforces:
 - When GitHub does not show where a moved issue went, or it went to a repository outside your
   organization, its credit stays where it was, also during a full rebuild, and the issue is checked
   again later.
+- When a repository is renamed and a new repository takes its old name, an update that arrives before
+  Gitorgasm sees the rename no longer replaces the renamed repository's issues with the new
+  repository's. The issue is read again once the rename is recorded.
 - A score request must be one JSON object. An oversized score request now says it is too large
   instead of calling the filters invalid.
 - After a public report fails, asking for it again within 5 minutes now returns a "try again later"

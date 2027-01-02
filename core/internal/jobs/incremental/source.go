@@ -109,7 +109,8 @@ func (w *Worker) collectSource(ctx context.Context, conn *pgxpool.Conn, source *
 	_, wrongKind := errors.AsType[*githubcontributions.WrongKindError](err)
 	_, unverified := errors.AsType[*githubcontributions.UnverifiedRedirectError](err)
 	_, unavailable := errors.AsType[*githubcontributions.RedirectTargetUnavailableError](err)
-	if err == nil || wrongKind || unverified || unavailable {
+	_, reassigned := errors.AsType[*githubcontributions.RepositoryReassignedError](err)
+	if err == nil || wrongKind || unverified || unavailable || reassigned {
 		return nil, err
 	}
 	if moved, ok := errors.AsType[*githubcontributions.MovedError](err); ok {
